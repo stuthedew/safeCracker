@@ -1,2 +1,11 @@
 # safeCracker
-Arduino Based Safe manipulation
+
+A hobby robot that opens a mechanical combination lock by manipulation: it turns the dial with a stepper motor, measures the dial's reaction torque with a load cell, and reads dial position with an encoder, so it can find the wheel gates from contact-point measurements instead of trying every combination.
+
+**Use:** personal use only, on safes the owner owns or has permission to open.
+
+**First target:** Sparrows practice vault. **Later target:** the owner's home safe.
+
+## Status
+
+Design phase. Hardware choices and bench tests are tracked in the design documents linked in [docs/](docs/README.md).
