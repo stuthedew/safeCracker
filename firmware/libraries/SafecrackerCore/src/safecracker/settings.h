@@ -19,6 +19,7 @@ enum class Key : uint8_t {
   LcCountsPerMnm,  // load cell calibration factor
   LcRefTare,       // reference tare value
   LcTareTol,       // largest allowed distance of the run tare from it
+  LcNoiseLim,      // largest load cell noise in Starting
   LcLatencyUs,
   EncLatencyUs,
   EncFilter,

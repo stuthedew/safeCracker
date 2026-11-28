@@ -352,6 +352,16 @@ void Reporter::eventValue(const char* code, uint32_t seq, const char* field,
   ReporterAccess::send(*this, doc);
 }
 
+void Reporter::lcNoise(uint32_t seq, int32_t unm, int32_t limUnm) {
+  SAFECRACKER_ASSERT(unm >= 0 && limUnm > 0);
+  SAFECRACKER_DOC("evt");
+  doc["code"] = "lc_noise";
+  doc["s"] = seq;
+  doc["unm"] = unm;
+  doc["lim_unm"] = limUnm;
+  ReporterAccess::send(*this, doc);
+}
+
 void Reporter::eventText(const char* code, uint32_t seq, const char* field,
                          const char* text) {
   SAFECRACKER_ASSERT(code != nullptr && field != nullptr && text != nullptr);

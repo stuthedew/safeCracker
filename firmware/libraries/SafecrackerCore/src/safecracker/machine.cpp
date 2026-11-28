@@ -1,6 +1,7 @@
 #include "safecracker/machine.h"
 
 #include <limits.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -597,6 +598,7 @@ void Machine::tickStarting() {
     }
     tareSum_ = 0;
     tareN_ = 0;
+    tareNoise_.reset();
     // A new run has logged no running torque yet.
     runTorqueUnm_ = 0;
     torqueRapidMrps_ = 0;
@@ -617,6 +619,23 @@ void Machine::tickStarting() {
     return;
   }
   out_.eventValue("tare", lastSeq_, "counts", runTare_);
+  // Noise check over the same samples, taken with the driver enabled. The
+  // figure is reported whether it passes or not. Start is refused only
+  // when it is over the limit by more than the figure's own uncertainty
+  // (design document, "Load cell health checks").
+  const int32_t limUnm = settings_.get(Key::LcNoiseLim);
+  const double noiseUnm =
+      tareNoise_.rmsCounts() * 1000.0 /
+      static_cast<double>(settings_.get(Key::LcCountsPerMnm));
+  const double ceiling = static_cast<double>(INT32_MAX);
+  out_.lcNoise(
+      lastSeq_,
+      static_cast<int32_t>(lround(noiseUnm < ceiling ? noiseUnm : ceiling)),
+      limUnm);
+  if (noiseUnm > static_cast<double>(limUnm) * noiseGuardFactor(kTareSamples)) {
+    fail(Fault::LcNoise);
+    return;
+  }
   proc_.start();
   complete();
 }
@@ -886,6 +905,7 @@ void Machine::onSample(const Sample& s) {
   }
   if (state_ == State::Starting && step_ == 1 && tareN_ < kTareSamples) {
     tareSum_ += s.raw;
+    tareNoise_.add(s.raw);
     ++tareN_;
   }
   // A sample taken before the move began can still arrive here, because it

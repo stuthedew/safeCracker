@@ -102,6 +102,8 @@ class Reporter {
              int32_t angleMdeg, int32_t raw);
   void event(const char* code, uint32_t seq);
   void eventValue(const char* code, uint32_t seq, const char* field, int32_t v);
+  // Load cell noise in Starting and the limit it is held against.
+  void lcNoise(uint32_t seq, int32_t unm, int32_t limUnm);
   void eventText(const char* code, uint32_t seq, const char* field,
                  const char* text);
   // A firmware update in course. `pct` below 0 and `why` nullptr are left

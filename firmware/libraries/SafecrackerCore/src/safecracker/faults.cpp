@@ -37,6 +37,8 @@ const char* faultCode(Fault f) {
       return "driver_settings";
     case Fault::StepGenerator:
       return "step_generator";
+    case Fault::LcNoise:
+      return "lc_noise";
     case Fault::Count:
       break;
   }

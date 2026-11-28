@@ -13,6 +13,7 @@
 #include "safecracker/faults.h"
 #include "safecracker/fit.h"
 #include "safecracker/hal.h"
+#include "safecracker/line_noise.h"
 #include "safecracker/links.h"
 #include "safecracker/motor_model.h"
 #include "safecracker/packml.h"
@@ -88,6 +89,8 @@ constexpr int64_t kSelfTestUs = 250000;
 // takes it (load_cell.py, avg_counts: num_samples is the samples per
 // second).
 constexpr int32_t kTareSamples = 80;
+static_assert(kTareSamples <= LineNoise::kMaxSamples,
+              "the noise check runs over the tare's samples");
 // Causes of a hold, sent as `why` with the Holding and Held state lines.
 // RepRapFirmware tells its host the cause of a pause the same way
 // (PrintPausedReason: user, gcode, stall, lowVoltage, driverError).
@@ -311,6 +314,7 @@ class Machine : public FaultSink, private DialUnits {
   int32_t stMin_ = 0, stMax_ = 0, stCount_ = 0;
   int64_t tareSum_ = 0;
   int32_t tareN_ = 0;
+  LineNoise tareNoise_;
   int32_t runTare_ = 0;
   int32_t holdMdeg_ = 0;
 

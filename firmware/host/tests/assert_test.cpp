@@ -91,6 +91,9 @@ TEST(HostInput, AStopRiseBelowOneCountIsRefusedInManual) {
   ASSERT_TRUE(r.cmd("\"op\":\"set\",\"k\":\"lc_cnt_per_mnm\",\"v\":100"));
   ASSERT_TRUE(
       r.cmd("\"op\":\"set\",\"k\":\"torque_lim_unm\",\"v\":2000000000"));
+  // The simulated load cell gives 17,000 counts per mN.m, so with this
+  // calibration factor its noise reads 170 times too large.
+  ASSERT_TRUE(r.cmd("\"op\":\"set\",\"k\":\"lc_noise_lim\",\"v\":10000"));
   ASSERT_TRUE(r.cmd("\"op\":\"stop\""));
   ASSERT_TRUE(r.w().runUntil(State::Stopped, 1000));
   ASSERT_TRUE(r.cmd("\"op\":\"mode\",\"mode\":\"manual\""));
