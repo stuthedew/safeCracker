@@ -109,7 +109,7 @@ class SampleRing : public SampleLog {
   // previous id plus one when the old header can be read, so it does not
   // repeat on one chip (SQLite's WAL salt-1 likewise counts up at each
   // reset), and newId() otherwise.
-  uint32_t ringId() const { return ringId_; }
+  uint32_t ringId() const override { return ringId_; }
 
   // SampleLog. capacity() and unsavedCount() count slots: a sample takes
   // one, a line takes up to 12.
@@ -139,7 +139,8 @@ class SampleRing : public SampleLog {
   // record that readRecord() does not return Ok for. When that record is
   // the first, out[0] and the status are readRecord()'s. Not for use while
   // open() or erase() runs (they share the bulk buffer).
-  Status readRecords(uint32_t first, Record* out, size_t max, size_t& count);
+  Status readRecords(uint32_t first, Record* out, size_t max,
+                     size_t& count) override;
   // Stores the mark before the mark in memory moves.
   Status markSavedThrough(uint32_t lastSlot) override;
   // Result of the last write of the saved mark.
