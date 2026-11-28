@@ -608,7 +608,7 @@ Two conditions look like faults and are not:
 ### What is kept after a fault
 
 - Fault data: the newest 60 s of samples are already in the FRAM ring, so nothing has to be saved at the moment of the fault ([controller document](https://claude.ai/artifact/XL92GzR8sSubD2mMXdHnvf), where it is called the black box).
-- A fault record: fault code, state, phase, dial angle, last load cell sample, timestamp.
+- A fault record: fault code, state, phase, dial angle, last load cell sample, timestamp. Each fault record is also an event in the stored log, so earlier faults are kept (see What is saved besides samples).
 - After a panic, a core dump in its flash partition. "A core dump contains snapshots of all tasks in the system at the moment of failure" ([ESP-IDF core dump](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-guides/core_dump.html)).
 - The firmware reports the reset reason, the fault record and the presence of a core dump when the host next connects.
 
@@ -682,6 +682,53 @@ The logging design is in the [controller document](https://claude.ai/artifact/XL
 | Sequence numbers | One counter for all samples. It links the FRAM ring, the flash files and the host's resend requests |
 
 At initialization the firmware reads the FRAM chip's device ID and sizes the ring from its density code ([controller document](https://claude.ai/artifact/XL92GzR8sSubD2mMXdHnvf)).
+
+### What is saved besides samples (28 Nov)
+
+Samples are not enough. Every recorder below also saves what the machine was told, what it did and how it was set up, in the same log as the sensor data. This design sent those records to the host and stored only the samples, so a run left alone lost them. The firmware will store them too.
+
+#### What the closest analogs record
+
+| Source | Why it fits | What it records besides sensor data |
+| --- | --- | --- |
+| [ArduPilot onboard log](https://ardupilot.org/copter/docs/logmessages.html) | An open flight controller: a microcontroller that logs to its own memory with no computer attached | PARM "parameter value". MODE "vehicle control mode information". EV "Specifically coded event messages". ERR "Specifically coded error messages". MSG "Textual messages". CMD "Uploaded mission command information". VER "Ardupilot version". PM: "Main loop rate", "Number of long loops detected", "Maximum loop time" |
+| [PX4 ULog file format](https://docs.px4.io/main/en/dev_log/ulog_file_format.html) | The same kind of device, with a published file format | "software version, message format, initial parameter values". A parameter message again "if a parameter dynamically changes during runtime". "Logged string message, i.e. printf() output". "Mark a dropout (lost logging messages)". Crash data appended to the log. `sys_uuid`, `time_ref_utc` |
+| Klipper ([contact page](https://www.klipper3d.org/Contact.html), [debugging page](https://www.klipper3d.org/Debugging.html)) | The motion-control firmware this design already follows | A log "engineered to answer common questions the Klipper developers have about the software and its environment (software version, hardware type, configuration, event timing, and hundreds of other questions)". "Statistics on bandwidth, micro-controller load, and host buffer load" |
+| [NASA F Prime](https://fprime.jpl.nasa.gov/latest/docs/user-manual/overview/04-cmd-evt-chn-prm) | Flight software for a machine that works out of contact, as the robot does when the laptop is away | "Events represent a log of activities taken by the embedded system." "They should all be captured for downlink." Severity COMMAND: "events tracing the execution of commands" |
+| [PackML Admin tags](https://reference.opcfoundation.org/specs/OPC-30050/6.3.4) | The state model this firmware uses | AlarmHistory. Warning. StopReason: "the first event captured during an abort, held, suspended or stop event". StateCumulativeTime. ProdProcessedCount. ProdDefectiveCount |
+| [Event data recorder rule, 49 CFR 563.7](https://www.ecfr.gov/current/title-49/part-563) | The legal minimum for a car's black box: what must survive around a fault | Operator inputs ("Service brake, on/off"). "Ignition cycle, crash", defined as "the number (count) of power cycles applied to the recording device at the time when the crash event occurred". "Complete file recorded (yes, no)" |
+| [Memfault firmware SDK](https://docs.memfault.com/docs/mcu/introduction) | Embedded-device practice, already used for the assertion rules | "Coredumps (including backtraces, fault registers, etc.), logs, reboot reasons, and metrics" |
+
+#### What this design saves today, and what changes
+
+"Saved" means kept on the robot through a power loss. The changes are my reading of the sources above.
+
+| Kind of record | Saved today | Change |
+| --- | --- | --- |
+| Samples | Yes, every one (F9) | None |
+| Events: state and mode changes, holds, each reading with its fit result, rejected readings, tare, self-test result, faults | No. They go to the host as they happen. Only the newest fault record is kept | Store every event the firmware sends, in order with the samples |
+| Commands from the host, accepted or refused | No | Store each one as an event, with the link it came from |
+| Settings | The checkpoint holds the current values | A run header with every setting at Start. Each later change is an event |
+| Identity: firmware version, protocol version, sensors, log store, board | No. Sent in `hello` only | In the run header |
+| Restarts: reset reason, place of a failed assertion | Held only until the next restart | A boot record as the first event after every restart, with a boot count kept in settings memory |
+| Clock time | No. The robot has no clock, only time since start-up | The host sends its clock time with Start, and the run header stores it beside the robot's own time |
+| Health: longest gap between samples, samples missed, lowest free memory, link drops, highest fill of the FRAM ring | No | One record at the end of each position. The list of items is my choice |
+| Completeness | Sequence numbers show a gap | A "complete" flag in the run's result, and an event wherever samples are missing |
+| Lifetime counts: power cycles, runs, positions, rejected readings, motor running time | No | Kept in settings memory. Lowest priority |
+
+Not saved: debug text while the motor turns (F Prime calls this severity DIAGNOSTIC, "Usually not sent to the ground"), and the Wi-Fi passphrase or update password in any log (F19).
+
+#### Where the events go
+
+Events go into the same FRAM ring as the samples and share their sequence numbers. ArduPilot and PX4 both put every message type in one log. One log means one order of events and one download for the host.
+
+The cost is small (my arithmetic, with sizes from the [controller document](https://claude.ai/artifact/XL92GzR8sSubD2mMXdHnvf)):
+
+- A position gives about 20 events: 3 to 5 readings at each of two contact points, the position result, and the moves between them. At about 100 bytes each as JSON text, that is 2 kB.
+- In FRAM, one minute of samples is 80 samples/s × 8 bytes × 60 s = 38.4 kB. The events add 5%.
+- In flash, a position's compressed samples take about 8.4 kB. With 2 kB of events the 9.8 MB partition holds about 940 positions, down from about 1,170.
+
+The record format (JSON text or a compact binary record) is decided with the run storage code.
 
 ### Consequence of the flash rule for downloads
 
@@ -905,13 +952,61 @@ Five of the rules shape this design:
 | --- | --- |
 | 2. "All loops must have a fixed upper-bound" | Retries, waits and the fit's breakpoint search each have a set maximum |
 | 3. "Do not use dynamic memory allocation after initialization" | Queues, buffers and the sample ring are sized at initialization |
-| 5. Assertion density of "a minimum of two assertions per function" | A failed assertion is a panic ([ESP-IDF fatal errors](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-guides/fatal-errors.html)), so the initial state after it is Aborted (see State machine) |
+| 5. Assertion density of "a minimum of two assertions per function" | A failed assertion is a panic ([ESP-IDF fatal errors](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-guides/fatal-errors.html)), so the initial state after it is Aborted (see State machine). The number is a sanity check and is not enforced (see Assertions) |
 | 7. "The return value of non-void functions must be checked by each calling function" | Every HAL call returns a status, and the caller checks it |
 | 10. "all compiler warnings enabled", and "at least one" static source code analyzer | Both builds enable all warnings and the firmware's own code compiles without any. The host build runs a static analyzer |
 
 One exception: rule 9 says "Function pointers are not permitted" unless "there is a strong justification for their use". The HAL interfaces are C++ virtual functions, which are function pointers. F17 is the justification. The paper says its rules "primarily target C".
 
 The libraries (Arduino core, FastAccelStepper, Improv SDK) are outside these rules.
+
+### Assertions
+
+An assertion is a line of code that states something the programmer believes is always true at that point. If it is false, the program stops there.
+
+The firmware asserts its own assumptions and nothing that arrives from outside. Assertions stay active in the firmware on the robot. A failed one disables the motor driver, records where it failed and restarts the robot in Aborted. The number of assertions per function is reported at every check and is not a pass mark. You asked for this research on 28 Nov.
+
+The sources, closest first, and why each fits:
+
+| Source | Why it fits |
+| --- | --- |
+| [The Power of Ten](https://spinroot.com/gerard/pdf/P10.pdf), rule 5 | The rule set this design already follows |
+| [JPL Institutional Coding Standard for the C Programming Language](https://everyspec.com/NASA/NASA-JPL/JPL-D-60411_VER-1_32832/), rules 15 and 16 (you supplied the document) | JPL's own working form of the Power of Ten rules |
+| [ESP-IDF error handling](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-guides/error-handling.html) and [fatal errors](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-guides/fatal-errors.html) | The software platform on the robot's own chip. It fixes what a failed assertion does |
+| [Klipper](https://www.klipper3d.org/Code_Overview.html) | Firmware that drives stepper motors from a microcontroller, the same kind of machine |
+| [F Prime](https://github.com/nasa/fprime) (NASA/JPL) | "A C++ framework" for "spaceflight and other embedded software applications". Embedded C++ in layers, like this firmware |
+| [Memfault, Using Asserts in Embedded Systems](https://interrupt.memfault.com/blog/asserts-in-embedded-systems) | Written for "non-safety-critical embedded systems, such as consumer electronics", which is this robot's class |
+| [Samek, Design by Contract for embedded software](https://www.state-machine.com/dbc) | The method behind assertions (preconditions, postconditions, invariants), applied to embedded C and C++ |
+| Kudrjavets, Nagappan and Ball, [Assessing the Relationship between Software Assertions and Code Quality](https://www.microsoft.com/en-us/research/publication/assessing-the-relationship-between-software-assertions-and-code-qualityan-empirical-investigation/) (Microsoft, 2006; you supplied the report) | A measurement of assertions against faults in C and C++ code |
+| Casalnuovo and others, [Assert Use in GitHub Projects](https://www.cs.ucdavis.edu/~filkov/papers/assert-main.pdf) and its [replication](https://caseycas.github.io/pub/papers/assert-rep.pdf) | The same measurement on "the 100 most popular C and C++ software projects on GitHub" |
+
+| Rule | In this firmware | Source |
+| --- | --- | --- |
+| An assertion checks for a bug in the firmware. It does not check an event | Bad input and bad hardware are events. A host line, an Improv packet, a sensor value, a driver status, a stored setting and the Wi-Fi network get an error reply, a `Status` or a fault | Asserts verify "conditions that should be true unless there is a software or processor error" ([F Prime, asserts](https://fprime.jpl.nasa.gov/latest/docs/user-manual/framework/assert/)). A bug is "a persistent defect due to a design or implementation mistake"; an exceptional condition "can legitimately arise during the system lifetime" (Samek). ESP-IDF makes the same split: recoverable errors are "indicated by functions through return values", and "Failed assertions" are listed as unrecoverable (ESP-IDF error handling) |
+| Never assert on hardware, on stored data or on a shortage that passes | No assertion on a value read from the load cell, the encoder, the driver, FRAM or NVS | "Don't assert on operations that depend on the hardware behaving appropriately." "Don't assert on the contents of data read from persistent storage, unless it's guaranteed to be valid." "If it is very likely the system will recover in a few moments, it might be best to not assert" (Memfault) |
+| Keep assertions out of start-up where a fault outside the build could trip them | An assertion in the start-up path may depend only on how that build was put together, so it fails at the first power-on on the bench or never (my reading of the rule) | "Avoid asserting on boot up sequences. This is the most common way to introduce reboot loops" (Memfault) |
+| Assert what a function assumes about its inputs, its result and the data it works on | Arguments of internal functions, array positions, the state a function requires, the result it promises, and the "cannot happen" branch of a choice | Assertions verify "pre- and postconditions of functions, parameter values, return values of functions, and loop-invariants" (Power of Ten). "Argument checking is one of the best (and easiest) places to assert" (Memfault). The Microsoft report lists two kinds: function interfaces ("consistency between arguments") and function bodies ("consistency of default branch in switch statement, consistency between related data") |
+| No assertion for its own sake | A one-line function that only returns a value gets none. A fact the compiler can check goes in a `static_assert`, which costs nothing on the robot | "Any assertion for which a static checking tool can prove that it can never fail or never hold violates this rule" (Power of Ten). Memfault separates "runtime asserting" from "compile time asserting, such as static\_assert" |
+| An assertion changes nothing | The condition only reads values | "Assertions must always be side-effect free" (Power of Ten). "Do not place code which performs operations within an ASSERT" (Memfault) |
+| Assertions stay on in the firmware on the robot | `SAFECRACKER_ASSERT` has no off switch. ESP-IDF's own assertions are also on in the Arduino build (`CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_ENABLE=y` in the `sdkconfig` of the Arduino core's ESP32-S3 libraries, version 3.3.13) | Compiling them out "is a mistake. In the event of inconsistent behavior or memory corruption, crashing the device is often the safest thing you could do" (Memfault). Samek: "leaving assertions enabled, especially in the ship-version of the product, is a good idea" |
+| A failed assertion puts the machine in its safe state, records the place and restarts | 1. The enable line is driven to disabled. 2. File and line are stored in memory that survives the restart. 3. `abort()` runs the panic handler: message, core dump, restart. 4. The firmware starts in Aborted and reports the reset reason, and sends the file and line in an event named assert | The handler "typically first monopolizes the CPU (by disabling interrupts), then possibly attempts to put the system in a fail-safe mode, and eventually triggers a system reset" (Samek). Klipper: "Invoking shutdown() causes all functions tagged with the DECL\_SHUTDOWN() macro to be run". Record "the file and line number the assert took place at" (Memfault). "When an assertion fails, an explicit recovery action must be taken" (Power of Ten). Panic handler: ESP-IDF fatal errors; the same `sdkconfig` sets `CONFIG_ESP_SYSTEM_PANIC_PRINT_REBOOT=y` and `CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y` |
+| The count is reported and never enforced | `firmware/tools/assert_density.py` prints assertions per function and lists the functions that have none. It never fails a check. The working measure is JPL's: functions of more than 10 lines that have no assertion. Before the review of 28 Nov: 50 of 84, with 65 assertions in 207 functions. After it: 26 of 88, with 106 assertions in 210 functions | See below |
+
+**JPL's form of the rule.** JPL's standard for C restates rule 5 without the average: "Assertions shall be used to perform basic sanity checks throughout the code. All functions of more than 10 lines should have at least one assertion" (rule 16). Its rule 15 covers inputs: "The validity of function parameters shall be checked at the start of each public function." Here a parameter that comes from the host is checked and refused with a reason, and a parameter that only the firmware's own code supplies is asserted. You added on 28 Nov that a shorter function gets an assertion where one is appropriate.
+
+**What the review of 28 Nov changed.**
+
+- 41 assertions were added, each for an assumption its function makes. 65 became 106.
+- One defect was found and fixed. A `read` command, or a Start, with a stop rise below one load cell count reached an assertion and would have restarted the robot. It is now refused with `stop_too_small`.
+- One safety check was added. The motor driver is enabled only in the states whose row in the state table allows it, and the transition tests now check this at every step.
+- Functions of more than 10 lines without an assertion fell from 50 of 84 to 26 of 88. The 26 are left on purpose: 10 handle host input, 3 record and read back a failed assertion, 2 are start-up and stored settings, 2 check hardware, and 9 pass data on and assume nothing.
+
+**What the count is worth.** The Power of Ten asks for "a minimum of two assertions per function" on average. Two studies measured whether more assertions go with fewer defects.
+
+- Microsoft, two development tools written in C and C++, 27 to 39 assertions per 1,000 lines: "with an increase in the assertion density in a file there is a statistically significant decrease in fault density". The correlation was weak, from -0.21 to -0.38. The authors warn against a quota: "We believe enforcing the use of assertions would not work well. For example, mandating that developers should have an assertion density of 30 asserts/KLOC may not lead to an effective use of assertions." They also give another explanation of their result: developers able to "write useful assertions" very likely "understand the code base, which will lead to a lower fault density".
+- GitHub, 100 C and C++ projects: a first analysis found that "adding asserts has a small (but significant) effect on reducing the density of bugs". The authors' own replication, with a corrected tool, found that "the very small mitigating effect of asserts on bugs reversed direction".
+
+So the evidence supports writing useful assertions and does not support a number to reach. That matches your instruction of 28 Nov: the count is a rough sanity check, and no assertion is added to meet it.
 
 ## Unknown inputs, premortem and next steps
 
@@ -1236,3 +1331,19 @@ Every link used in this document, by group. The Sparrows practice vault manual i
 ### Added with application note AN001
 
 - [Trinamic application note AN001, Parameterization of spreadCycle, V1.03](https://www.analog.com/media/en/technical-documentation/app-notes/an-001.pdf)
+
+### Added with the assertion review and the saved-data research of 28 Nov
+
+- [JPL Institutional Coding Standard for the C Programming Language, D-60411](https://everyspec.com/NASA/NASA-JPL/JPL-D-60411_VER-1_32832/)
+- [F Prime, asserts](https://fprime.jpl.nasa.gov/latest/docs/user-manual/framework/assert/)
+- [F Prime, commands, events, channels and parameters](https://fprime.jpl.nasa.gov/latest/docs/user-manual/overview/04-cmd-evt-chn-prm)
+- [Memfault, Using Asserts in Embedded Systems](https://interrupt.memfault.com/blog/asserts-in-embedded-systems)
+- [Memfault firmware SDK](https://docs.memfault.com/docs/mcu/introduction)
+- [Samek, Design by Contract for embedded software](https://www.state-machine.com/dbc)
+- [Kudrjavets, Nagappan and Ball, Assessing the Relationship between Software Assertions and Code Quality](https://www.microsoft.com/en-us/research/publication/assessing-the-relationship-between-software-assertions-and-code-qualityan-empirical-investigation/)
+- [Casalnuovo and others, Assert Use in GitHub Projects](https://www.cs.ucdavis.edu/~filkov/papers/assert-main.pdf) and its [replication](https://caseycas.github.io/pub/papers/assert-rep.pdf)
+- [ArduPilot onboard log messages](https://ardupilot.org/copter/docs/logmessages.html)
+- [PX4 ULog file format](https://docs.px4.io/main/en/dev_log/ulog_file_format.html)
+- [Klipper, contact page](https://www.klipper3d.org/Contact.html) and [debugging page](https://www.klipper3d.org/Debugging.html)
+- [OPC 30050, PackML Admin object type](https://reference.opcfoundation.org/specs/OPC-30050/6.3.4)
+- [49 CFR Part 563, Event Data Recorders](https://www.ecfr.gov/current/title-49/part-563)
