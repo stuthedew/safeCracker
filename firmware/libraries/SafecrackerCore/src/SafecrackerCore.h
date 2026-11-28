@@ -2,6 +2,7 @@
 // "Module structure and testing"). Includes no Arduino, ESP-IDF or FreeRTOS
 // header, so it compiles unchanged for the robot and for the host.
 #pragma once
+#include "safecracker/angle_source.h"
 #include "safecracker/assert.h"
 #include "safecracker/assert_record.h"
 #include "safecracker/faults.h"

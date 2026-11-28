@@ -75,9 +75,13 @@ safecracker::FramLog framLog(framChip, logLock, target::ringId);
 target::RamRingStore ramStore;
 safecracker::SampleRing ramLog(ramStore, logLock, "ram", false);
 target::LogSwitch sampleLog(ramLog);
-safecracker::Sampler sampler(stepper, angleSensor, sampleLog, spinlock);
+// What the firmware reads the dial angle from: the AS5600, or the step count
+// when the robot setting angle_src is 1 (Machine::begin() chooses).
+safecracker::StepAngle stepAngle(stepper, board::kStepsPerRev);
+safecracker::AngleSource angleSource(angleSensor, stepAngle);
+safecracker::Sampler sampler(stepper, angleSource, sampleLog, spinlock);
 safecracker::Machine machine(
-    safecracker::Machine::Deps{espClock, stepper, angleSensor, loadCell,
+    safecracker::Machine::Deps{espClock, stepper, angleSource, loadCell,
                                sampleLog, store, links, sampler, flashMutex},
     safecracker::MachineConfig{
         board::kStepsPerRev, SAFECRACKER_FW_VERSION, false, board::kMotor,
@@ -92,7 +96,7 @@ safecracker::ImprovSerial wifiSetup(
 // A fault that a sensor task finds reaches the state machine through this,
 // which also wakes the Procedure task.
 target::FaultNotifier faultNotifier(machine);
-target::EncoderTask encoder(angleSensor, sampler);
+target::EncoderTask encoder(angleSource, sampler);
 target::LoadCellTask loadCellReader(loadCell, sampler, sampleQueue);
 target::MachineCalls machineCalls(machine, procedureCalls, outbound);
 safecracker::UpdateGuard updateGuard(espClock, store);
