@@ -64,7 +64,7 @@ The Integration thread owns the README and has these.
 
 1. **The test in CTest.** `host/CMakeLists.txt` and `host/tests/sil_test.py` belong to the Integration thread. The test runs in `check.sh` once that thread adds a wire log to the simulator test and a CTest entry for this test. The exact change is in its message from this package.
 2. **Unit test lines.** The unit tests write the `otpw` and update events that the simulator test does not. A second wire log from `sim::CaptureLink` would cover them. That also needs the Integration thread, because `host/sim/sim.h` is its file.
-3. **Who owns the schema.** The dashboard document says the dashboard's message definitions write the schema. The dashboard has no code yet, so the hand-written file stays in `firmware/protocol/` until the thread "Design dashboard architecture" agrees where it lives and who edits it.
+3. **Who owns the schema.** Agreed with the thread "Design dashboard architecture" on 28 Nov 2026: the schema stays at `firmware/protocol/protocol.schema.json`, and the firmware threads edit it by hand until the dashboard's `protocol.py` exists. From then on `protocol.py` writes the same file, and a dashboard test fails when its result differs from the committed copy. The dashboard document records this in "One definition, two languages".
 
 ## Part 2: GitHub checks
 
@@ -86,4 +86,11 @@ The Integration thread owns the README and has these.
 
 ### Measured run time
 
-Measured in this cloud session (4 cores): `check.sh` from a clean build 150 s; `build.sh` with nothing installed 163 s, with the board package installed 42 s. GitHub's private-repository runner has 2 cores and its public-repository runner 4 ([runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)). The times on GitHub are added here after the first runs.
+First run on GitHub, PR #25, 28 Nov 2026 ([run 46163990636](https://github.com/stuthedew/safeCracker/actions/runs/46163990636)), both jobs green:
+
+| Job | Whole job | The command itself |
+| --- | --- | --- |
+| Host checks | 2 min 27 s | `check.sh` 2 min 12 s |
+| Robot build, nothing cached | 2 min 20 s | `build.sh` 1 min 45 s, then 22 s to save the cache |
+
+The two jobs run at the same time, so a run takes about 2.5 minutes and uses about 5 runner minutes. For comparison, this cloud session (4 cores) took 150 s for `check.sh` from a clean build, and 163 s for `build.sh` with nothing installed (42 s with the board package installed).
