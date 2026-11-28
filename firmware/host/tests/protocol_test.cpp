@@ -118,7 +118,9 @@ TEST(Reporter, EveryMessageIsValidAndFits) {
   r.sample(
       {4294967295u, 4294967296123LL, -2147483647, -2147483647, -8388608, 31});
   r.state(safecracker::State::Unholding, safecracker::UnitMode::Production,
-          4294967295u);
+          4294967295u, nullptr);
+  r.state(safecracker::State::Holding, safecracker::UnitMode::Production,
+          4294967295u, safecracker::kHoldReadingRejected);
   r.fault(safecracker::Fault::FollowingError, 0xFFFFu,
           safecracker::State::Unholding, 4294967295u, 4294967296123LL,
           -2147483647, -8388608);
@@ -136,7 +138,7 @@ TEST(Reporter, EveryMessageIsValidAndFits) {
               i % 2 == 0, -2147483647);
   }
   EXPECT_EQ(r.dropped(), 0u);
-  ASSERT_EQ(link.lines.size(), 14u + safecracker::kKeyCount);
+  ASSERT_EQ(link.lines.size(), 15u + safecracker::kKeyCount);
   for (const std::string& line : link.lines) {
     EXPECT_LE(line.size(), safecracker::kMaxLine) << line;
     EXPECT_EQ(line.rfind("{\"t\":\"", 0), 0u) << line;

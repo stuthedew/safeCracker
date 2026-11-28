@@ -291,13 +291,16 @@ void Reporter::sample(const Sample& s) {
   ReporterAccess::send(*this, doc);
 }
 
-void Reporter::state(State st, UnitMode mode, uint32_t seq) {
+void Reporter::state(State st, UnitMode mode, uint32_t seq, const char* why) {
   SAFECRACKER_DOC("evt");
   doc["code"] = "state";
   doc["name"] = stateName(st);
   doc["sv"] = static_cast<uint8_t>(st);
   doc["mode"] = modeName(mode);
   doc["s"] = seq;
+  if (why != nullptr) {
+    doc["why"] = why;
+  }
   ReporterAccess::send(*this, doc);
 }
 

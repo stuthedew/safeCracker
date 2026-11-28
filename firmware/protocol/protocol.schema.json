@@ -213,7 +213,7 @@
     },
 
     "evt_state": {
-      "description": "State change, with the PackML state value and the unit mode",
+      "description": "State change, with the PackML state value and the unit mode. Holding and Held add why, the cause of the hold: command (the host's hold command) or reading_rejected (the robot held after a reading_rejected event)",
       "type": "object",
       "properties": {
         "t": { "const": "evt" },
@@ -221,9 +221,13 @@
         "name": { "$ref": "#/$defs/state_name" },
         "sv": { "type": "integer", "minimum": 1, "maximum": 17 },
         "mode": { "enum": ["Production", "Manual"] },
-        "s": { "$ref": "#/$defs/seq" }
+        "s": { "$ref": "#/$defs/seq" },
+        "why": { "enum": ["command", "reading_rejected"] }
       },
       "required": ["t", "code", "name", "sv", "mode", "s"],
+      "if": { "properties": { "name": { "enum": ["Holding", "Held"] } } },
+      "then": { "required": ["why"] },
+      "else": { "not": { "required": ["why"] } },
       "additionalProperties": false
     },
     "evt_fault": {
