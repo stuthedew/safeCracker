@@ -176,6 +176,74 @@ TEST(CountRun, WithCountWheelsOffADifferentCountHoldsTheRun) {
   EXPECT_EQ(d["n"].size(), 2U);
 }
 
+// Held with the cause wheel_count: the profile says two wheels, the lock
+// has three.
+void toTheCountHold(Rig& r) {
+  toRunIdle(r);
+  ASSERT_TRUE(r.cmd("\"op\":\"set\",\"k\":\"wheels\",\"v\":2"));
+  ASSERT_TRUE(r.cmd("\"op\":\"set\",\"k\":\"count_wheels\",\"v\":0"));
+  JsonDocument d;
+  toTheCount(r, d);
+  ASSERT_TRUE(r.w().runUntil(State::Held, 2000));
+}
+
+TEST(CountRun, UnholdWithTheMeasuredCountGoesOnWithIt) {
+  // The dashboard's "Use measured": the answer to "Hold, and ask on the
+  // dashboard" (design, U6).
+  const sim::LockParams p = wheelPack();
+  Rig r(p);
+  toTheCountHold(r);
+  ASSERT_EQ(r.count("evt", "wheel_count"), 1);
+  EXPECT_TRUE(r.cmd("\"op\":\"unhold\",\"wheels\":3")) << r.lastWhy;
+  JsonDocument d;
+  ASSERT_TRUE(r.last("evt", "wheel_count", d));
+  EXPECT_EQ(d["n"], 3);
+  EXPECT_EQ(d["meas"], 3);
+  EXPECT_EQ(r.count("evt", "wheel_count"), 2);
+  ASSERT_TRUE(r.runUntilEvent("position", 60000));
+  ASSERT_TRUE(r.last("evt", "position", d));
+  EXPECT_EQ(d["ph"], 4);
+  EXPECT_EQ(d["n"].size(), 3U);
+  EXPECT_EQ(r.count("evt", "fault"), 0);
+}
+
+TEST(CountRun, UnholdWithACountThatIsNotOfferedIsRefusedAndTheHoldStays) {
+  const sim::LockParams p = wheelPack();
+  Rig r(p);
+  toTheCountHold(r);
+  EXPECT_FALSE(r.cmd("\"op\":\"unhold\",\"wheels\":4"));
+  EXPECT_EQ(r.lastWhy, "wheels_not_offered");
+  r.w().runMs(500);
+  EXPECT_EQ(r.m().state(), State::Held);
+  EXPECT_EQ(r.count("evt", "wheel_count"), 1);
+  // The profile's own count is offered.
+  EXPECT_TRUE(r.cmd("\"op\":\"unhold\",\"wheels\":2")) << r.lastWhy;
+  ASSERT_TRUE(r.runUntilEvent("position", 60000));
+  JsonDocument d;
+  ASSERT_TRUE(r.last("evt", "position", d));
+  EXPECT_EQ(d["n"].size(), 2U);
+}
+
+TEST(CountRun, UnholdWithACountIsRefusedInAnyOtherHold) {
+  const sim::LockParams p = wheelPack();
+  Rig r(p);
+  toRunIdle(r);
+  EXPECT_TRUE(r.cmd("\"op\":\"start\"")) << r.lastWhy;
+  ASSERT_TRUE(r.w().runUntil(State::Execute, 3000));
+  // Not held at all.
+  EXPECT_FALSE(r.cmd("\"op\":\"unhold\",\"wheels\":3"));
+  EXPECT_EQ(r.lastWhy, "wrong_state");
+  r.w().runMs(2000);
+  EXPECT_TRUE(r.cmd("\"op\":\"hold\""));
+  ASSERT_TRUE(r.w().runUntil(State::Held, 2000));
+  // Held by the host's command.
+  EXPECT_FALSE(r.cmd("\"op\":\"unhold\",\"wheels\":3"));
+  EXPECT_EQ(r.lastWhy, "wheels_not_offered");
+  EXPECT_EQ(r.m().state(), State::Held);
+  EXPECT_TRUE(r.cmd("\"op\":\"unhold\""));
+  ASSERT_TRUE(r.w().runUntil(State::Execute, 3000));
+}
+
 TEST(CountRun, TheSettingsHaveTheirDefaults) {
   Rig r;
   r.toIdle();

@@ -67,6 +67,26 @@ TEST(Parser, MovesAndSettings) {
   EXPECT_EQ(m.from, 123401u);
 }
 
+TEST(Parser, UnholdCanNameTheWheelCountToGoOnWith) {
+  safecracker::Message m{};
+  ASSERT_EQ(parse(R"({"t":"cmd","id":7,"op":"unhold","wheels":3})", m),
+            safecracker::ParseResult::Ok);
+  EXPECT_EQ(m.command, safecracker::Command::Unhold);
+  EXPECT_EQ(m.wheels, 3);
+  ASSERT_EQ(parse(R"({"t":"cmd","id":7,"op":"unhold"})", m),
+            safecracker::ParseResult::Ok);
+  EXPECT_EQ(m.wheels, 0);  // not given
+  // A lock has 2 to 4 wheels, and the count is a whole number.
+  for (const char* bad : {"1", "5", "0", "3.5", "\"3\"", "true"}) {
+    EXPECT_EQ(
+        parse(std::string(R"({"t":"cmd","id":7,"op":"unhold","wheels":)") +
+                  bad + "}",
+              m),
+        safecracker::ParseResult::BadField)
+        << bad;
+  }
+}
+
 TEST(Parser, RefusesBadLines) {
   safecracker::Message m{};
   EXPECT_EQ(parse("", m), safecracker::ParseResult::BadJson);

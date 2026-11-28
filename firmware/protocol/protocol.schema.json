@@ -150,7 +150,8 @@
                        "out_of_range", "store_failed", "unknown_key", "unknown_op",
                        "too_fast", "dial_position_not_set", "stop_too_small",
                        "updating", "update_pending", "trials_full",
-                       "trial_wheels", "trial_out_of_range"] },
+                       "trial_wheels", "trial_out_of_range",
+                       "wheels_not_offered"] },
             { "type": "string", "pattern": "^(not_set|over_limit)(:[a-z0-9_]+)?$",
               "description": "Start refused: a setting it needs has no value, or is above its machine limit" },
             { "type": "string", "pattern": "^conflict:[a-z0-9_]+=-?[0-9]+$",
@@ -573,14 +574,17 @@
       "maxItems": 4
     },
     "cmd_packml": {
-      "description": "PackML command",
+      "description": "PackML command. unhold can carry wheels, the wheel count the run goes on with: accepted only while the robot is held with why wheel_count, and only when it is the meas or the wheels setting of that hold's wheel_count event; otherwise refused with wheels_not_offered and the hold stays. The robot then sends the wheel_count event again with n set to that count. Without wheels, unhold goes on with the wheels setting",
       "type": "object",
       "properties": {
         "t": { "const": "cmd" },
         "id": { "$ref": "#/$defs/uint32" },
-        "op": { "enum": ["reset", "start", "stop", "hold", "unhold", "abort", "clear"] }
+        "op": { "enum": ["reset", "start", "stop", "hold", "unhold", "abort", "clear"] },
+        "wheels": { "type": "integer", "minimum": 2, "maximum": 4 }
       },
       "required": ["t", "id", "op"],
+      "if": { "required": ["wheels"] },
+      "then": { "properties": { "op": { "const": "unhold" } } },
       "additionalProperties": false
     },
     "cmd_mode": {

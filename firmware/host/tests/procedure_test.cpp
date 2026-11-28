@@ -643,6 +643,66 @@ TEST(Procedure, WithCountWheelsOffTheProfileCountIsUsedAndADifferenceHolds) {
   EXPECT_EQ(r.move().turns, 4);  // on to Mapping with three wheels
 }
 
+TEST(Procedure, TheWheelCountHoldOffersTheMeasuredCountToo) {
+  // The dashboard asks which count to use; the answer can be the measured
+  // one (design, U6: automatic detection with a manual override).
+  ProcRig r;
+  r.set(Key::CountWheels, 0);
+  throughTheRegion(r);
+  (void)r.move();
+  const int mnm[safecracker::kCountTurns] = {30, 70, 110, 150, 190, 190};
+  r.countTurns(mnm);
+  ASSERT_EQ(r.proc.step().kind, ProcStep::Kind::Hold);
+  // Only the two counts of the hold are offered.
+  EXPECT_FALSE(r.proc.chooseCount(2, 9000));
+  EXPECT_EQ(r.proc.wheels(), 3);
+  ASSERT_EQ(r.proc.step().kind, ProcStep::Kind::Hold);
+  r.link.lines.clear();
+  EXPECT_TRUE(r.proc.chooseCount(4, 9001));
+  EXPECT_EQ(r.proc.wheels(), 4);
+  // The event is sent again with the count in use.
+  EXPECT_TRUE(
+      r.sent(R"("code":"wheel_count","s":9001,"n":4,"meas":4,"at":65,)"));
+  EXPECT_TRUE(r.sent(R"("pick":[65,65,65,65])"));
+  ASSERT_EQ(r.proc.step().kind, ProcStep::Kind::Hold);  // until Resume
+  r.proc.resume();
+  const ProcStep st = r.move();
+  EXPECT_EQ(st.mnum, 0);
+  EXPECT_EQ(st.turns, 5);  // a Reset of a four-wheel lock
+  (void)r.position(10000, 20000);
+  EXPECT_TRUE(r.sent(R"("ph":4,"pos":0,"n":[0,0,0,0],)"));
+}
+
+TEST(Procedure, TheProfilesCountCanBeChosenByName) {
+  ProcRig r;
+  r.set(Key::CountWheels, 0);
+  throughTheRegion(r);
+  (void)r.move();
+  const int mnm[safecracker::kCountTurns] = {30, 70, 110, 150, 190, 190};
+  r.countTurns(mnm);
+  EXPECT_TRUE(r.proc.chooseCount(3, 9001));
+  EXPECT_EQ(r.proc.wheels(), 3);
+  EXPECT_TRUE(r.sent(R"("s":9001,"n":3,"meas":4,)"));
+  r.proc.resume();
+  EXPECT_EQ(r.move().turns, 4);
+}
+
+TEST(Procedure, NoCountCanBeChosenOutsideTheWheelCountHold) {
+  ProcRig r;
+  throughTheRegion(r);
+  r.countThree();
+  EXPECT_FALSE(r.proc.chooseCount(3, 9001));
+  // A hold for another cause offers none either.
+  ProcRig h;
+  throughTheRegion(h);
+  h.countThree();
+  for (int i = 0; i < safecracker::kMapPositions; ++i) {
+    (void)h.position(10000, 20000);
+  }
+  ASSERT_EQ(h.proc.step().kind, ProcStep::Kind::Hold);
+  EXPECT_FALSE(h.proc.chooseCount(3, 9001));
+}
+
 TEST(Procedure, WithCountWheelsOffAnEqualCountDoesNotHold) {
   ProcRig r;
   r.set(Key::CountWheels, 0);
