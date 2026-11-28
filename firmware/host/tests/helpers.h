@@ -14,7 +14,7 @@ struct Rig {
   explicit Rig(const sim::LockParams& p = sim::LockParams(), bool preset = true)
       : world(std::make_unique<sim::World>(p)) {
     if (preset) {
-      sim::presetSettings(world->store);
+      sim::presetSettings(world->store, p.wheelPack.has_value());
     }
   }
   sim::World& w() { return *world; }

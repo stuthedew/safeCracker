@@ -72,6 +72,7 @@ The TCP stream stands for the robot's USB serial port, so it also answers Improv
 | `--port N` | TCP port (default 50505) |
 | `--left N`, `--right N` | Contact points of the simulated lock, in degrees (default 36 and 72, numbers 10 and 20 on a 100-graduation dial) |
 | `--hard-stop N` | Adds a hard stop at N degrees |
+| `--wheel-pack` | Uses the wheel-pack model in place of the single contact region: three wheels with the combination 35-80-53, lost motion, gates and a bolt that retracts (`docs/firmware/lock-simulator.md`). `--left`, `--right` and `--hard-stop` then have no effect, and `--preset` sets the torque limit to 0.3 N·m, twice the model's running torque |
 | `--seed N` | Seed of the simulated noise |
 
 One line is for the simulator alone: `{"t":"sim","op":"stop_button","pressed":true}` presses the hardware Stop button, and `"pressed":false` releases it. The simulator answers with the same line plus `"ok":true`, or `"ok":false` for a line it does not understand. While the button is pressed the simulated driver does not answer, and after the release it reports a reset, as the real driver does when its supply is cut (design, "Hardware Stop button").

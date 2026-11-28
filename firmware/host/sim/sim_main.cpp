@@ -9,12 +9,18 @@
 // network "OpenNet".
 //
 //   safecracker_simulator [--port N] [--seed N] [--preset] [--speed N]
-//                [--left DEG] [--right DEG] [--hard-stop DEG]
+//                [--left DEG] [--right DEG] [--hard-stop DEG] [--wheel-pack]
 //
 // --preset loads the simulator's own settings, so that Start is accepted
 // without sending every robot setting first. --speed N runs the simulated
 // clock N times faster than real time (default 1); the host heartbeat is
 // counted in simulated time, so a test must ping N times as often.
+//
+// --wheel-pack replaces the single contact region with the wheel-pack model
+// (lock_model.h, docs/firmware/lock-simulator.md): three wheels with the
+// combination 35-80-53, lost motion, gates and a bolt that retracts. --left,
+// --right and --hard-stop then have no effect, and --preset sets the torque
+// limit to 0.3 N.m.
 //
 // One line is for the simulator alone and never reaches the firmware. It
 // stands for a hand on the robot's Stop button:
@@ -121,6 +127,8 @@ bool parseArgs(int argc, char** argv, Options& o) {
       o.params.rightContactDeg = number(argv[++i]);
     } else if (a == "--hard-stop" && more) {
       o.params.hardStopDeg = number(argv[++i]);
+    } else if (a == "--wheel-pack") {
+      o.params.wheelPack = sim::LockModelParams();
     } else {
       (void)fprintf(stderr, "unknown argument: %s\n", a.c_str());
       return false;
@@ -235,7 +243,7 @@ int main(int argc, char** argv) {
   TcpLink link;
   auto world = std::make_unique<sim::World>(o.params, &link);
   if (o.preset) {
-    sim::presetSettings(world->store);
+    sim::presetSettings(world->store, o.params.wheelPack.has_value());
   }
   world->machine.begin(safecracker::ResetReason::PowerOn);
   (void)printf("safeCracker simulator on 127.0.0.1:%d, seed %u\n", o.port,

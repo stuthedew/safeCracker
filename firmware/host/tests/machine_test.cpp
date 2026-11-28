@@ -544,6 +544,33 @@ TEST(Manual, GoToNumberAndDialPosition) {
   EXPECT_EQ(r.lastWhy, "out_of_range");
 }
 
+// With the wheel-pack model the simulated lock answers as a wheel pack: four
+// turns one way pick up all three wheels, and the load cell then shows the
+// dial's drag plus theirs (30 + 3 x 40 mN.m, lock_model.h). The drive holds
+// that torque at rest, away from the contact region.
+TEST(Manual, TheWheelPackModelGivesTheTorque) {
+  sim::LockParams p;
+  p.wheelPack = sim::LockModelParams();
+  Rig r(p);
+  r.toManualExecute();
+  ASSERT_TRUE(r.w().wheelPack.has_value());
+  EXPECT_TRUE(r.cmd("\"op\":\"goto\",\"to\":50,\"dir\":1,\"turns\":4"));
+  r.keepAlive(500);
+  EXPECT_TRUE(r.w().stepper.isRunning());
+  for (int i = 0; i < 100 && r.w().stepper.isRunning(); ++i) {
+    r.keepAlive(125);
+  }
+  EXPECT_FALSE(r.w().stepper.isRunning());
+  EXPECT_EQ(r.m().state(), State::Execute);  // the torque limit did not trip
+  JsonDocument d;
+  ASSERT_TRUE(r.last("done", nullptr, d));
+  EXPECT_EQ(d["why"], "target");
+  EXPECT_EQ(r.w().wheelPack->carriedWheels(), 3);
+  EXPECT_NEAR(r.w().wheelPack->dialNum(), 50.0, 0.1);
+  const double mnm = (r.w().loadCell.value - p.tareCounts) / p.countsPerMnm;
+  EXPECT_NEAR(mnm, 150.0, 1.0);
+}
+
 TEST(Manual, ReadingFindsTheContactPoint) {
   Rig r;
   r.toManualExecute();

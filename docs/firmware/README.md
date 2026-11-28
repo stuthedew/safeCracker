@@ -8,5 +8,8 @@ One note per firmware work package. Each records what its thread decided, the so
 | `motor-driver.md` | TMC2209 driver module and step pulse generation |
 | `sample-log.md` | FRAM chip driver and the sample ring |
 | `protocol-schema.md` | JSON Schema of the host protocol and the GitHub checks |
+| `lock-simulator.md` | Simulated wheel pack for the laptop simulator and the procedure's tests |
+| `run-storage.md` | Run files in flash, the checkpoint and resuming after a restart |
+| `dialing-procedure.md` | Moves and phases of the manipulation procedure, with the source of each dialing rule |
 
 The notes are written by their threads and may not exist yet.
