@@ -44,10 +44,9 @@ Nothing here runs on the robot. The schema test runs on the host against the sim
 
 A wire log has one message per line. `< ` starts a line the robot wrote and `> ` a line the host sent. This is the notation of OctoPrint's documentation of its virtual printer, a simulated 3D printer for host testing ("> M105" for host to printer, "< ok" for printer to host; [OctoPrint](https://docs.octoprint.org/en/devel/development/virtual_printer.html)).
 
-The test prints which messages the README and the logs exercised. Against a log of the simulator test (recorded by hand on 28 Nov 2026, 5,205 lines) every message type appeared except these:
+**In `check.sh`.** CTest runs the test as `schema_protocol` (Integration thread, PR #30). It reads two wire logs in `host/build/wire/`: `sil.wire` from the simulator test, and `unit.wire` with every line the firmware writes in the unit tests (`sim::unitWireLog` in `host/sim/sim.h`; the lines the unit tests send are not logged, because many are wrong on purpose). CTest fixtures run it after both.
 
-- Only in the README: `jog`, `settings` and `resend` commands, and the `assert` and `reading_rejected` events.
-- In neither: the `otpw` event and the update progress events (`start`, `receiving`, `written`, `failed`). The unit tests write both; see "Open" below.
+The test prints which messages the README and the logs exercised. On main at 19ac9ba (28 Nov 2026), 31 README examples and 48,758 wire lines fit, and every message of the schema appeared. Three host messages appear only in the README, because no test sends them yet: the `jog` and `settings` commands and `resend`.
 
 The test did its job before it was even in CTest: between writing the schema and the next merge of `main`, PR #24 added the events `rapid_limit`, `rapid_slowed` and `torque_margin`, and the test refused them until the schema had them.
 
@@ -58,13 +57,13 @@ The test did its job before it was even in CTest: between writing the schema and
 | `update` event, `why` of `failed` | `signature`, `begin`, `connect`, `receive`, `end`, `unknown` | also `auth` (`safecracker/target_ota.h`, `otaErrorName`) | the code |
 | `hello`, `sim` | example shows `"sim":false` | the field is left out when false (`protocol.cpp`, `Reporter::hello`) | both: `sim` is optional |
 
-The Integration thread owns the README and has these.
+The Integration thread corrected both in the README (PR #26).
 
-### Open
+The unit-test log found one more: after the `abort` command the firmware sends the fault record with `"fault":"none"` and `"bits":0`. The Integration thread added `none` to the fault codes of the schema and the README (PR #30).
 
-1. **The test in CTest.** `host/CMakeLists.txt` and `host/tests/sil_test.py` belong to the Integration thread. The test runs in `check.sh` once that thread adds a wire log to the simulator test and a CTest entry for this test. The exact change is in its message from this package.
-2. **Unit test lines.** The unit tests write the `otpw` and update events that the simulator test does not. A second wire log from `sim::CaptureLink` would cover them. That also needs the Integration thread, because `host/sim/sim.h` is its file.
-3. **Who owns the schema.** Agreed with the thread "Design dashboard architecture" on 28 Nov 2026: the schema stays at `firmware/protocol/protocol.schema.json`, and the firmware threads edit it by hand until the dashboard's `protocol.py` exists. From then on `protocol.py` writes the same file, and a dashboard test fails when its result differs from the committed copy. The dashboard document records this in "One definition, two languages".
+### Who owns the schema
+
+Agreed with the thread "Design dashboard architecture" on 28 Nov 2026: the schema stays at `firmware/protocol/protocol.schema.json`, and the firmware threads edit it by hand until the dashboard's `protocol.py` exists. From then on `protocol.py` writes the same file, and a dashboard test fails when its result differs from the committed copy. The dashboard document records this in "One definition, two languages". Until then, a pull request that adds a message, field or value also changes the schema (`firmware/README.md`, "Host protocol").
 
 ## Part 2: GitHub checks
 
@@ -86,11 +85,11 @@ The Integration thread owns the README and has these.
 
 ### Measured run time
 
-First run on GitHub, PR #25, 28 Nov 2026 ([run 46163990636](https://github.com/stuthedew/safeCracker/actions/runs/46163990636)), both jobs green:
+On GitHub, PR #25, 28 Nov 2026, all jobs green:
 
-| Job | Whole job | The command itself |
+| Run | Host checks | Robot build |
 | --- | --- | --- |
-| Host checks | 2 min 27 s | `check.sh` 2 min 12 s |
-| Robot build, nothing cached | 2 min 20 s | `build.sh` 1 min 45 s, then 22 s to save the cache |
+| First, nothing cached ([run 46163990636](https://github.com/stuthedew/safeCracker/actions/runs/46163990636)) | 2 min 27 s (`check.sh` 2 min 12 s) | 2 min 20 s (`build.sh` 1 min 45 s, 22 s to save the cache) |
+| Board package cached ([run 46164597147](https://github.com/stuthedew/safeCracker/actions/runs/46164597147)) | 2 min 50 s (`check.sh` 2 min 43 s; more tests on main by then) | 1 min 28 s (35 s to restore the cache, `build.sh` 45 s) |
 
-The two jobs run at the same time, so a run takes about 2.5 minutes and uses about 5 runner minutes. For comparison, this cloud session (4 cores) took 150 s for `check.sh` from a clean build, and 163 s for `build.sh` with nothing installed (42 s with the board package installed).
+The jobs run at the same time, so a run takes about 3 minutes and uses about 4.5 runner minutes. "Find firmware changes" takes about 5 s. For comparison, this cloud session (4 cores) took 150 s for `check.sh` from a clean build, and 163 s for `build.sh` with nothing installed (42 s with the board package installed).
