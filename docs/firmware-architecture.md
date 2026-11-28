@@ -223,8 +223,8 @@ The load cell amplifier (HX711) sets the pace at 80 samples/s. Each sample gets 
 | Dial travel per load cell sample, 1 rev/s | 4.5° | 360°/s ÷ 80 samples/s (my arithmetic) |
 | Encoder resolution | 0.088° | 360° ÷ 4,096; the AS5600 is a 12-bit sensor ([datasheet](https://www.infineon.com/assets/row/public/documents/24/49/infineon-as5600-datasheet-en.pdf)) |
 | Encoder sampling period | 150 µs | Sampling rate in the timing table of the same datasheet |
-| Time to read the angle over I²C | About 118 µs at 400 kHz | [Controller document](https://claude.ai/artifact/XL92GzR8sSubD2mMXdHnvf) |
-| Encoder task share of core 1 | About 12% | 118 µs every 1,000 µs (my arithmetic) |
+| Time to read the angle and the magnet status over I²C | About 141 µs at 400 kHz | The driver reads both in one transfer of 3 bytes ([sensor drivers note](https://github.com/stuthedew/safeCracker/blob/main/docs/firmware/sensors.md)). The angle alone takes about 118 µs ([controller document](https://claude.ai/artifact/XL92GzR8sSubD2mMXdHnvf)) |
+| Encoder task share of core 1 | About 14% | 141 µs every 1,000 µs (my arithmetic) |
 | Load cell read | 25 clock pulses, about 50 µs | High and low phase each 0.2 µs minimum, 1 µs typical ([HX711 datasheet](https://cdn.sparkfun.com/datasheets/Sensors/ForceFlex/hx711_english.pdf)); 25 × 2 µs (my arithmetic) |
 
 ### Reading the load cell amplifier
@@ -239,6 +239,11 @@ The load cell amplifier (HX711) sets the pace at 80 samples/s. Each sample gets 
    - The next sample became ready before this read finished.
    - The value sits at either end of the range. "When input differential signal goes out of the 24 bit range, the output data will be saturated" (datasheet).
 7. The 24-bit value is sign-extended to 32 bits ([one-load-cell review](https://claude.ai/artifact/G86qf3kXFi3g3Z5kmbzMKD)).
+
+The driver for this chip is written (28 Nov). Its [design note](https://github.com/stuthedew/safeCracker/blob/main/docs/firmware/sensors.md) adds two things to the steps above:
+
+- The first 4 samples after the chip restarts are discarded, because its output takes 50 ms to settle at 80 samples/s.
+- The first check has a limit. A clock pulse the chip misses is caught about half the time, and an extra pulse is not caught. Either one doubles or halves the value, which the torque limit check or the fit sees as a step.
 
 ### Pairing each load cell sample with a dial angle
 
@@ -1100,6 +1105,8 @@ Sources for the layering:
 - Espressif: "A large number of ESP-IDF components depend on chip-specific hardware. These hardware dependencies must be mocked or simulated when running on host" ([ESP-IDF host apps](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-guides/host-apps.html)).
 
 Core code includes no Arduino, ESP-IDF or FreeRTOS header, so that it compiles on the host unchanged (my reasoning from the sources above). The Devices layer follows the same rule, so that each driver is tested on the host against a simulated chip before a board exists. That is the Espressif advice quoted above applied to drivers: their hardware dependencies are "mocked or simulated when running on host". The tasks live in the Target layer and call the Core's event handlers (see Tasks and cores).
+
+The drivers are written by separate work packages. Each package's design note records its decisions with their sources, what the tasks must do with the driver, and its on-target checks: [sensor drivers](https://github.com/stuthedew/safeCracker/blob/main/docs/firmware/sensors.md) (AS5600 and HX711, merged 28 Nov).
 
 ### Test levels
 
