@@ -150,9 +150,38 @@ No gap changes behaviour. Two small points: the driver does not check the second
 | --- | --- | --- |
 | Every register fact cited to the datasheet page | The datasheet is the specification. The code comments and package notes cite pages | Done |
 | Tests of each driver against a simulated chip, covering every failure | Zephyr: "Write individual tests for each driver ... covering all failure modes, error conditions, etc." ([Zephyr bus emulators](https://docs.zephyrproject.org/latest/hardware/emulator/bus_emulators.html)). Memfault: mocks "are especially useful when testing failure paths that would likely never happen" ([Interrupt, unit test mocking](https://interrupt.memfault.com/blog/unit-test-mocking)) | Done: host tests with simulated chips force each fault (`host/tests/devices/`) |
-| Measured test coverage | Zephyr: "Ensure 100% test coverage for drivers" (same page) | **Gap.** `check.sh` does not measure coverage, so untested branches are unknown. **Fix:** a coverage report (gcov) for `devices/` in `check.sh`, reported, not a gate, as with the assertion count |
+| Measured test coverage | Zephyr: "Ensure 100% test coverage for drivers" (same page) | **Gap.** `check.sh` does not measure coverage, so untested branches are unknown. **Fix:** a coverage report (gcov) for `devices/` in `check.sh`, reported, not a gate, as with the assertion count. Done: see Part 4 |
 | Static analysis and warnings as errors | Part of the firmware's coding rules (`firmware/README.md`, Coding rules) | Done: clang-tidy and warnings as errors in `check.sh` |
 | Tests on the real chip, with a logic analyzer as the reference | Beningo: hardware-in-the-loop testing "runs the test case code on the target microcontroller rather than using a mocked software layer", and a logic analyzer "is very useful for verifying the HAL" ([Beningo](https://www.beningo.com/hardware-in-loop-testing/)). Memfault draws the same line: unit tests for everything "Except for the firmware code that directly pokes in register values into hardware" | Planned: bench checks in each package note. The `target_*` files are not covered by the host tests and rely on them |
 | Review by someone else | Reviews and inspections are among the verification techniques of IEC 61508-3 (lecture summary, [Edinburgh SCSD 2024](https://opencourse.inf.ed.ac.uk/sites/default/files/https/opencourse.inf.ed.ac.uk/scsd/2024/iec-61508-techniques.pdf)) | This note is a second read, made by the same kind of AI model that wrote the code. It is not an independent human review. The bench checks are the strongest independent check |
 
 IEC 61508-3 itself is sold, not published, and was not read. Its tables of recommended techniques by safety level are therefore not quoted here.
+
+## Part 4: what was done about the gaps
+
+Stuart agreed to all six fixes on 28 Nov 2026 ("Agree with best practice").
+
+| Gap | Done |
+| --- | --- |
+| TMC2209: no chip version check at start-up | PR #84. `configure()` reads IOIN first and refuses with `IoError`, before any write, unless VERSION is 0x21. A high SPREAD pin is allowed for, so the chopper mode written is the one set |
+| TMC2209: no pause before a retry | PR #84. The driver idles the line for 12 bit times, 105 µs rounded up, before every datagram and not only before a retry, because the driver cannot always tell that the chip saw an error |
+| Bench check reads write-only IHOLD\_IRUN | Integration thread: the Stop button bench check in `firmware-architecture.md` reads CS\_ACTUAL while the motor turns |
+| AS5600: 10 ms power-up not enforced | Integration thread: queued for the FreeRTOS tasks step that connects the real drivers |
+| HX711: settling counted in samples | PR #82. Samples are discarded for 50 ms after `restart()`, counted by time (`esp_timer_get_time()` on the robot) |
+| HX711: no DOUT pull-up | Left for the next board revision, as Part 2 says |
+| No measured coverage | `check.sh` step 5 prints each driver's line and branch coverage from gcov. The figures are a report and never fail the check |
+
+Each new test was checked by breaking the code it guards: with the idle, the version check, the SPREAD inversion or the 50 ms limit removed, at least one new test fails.
+
+Coverage of the device drivers on 28 Nov 2026, after PRs #82 and #84, from `check.sh`:
+
+| File | Lines | Branches |
+| --- | --- | --- |
+| `as5600.cpp` | 96.5% of 58 | 85.7% of 42 |
+| `fram.cpp` | 95.2% of 62 | 71.4% of 42 |
+| `hx711.cpp` | 100.0% of 26 | 95.8% of 24 |
+| `sample_ring.cpp` | 95.1% of 487 | 80.5% of 384 |
+| `tmc2209.cpp` | 95.1% of 266 | 80.7% of 186 |
+| All | 95.3% of 899 | 80.8% of 678 |
+
+The coverage build turns C++ exceptions off for the driver files only, so the branches counted are the code's own and not the compiler's exception paths. Headers are left out: their inline code is compiled into the test files, which are not instrumented. The branches no test reaches are listed by `gcov -b` in `host/build-cov`; tests for them are not written yet.
