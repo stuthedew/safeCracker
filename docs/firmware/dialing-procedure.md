@@ -2,16 +2,18 @@
 
 This note belongs to the Dialing procedure work package (`firmware/README.md`, "Working in parallel"). It gives the source of every dialing rule the firmware will follow in phases 1 and 3 to 8 of the design's "Manipulation procedure" (`../firmware-architecture.md`). Phase 2 and one reading are already written. Four findings need a change to the design. They are marked **Design change** and were sent to the Integration thread.
 
-**Nothing here has run on a board.** The rules were checked against the documents below and against the simulated wheel pack, not against a lock. Written so far: the moves, phase 1 (trial combinations), the Reset of phase 2, and phase 8 (the last number). Phases 3 to 7 are not written yet, so nothing supplies phase 8 with the known numbers and a run ends after phase 2.
+**Nothing here has run on a board.** The rules were checked against the documents below and against the simulated wheel pack, not against a lock. Written so far: the moves, phase 1 (trial combinations), the Reset of phase 2, phase 3 (the wheel count) and phase 8 (the last number). Phases 4 to 7 are not written yet, so nothing supplies phase 8 with the known numbers and a run ends after phase 3.
 
 ## Files
 
 - `firmware/libraries/SafecrackerCore/src/safecracker/moves.h` and `.cpp`: `DialSequence` works out the turns that dial a number onto a wheel (Reset, Go to number, the turn into the contact region, the plan of a Final turn, and which Mapping positions a reading would disturb). `FinalTurn` says when a Final turn has met the hard stop.
 - `procedure.h` and `.cpp`: the sequencer. It holds the run's list of trial combinations, dials each with the moves above, and asks the state machine for a watched travel (`ProcStep::Kind::Watch`) for the Final turn.
 - `reading.h` and `.cpp`: one reading.
+- `wheel_count.h` and `.cpp`: `WheelCount` takes the samples of the six turns and gives the count, the mean torque of each turn and where each wheel was picked up.
 - `firmware/host/tests/moves_test.cpp`: the sequence checked against the lock makers' instructions and dialed on the simulated wheel pack (`host/sim/lock_model.h`).
 - `firmware/host/tests/procedure_test.cpp`: the sequencer with scripted readings (suite `Procedure`), and carried out step by step on the wheel-pack model with no motor and no clock (suite `WheelPack`).
 - `firmware/host/tests/trial_test.cpp`: trial combinations on the whole simulated robot, with the wheel-pack model as the lock.
+- `firmware/host/tests/wheel_count_test.cpp`: the count from scripted turns. `count_run_test.cpp`: the wheel count on the whole simulated robot.
 
 ## Sources
 
@@ -26,6 +28,10 @@ This note belongs to the Dialing procedure work package (`firmware/README.md`, "
 | AMSEC | American Security, Operating Instructions, UL Listed Mechanical Locks ([PDF](https://cdn.shopify.com/s/files/1/0070/7919/8775/files/Combination-Instructions-UL-Listed-Mechanical-Locks.pdf)) |
 | US 4,905,490 | "Lock combination decoder", patent issued 1990: a servo motor, an encoder and contact-point readings ([Google Patents](https://patents.google.com/patent/US4905490A/en)) |
 | Kaba-Mas | US 2005/0261804 A1, "Mechanical lock manipulation device and method", published 2005 ([Google Patents](https://patents.google.com/patent/US20050261804A1/en)) |
+| Currie | L. A. Currie, "Limits for Qualitative Detection and Quantitative Determination", Analytical Chemistry 40, 1968, as summarised with its table by NIST ([NIST SP 958, pp. 164–166](https://nvlpubs.nist.gov/nistpubs/sp958-lide/html/164-166.html)) |
+| IEEE 181 | N. Paulter, D. Larson and J. Blair, "The IEEE Standard on Transitions, Pulses, and Related Waveforms, Std-181-2003", IEEE Trans. Instrum. Meas. 53(4), 2004, which quotes the standard's definitions ([NIST copy](https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=31389)) |
+| NASA handbook | NASA-HDBK-8739.19-4, "Estimation and Evaluation of Measurement Decision Risk", section 3.5 ([PDF](https://standards.nasa.gov/sites/default/files/standards/NASA/Baseline/0/nasa-hdbk-873919-4.pdf)) |
+| Mosher | M. Mosher, A. Pryor and E. Huff, NASA Ames, "Evaluation of standard gear metrics in helicopter flight operation" ([PDF](https://ntrs.nasa.gov/api/citations/20020006173/downloads/20020006173.pdf)) |
 | Design | [Design document](https://claude.ai/artifact/9Q9X86SykJi6WSMuqWM3oy), [dial speeds document](https://claude.ai/artifact/PdmwYNfszf2C1TBCoD49bp), [short back-off review](https://claude.ai/artifact/A9twsrgBMPyrWmCYFax1xD), `../firmware-architecture.md` |
 
 The two patents are autodialers and are the closest machines to this robot. The lock makers' instructions are the authority on how a lock is dialed. Blaze and Sparrows are the authority on the manipulation method.
@@ -182,16 +188,35 @@ Coded before this package: the readings at the middle of the contact region. Thi
 
 ### 3. Wheel count
 
-S&G's technician procedure is the source (S&G guide p. 11): "Before beginning our diagnostics, it will be necessary to count the number of wheels in the lock ... Turn the dial right (clockwise) at least six times, stopping at 60 on the last turn." Then, turning left, the technician feels one pickup per turn as the dial passes 60. "The fourth turn of the dial will reveal nothing. This most likely means you have a three-wheel lock", and "You should check another revolution of the dial to be sure you are not dealing with a four-wheel lock." US 4,905,490 starts the same way: "the first step is to rotate the dial to determine the number of wheels."
+**Written.** S&G's technician procedure is the source (S&G guide p. 11): "Before beginning our diagnostics, it will be necessary to count the number of wheels in the lock ... Turn the dial right (clockwise) at least six times, stopping at 60 on the last turn." Then, turning left, the technician feels one pickup per turn as the dial passes 60: "you might feel metal-to-metal contact on the 1st three turns of the dial, at 60 1/2, 61 and 61 1/2. The fourth turn of the dial will reveal nothing. This most likely means you have a three-wheel lock", and "You should check another revolution of the dial to be sure you are not dealing with a four-wheel lock." US 4,905,490 starts the same way: "the first step is to rotate the dial to determine the number of wheels."
 
 The technician listens for the pickup. The robot measures torque, so it counts the rises in running torque, as the design says.
 
-- Park all wheels opposite the contact region with a Reset in one direction. Turn 6 times the other way. Each turn after a pickup carries one more wheel.
-- Take the mean torque of each turn, leaving out the contact region. Count the turns whose mean is higher than the turn before.
-- The count is accepted when the rises come on consecutive turns from the first, each pickup lies within 2 numbers of the parked number (S&G's limit for a healthy fly), and the last two turns are level (S&G's extra revolution). Six turns confirm up to 4 wheels. Otherwise the profile's default count is used and the result is flagged, as the design says (U6).
-- Size of the rise (my arithmetic). S&G sets the wheel pack torque of its four-wheel locks "between 18 and 20 inch-ounces", "never ... less than 12" (S&G four-wheel). That is 127 to 141 mN·m, at least 85 mN·m. If each wheel carries an equal share (an assumption), one pickup adds about 21 to 35 mN·m. The noise of one sample is 0.11 mN·m (design), so a rise 100 times smaller than assumed would still stand out. Drag ripple repeats every turn and cancels in a whole-turn mean.
-- Speed: the rapid speed, but no faster than 0.4 rev/s, so that 2 numbers of dial travel hold 4 samples at 80 samples per second (my arithmetic).
-- The smallest rise that counts is 2 mN·m, the rise that ends a reading. No source gives this figure. The first logged wheel count on the vault sets it.
+**The moves.**
+
+- Park: six full turns in the opening direction (S&G's right), on to the number opposite the contact region. S&G parks at 60 for contact points near 6 and 14.
+- Count: six and a quarter turns the other way, watched. Turning against the opening direction cannot retract the bolt, whatever the wheels hold. The first turn carries no wheel, and each later turn carries one more. The extra quarter turn is where the dial slows down, so the sixth turn is at full speed to its end: with no acceleration setting a move slows down over at most a quarter turn.
+- Speed: 0.4 rev/s, and never above the rapid speed. A pickup is located to compare it with S&G's 2 numbers (2 hundredths of a turn). A measurement is taken at a quarter of its tolerance or finer: ANSI/NCSL Z540.3 "requires that the measurement's 'test uncertainty ratio' or TUR, shall be greater than or equal to 4:1" (NASA handbook, section 3.5). Half a hundredth of a turn between samples, at the load cell's 80 samples per second, is 0.4 rev/s. The six and a quarter turns take 15.6 s. The dial speeds document timed this phase at the rapid speed, about 13 s less.
+
+**The count** (`wheel_count.cpp`).
+
+- The mean torque of each turn is taken over all its samples. What repeats every turn (drag ripple, and the nose passing through the cam gate once) is the same in every mean and drops out of the differences. The contact region is not left out, as an earlier version of this note planned: on the model it changes a turn mean by less than 0.1 mN·m, the same in every turn.
+- A rise from one turn to the next that reaches the smallest rise (`count_rise_unm`) is a pickup. The count is the number of rises on consecutive turns from the first.
+- Every turn after them must be level with the one before, and there is at least one: S&G's extra revolution. So six turns confirm 2, 3 or 4 wheels.
+- A fall, a rise after a level turn, fewer than 2 rises or more than 4 is not a clear count. The run then goes on with the lock profile's `wheels`, and the `wheel_count` event carries `"meas":null`, which is the flag the design asks for (U6).
+- With `count_wheels` 0 the run goes on with the profile's `wheels` whatever the turns show, and holds with the cause `wheel_count` when they clearly show another count: "A measured value disagrees with your override: hold, and ask on the dashboard" (design, U6). Resume goes on with the profile's count.
+
+**Where each wheel was picked up.**
+
+- Each turn is also kept as 100 means, one per hundredth of a turn. The last turn, in which nothing is picked up, gives the drag ripple at each dial angle, and it is subtracted from the others. Comparing turns at the same angle of rotation is the practice for rotating machines: "Synchronously averaging periodic signals to increase the signal-to-noise ratio is a common practice" (Mosher). That the ripple repeats is an assumption until test T5 measures it. If it does not repeat, the subtraction adds noise and no offset.
+- A pickup is placed at the first hundredth, within half a turn either side of the parked number, where the torque reaches the level halfway between the turn before and the turn after. IEEE 181 defines where a step happens the same way: the transition occurrence instant is "the first 50% reference level instant ... on the transition of a step-like waveform".
+- The firmware reports the places (`pick` of the event) and does not judge them. S&G's limits, "between 60 and 62" and "within two numbers of the last contact", are for its own movable flys, and a lock with fixed flys picks up early by design (Blaze p. 28, footnote 9). The count is right either way: on the model with every fly offset by 10 numbers the turn means still rise three times, and the pickups are reported at 49, 39 and 29 for wheels parked at 59. What an offset means for the numbers found is the open point "Fixed or movable flys".
+
+**The smallest rise that counts.** The rule is Currie's critical level for a difference of two measurements ("paired observations"): 2.33 × σ, where σ is the standard deviation of a turn mean when nothing is picked up, at a 5% chance of counting a rise that is not there. A real rise is found 95 times in 100 when it is at least 4.65 × σ (Currie, Table I). σ for this lock is not known until wheel counts are logged on it: the turns after the last pickup supply it, 2 or 3 per count. Until then `count_rise_unm` is 2 mN·m, the same value as a reading's stop rise. It is preliminary and has no source of its own. It is right if σ is 0.86 mN·m or less. The noise of one sample is 0.11 mN·m (design), which over the 200 samples of a turn gives 0.008 mN·m. Drift and changes in drag from turn to turn come on top and are not known.
+
+**Size of the rise** (my arithmetic). S&G sets the wheel pack torque of its four-wheel locks "between 18 and 20 inch-ounces", "never ... less than 12" (S&G four-wheel). That is 127 to 141 mN·m, at least 85 mN·m. If each wheel carries an equal share (an assumption), one pickup adds about 21 to 35 mN·m, 10 to 17 times the preliminary smallest rise.
+
+**On the simulated robot** (`count_run_test.cpp`; cam drag 30 mN·m, 40 mN·m per wheel, load cell noise 0.11 mN·m): turn means 30, 70, 110, 150, 150, 150 mN·m within 1 mN·m; count 3; each pickup within 2 numbers after the parked number, 59. A two-wheel and a four-wheel model are counted as 2 and 4 with the profile left at 3.
 
 ### 4. Mapping
 
@@ -275,7 +300,7 @@ These were decided on 28 Nov and are not reopened here ([short back-off review](
 
 ## What a checkpoint must hold
 
-The Run storage package saves and restores one fixed-size block that this package defines. It holds: phase, position index and wheel under test; the contact region; the wheel count and whether it was measured; each found number with its wheel; the 40 Mapping results, the 11 Narrowing results and the test results of the wheel being worked on; the deferred positions; the learned opening stop position. About 545 bytes for any dial, inside the 1,024 bytes offered.
+The Run storage package saves and restores one fixed-size block that this package defines. It holds: phase, position index and wheel under test; the contact region; the wheel count and whether it was measured; each found number with its wheel; the 40 Mapping results, the 11 Narrowing results and the test results of the wheel being worked on; the deferred positions; the learned opening stop position. About 545 bytes for any dial. The run's list of trial combinations goes in the block too, because the checkpoint's settings slots hold one value per named setting and the list is not one (agreed with the Run storage thread, 28 Nov): 16 × 4 numbers, 16 lengths and a count, about 273 bytes. Together about 818 bytes, inside the 1,024 bytes offered (`kProcedureBlockMax`, `checkpoint.h`).
 
 ## On-target checks
 
@@ -292,9 +317,15 @@ None of these can be done before a board and a lock exist.
 
 ## Pull requests
 
-One step each: the four moves (merged, PR #62); phases 1 and 8 (this step); phase 3; phases 4 and 5; phases 6 and 7; the decided items.
+One step each: the four moves (merged, PR #62); phases 1 and 8 (merged, PR #74); phase 3 (this step); phases 4 and 5; phases 6 and 7; the decided items.
 
-What this step changed outside the package's own files, as agreed with the Integration thread:
+What phase 3 changed outside the package's own files:
+
+- `machine.cpp`: a watched travel never runs faster than the rapid speed (`procStartWatch`). `machine.h`: `countsToUnm` is now part of `TorqueLevels`.
+- `protocol.h` and `.cpp`: the `wheel_count` event. `settings.h` and `.cpp`: the run settings `count_wheels` and `count_rise_unm`.
+- A run holds with the new cause `wheel_count` in the one case above.
+
+What phases 1 and 8 changed outside the package's own files, as agreed with the Integration thread:
 
 - `machine.h` and `.cpp`: the move kind `Watch`; in `tickProcedure` the start and the end of a watched travel; in `onSample` the hand-off of its samples past the reversal zone; `TorqueLevels` next to `DialUnits`, which now also gives `unmToCounts`; the `trial` and `trials_clear` commands (`cmdTrial`); one condition in `startAllowed`.
 - `protocol.h` and `.cpp`: the two commands and the `trial` event. `settings.h` and `.cpp`: seven run settings.

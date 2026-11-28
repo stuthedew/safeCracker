@@ -13,10 +13,12 @@
 //    dialed and ended with a Final turn;
 //  - phase 2, Contact region: all wheels parked opposite the contact region,
 //    then the readings at its middle;
+//  - phase 3, Wheel count: all wheels parked, six turns the other way, and
+//    the rises in running torque counted (wheel_count.h);
 //  - phase 8, Last number: once every number but one is known, trial
 //    combinations with the last one at 40 places round the dial.
-// Phases 3 to 7 are not written yet. Until they are, nothing in the firmware
-// supplies the known numbers (know()), so a run ends after phase 2.
+// Phases 4 to 7 are not written yet. Until they are, nothing in the firmware
+// supplies the known numbers (know()), so a run ends after phase 3.
 #pragma once
 #include <stdint.h>
 
@@ -24,6 +26,7 @@
 #include "safecracker/moves.h"
 #include "safecracker/protocol.h"
 #include "safecracker/settings.h"
+#include "safecracker/wheel_count.h"
 
 namespace safecracker {
 
@@ -38,6 +41,11 @@ constexpr int kMaxReadings = 9;
 // Cause of a hold the procedure asks for, sent as `why` with the Holding and
 // Held state lines (machine.h, kHoldCommand).
 constexpr char kHoldReadingRejected[] = "reading_rejected";
+// The run is set to go on with the lock profile's wheel count, and the six
+// turns gave another one: "A measured value disagrees with your override:
+// hold, and ask on the dashboard" (design, user requirement U6). Resume goes
+// on with the profile's count.
+constexpr char kHoldWheelCount[] = "wheel_count";
 // The most trial combinations the run's list holds. A size of the list in
 // memory and nothing more: no source sets it.
 constexpr int kMaxTrials = 16;
@@ -66,8 +74,9 @@ class TorqueLevels {
   // The torque limit, as a distance from the reference tare value: the limit
   // is measured from that value (sampler.h).
   virtual int32_t torqueLimitCounts() const = 0;
-  // A torque in micronewton metres, as load cell counts.
+  // A torque in micronewton metres, as load cell counts, and back.
   virtual int32_t unmToCounts(int64_t unm) const = 0;
+  virtual int32_t countsToUnm(int64_t counts) const = 0;
 };
 
 // What the state machine does next.
@@ -75,7 +84,8 @@ struct ProcStep {
   enum class Kind : uint8_t {
     GoToNumber,  // the move "Go to number", at the rapid speed
     Reading,     // the move "Reading", at the measurement feed rate
-    Watch,       // the watched part of the move "Final turn"
+    Watch,       // a watched travel: the watched part of the move "Final
+                 // turn", or the six turns of the wheel count
     Hold,        // hold the run and ask on the dashboard
     Complete,    // the procedure is finished
   };
@@ -90,8 +100,9 @@ struct ProcStep {
   // Reading and Watch: the travel in thousandths of a dial number, negative
   // toward lower numbers.
   int32_t travelMnum = 0;
-  // Watch: the speed in thousandths of a number per second. Every sample of
-  // the move goes to watchSample().
+  // Watch: the speed in thousandths of a number per second; the state
+  // machine never turns faster than the rapid speed. Every sample of the
+  // move goes to watchSample().
   int32_t speedMnps = 0;
   // Hold: the cause.
   const char* why = nullptr;
@@ -140,8 +151,11 @@ class Procedure {
   // stop and the move must stop now.
   bool watchSample(const Sample& s);
   // The Watch of step() has ended, at the hard stop or at the end of its
-  // travel. Reports the trial combination to the host.
+  // travel. Reports the trial combination or the wheel count to the host.
   void watchDone(uint32_t seq);
+  // The wheel count the run goes on with: the lock profile's until phase 3
+  // has measured one.
+  int wheels() const { return wheels_; }
 
   // The number found for wheel `k`, 1 to the wheel count. Phases 6 and 7
   // will call it; until they are written only the tests do.
@@ -150,7 +164,13 @@ class Procedure {
   bool opened() const { return opened_; }
 
  private:
-  enum class Phase : uint8_t { Trials, ContactRegion, LastNumber, Done };
+  enum class Phase : uint8_t {
+    Trials,
+    ContactRegion,
+    WheelCount,
+    LastNumber,
+    Done
+  };
 
   DialSequence sequence() const;
   int32_t middle(const DialSequence& seq) const;
@@ -163,6 +183,11 @@ class Procedure {
                  int32_t& regionMnum, int32_t& zoneMnum) const;
   ProcStep trialStep() const;
   ProcStep regionStep() const;
+  ProcStep countStep() const;
+  int32_t countParkMnum(const DialSequence& seq) const;
+  void countSample(const Sample& s);
+  void endCount(uint32_t seq);
+  void afterCount();
 
   const Settings& settings_;
   Reporter& out_;
@@ -175,6 +200,7 @@ class Procedure {
   int trialCount_ = 0;
 
   Phase phase_ = Phase::Done;
+  int wheels_ = kMinWheels;
   bool opened_ = false;
   const char* hold_ = nullptr;  // cause of the hold asked for, or nullptr
 
@@ -201,6 +227,13 @@ class Procedure {
   bool regionKnown_ = false;
   int32_t leftMnum_ = 0;  // the contact points phase 2 found
   int32_t rightMnum_ = 0;
+
+  // The wheel count (phase 3). stage_ 0: the wheels are being parked; 1: the
+  // six turns.
+  WheelCount counter_;
+  bool countStarted_ = false;  // the first sample of the turns has come
+  int32_t countFromMdeg_ = 0;  // its dial angle
+  int32_t countLeadMdeg_ = 0;  // and its travel from the parked number
 
   // Numbers found so far, by wheel.
   bool isKnown_[kMaxCombination] = {};

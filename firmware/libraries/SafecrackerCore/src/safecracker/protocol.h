@@ -130,6 +130,14 @@ class Reporter {
   // number at the hard stop, sent when the lock opened.
   void trial(int phase, const int32_t* mnum, int count, bool opened,
              int32_t stopMnum, uint32_t seq);
+  // The wheel count has ended (phase 3). `used` is the count the run goes
+  // on with, and `measured` the count the six turns gave, 0 when they gave
+  // none. `levelUnm` holds the mean running torque of each of the `turns`
+  // turns. `pickMnum` holds the dial number of each of the `measured`
+  // pickups, and `pickFound` whether it was located.
+  void wheelCount(int used, int measured, int32_t parkedMnum,
+                  const int32_t* levelUnm, int turns, const int32_t* pickMnum,
+                  const bool* pickFound, uint32_t seq);
   void pong(uint32_t n);
   void network(bool online, const char* ip, const char* host, uint16_t port,
                uint32_t seq);

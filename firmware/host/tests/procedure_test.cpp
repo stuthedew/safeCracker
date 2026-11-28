@@ -2,6 +2,7 @@
 // simulated wheel pack: no motor and no clock (procedure.h).
 #include "safecracker/procedure.h"
 
+#include <ArduinoJson.h>
 #include <gtest/gtest.h>
 #include <math.h>
 
@@ -36,6 +37,9 @@ class Torque : public safecracker::TorqueLevels {
   int32_t torqueLimitCounts() const override { return limit; }
   int32_t unmToCounts(int64_t unm) const override {
     return static_cast<int32_t>(unm * kCountsPerMnm / 1000);
+  }
+  int32_t countsToUnm(int64_t counts) const override {
+    return static_cast<int32_t>(counts * 1000 / kCountsPerMnm);
   }
   int32_t limit = 300 * kCountsPerMnm;
 };
@@ -107,6 +111,27 @@ struct ProcRig {
     }
     proc.watchDone(++seq);
   }
+  // The six turns of the wheel count with the mean running torque of each
+  // turn in mN.m: the wheels are parked at 65, opposite the middle of the
+  // region at 15, and the dial turns toward higher numbers with one sample
+  // in each hundredth of a turn.
+  void countTurns(const int* mnm) {
+    ASSERT_EQ(proc.step().kind, ProcStep::Kind::Watch);
+    safecracker::Sample s{};
+    for (int i = 0; i < 100 * safecracker::kCountTurns; ++i) {
+      s.seq = ++seq;
+      s.angleMdeg = 65 * 3600 + i * 3600 + 1800;
+      s.raw = kTare + mnm[i / 100] * kCountsPerMnm;
+      EXPECT_FALSE(proc.watchSample(s));
+    }
+    proc.watchDone(++seq);
+  }
+  // The wheel count of a three-wheel lock: the park, then the six turns.
+  void countThree() {
+    const int mnm[safecracker::kCountTurns] = {30, 70, 110, 150, 150, 150};
+    (void)move();
+    countTurns(mnm);
+  }
   bool sent(const std::string& text) const {
     for (const std::string& line : link.lines) {
       if (line.find(text) != std::string::npos) {
@@ -175,8 +200,9 @@ TEST(Procedure, APositionReportsTheMedianOfEachSideAndCompletes) {
   r.good(72000);  // 20
   r.good(72360);  // 20.1
   r.good(71640);  // 19.9
-  EXPECT_EQ(r.proc.step().kind, ProcStep::Kind::Complete);
   EXPECT_TRUE(r.sent(R"("code":"position")"));
+  r.countThree();
+  EXPECT_EQ(r.proc.step().kind, ProcStep::Kind::Complete);
   EXPECT_TRUE(r.sent(R"("pos":15,"left":10.1,"right":20)"));
   EXPECT_FALSE(r.proc.opened());
 }
@@ -468,6 +494,153 @@ TEST(Procedure, TheListHoldsSixteenTrialCombinations) {
   EXPECT_TRUE(r.proc.addTrial(n, 3));
 }
 
+// ------------------------------------------------------------- wheel count
+
+// A run with no trial combinations, carried through the contact region.
+void throughTheRegion(ProcRig& r) {
+  r.startParked();
+  for (int i = 0; i < 3; ++i) {
+    r.good(36000);
+  }
+  for (int i = 0; i < 3; ++i) {
+    r.good(72000);
+  }
+}
+
+TEST(Procedure, TheWheelCountParksSixTurnsTheOpeningWayThenTurnsBack) {
+  // S&G: "Turn the dial right (clockwise) at least six times, stopping at 60
+  // on the last turn", then left (guide p. 11). Right is toward lower
+  // numbers, the opening direction. The parked number is the one opposite
+  // the contact region.
+  ProcRig r;
+  throughTheRegion(r);
+  ProcStep st = r.move();
+  EXPECT_EQ(st.mnum, 65000);
+  EXPECT_EQ(st.dir, -1);
+  EXPECT_EQ(st.turns, 6);
+  st = r.proc.step();
+  ASSERT_EQ(st.kind, ProcStep::Kind::Watch);
+  // Six turns and a quarter toward higher numbers, at 0.4 rev/s: 40
+  // numbers a second on a dial with 100 graduations.
+  EXPECT_EQ(st.travelMnum, 625000);
+  EXPECT_EQ(st.speedMnps, 40000);
+}
+
+TEST(Procedure, TheWheelCountTurnsTheOtherWayOnALockThatOpensUpward) {
+  ProcRig r;
+  r.set(Key::OpenUp, 1);
+  throughTheRegion(r);
+  ProcStep st = r.move();
+  EXPECT_EQ(st.dir, 1);
+  EXPECT_EQ(st.turns, 6);
+  st = r.proc.step();
+  ASSERT_EQ(st.kind, ProcStep::Kind::Watch);
+  EXPECT_EQ(st.travelMnum, -625000);
+}
+
+TEST(Procedure, ThreeRisesAreReportedAsThreeWheels) {
+  ProcRig r;
+  throughTheRegion(r);
+  r.countThree();
+  EXPECT_EQ(r.proc.wheels(), 3);
+  EXPECT_TRUE(r.sent(R"("code":"wheel_count")"));
+  EXPECT_TRUE(r.sent(R"("n":3,"meas":3,"at":65,)"));
+  EXPECT_TRUE(r.sent(R"("unm":[30000,70000,110000,150000,150000,150000])"));
+  // Each pickup came as the dial passed the parked number.
+  EXPECT_TRUE(r.sent(R"("pick":[65,65,65])"));
+  EXPECT_EQ(r.proc.step().kind, ProcStep::Kind::Complete);
+}
+
+TEST(Procedure, TheRunGoesOnWithTheMeasuredCount) {
+  // The lock profile says 3 wheels and the turns show 4.
+  ProcRig r;
+  throughTheRegion(r);
+  (void)r.move();
+  const int mnm[safecracker::kCountTurns] = {30, 70, 110, 150, 190, 190};
+  r.countTurns(mnm);
+  EXPECT_EQ(r.proc.wheels(), 4);
+  EXPECT_TRUE(r.sent(R"("n":4,"meas":4,)"));
+  EXPECT_EQ(r.proc.step().kind, ProcStep::Kind::Complete);
+}
+
+TEST(Procedure, AnUnclearCountFallsBackOnTheLockProfile) {
+  // "If the steps are unclear, the profile's default count is used and the
+  // result is flagged" (design, user requirement U6). No rise at all here.
+  ProcRig r;
+  throughTheRegion(r);
+  (void)r.move();
+  const int mnm[safecracker::kCountTurns] = {30, 30, 30, 30, 30, 30};
+  r.countTurns(mnm);
+  EXPECT_EQ(r.proc.wheels(), 3);
+  EXPECT_TRUE(r.sent(R"("n":3,"meas":null,"at":65,)"));
+  EXPECT_TRUE(r.sent(R"("pick":[])"));
+  EXPECT_EQ(r.proc.step().kind, ProcStep::Kind::Complete);
+}
+
+TEST(Procedure, WithCountWheelsOffTheProfileCountIsUsedAndADifferenceHolds) {
+  // "A measured value disagrees with your override: hold, and ask on the
+  // dashboard" (design, U6).
+  ProcRig r;
+  r.set(Key::CountWheels, 0);
+  throughTheRegion(r);
+  (void)r.move();
+  const int mnm[safecracker::kCountTurns] = {30, 70, 110, 150, 190, 190};
+  r.countTurns(mnm);
+  EXPECT_EQ(r.proc.wheels(), 3);
+  EXPECT_TRUE(r.sent(R"("n":3,"meas":4,)"));
+  const ProcStep st = r.proc.step();
+  ASSERT_EQ(st.kind, ProcStep::Kind::Hold);
+  EXPECT_STREQ(st.why, safecracker::kHoldWheelCount);
+  // Resume goes on with the profile's count.
+  r.proc.resume();
+  EXPECT_EQ(r.proc.wheels(), 3);
+  EXPECT_EQ(r.proc.step().kind, ProcStep::Kind::Complete);
+}
+
+TEST(Procedure, WithCountWheelsOffAnEqualCountDoesNotHold) {
+  ProcRig r;
+  r.set(Key::CountWheels, 0);
+  throughTheRegion(r);
+  r.countThree();
+  EXPECT_TRUE(r.sent(R"("n":3,"meas":3,)"));
+  EXPECT_EQ(r.proc.step().kind, ProcStep::Kind::Complete);
+}
+
+TEST(Procedure, TheSmallestRiseIsARunSetting) {
+  // Rises of 1 mN.m: none counts at the setting's 2 mN.m, all do at 1.
+  const int mnm[safecracker::kCountTurns] = {30, 31, 32, 33, 33, 33};
+  ProcRig r;
+  throughTheRegion(r);
+  (void)r.move();
+  r.countTurns(mnm);
+  EXPECT_TRUE(r.sent(R"("n":3,"meas":null,)"));
+  ProcRig fine;
+  fine.set(Key::CountRiseUnm, 1000);
+  throughTheRegion(fine);
+  (void)fine.move();
+  fine.countTurns(mnm);
+  EXPECT_TRUE(fine.sent(R"("n":3,"meas":3,)"));
+}
+
+TEST(Procedure, AfterAHoldInTheSixTurnsTheWheelsAreParkedAgain) {
+  ProcRig r;
+  throughTheRegion(r);
+  (void)r.move();
+  ASSERT_EQ(r.proc.step().kind, ProcStep::Kind::Watch);
+  safecracker::Sample s{};
+  s.angleMdeg = 65 * 3600 + 5000;
+  s.raw = kTare + 30 * kCountsPerMnm;
+  EXPECT_FALSE(r.proc.watchSample(s));
+  r.proc.resume();  // the state machine held the run in the first turn
+  const ProcStep st = r.move();
+  EXPECT_EQ(st.mnum, 65000);
+  EXPECT_EQ(st.turns, 6);
+  r.seq = 0;
+  const int mnm[safecracker::kCountTurns] = {30, 70, 110, 150, 150, 150};
+  r.countTurns(mnm);
+  EXPECT_TRUE(r.sent(R"("n":3,"meas":3,)"));
+}
+
 // ------------------------------------------- on the simulated wheel pack
 
 // Carries out the procedure's steps on the simulated wheel pack, as the
@@ -506,14 +679,19 @@ struct Bench {
         st.side == 0 ? lock.lowContactNum() : lock.highContactNum();
     const double to = cp + (st.side == 0 ? -1.0 : 1.0);
     (void)turn(static_cast<int64_t>(lround(to * 1000)) - dialMnum());
+    for (int k = 0; k < 3; ++k) {
+      wheelAfterReading[k] = lock.wheelNum(k + 1);
+    }
     rig.proc.readingDone(
         {true, true, "ok", static_cast<int32_t>(lround(cp * 3600)), ++seq});
   }
   void watch(const ProcStep& st) {
     const int64_t travel = st.travelMnum < 0 ? -st.travelMnum : st.travelMnum;
+    // Longer than a turn: the six turns of the wheel count, not a Final turn.
+    double& peak = travel > kFull ? countPeakMnm : watchPeakMnm;
     for (int64_t moved = 0; moved < travel; moved += 25) {
       const double mnm = turn(st.travelMnum < 0 ? -25 : 25);
-      watchPeakMnm = fmax(watchPeakMnm, fabs(mnm));
+      peak = fmax(peak, fabs(mnm));
       safecracker::Sample s{};
       s.seq = ++seq;
       s.raw = kTare + static_cast<int32_t>(lround(mnm * kCountsPerMnm));
@@ -558,8 +736,10 @@ struct Bench {
   ProcRig rig;
   int64_t at = 0;  // the dial's travel so far, in thousandths of a number
   uint32_t seq = 0;
-  double watchPeakMnm = 0;
+  double watchPeakMnm = 0;  // highest load in a Final turn
+  double countPeakMnm = 0;  // and in the turns of the wheel count
   double goPeakMnm = 0;
+  double wheelAfterReading[3] = {};  // where the last reading left the wheels
 };
 
 TEST(WheelPack, AWrongTrialCombinationPassesAndTheRightOneOpens) {
@@ -596,9 +776,9 @@ TEST(WheelPack, TrialCombinationsThatAllFailLeadIntoTheContactRegion) {
   EXPECT_LT(b.watchPeakMnm, 40.0);
   EXPECT_TRUE(b.rig.sent(R"("code":"position","s":)"));
   EXPECT_TRUE(b.rig.sent(R"("left":5.5,"right":12.5)"));
-  // The readings moved no wheel: all three still sit opposite the region.
-  for (int k = 1; k <= 3; ++k) {
-    EXPECT_NEAR(b.lock.wheelNum(k), 59.0, 1e-6) << "wheel " << k;
+  // The readings moved no wheel: all three still sat opposite the region.
+  for (int k = 0; k < 3; ++k) {
+    EXPECT_NEAR(b.wheelAfterReading[k], 59.0, 1e-6) << "wheel " << k + 1;
   }
 }
 
@@ -668,6 +848,80 @@ TEST(WheelPack, ALockThatOpensTowardHigherNumbersOpensToo) {
   EXPECT_TRUE(b.rig.proc.opened());
   // 20 degrees past the high contact point at 8.17.
   EXPECT_NEAR(b.lock.dialNum(), 13.7, 0.5);
+}
+
+TEST(WheelPack, TheSixTurnsCountTheModelsThreeWheels) {
+  // The model: cam drag 30 mN.m and 40 mN.m for each carried wheel. The
+  // wheels are parked at 59, opposite the middle of the region at 9, and
+  // each is picked up as the dial passes 59 again.
+  Bench b;
+  b.rig.proc.start();
+  ASSERT_TRUE(b.run());
+  EXPECT_EQ(b.rig.proc.wheels(), 3);
+  EXPECT_TRUE(b.rig.sent(R"("n":3,"meas":3,"at":59,)"));
+  EXPECT_TRUE(b.rig.sent(R"("pick":[59,59,59])"));
+  // The mean of a turn includes the nose passing through the cam gate once,
+  // the same in every turn: under 0.1 mN.m.
+  JsonDocument d;
+  for (const std::string& line : b.rig.link.lines) {
+    if (line.find("wheel_count") != std::string::npos) {
+      ASSERT_EQ(deserializeJson(d, line), DeserializationError::Ok);
+    }
+  }
+  const double mnm[safecracker::kCountTurns] = {30, 70, 110, 150, 150, 150};
+  for (int t = 0; t < safecracker::kCountTurns; ++t) {
+    EXPECT_NEAR(d["unm"][t].as<double>() / 1000.0, mnm[t], 0.1) << t + 1;
+  }
+  // All three wheels were carried and none met the torque limit.
+  EXPECT_EQ(b.lock.carriedWheels(), 3);
+  EXPECT_LT(b.countPeakMnm, 160.0);
+}
+
+TEST(WheelPack, AFourWheelLockIsCountedWithAThreeWheelProfile) {
+  sim::LockModelParams p;
+  p.wheelCount = 4;
+  p.wheels[3] = {20.0, 7.0, 40.0, 0.0};
+  Bench b(p);
+  b.rig.proc.start();
+  ASSERT_TRUE(b.run());
+  EXPECT_EQ(b.rig.proc.wheels(), 4);
+  EXPECT_TRUE(b.rig.sent(R"("n":4,"meas":4,"at":59,)"));
+  EXPECT_TRUE(b.rig.sent(R"("pick":[59,59,59,59])"));
+}
+
+TEST(WheelPack, ATwoWheelLockIsCounted) {
+  sim::LockModelParams p;
+  p.wheelCount = 2;
+  Bench b(p);
+  b.rig.proc.start();
+  ASSERT_TRUE(b.run());
+  EXPECT_EQ(b.rig.proc.wheels(), 2);
+  EXPECT_TRUE(b.rig.sent(R"("n":2,"meas":2,"at":59,)"));
+}
+
+TEST(WheelPack, FixedFlysShowAsPickupsBeforeTheParkedNumber) {
+  // Each fixed fly brings its pickup 10 numbers earlier (the model's
+  // flyOffsetNum): turning toward higher numbers from 59, at 49, 39 and 29.
+  sim::LockModelParams p;
+  p.flyOffsetNum = 10.0;
+  Bench b(p);
+  b.rig.proc.start();
+  ASSERT_TRUE(b.run());
+  EXPECT_EQ(b.rig.proc.wheels(), 3);
+  EXPECT_TRUE(b.rig.sent(R"("n":3,"meas":3,"at":59,)"));
+  EXPECT_TRUE(b.rig.sent(R"("pick":[49,39,29])"));
+}
+
+TEST(WheelPack, ALockThatOpensUpwardIsCountedTurningDownward) {
+  sim::LockModelParams p;
+  p.openDir = 1;
+  Bench b(p);
+  b.rig.set(Key::OpenUp, 1);
+  b.rig.proc.start();
+  ASSERT_TRUE(b.run());
+  EXPECT_EQ(b.rig.proc.wheels(), 3);
+  EXPECT_TRUE(b.rig.sent(R"("n":3,"meas":3,"at":59,)"));
+  EXPECT_TRUE(b.rig.sent(R"("pick":[59,59,59])"));
 }
 
 }  // namespace

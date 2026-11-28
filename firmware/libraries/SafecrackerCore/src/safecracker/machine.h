@@ -264,7 +264,7 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   int32_t torqueLimitCounts() const override;
   uint32_t feedMHz(int32_t mnps) const;
   int32_t unmToCounts(int64_t unm) const override;
-  int32_t countsToUnm(int64_t counts) const;
+  int32_t countsToUnm(int64_t counts) const override;
 
   void reportSettings();
   void sendHello();
