@@ -248,7 +248,7 @@ The motor driver has 11 on-target checks in `docs/firmware/motor-driver.md`, "On
 
 The sample log has 8 on-target checks in `docs/firmware/sample-log.md`, "On-target checks": the chip's device ID, the times to open the ring and to append a sample, the clock line shared with the built-in LED on D13, 20 power cuts and 20 resets during appends, the power-off sequence on a scope, and the fall-back to the ring in memory with no chip.
 
-The dialing procedure has 7 on-target checks in `docs/firmware/dialing-procedure.md`, "On-target checks". They need the robot on the vault: the wheel count as torque steps, the pickup numbers in both directions, a known combination ending at a hard stop inside the watch zone and below the torque limit, a wrong combination passing the contact region without ending, the spread of the stopping position over 10 approaches, Mapping beside a parked wheel, and an opening noticed during phase 7.
+The dialing procedure has 8 on-target checks in `docs/firmware/dialing-procedure.md`, "On-target checks". They need the robot on the vault: the wheel count as torque steps, the pickup numbers in both directions, a known combination ending at a hard stop inside the watch zone and below the torque limit, a wrong combination passing the contact region without ending, the spread of the stopping position over 10 approaches, Mapping beside a parked wheel, an opening noticed during phase 7, and a known combination whose last number lies past the contact region.
 
 Run storage lists its on-target checks in `docs/firmware/run-storage.md`, "On-target checks". They need a bare Nano ESP32 and no motor. The lock simulator has none: it runs only on the laptop.
 
