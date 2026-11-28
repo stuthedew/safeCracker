@@ -291,6 +291,15 @@ class SampleLog {
   // out.slots = 1 when that slot is not the start of a record (the middle
   // of a line whose start was overwritten): step on to the next slot.
   virtual Status readRecord(uint32_t number, Record& out) const = 0;
+  // Up to `max` records from `first`; `count` is the number filled. Stops at
+  // the head and before a record readRecord() does not return Ok for; when
+  // that record is the first, out[0] and the status are readRecord()'s.
+  virtual Status readRecords(uint32_t first, Record* out, size_t max,
+                             size_t& count) = 0;
+  // Identity of the ring's record numbering: another value after every
+  // format and erase, when record numbers start again. Run storage keeps it
+  // with the last record number it copied.
+  virtual uint32_t ringId() const = 0;
   // Marks every slot up to and including record number `lastSlot` as saved.
   // Never moves the mark back. The status is that of the stored mark's write.
   virtual Status markSavedThrough(uint32_t lastSlot) = 0;
