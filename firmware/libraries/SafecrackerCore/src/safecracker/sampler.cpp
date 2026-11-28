@@ -17,8 +17,8 @@ void Sampler::configure(const SamplerLimits& limits) {
   SAFECRACKER_ASSERT(limits.stepSign == 1 || limits.stepSign == -1);
   lock_.lock();
   lim_ = limits;
-  configured_ = true;
   lock_.unlock();
+  configured_.store(true);
 }
 
 void Sampler::syncFollowing() {
@@ -30,7 +30,7 @@ void Sampler::syncFollowing() {
 }
 
 void Sampler::markReversal() {
-  reversalMdeg_ = angleMdeg_.load();
+  reversalMdeg_.store(angleMdeg_.load());
   reversal_.store(true);
 }
 
@@ -38,8 +38,10 @@ void Sampler::setFlashBusy(bool busy) {
   if (!busy && flashBusy_.load()) {
     gap_.store(true);
     // The age checks start again from now.
+    lock_.lock();
     haveLc_ = false;
     haveEnc_ = false;
+    lock_.unlock();
   }
   flashBusy_.store(busy);
 }
@@ -59,8 +61,8 @@ void Sampler::raise(Fault f) {
 int32_t Sampler::unwrap(uint16_t counts) {
   const int32_t cpr = static_cast<int32_t>(angle_.countsPerRev());
   SAFECRACKER_ASSERT(cpr > 0);  // a constant of the sensor's driver; divisor
-  if (!haveEnc_ && ringCount_ == 0) {
-    lastCounts_ = counts;
+  if (ringCount_ == 0) {
+    lastCounts_ = counts;  // the first reading: there is no step to take
   }
   int32_t delta =
       static_cast<int32_t>(counts) - static_cast<int32_t>(lastCounts_);
@@ -77,7 +79,8 @@ int32_t Sampler::unwrap(uint16_t counts) {
 void Sampler::onEncoder(int64_t tUs, Status st, uint16_t counts) {
   SAFECRACKER_ASSERT(ringHead_ >= 0 && ringHead_ < kRing);
   SAFECRACKER_ASSERT(ringCount_ >= 0 && ringCount_ <= kRing);
-  const bool active = stepper_.enabled() && configured_ && !flashBusy_.load();
+  const bool active =
+      stepper_.enabled() && configured_.load() && !flashBusy_.load();
   if (st != Status::Ok) {
     if (active) {
       raise(Fault::Encoder);
@@ -92,15 +95,18 @@ void Sampler::onEncoder(int64_t tUs, Status st, uint16_t counts) {
   if (ringCount_ < kRing) {
     ++ringCount_;
   }
+  lastEncUs_ = tUs;
+  haveEnc_ = true;
   const int32_t syncPulse = syncPulse_;
   const int32_t syncMdeg = syncMdeg_;
+  const bool haveLc = haveLc_;
+  const int64_t lastLcUs = lastLcUs_;
   lock_.unlock();
   angleMdeg_.store(mdeg);
   encCounts_.store(counts);
-  lastEncUs_ = tUs;
-  haveEnc_ = true;
 
-  if (reversal_.load() && absDiff(mdeg, reversalMdeg_) >= kReversalMdeg) {
+  if (reversal_.load() &&
+      absDiff(mdeg, reversalMdeg_.load()) >= kReversalMdeg) {
     reversal_.store(false);
   }
   if (!active) {
@@ -118,14 +124,15 @@ void Sampler::onEncoder(int64_t tUs, Status st, uint16_t counts) {
     return;
   }
   // The two sensor tasks check each other's newest sample.
-  if (haveLc_ && tUs - lastLcUs_ > lim_.lcAgeUs) {
+  if (haveLc && tUs - lastLcUs > lim_.lcAgeUs) {
     raise(Fault::LoadCellData);
   }
 }
 
 void Sampler::onLoadCell(int64_t tUs, Status st, int32_t raw, bool late) {
   SAFECRACKER_ASSERT(badRun_ >= 0);
-  const bool active = stepper_.enabled() && configured_ && !flashBusy_.load();
+  const bool active =
+      stepper_.enabled() && configured_.load() && !flashBusy_.load();
   uint16_t flags = late ? kFlagLate : 0;
   if (st != Status::Ok) {
     flags |= kFlagBad;
@@ -142,9 +149,13 @@ void Sampler::onLoadCell(int64_t tUs, Status st, int32_t raw, bool late) {
       raise(Fault::TorqueLimit);
     }
   }
+  lock_.lock();
   lastLcUs_ = tUs;
   haveLc_ = true;
-  if (active && haveEnc_ && tUs - lastEncUs_ > lim_.encAgeUs) {
+  const bool haveEnc = haveEnc_;
+  const int64_t lastEncUs = lastEncUs_;
+  lock_.unlock();
+  if (active && haveEnc && tUs - lastEncUs > lim_.encAgeUs) {
     raise(Fault::Encoder);
   }
   if (gap_.exchange(false)) {
@@ -161,14 +172,15 @@ void Sampler::onLoadCell(int64_t tUs, Status st, int32_t raw, bool late) {
       raise(Fault::SampleLog);
     }
   }
-  pendingSample_ = {seq_++, tUs, stepper_.pulsePosition(), 0, raw, flags};
+  pendingSample_ = {
+      seq_.fetch_add(1), tUs, stepper_.pulsePosition(), 0, raw, flags};
   pending_ = true;
 }
 
 void Sampler::continueFrom(uint32_t seq) {
   // Only before the first sample: the numbers of a run have no gap.
-  SAFECRACKER_ASSERT(!pending_ && !haveLc_);
-  seq_ = seq;
+  SAFECRACKER_ASSERT(!pending_ && seq_.load() == 0);
+  seq_.store(seq);
 }
 
 // Linear interpolation between the encoder samples before and after tUs.
