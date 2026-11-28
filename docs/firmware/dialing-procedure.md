@@ -227,6 +227,7 @@ The saving is smaller than the review's 88 s to 45 s, which is for a contact reg
 - A reading that a check rejects is handled as one whose fit was rejected: repeated, and after four in a row the robot holds with `reading_rejected`. A rejected locating reading is repeated from the middle.
 - Each rejection has its own result in the `reading` event, and the `fit` event that follows carries what each check measured.
 - The `read` command in Manual mode is unchanged: no confirmation travel and no checks.
+- A reading now ends above the stop rise by the stiffness times the confirmation travel: 0.3 mN·m more at 0.55 mN·m/°, and 1 mN·m more at 2 mN·m/° (my arithmetic). The torque limit (`torque_lim_unm`) has to leave that room, or the confirmation travel ends in a `torque_limit` fault.
 
 **On simulated readings** (`false_contact_test.cpp`: the review's cases through the firmware's own reading and fit; noise 0.11 mN·m, stop rise 2 mN·m, 0.75 number/s; 2,000 real contacts a case, 500 faulty readings a case).
 
@@ -415,7 +416,7 @@ None of these can be done before a board and a lock exist.
 8. A known combination whose last number lies just outside the maker's forbidden zone (on the vault, 21): the dial goes round to the contact region at the rapid speed and meets nothing on the way, and the Final turn ends at the hard stop before the dial is back within 2 numbers of the last number. Record where it stops.
 9. A Mapping and a Narrowing on the vault with its combination known: the 40 widths, their median and their median absolute deviation, how much narrower the region is at the gate, and whether the gate number found is the wheel's number. This gives the modified Z-score of a real gate on this lock, to compare with the 3.5 of the rule.
 10. Short back-off on the vault: the left and the right contact point of every Mapping position, to see how much either one moves from one position to the next. The locating reading allows 1 number plus its lead. Also the first degree of each repeat's free-running line after the reversal zone: level, or still settling.
-11. False-contact checks on the vault: the `fit` lines of every reading of a Mapping. The line-check values, the slope-check values and the spread of the rising slope from position to position give the cutoffs their first real data. With the combination known, each rejected reading is looked at: real contact or not.
+11. False-contact checks on the vault: the `fit` lines of every reading of a Mapping. The line-check values, the slope-check values and the spread of the rising slope from position to position give the cutoffs their first real data. With the combination known, each rejected reading is looked at: real contact or not. Also the highest torque of each reading, against the torque limit.
 
 ## Pull requests
 
