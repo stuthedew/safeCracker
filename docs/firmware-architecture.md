@@ -57,6 +57,7 @@ Two other threads revised values this document inherits, and Stuart asked for th
 - Firmware update: one command builds and installs, the first build makes the update key, and the update password is removed. See How an update is started.
 - Host heartbeat timeout: 0.5 s, was 1 s. Hold-to-run timeout: 0.5 s, was 300 ms. The dashboard sends a line at least every 125 ms. See Watchdog timers and timeouts.
 - Hardware Stop button: it now also cuts the motor driver's 12 V supply. The driver then stops answering and loses its settings, so the firmware names the button as the cause and writes the settings again. The circuit board gained a reading of the motor supply, so the firmware sees the button in every state. See Hardware Stop button.
+- Aborted now takes robot settings and firmware updates. A robot with the Stop button pressed, on USB power alone, or with no devices connected stays in Aborted, and could take neither before. See Settings storage and Update sequence.
 
 ### What is not decided here
 
@@ -82,7 +83,7 @@ The firmware inherits these from the earlier design documents and from your mess
 | F12 | Service discovery and remote monitoring | The dashboard finds the robot on the home network, connects, shows live state and controls it | Your messages, 27 Nov 6:33 PM and 6:35 PM |
 | F13 | Message format | JSON Lines (one JSON object per text line), at most 256 bytes per line | [Dashboard document](https://claude.ai/artifact/VrA8VVpLCVSadChkMRLEP4) |
 | F14 | State model | PackML states and commands. Pause is Hold, Stop is Stop, a fault is Abort. A fault latches until you clear it | [Control-screen review](https://claude.ai/artifact/6HyeS3oPJsQHrruJ18SEAC) |
-| F15 | Settings | Changed at run time, without reflashing, only in the Idle and Held states | [Dashboard document](https://claude.ai/artifact/VrA8VVpLCVSadChkMRLEP4); [control-screen review](https://claude.ai/artifact/6HyeS3oPJsQHrruJ18SEAC) |
+| F15 | Settings | Changed at run time, without reflashing, only in the Idle and Held states. Robot settings also in Aborted (added 28 Nov, see Settings storage) | [Dashboard document](https://claude.ai/artifact/VrA8VVpLCVSadChkMRLEP4); [control-screen review](https://claude.ai/artifact/6HyeS3oPJsQHrruJ18SEAC) |
 | F16 | Over-the-air (OTA) firmware update | Wanted ("ideally") | Your message, 27 Nov 6:43 PM |
 | F17 | Hardware abstraction layer (HAL) | Three interfaces, so a sensor or the driver can be swapped: AngleSensor, LoadCellAdc, StepperDriver | [Controller document](https://claude.ai/artifact/XL92GzR8sSubD2mMXdHnvf) |
 | F18 | Firmware version | The firmware reports its `git describe --dirty` string when a host connects | [Controller document](https://claude.ai/artifact/XL92GzR8sSubD2mMXdHnvf) |
@@ -705,7 +706,7 @@ The six settings layers are those in the [control-screen review](https://claude.
 | Every setting with a known value has a compiled-in default, used when its key is missing | The Preferences `getX` methods "return a default value if an error is encountered", and the caller supplies that value (Preferences page) |
 | An unknown input has no default. It reads as not set, and the firmware refuses Start, or the move that needs it, with the reason in the `ack` message | F20 |
 | Settings are read into memory at initialization and written to flash only under the flash mutex | Motion and sampling timing |
-| Robot settings change only in Idle. During-run settings change only in Held | F15. Grbl: "'$' command cannot be used unless Grbl is IDLE" ([Grbl interface](https://github.com/gnea/grbl/blob/master/doc/markdown/interface.md)) |
+| Robot settings change only in Idle and Aborted. During-run settings change only in Held | F15. Grbl's message is "'$' command cannot be used unless Grbl is IDLE" ([Grbl interface](https://github.com/gnea/grbl/blob/master/doc/markdown/interface.md)), and its code takes these commands in two states: "Block any system command that requires the state as IDLE/ALARM. (i.e. EEPROM, homing)" ([system.c](https://github.com/gnea/grbl/blob/master/grbl/system.c)). Aborted is this firmware's Alarm. Without it, a setting that keeps a fault from clearing could not be corrected, and a board with no devices connected could not be set up |
 | Settings persist across power cycles | Grbl: "All of these settings are persistent and kept in EEPROM" ([Grbl settings](https://github.com/gnea/grbl/blob/master/doc/markdown/settings.md)). Marlin's M500 saves "all configurable settings to EEPROM" ([Marlin M500](https://marlinfw.org/docs/gcode/M500.html)) |
 | The pin map is a compile-time board file | grblHAL: "Pin assignments and board specific config is in `*_map.h` files for each individual board" ([grblHAL ESP32](https://github.com/grblHAL/ESP32)) |
 | Wi-Fi credentials are stored in NVS and never in the code or the repository | F19 |
@@ -921,7 +922,7 @@ One command builds the firmware and installs it: `firmware/tools/update.sh`. The
 5. Waits until the robot is back with the new version and has confirmed it. A rollback is reported with the version that runs.
 
 - It never sends `hello`. The robot obeys the link that sent the latest `hello`, so a `hello` from the command would take the robot away from the dashboard.
-- The robot listens for an update only in Idle and Stopped. In any other state the uploader gets no answer, and the command says so after 10 s.
+- The robot listens for an update only in Idle, Stopped and Aborted. In any other state the uploader gets no answer, and the command says so after 10 s.
 - USB: `update.sh --usb` installs over the cable with `arduino-cli upload`. The command also does this by itself when the robot is not on the network, or needs this computer's key, and a Nano ESP32 is on the cable. The first install goes this way.
 
 | Exit code | Meaning |
@@ -931,7 +932,7 @@ One command builds the firmware and installs it: `firmware/tools/update.sh`. The
 | 3 | This computer has no update key, so only `--usb` can install |
 | 4 | The robot was not found on the network |
 | 5 | The robot needs one install over USB: no key, or another key |
-| 6 | The robot did not take the update: not in Idle or Stopped, or still confirming the last one |
+| 6 | The robot did not take the update: not in Idle, Stopped or Aborted, or still confirming the last one |
 | 7 | The new firmware was not confirmed; the robot runs the previous one |
 
 The program is `firmware/tools/update_robot.py`. Its decisions are tested on the laptop with the network replaced. The lookup, the upload and the USB install have not run against a board.
@@ -947,14 +948,14 @@ The update password is removed. Stuart chose this on 28 Nov. The signature stays
 
 What the robot gives up without the password, accepted with the decision:
 
-- Another device on the home Wi-Fi can start an upload while the robot is in Idle or Stopped. The robot receives it, the signature check fails and nothing is installed. The robot is busy for that time.
+- Another device on the home Wi-Fi can start an upload while the robot is in Idle, Stopped or Aborted. The robot receives it, the signature check fails and nothing is installed. The robot is busy for that time.
 - Such a device could send again an older build of Stuart's, if it had captured one from the network. Builds are not published.
 - Such a device can already command the robot, because the protocol link has no sign-in (U22). ESPHome states the same assumption: it "is designed for deployment on trusted networks such as home or business networks" (security guide).
 
 ### Update sequence
 
 1. The host, `firmware/tools/update.sh`, starts the update with the ArduinoOTA library's protocol, which ships with the Arduino core ([ArduinoOTA](https://github.com/espressif/arduino-esp32/blob/master/libraries/ArduinoOTA/src/ArduinoOTA.h)). The host sends an invitation over UDP. The robot then opens a TCP connection back to the host and fetches the image (`client.connect(_ota_ip, _ota_port)` in [ArduinoOTA.cpp](https://github.com/espressif/arduino-esp32/blob/master/libraries/ArduinoOTA/src/ArduinoOTA.cpp)). The laptop's firewall must allow that incoming connection.
-2. The firmware accepts an update only in Idle and Stopped, where the motor driver is disabled. An update writes flash, so it takes the flash mutex.
+2. The firmware accepts an update only in Idle, Stopped and Aborted, where the motor driver is disabled. An update from Aborted ends the fault state as a power cycle does, because the robot restarts. An update writes flash, so it takes the flash mutex.
 3. The image goes into the OTA app partition that is not running. Its MD5 checksum is checked before it is accepted ([Update library](https://github.com/espressif/arduino-esp32/blob/master/libraries/Update/src/Update.h)).
 4. Before the restart, the firmware records in NVS that the image arrived over Wi-Fi.
 5. The robot restarts into the new firmware, which starts as pending verification.
@@ -979,7 +980,7 @@ The update code is written and tested on the laptop. The robot's side compiles a
 
 | Detail | Choice | Source |
 | --- | --- | --- |
-| When the robot listens for an update | Only in Idle and Stopped, with Wi-Fi online and an update key built into the firmware. In every other state the firmware closes the update service, so an invitation is not kept for later | `end()` stops the service's UDP socket (ArduinoOTA.cpp). My design |
+| When the robot listens for an update | Only in Idle, Stopped and Aborted, with Wi-Fi online and an update key built into the firmware. In every other state the firmware closes the update service, so an invitation is not kept for later | `end()` stops the service's UDP socket (ArduinoOTA.cpp). Closing the service in the other states is my design. Aborted was added on 28 Nov so that a robot held there by a fault can take the firmware that repairs it. ESPHome's safe mode has the same purpose: after repeated failed starts "all components are disabled except serial logging, network (Wi-Fi or Ethernet) and the OTA component(s)", "allowing you a chance to correct it, perhaps by uploading a new binary" ([ESPHome safe mode](https://esphome.io/components/safe_mode/)). ESPHome fits because its devices are built and updated over Wi-Fi by their owner |
 | Start during an update | Refused with `updating` while an image is written | Step 2 |
 | Start before a new image is confirmed | Refused with `update_pending`. The motor driver stays disabled until the image is confirmed, usually a few seconds after start-up | Confirming writes flash (see No flash access while the motor turns). My design |
 | A second update before the first is confirmed | Not offered | ESP-IDF refuses it: "If the running app has not confirmed state. Before performing an update, the application must be valid" (esp\_ota\_ops.h) |
@@ -991,7 +992,7 @@ The update code is written and tested on the laptop. The robot's side compiles a
 | The library's own mDNS announcement | Turned off with `setMdnsEnabled(false)`, so that only the firmware's own code sets the robot's host name and service | `ArduinoOTA.begin()` starts an announcement by default (ArduinoOTA.cpp) |
 | The check "all its tasks run" | True for now, because this build has one task. Each FreeRTOS task will report in when the tasks exist | Step 6 |
 
-While an image is received, the library does not return to the firmware's main loop (`_runUpdate()` in ArduinoOTA.cpp), so nothing else runs for that time. That is acceptable because the motor driver is disabled in Idle and Stopped.
+While an image is received, the library does not return to the firmware's main loop (`_runUpdate()` in ArduinoOTA.cpp), so nothing else runs for that time. That is acceptable because the motor driver is disabled in Idle, Stopped and Aborted.
 
 ### Update signature (28 Nov)
 
@@ -1541,3 +1542,4 @@ Every link used in this document, by group. The Sparrows practice vault manual i
 - [RepRapFirmware, Platform.cpp](https://github.com/Duet3D/RepRapFirmware/blob/3.5-dev/src/Platform/Platform.cpp)
 - [OctoPrint, virtual printer](https://docs.octoprint.org/en/master/development/virtual_printer.html)
 - [grblHAL core, system.c](https://github.com/grblHAL/core/blob/master/system.c), [alarms.c](https://github.com/grblHAL/core/blob/master/alarms.c), [errors.c](https://github.com/grblHAL/core/blob/master/errors.c)
+- [Grbl, system.c](https://github.com/gnea/grbl/blob/master/grbl/system.c)

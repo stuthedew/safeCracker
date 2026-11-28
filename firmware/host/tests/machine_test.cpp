@@ -109,7 +109,7 @@ TEST(Settings, StartIsRefusedUntilEveryNeededSettingIsSet) {
   EXPECT_FALSE(r.w().stepper.enabled());
 }
 
-TEST(Settings, ChangeOnlyInIdleAndAreStored) {
+TEST(Settings, AreStoredAndRefusedInStopped) {
   Rig r;
   r.toIdle();
   EXPECT_TRUE(r.cmd("\"op\":\"set\",\"k\":\"torque_lim_unm\",\"v\":45000"));
@@ -127,6 +127,34 @@ TEST(Settings, ChangeOnlyInIdleAndAreStored) {
   ASSERT_TRUE(r.w().runUntil(State::Stopped, 100));
   EXPECT_FALSE(r.cmd("\"op\":\"set\",\"k\":\"torque_lim_unm\",\"v\":45000"));
   EXPECT_EQ(r.lastWhy, "wrong_state");
+}
+
+// A setting that keeps the robot in Aborted must be changeable there, as
+// Grbl takes its settings in Idle and in Alarm.
+TEST(Settings, RobotSettingsAlsoChangeInAborted) {
+  Rig r;
+  r.toIdle();
+  r.w().stepper.pressStopButton();
+  r.w().runMs(5);
+  ASSERT_EQ(r.m().state(), State::Aborted);
+  EXPECT_TRUE(r.cmd("\"op\":\"set\",\"k\":\"torque_lim_unm\",\"v\":45000"));
+  EXPECT_EQ(r.w().store.values["torque_lim_unm"], 45000);
+  EXPECT_TRUE(r.cmd("\"op\":\"unset\",\"k\":\"torque_lim_unm\""));
+  // The settings of one run are not robot settings.
+  EXPECT_FALSE(r.cmd("\"op\":\"set\",\"k\":\"grad\",\"v\":100"));
+  EXPECT_EQ(r.lastWhy, "wrong_state");
+  EXPECT_EQ(r.m().state(), State::Aborted);
+}
+
+TEST(Settings, ARobotWithNoDevicesTakesItsSettings) {
+  Rig r(sim::LockParams(), false);  // a new board on the bench
+  r.w().angle.magnetOk = false;
+  r.w().angle.readResult = safecracker::Status::IoError;
+  r.m().begin(safecracker::ResetReason::PowerOn);
+  r.w().runMs(600);
+  ASSERT_EQ(r.m().state(), State::Aborted);  // the self-test failed
+  EXPECT_TRUE(r.cmd("\"op\":\"set\",\"k\":\"run_cur_ma\",\"v\":800"));
+  EXPECT_EQ(r.w().store.values["run_cur_ma"], 800);
 }
 
 TEST(Commands, RefusedWithAReasonInTheWrongState) {

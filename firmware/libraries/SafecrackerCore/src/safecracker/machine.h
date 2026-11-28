@@ -104,7 +104,8 @@ class Machine : public FaultSink {
   // begin. Set to "update_pending" until a new image is confirmed, because
   // confirming writes flash.
   void holdStart(const char* why);
-  // An update may begin: Idle or Stopped, driver disabled, nothing held.
+  // An update may begin: Idle, Stopped or Aborted, driver disabled, nothing
+  // held. Aborted is included because the update may be the repair.
   bool updateAllowed() const;
   // The image's flash writes begin. Takes the flash mutex and refuses Start.
   // False, with nothing changed, if an update is not allowed.

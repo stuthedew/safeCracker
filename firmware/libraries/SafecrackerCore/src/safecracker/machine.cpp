@@ -1010,14 +1010,17 @@ void Machine::cmdMode(const Message& m) {
 
 void Machine::cmdSetting(const Message& m) {
   SAFECRACKER_ASSERT(m.op == Op::Set || m.op == Op::Unset);
-  // Settings change only in Idle.
-  if (state_ != State::Idle) {
-    out_.ack(m.id, false, "wrong_state");
-    return;
-  }
   Key k = Key::Count;
   if (!Settings::find(m.key, k)) {
     out_.ack(m.id, false, "unknown_key");
+    return;
+  }
+  // Settings change in Idle. Robot settings also change in Aborted, as
+  // Grbl takes its settings in Idle and in Alarm (system.c): a setting that
+  // keeps the fault from clearing could not be corrected otherwise.
+  const bool robot = Settings::def(k).layer == Layer::Robot;
+  if (state_ != State::Idle && !(robot && state_ == State::Aborted)) {
+    out_.ack(m.id, false, "wrong_state");
     return;
   }
   if (m.op == Op::Unset) {
@@ -1026,7 +1029,7 @@ void Machine::cmdSetting(const Message& m) {
     out_.ack(m.id, false, "out_of_range");
     return;
   }
-  if (Settings::def(k).layer == Layer::Robot) {
+  if (robot) {
     d_.flashMutex.lock();  // flash is written only under the flash mutex
     const Status s = settings_.save(k, d_.store);
     d_.flashMutex.unlock();
@@ -1045,7 +1048,8 @@ void Machine::holdStart(const char* why) {
 }
 
 bool Machine::updateAllowed() const {
-  return (state_ == State::Idle || state_ == State::Stopped) &&
+  return (state_ == State::Idle || state_ == State::Stopped ||
+          state_ == State::Aborted) &&
          !d_.stepper.enabled() && startHold_ == nullptr;
 }
 

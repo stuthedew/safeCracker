@@ -9,7 +9,7 @@ Done (steps 1 and 2 of the design's "Next steps"):
 - The Core: PackML state machine with Production and Manual modes, the host protocol, settings, sample pairing, the protection checks, and the contact-point fit.
 - The Simulation layer and a simulator the dashboard can connect to.
 - Host tests of the Core, and a test that drives the simulator over TCP.
-- A sketch that builds for the Nano ESP32, starts with the motor driver disabled, reports its version, and answers the protocol on the USB serial port. It has no device drivers yet, so its self-test fails and it stays in Aborted.
+- A sketch that builds for the Nano ESP32, starts with the motor driver disabled, reports its version, and answers the protocol on the USB serial port. It has no device drivers yet, so its self-test fails and it stays in Aborted. It takes robot settings and firmware updates there.
 - Wi-Fi: first-time setup over USB (Improv Wi-Fi), the protocol on a TCP server, and service discovery (mDNS and DNS-SD). The logic is in the Core and is tested on the host. The robot's side of it compiles but **has not run on a board yet**; "On-target checks" below lists what to check on the first board.
 - Firmware update over Wi-Fi (OTA), with a signature check on every image, confirmation of a new image and rollback, and one command that builds and installs (`tools/update.sh`). The decisions are in the Core and in `tools/update_robot.py`, and are tested on the host. The robot's side compiles but **has not run on a board yet**.
 
@@ -76,7 +76,7 @@ Host to robot:
 | `{"t":"resend","from":800}` | Asks again for samples from sequence number 800 (the last 10 s are kept) |
 | `{"t":"cmd","id":4,"op":"stop"}` | PackML command: `reset`, `start`, `stop`, `hold`, `unhold`, `abort`, `clear` |
 | `{"t":"cmd","id":5,"op":"mode","mode":"manual"}` | Unit mode, `production` or `manual`. Accepted in Stopped only |
-| `{"t":"cmd","id":6,"op":"set","k":"grad","v":100}` | Sets a setting. Accepted in Idle only |
+| `{"t":"cmd","id":6,"op":"set","k":"grad","v":100}` | Sets a setting. Accepted in Idle. Robot settings are also accepted in Aborted |
 | `{"t":"cmd","id":7,"op":"unset","k":"grad"}` | Returns a setting to its default, or to not set |
 | `{"t":"cmd","id":8,"op":"settings"}` | Asks for every setting |
 | `{"t":"cmd","id":9,"op":"dial","n":0}` | Dial position: the dial now shows number `n` (Set zero is `n` 0) |
@@ -135,13 +135,13 @@ Wi-Fi settings and scans are refused while the motor driver is enabled, because 
 **Firmware update.** Design: "Firmware update" and "How an update is started".
 
 - `firmware/tools/update.sh` builds the firmware and installs it. Over Wi-Fi it finds the robot by its DNS-SD service, sends the signed image, waits until the robot is back with the new version and has confirmed it, and prints the version. `--usb` installs over the cable; the command also does that by itself when the robot is not on the network, or needs this computer's key, and a Nano ESP32 is on the cable. `--host <address>` names the robot when discovery does not work, and `--force` sends a version the robot already runs.
-- Exit codes: 0 installed and confirmed, or already current; 1 the upload failed or a tool is missing; 3 no update key on this computer and no Nano ESP32 on USB; 4 robot not found; 5 the robot needs one install over USB (no key, or another key); 6 the robot did not take the update (not in Idle or Stopped, or still confirming the last one); 7 the new firmware was not confirmed and the robot runs the previous one.
+- Exit codes: 0 installed and confirmed, or already current; 1 the upload failed or a tool is missing; 3 no update key on this computer and no Nano ESP32 on USB; 4 robot not found; 5 the robot needs one install over USB (no key, or another key); 6 the robot did not take the update (not in Idle, Stopped or Aborted, or still confirming the last one); 7 the new firmware was not confirmed and the robot runs the previous one.
 - Every update image is signed, and the robot installs only an image whose signature matches the public key built into its firmware (design, "Update signature"). The key is ECDSA P-256. There is no update password (design, "One key, not two").
   - The first build on a computer makes the key. The private half goes into the operating system's credential store (Keychain, Credential Locker or Secret Service, through the `keyring` package) and is never written to a file. It never goes into the repository or a cloud session: a computer with no credential store gets no key, and its builds take no update over Wi-Fi.
   - `build.sh` writes the public half into `safecracker/update_public_key.h` (not in version control) and signs the image: `firmware/build/safecracker.ino.bin` is for USB, `firmware/build/safecracker.signed.bin` for Wi-Fi.
   - A new key reaches the robot with one install over USB. `update_key.py status` shows the key's fingerprint and age; `new --replace` destroys the key and makes another, which is due after three years or at once if the laptop is lost.
   - `build.sh` passes `safecracker/update_sign.h` to the compiler to switch on the Arduino core's signature check. That file explains why the core's documented switch (`build_opt.h` with `-DUPDATE_SIGN`) does not build for the Nano ESP32. The build stops if the check is not inside the image.
-- The robot listens for an update (ArduinoOTA, UDP port 3232) only in Idle and Stopped, with Wi-Fi online and a key built in. It connects back to the host for the image, so the host's firewall must allow that connection.
+- The robot listens for an update (ArduinoOTA, UDP port 3232) only in Idle, Stopped and Aborted, with Wi-Fi online and a key built in. In those states the motor driver is disabled. Aborted is included so that a robot kept there by a fault can still take the firmware that repairs it. It connects back to the host for the image, so the host's firewall must allow that connection.
 - Start is refused with `updating` while an image is written and with `update_pending` until a new image has confirmed itself. A new image confirms itself once its settings store opens and, if it arrived over Wi-Fi, it is back on Wi-Fi. After 60 s without that, the previous firmware returns and reports `rolled_back`.
 
 ### On-target checks
