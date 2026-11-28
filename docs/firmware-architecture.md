@@ -731,6 +731,30 @@ You asked for the experience of Bambu Studio finding and monitoring a printer ov
 
 The firmware side uses the Improv C++ SDK ([Improv code](https://www.improv-wifi.com/code/)). Improv packets start with the header `IMPROV`, so they share the USB serial port with the JSON Lines protocol. ESPHome shares one port the same way: "By default Improv shares the logger's serial port" ([ESPHome improv\_serial](https://esphome.io/components/improv_serial/)).
 
+### Details settled while writing the Wi-Fi code (28 Nov)
+
+The table above left some details open. Writing the code needed an answer for each. The firmware README lists the checks to run on the first board, because none of this has run on a board yet.
+
+| Detail | Choice | Source |
+| --- | --- | --- |
+| TCP port | 50505, on the robot and on the simulator. The dashboard reads the port from the DNS-SD record, so you type it only if discovery fails | Ports 49152 to 65535 "have been specifically set aside for local and dynamic use and cannot be assigned through IANA. Application software may simply use any dynamic port that is available on the local host, without any sort of assignment" ([RFC 6335](https://www.rfc-editor.org/rfc/rfc6335.txt), 8.1.2). The number inside the range is arbitrary (my choice). The simulator's first port, 8765, is assigned to another service, "Ultraseek HTTP" ([IANA registry](https://www.iana.org/assignments/service-names-port-numbers/service-names-port-numbers.xhtml?search=8765)), and using an assigned-range number without assignment "is never appropriate" ([RFC 7605](https://www.rfc-editor.org/rfc/rfc7605.txt), 7.8) |
+| Lines from a link that is not in command | Ignored, unless the line is `hello`. At power-on the USB link is in command | Follows from the row "Which link commands". A `ping` from another link must not keep a jog alive (my reasoning) |
+| TCP clients served at once | Two. A third connection replaces the one that is not in command | ESPHome's API server takes several clients, up to "the maximum number of simultaneous API connections allowed" ([ESPHome native API](https://esphome.io/components/api/)). Two is my choice: one dashboard, plus room for it to reconnect before its old connection has closed |
+| Small messages are sent at once (TCP\_NODELAY) | On | ESPHome's API server sets it for state messages and leaves it off only for log lines: "Log messages enable Nagle (NODELAY off) to coalesce small packets" ([api\_connection.cpp](https://github.com/esphome/esphome/blob/dev/esphome/components/api/api_connection.cpp)) |
+| Improv commands answered | Send Wi-Fi settings, request current state, request device information, request scanned Wi-Fi networks, get network state. Any other command gets the error "unknown RPC command" | [Improv via Serial](https://www.improv-wifi.com/serial/). ESPHome's device code answers the same five ([improv\_serial\_component.cpp](https://github.com/esphome/esphome/blob/dev/esphome/components/improv_serial/improv_serial_component.cpp)), and the firmware copies its packet layout and order of replies |
+| Time allowed to join a network | 30 s, then the error "unable to connect" | ESPHome: `WIFI_CONNECT_TIMEOUT_MS = 30000` ([improv\_serial\_component.h](https://github.com/esphome/esphome/blob/dev/esphome/components/improv_serial/improv_serial_component.h)) |
+| A half-received Improv packet | Dropped after 100 ms without a byte | ESPHome: `IMPROV_SERIAL_TIMEOUT = 100` (same file) |
+| After a failed attempt with new Wi-Fi settings | The robot rejoins the network it had | My addition. A mistyped passphrase should not take the robot off the network |
+| Wi-Fi settings while the motor driver is enabled | Refused. The robot reports the Improv state Stopped | Saving the passphrase writes flash (see No flash access while the motor turns). Improv defines Stopped as "Provisioning is unavailable" (Improv via Serial) |
+| Network list (scan) and joining | A scan stops the robot's attempts to join its stored network, and the robot starts them again afterwards. No scan runs while new settings are being tried | The Wi-Fi driver refuses both while it is connecting: "ESP\_ERR\_WIFI\_STATE: WiFi still connecting when invoke esp\_wifi\_scan\_start", and the same for `esp_wifi_set_config` ([esp\_wifi.h](https://github.com/espressif/esp-idf/blob/v5.5/components/esp_wifi/include/esp_wifi.h)) |
+| Reconnecting | Left to the Arduino core, which reconnects by itself after a lost connection | `_is_staReconnectableReason` in [STA.cpp](https://github.com/espressif/arduino-esp32/blob/master/libraries/WiFi/src/STA.cpp) lists the reasons it retries, among them `WIFI_REASON_BEACON_TIMEOUT` and `WIFI_REASON_NO_AP_FOUND` |
+| The robot's address, told to the host | A `wifi` event in the JSON Lines protocol: online or not, IP address, host name, port. Sent on a change and after each `hello` | My design. With it the dashboard can open the Wi-Fi link straight after USB setup, even where the network blocks mDNS. ESPHome passes the address to the host for the same purpose, as `{{ip_address}}` in its `next_url` ([ESPHome improv\_serial](https://esphome.io/components/improv_serial/)). Improv's own reply carries only a web page URL, and the robot has no web page |
+| Host name | `safecracker`, so the address is `safecracker.local`. Fixed | My choice: there is one robot |
+| Order of the TXT record | `txtvers=1` is added last in the code | Espressif's mDNS component puts each new pair in front of the earlier ones (`new_txt->next = srv->txt` in [mdns\_responder.c](https://github.com/espressif/esp-protocols/blob/master/components/mdns/mdns_responder.c)), and RFC 6763 wants `txtvers` first. An on-target check confirms the order |
+| Improv SDK and memory | The SDK reads each packet and builds each reply. Its reply builder allocates nothing. Its packet reader builds two strings for a Wi-Fi settings packet | [Improv C++ SDK](https://github.com/improv-wifi/sdk-cpp) 1.2.7, an unchanged copy in the repository. Libraries are outside the coding rules (see Coding rules) |
+
+The simulator's TCP stream stands for the USB port, so it answers Improv packets too. The dashboard's Wi-Fi setup can be developed against it before a robot exists.
+
 ### Wi-Fi behaviour
 
 - On a disconnect the firmware reconnects and reopens its server socket. "The most common event handle code for this event in application is to call esp\_wifi\_connect() to reconnect the Wi-Fi", and "the application callback can choose to close all sockets and re-create them" ([ESP-IDF Wi-Fi guide](https://docs.espressif.com/projects/esp-idf/en/v5.5/esp32s3/api-guides/wifi.html)).
@@ -887,7 +911,7 @@ Five of the rules shape this design:
 
 One exception: rule 9 says "Function pointers are not permitted" unless "there is a strong justification for their use". The HAL interfaces are C++ virtual functions, which are function pointers. F17 is the justification. The paper says its rules "primarily target C".
 
-The libraries (Arduino core, FastAccelStepper) are outside these rules.
+The libraries (Arduino core, FastAccelStepper, Improv SDK) are outside these rules.
 
 ## Unknown inputs, premortem and next steps
 
@@ -1195,6 +1219,19 @@ Every link used in this document, by group. The Sparrows practice vault manual i
 - [Klipper, configuration reference](https://www.klipper3d.org/Config_Reference.html)
 - [FastAccelStepper, esp32\_queue.cpp](https://github.com/gin66/FastAccelStepper/blob/master/src/pd_esp32/esp32_queue.cpp)
 - [FreeRTOS kernel book, chapter 8, resource management](https://github.com/FreeRTOS/FreeRTOS-Kernel-Book/blob/main/ch08.md)
+
+### Added with the Wi-Fi code of 28 Nov
+
+- [RFC 6335, Service Name and Transport Protocol Port Number Registry procedures](https://www.rfc-editor.org/rfc/rfc6335.txt)
+- [RFC 7605, Recommendations on Using Assigned Transport Port Numbers](https://www.rfc-editor.org/rfc/rfc7605.txt)
+- [IANA Service Name and Transport Protocol Port Number Registry](https://www.iana.org/assignments/service-names-port-numbers/service-names-port-numbers.xhtml)
+- [Improv C++ SDK](https://github.com/improv-wifi/sdk-cpp)
+- [Improv serial client SDK (the reference client)](https://github.com/improv-wifi/sdk-serial-js)
+- [ESPHome, improv\_serial\_component.cpp](https://github.com/esphome/esphome/blob/dev/esphome/components/improv_serial/improv_serial_component.cpp)
+- [ESPHome, api\_connection.cpp](https://github.com/esphome/esphome/blob/dev/esphome/components/api/api_connection.cpp)
+- [ESP-IDF, esp\_wifi.h](https://github.com/espressif/esp-idf/blob/v5.5/components/esp_wifi/include/esp_wifi.h)
+- [Arduino core for ESP32, STA.cpp](https://github.com/espressif/arduino-esp32/blob/master/libraries/WiFi/src/STA.cpp)
+- [Espressif mDNS component, mdns\_responder.c](https://github.com/espressif/esp-protocols/blob/master/components/mdns/mdns_responder.c)
 
 ### Added with application note AN001
 

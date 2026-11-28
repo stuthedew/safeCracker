@@ -12,6 +12,7 @@
 #include "sc/faults.h"
 #include "sc/fit.h"
 #include "sc/hal.h"
+#include "sc/links.h"
 #include "sc/packml.h"
 #include "sc/protocol.h"
 #include "sc/sampler.h"
@@ -34,6 +35,16 @@ enum class ResetReason : uint8_t {
   Other
 };
 const char* resetReasonName(ResetReason r);
+
+// Where the robot can be reached on the network. The host reads it over USB
+// when service discovery does not find the robot (my design; ESPHome's
+// Improv reply carries the device's address for the same reason).
+struct NetworkInfo {
+  bool online;
+  char ip[16];       // IPv4 address as text, empty when not online
+  const char* host;  // mDNS host name, without ".local"
+  uint16_t port;     // TCP port of the protocol
+};
 
 // Fixed by the design documents.
 constexpr int64_t kHeartbeatTimeoutUs = 1000000;  // host heartbeat timeout, 1 s
@@ -66,7 +77,7 @@ class Machine : public FaultSink {
     LoadCellAdc& loadCell;
     SampleLog& log;
     SettingsStore& store;
-    HostLink& link;
+    LinkSwitch& links;
     Sampler& sampler;
     Lockable& flashMutex;
   };
@@ -75,8 +86,13 @@ class Machine : public FaultSink {
 
   // Loads the settings and picks the initial state from the reset reason.
   void begin(ResetReason reason);
-  // One line from the host, without its newline.
-  void handleLine(const char* line, size_t len);
+  // One line from the host, without its newline. `link` is the number the
+  // LinkSwitch gave the link it arrived on. Only the active link is obeyed;
+  // a `hello` makes its link the active one.
+  void handleLine(const char* line, size_t len, size_t link = 0);
+  // The network state, whenever it may have changed. Reported on a change
+  // and after each `hello`.
+  void onNetwork(const NetworkInfo& n);
   // Every sample the Sampler finishes, in order.
   void onSample(const Sample& s);
   // Called at least every 10 ms: timeouts, state activities, move progress.
@@ -92,6 +108,8 @@ class Machine : public FaultSink {
   // Dial number at the opening index, in thousandths of a number.
   int32_t dialMnum() const;
   uint32_t badLines() const { return badLines_; }
+  // Lines that arrived on a link that is not the active one.
+  uint32_t ignoredLines() const { return ignoredLines_; }
 
  private:
   enum class MoveKind : uint8_t { None, Jog, Goto, Read };
@@ -194,6 +212,8 @@ class Machine : public FaultSink {
   int64_t lastDriverPollUs_ = 0;
   bool otpwReported_ = false;
   uint32_t badLines_ = 0;
+  uint32_t ignoredLines_ = 0;
+  NetworkInfo net_{false, "", "", 0};
 
   // Dial position
   bool zeroSet_ = false;

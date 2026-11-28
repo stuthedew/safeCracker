@@ -6,6 +6,8 @@
 #include "sc/faults.h"
 #include "sc/fit.h"
 #include "sc/hal.h"
+#include "sc/improv_serial.h"
+#include "sc/links.h"
 #include "sc/machine.h"
 #include "sc/packml.h"
 #include "sc/protocol.h"

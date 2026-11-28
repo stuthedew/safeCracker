@@ -7,6 +7,7 @@
 #pragma once
 #include <math.h>
 #include <stdint.h>
+#include <stdio.h>
 
 #include <map>
 #include <random>
@@ -233,6 +234,100 @@ class SimLog : public sc::RamLog {
   bool fail = false;
 };
 
+// A Wi-Fi station that joins the networks in `networks` when the passphrase
+// matches, `joinDelayUs` after join() is called.
+class SimWifi : public sc::WifiStation {
+ public:
+  struct Network {
+    std::string ssid;
+    std::string passphrase;  // empty: an open network
+    int8_t rssi;
+  };
+  explicit SimWifi(const sc::Clock& clock) : clock_(clock) {}
+
+  sc::Status join(const char* ssid, const char* passphrase) override {
+    ++joins;
+    joinedSsid = ssid;
+    readyUs_ = -1;
+    for (const Network& n : networks) {
+      if (n.ssid == ssid && n.passphrase == passphrase) {
+        readyUs_ = clock_.nowUs() + joinDelayUs;
+      }
+    }
+    return joinResult;
+  }
+  bool online() override { return readyUs_ >= 0 && clock_.nowUs() >= readyUs_; }
+  bool address(char* out, size_t size) override {
+    if (!online()) return false;
+    (void)snprintf(out, size, "%s", ip.c_str());
+    return true;
+  }
+  sc::Status startScan() override {
+    ++scans;
+    if (!online()) readyUs_ = -1;  // a scan ends a join that is under way
+    scanReadyUs_ = clock_.nowUs() + scanDelayUs;
+    return scanResultStatus;
+  }
+  int scanCount() override {
+    return clock_.nowUs() >= scanReadyUs_ ? static_cast<int>(networks.size())
+                                          : -1;
+  }
+  bool scanResult(int index, sc::WifiNetwork& out) override {
+    if (index < 0 || index >= static_cast<int>(networks.size())) return false;
+    const Network& n = networks[static_cast<size_t>(index)];
+    (void)snprintf(out.ssid, sizeof(out.ssid), "%s", n.ssid.c_str());
+    out.rssi = n.rssi;
+    out.secured = !n.passphrase.empty();
+    return true;
+  }
+
+  std::vector<Network> networks = {{"SimNet", "simulator", -52},
+                                   {"SimNet", "simulator", -71},
+                                   {"OpenNet", "", -60}};
+  std::string ip = "127.0.0.1";
+  std::string joinedSsid;
+  int joins = 0;
+  int scans = 0;
+  int64_t joinDelayUs = 2000000;
+  int64_t scanDelayUs = 1500000;
+  sc::Status joinResult = sc::Status::Ok;
+  sc::Status scanResultStatus = sc::Status::Ok;
+
+ private:
+  const sc::Clock& clock_;
+  int64_t readyUs_ = -1;
+  int64_t scanReadyUs_ = 0;
+};
+
+class MemCredentials : public sc::CredentialStore {
+ public:
+  bool load(char* ssidOut, char* passphraseOut) override {
+    if (ssid.empty()) return false;
+    (void)snprintf(ssidOut, sc::kSsidMax + 1, "%s", ssid.c_str());
+    (void)snprintf(passphraseOut, sc::kPassphraseMax + 1, "%s",
+                   passphrase.c_str());
+    return true;
+  }
+  sc::Status save(const char* ssidIn, const char* passphraseIn) override {
+    if (saveResult == sc::Status::Ok) {
+      ssid = ssidIn;
+      passphrase = passphraseIn;
+    }
+    return saveResult;
+  }
+  std::string ssid;
+  std::string passphrase;
+  sc::Status saveResult = sc::Status::Ok;
+};
+
+class ByteCapture : public sc::ByteSink {
+ public:
+  void writeBytes(const uint8_t* data, size_t len) override {
+    bytes.insert(bytes.end(), data, data + len);
+  }
+  std::vector<uint8_t> bytes;
+};
+
 // The whole robot on the host: Core, simulated HAL and simulated lock, on a
 // simulated clock. step() advances 1 ms.
 class World {
@@ -244,9 +339,10 @@ class World {
         log(logBuf_, kLogSamples),
         sampler(stepper, angle, log, spin),
         machine(sc::Machine::Deps{clock, stepper, angle, loadCell, log, store,
-                                  link != nullptr ? *link : capture, sampler,
-                                  flash},
-                sc::MachineConfig{kStepsPerRev, "sim", true}) {}
+                                  links, sampler, flash},
+                sc::MachineConfig{kStepsPerRev, "sim", true}) {
+    (void)links.add(link != nullptr ? *link : capture);
+  }
 
   // Torque the lock puts on the dial at `deg` while it turns in `dir`.
   double torqueMnm(double deg, int dir) const {
@@ -328,8 +424,8 @@ class World {
     }
     return machine.state() == s;
   }
-  void send(const std::string& line) {
-    machine.handleLine(line.c_str(), line.size());
+  void send(const std::string& line, size_t link = 0) {
+    machine.handleLine(line.c_str(), line.size(), link);
   }
 
   LockParams lock;
@@ -338,6 +434,7 @@ class World {
   NoLock flash;
   MemStore store;
   CaptureLink capture;
+  sc::LinkSwitch links;
   SimStepper stepper;
   SimAngle angle;
   SimLoadCell loadCell;

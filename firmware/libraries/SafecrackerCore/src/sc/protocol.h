@@ -108,6 +108,8 @@ class Reporter {
   void position(int32_t midMnum, int32_t leftMnum, int32_t rightMnum,
                 uint32_t seq);
   void pong(uint32_t n);
+  void network(bool online, const char* ip, const char* host, uint16_t port,
+               uint32_t seq);
   void setting(const SettingDef& d, bool isSet, int32_t value);
 
   // Lines that did not fit in kMaxLine bytes and were not sent.

@@ -4,7 +4,9 @@
 cmake_minimum_required(VERSION 3.20)
 project(safecracker_host LANGUAGES CXX)
 
-set(CMAKE_CXX_STANDARD 17)
+# C++20, as the Improv SDK's allocation-free reply builder needs std::span.
+# The robot build uses gnu++2b (the Espressif core's platform.txt).
+set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
@@ -41,10 +43,17 @@ file(GLOB SC_CORE_SOURCES CONFIGURE_DEPENDS ${SC_CORE_DIR}/sc/*.cpp)
 # All warnings on, and a warning fails the build (Power of Ten, rule 10).
 set(SC_WARNINGS -Wall -Wextra -Wpedantic -Wshadow -Werror)
 
+# The Improv SDK is a library: it is built without the firmware's warning
+# and analysis rules, and its header is a system header to the Core.
+set(SC_IMPROV_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../libraries/Improv/src)
+add_library(improv STATIC ${SC_IMPROV_DIR}/improv.cpp)
+target_include_directories(improv SYSTEM PUBLIC ${SC_IMPROV_DIR})
+
 # The Core plus the Simulation layer's handler for a failed assertion.
 add_library(sc_core STATIC ${SC_CORE_SOURCES} sim/assert_host.cpp)
 target_include_directories(sc_core PUBLIC ${SC_CORE_DIR})
 target_include_directories(sc_core SYSTEM PUBLIC ${SC_DEPS_DIR})
+target_link_libraries(sc_core PUBLIC improv)
 target_compile_options(sc_core PRIVATE ${SC_WARNINGS})
 
 add_executable(sc_simulator sim/sim_main.cpp)

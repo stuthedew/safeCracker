@@ -68,7 +68,7 @@ const char* resetReasonName(ResetReason r) {
 }
 
 Machine::Machine(const Deps& deps, const MachineConfig& config)
-    : d_(deps), cfg_(config), out_(deps.link) {
+    : d_(deps), cfg_(config), out_(deps.links) {
   d_.sampler.setFaultSink(this);
   memset(cp_, 0, sizeof(cp_));
 }
@@ -859,9 +859,29 @@ void Machine::reportSettings() {
   }
 }
 
-void Machine::handleLine(const char* line, size_t len) {
+void Machine::onNetwork(const NetworkInfo& n) {
+  SC_ASSERT(n.host != nullptr);
+  const bool changed = n.online != net_.online || n.port != net_.port ||
+                       strcmp(n.ip, net_.ip) != 0;
+  net_ = n;
+  if (changed) {
+    out_.network(net_.online, net_.ip, net_.host, net_.port, lastSeq_);
+  }
+}
+
+void Machine::handleLine(const char* line, size_t len, size_t link) {
   Message m{};
-  if (parser_.parse(line, len, m) != ParseResult::Ok) {
+  const ParseResult parsed = parser_.parse(line, len, m);
+  if (link != d_.links.active()) {
+    // "The firmware takes commands from whichever link sent the latest
+    // hello and streams data to it" (dashboard document).
+    if (parsed != ParseResult::Ok || m.type != MsgType::Hello) {
+      ++ignoredLines_;
+      return;
+    }
+    d_.links.select(link);
+  }
+  if (parsed != ParseResult::Ok) {
     ++badLines_;
     // A command that cannot be understood is refused, not met with silence,
     // when its id can be read. Grbl answers every line it cannot parse with
@@ -881,6 +901,9 @@ void Machine::handleLine(const char* line, size_t len) {
                    d_.sampler.angleMdeg(), d_.sampler.lastRaw());
       }
       reportSettings();
+      if (net_.port != 0) {
+        out_.network(net_.online, net_.ip, net_.host, net_.port, lastSeq_);
+      }
       break;
     case MsgType::Ping:
       out_.pong(m.n);

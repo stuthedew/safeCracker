@@ -9,7 +9,7 @@ set -eu
 cd "$(dirname "$0")/.."
 
 echo "== 1/3 formatting"
-find libraries host/sim host/tests safecracker \
+find libraries/SafecrackerCore host/sim host/tests safecracker \
   \( -name '*.h' -o -name '*.cpp' -o -name '*.ino' \) ! -name fw_version.h \
   -exec clang-format --dry-run --Werror {} +
 

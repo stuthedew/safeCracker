@@ -1,7 +1,8 @@
-// Target layer for the first bring-up step: "the board runs, reports its
-// firmware version, and answers over USB" (docs/firmware-architecture.md,
-// Next steps, step 2). The clock, the settings store and the USB link are
-// real. The sensors and the motor driver are stand-ins that report "not
+// Target layer for the bring-up step: "the board runs, reports its firmware
+// version, and answers over USB and then over Wi-Fi"
+// (docs/firmware-architecture.md, Next steps, step 2). The clock and the
+// settings store here are real, and target_net.h holds the USB port and the
+// network. The sensors and the motor driver are stand-ins that report "not
 // fitted", so the self-test fails and the state machine stays in Aborted
 // with the driver disabled. Their real drivers and the FreeRTOS tasks come
 // in the next steps.
@@ -49,42 +50,6 @@ class NvsStore : public sc::SettingsStore {
 
  private:
   Preferences prefs_;
-};
-
-// JSON Lines on the USB serial port.
-class UsbLink : public sc::HostLink {
- public:
-  void writeLine(const char* line, size_t len) override {
-    Serial.write(reinterpret_cast<const uint8_t*>(line), len);
-    Serial.write('\n');
-  }
-  // Returns a complete line (without its newline) when one has arrived.
-  bool readLine(const char*& line, size_t& len) {
-    while (Serial.available() > 0) {
-      const int c = Serial.read();
-      if (c == '\n') {
-        const bool ok = !overflow_;
-        len = used_;
-        used_ = 0;
-        overflow_ = false;
-        if (ok) {
-          buf_[len] = '\0';
-          line = buf_;
-          return true;
-        }
-      } else if (used_ < sc::kMaxLine) {
-        buf_[used_++] = static_cast<char>(c);
-      } else {
-        overflow_ = true;  // longer than 256 bytes: dropped up to the newline
-      }
-    }
-    return false;
-  }
-
- private:
-  char buf_[sc::kMaxLine + 1];
-  size_t used_ = 0;
-  bool overflow_ = false;
 };
 
 class NoAngleSensor : public sc::AngleSensor {

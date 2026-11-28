@@ -310,6 +310,21 @@ void Reporter::event(const char* code, uint32_t seq) {
   ReporterAccess::send(*this, doc);
 }
 
+void Reporter::network(bool online, const char* ip, const char* host,
+                       uint16_t port, uint32_t seq) {
+  SC_ASSERT(ip != nullptr && host != nullptr);
+  SC_DOC("evt");
+  doc["code"] = "wifi";
+  doc["s"] = seq;
+  doc["online"] = online;
+  if (online) {
+    doc["ip"] = ip;
+  }
+  doc["host"] = host;
+  doc["port"] = port;
+  ReporterAccess::send(*this, doc);
+}
+
 void Reporter::eventValue(const char* code, uint32_t seq, const char* field,
                           int32_t v) {
   SC_ASSERT(code != nullptr && field != nullptr);
