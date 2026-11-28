@@ -72,6 +72,12 @@ class Settings {
 
   static const SettingDef& def(Key k);
   static bool find(const char* name, Key& out);
+  // The TMC2209's rules between two SpreadCycle fields (datasheet, CHOPCONF):
+  // "%0001: 1 - use only with TBL >= 2", and "Effective HEND+HSTRT <= 16",
+  // where the effective values are HEND - 3 and HSTRT + 1. A value of -1 is
+  // not known, and a rule with an unknown value is not checked. Returns the
+  // other setting of the rule that `changed` breaks, or Key::Count.
+  static Key chopperConflict(Key changed, const ChopperDefaults& v);
 
   bool isSet(Key k) const { return set_[static_cast<size_t>(k)]; }
   // Value of a set key. Calling it for a key that is not set is a logic

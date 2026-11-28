@@ -172,9 +172,11 @@ class Tmc2209 : public StepperDriver {
   bool diagHigh() { return port_.diagHigh(); }
   // The motor supply from the last stopButtonPressed(), in millivolts.
   int32_t supplyMv() const { return supplyMv_.load(); }
+  Status chopperDefaults(ChopperDefaults& out) override;
 
  protected:
   Status doConfigure(const DriverConfig& c) override;
+  Status readDefaults(tmc2209::ChipDefaults& d);
   Status doEnable() override;
   void doDisable() override;
   Status doSetSpeed(uint32_t mHz) override;
@@ -198,6 +200,9 @@ class Tmc2209 : public StepperDriver {
   Tmc2209Port& port_;
   StepGenerator& steps_;
   Tmc2209Board board_;
+  // From the last OTP_READ that succeeded. Used by the Machine's task only.
+  tmc2209::ChipDefaults defaults_{};
+  bool defaultsKnown_ = false;
   int ifcnt_ = -1;  // last IFCNT read, -1 = unknown
   std::atomic<bool> enableCommanded_{false};
   bool supplyLow_ = true;  // until a reading shows 10.0 V

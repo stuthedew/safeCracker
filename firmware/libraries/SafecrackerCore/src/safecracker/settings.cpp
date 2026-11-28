@@ -129,6 +129,19 @@ Status Settings::set(Key k, int32_t value) {
   return Status::Ok;
 }
 
+Key Settings::chopperConflict(Key changed, const ChopperDefaults& v) {
+  const bool toffTbl = changed == Key::ScToff || changed == Key::ScTbl;
+  const bool hyst = changed == Key::ScHstrt || changed == Key::ScHend;
+  if (toffTbl && v.toff == 1 && v.tbl != -1 && v.tbl < 2) {
+    return changed == Key::ScToff ? Key::ScTbl : Key::ScToff;
+  }
+  if (hyst && v.hstrt != -1 && v.hend != -1 &&
+      (v.hend - 3) + (v.hstrt + 1) > 16) {
+    return changed == Key::ScHstrt ? Key::ScHend : Key::ScHstrt;
+  }
+  return Key::Count;
+}
+
 void Settings::unset(Key k) {
   const size_t i = static_cast<size_t>(k);
   if (i < kKeyCount) {

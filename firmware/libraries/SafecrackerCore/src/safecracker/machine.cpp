@@ -1187,6 +1187,51 @@ void Machine::cmdMode(const Message& m) {
   out_.state(state_, mode_, lastSeq_, holdWhy());
 }
 
+// True when the value would leave two SpreadCycle settings that the driver
+// refuses as a pair. `why` then names the other setting and the value it
+// has: "conflict:sc_tbl=1". The check comes when the value is set, as the
+// range check does (settings.cpp), and it is made on the settings as they
+// would be after this one change, as a NETCONF server checks its
+// constraints "at the end of the <edit-config>" (RFC 7950, 8.3.3). A
+// setting left at -1 takes the chip's own value, read from the chip. If the
+// chip has never answered, a rule with such a setting waits for Start,
+// where the driver checks every setting again (fault driver_settings).
+bool Machine::chopperConflict(Key k, int32_t value, char* why, size_t size) {
+  SAFECRACKER_ASSERT(why != nullptr && size >= 32);
+  static constexpr Key kKeys[4] = {Key::ScToff, Key::ScTbl, Key::ScHstrt,
+                                   Key::ScHend};
+  int32_t v[4];
+  bool mine = false;
+  for (size_t i = 0; i < 4; ++i) {
+    v[i] = kKeys[i] == k ? value : settings_.get(kKeys[i]);
+    mine = mine || kKeys[i] == k;
+  }
+  const SettingDef& def = Settings::def(k);
+  if (!mine || value < def.min || value > def.max) {
+    return false;  // not a SpreadCycle setting, or refused as out of range
+  }
+  ChopperDefaults d{-1, -1, -1, -1};
+  if (d_.stepper.chopperDefaults(d) != Status::Ok) {
+    d = {-1, -1, -1, -1};  // not known: those rules wait for Start
+  }
+  const ChopperDefaults eff{
+      v[0] == -1 ? d.toff : v[0], v[1] == -1 ? d.tbl : v[1],
+      v[2] == -1 ? d.hstrt : v[2], v[3] == -1 ? d.hend : v[3]};
+  const Key other = Settings::chopperConflict(k, eff);
+  if (other == Key::Count) {
+    return false;
+  }
+  const int32_t otherValue = other == Key::ScToff    ? eff.toff
+                             : other == Key::ScTbl   ? eff.tbl
+                             : other == Key::ScHstrt ? eff.hstrt
+                                                     : eff.hend;
+  const int n =
+      snprintf(why, size, "conflict:%s=%ld", Settings::def(other).name,
+               static_cast<long>(otherValue));
+  SAFECRACKER_ASSERT(n > 0 && n < static_cast<int>(size));
+  return true;
+}
+
 void Machine::cmdSetting(const Message& m) {
   SAFECRACKER_ASSERT(m.op == Op::Set || m.op == Op::Unset);
   Key k = Key::Count;
@@ -1209,6 +1254,12 @@ void Machine::cmdSetting(const Message& m) {
   // so it must be the current the motor gets.
   const bool overCurrent = k == Key::RunCurrentMa && cfg_.maxRunCurrentMa > 0 &&
                            m.value > cfg_.maxRunCurrentMa;
+  char conflict[40];
+  if (chopperConflict(k, m.op == Op::Unset ? -1 : m.value, conflict,
+                      sizeof(conflict))) {
+    out_.ack(m.id, false, conflict);
+    return;
+  }
   if (m.op == Op::Unset) {
     settings_.unset(k);
   } else if (overCurrent || settings_.set(k, m.value) != Status::Ok) {

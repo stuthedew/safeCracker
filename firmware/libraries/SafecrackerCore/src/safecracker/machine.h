@@ -198,6 +198,7 @@ class Machine : public FaultSink {
 
   // State machine
   void enter(State s);
+  bool chopperConflict(Key k, int32_t value, char* why, size_t size);
   const char* holdWhy() const;
   void complete();
   void command(Command c, uint32_t id, bool fromHost);
