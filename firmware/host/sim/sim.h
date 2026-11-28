@@ -130,8 +130,17 @@ class CaptureLink : public safecracker::HostLink {
     if (FILE* wire = unitWireLog()) {
       (void)fprintf(wire, "< %.*s\n", static_cast<int>(len), line);
     }
+    if (roomBytes != SIZE_MAX) {
+      const size_t cost = len + safecracker::kQueuedLineOverhead;
+      roomBytes -= cost < roomBytes ? cost : roomBytes;
+    }
   }
+  size_t room() const override { return roomBytes; }
   std::vector<std::string> lines;
+  // A test sets this to stand in for the robot's queue of lines: each line
+  // takes its cost from it, and the test gives room back as the sending
+  // task would.
+  size_t roomBytes = SIZE_MAX;
 };
 
 // Step pulse generator and driver. Trapezoidal speed profile.

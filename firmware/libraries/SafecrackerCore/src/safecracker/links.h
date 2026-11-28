@@ -64,6 +64,13 @@ constexpr size_t kMaxLinks = 3;
 // space for telemetry in one loop (GCS.h, "MIN(_port->txspace(), 8192U)").
 constexpr size_t kQueuedLineOverhead = 5;
 constexpr size_t kOutboundQueueBytes = 8192;
+// The part of the queue that a long answer sent in portions (`resend`)
+// leaves free, so that the answer to a message that arrives meanwhile
+// still fits. It is the queue's lower bound above, and the same host test
+// checks it. ArduPilot keeps a share of its link for other traffic in the
+// same way: a requested parameter list may "use at most 30% of bandwidth"
+// (GCS_Param.cpp, queued_param_send).
+constexpr size_t kAnswerReserveBytes = kOutboundQueueBytes / 2;
 
 // Sends every line to the active link. The Machine makes a link active when
 // that link sends `hello`.
@@ -77,6 +84,8 @@ class LinkSwitch : public HostLink {
   size_t active() const { return active_.load(); }
   size_t count() const { return count_; }
   void writeLine(const char* line, size_t len) override;
+  // The active link's room.
+  size_t room() const override;
 
  private:
   HostLink* links_[kMaxLinks] = {};
