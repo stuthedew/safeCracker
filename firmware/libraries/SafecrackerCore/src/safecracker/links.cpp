@@ -49,8 +49,9 @@ void LinkSwitch::select(size_t link) {
 
 void LinkSwitch::writeLine(const char* line, size_t len) {
   SAFECRACKER_ASSERT(line != nullptr);
-  if (active_ < count_) {
-    links_[active_]->writeLine(line, len);
+  const size_t active = active_.load();
+  if (active < count_) {
+    links_[active]->writeLine(line, len);
   }
 }
 
