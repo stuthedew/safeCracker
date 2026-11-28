@@ -10,11 +10,12 @@
 // the Simulation layer prints the place and ends the program.
 #pragma once
 
-namespace sc {
+namespace safecracker {
 
 [[noreturn]] void assertFailed(const char* file, int line);
 
-}  // namespace sc
+}  // namespace safecracker
 
-#define SC_ASSERT(cond) \
-  ((cond) ? static_cast<void>(0) : ::sc::assertFailed(__FILE__, __LINE__))
+#define SAFECRACKER_ASSERT(cond) \
+  ((cond) ? static_cast<void>(0) \
+          : ::safecracker::assertFailed(__FILE__, __LINE__))

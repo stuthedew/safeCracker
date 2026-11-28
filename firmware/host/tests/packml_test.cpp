@@ -1,16 +1,16 @@
 // All transitions coverage (ISTQB syllabus 4.0.1, section 4.2.4): every
 // valid transition is exercised and every command is attempted in every
 // state where it is not valid, in both unit modes.
-#include "sc/packml.h"
+#include "safecracker/packml.h"
 
 #include <gtest/gtest.h>
 
 #include <map>
 #include <tuple>
 
-using sc::Command;
-using sc::State;
-using sc::UnitMode;
+using safecracker::Command;
+using safecracker::State;
+using safecracker::UnitMode;
 
 namespace {
 
@@ -54,14 +54,15 @@ TEST_P(Transitions, EveryCommandInEveryState) {
   const UnitMode mode = GetParam();
   const auto valid = validTransitions(mode);
   int accepted = 0;
-  for (uint8_t sv = sc::kStateValueMin; sv <= sc::kStateValueMax; ++sv) {
-    for (uint8_t c = 0; c < sc::kCommandCount; ++c) {
+  for (uint8_t sv = safecracker::kStateValueMin;
+       sv <= safecracker::kStateValueMax; ++sv) {
+    for (uint8_t c = 0; c < safecracker::kCommandCount; ++c) {
       const State s = static_cast<State>(sv);
       const Command cmd = static_cast<Command>(c);
-      const sc::Transition t = sc::onCommand(s, mode, cmd);
+      const safecracker::Transition t = safecracker::onCommand(s, mode, cmd);
       const auto it = valid.find({s, cmd});
-      SCOPED_TRACE(std::string(sc::stateName(s)) + " + " +
-                   sc::commandName(cmd));
+      SCOPED_TRACE(std::string(safecracker::stateName(s)) + " + " +
+                   safecracker::commandName(cmd));
       if (it == valid.end()) {
         EXPECT_FALSE(t.accepted);
         EXPECT_EQ(t.next, s);
@@ -88,11 +89,12 @@ TEST_P(Transitions, StateComplete) {
     expected[State::Unholding] = State::Execute;
     expected[State::Completing] = State::Complete;
   }
-  for (uint8_t sv = sc::kStateValueMin; sv <= sc::kStateValueMax; ++sv) {
+  for (uint8_t sv = safecracker::kStateValueMin;
+       sv <= safecracker::kStateValueMax; ++sv) {
     const State s = static_cast<State>(sv);
     State next = s;
-    const bool ends = sc::onStateComplete(s, mode, next);
-    SCOPED_TRACE(sc::stateName(s));
+    const bool ends = safecracker::onStateComplete(s, mode, next);
+    SCOPED_TRACE(safecracker::stateName(s));
     EXPECT_EQ(ends, expected.count(s) == 1);
     if (ends) {
       EXPECT_EQ(next, expected[s]);
@@ -105,10 +107,11 @@ INSTANTIATE_TEST_SUITE_P(Modes, Transitions,
                                            UnitMode::Manual));
 
 TEST(Packml, ModeChangeOnlyInStopped) {
-  for (uint8_t sv = sc::kStateValueMin; sv <= sc::kStateValueMax; ++sv) {
+  for (uint8_t sv = safecracker::kStateValueMin;
+       sv <= safecracker::kStateValueMax; ++sv) {
     const State s = static_cast<State>(sv);
-    EXPECT_EQ(sc::modeChangeAllowed(s), s == State::Stopped)
-        << sc::stateName(s);
+    EXPECT_EQ(safecracker::modeChangeAllowed(s), s == State::Stopped)
+        << safecracker::stateName(s);
   }
 }
 
@@ -130,15 +133,15 @@ TEST(Packml, StateValuesMatchOpc30050AnnexB) {
 }
 
 TEST(Packml, CommandNamesRoundTrip) {
-  for (uint8_t c = 0; c < sc::kCommandCount; ++c) {
+  for (uint8_t c = 0; c < safecracker::kCommandCount; ++c) {
     Command parsed = Command::Reset;
-    ASSERT_TRUE(
-        sc::parseCommand(sc::commandName(static_cast<Command>(c)), parsed));
+    ASSERT_TRUE(safecracker::parseCommand(
+        safecracker::commandName(static_cast<Command>(c)), parsed));
     EXPECT_EQ(static_cast<uint8_t>(parsed), c);
   }
   Command parsed = Command::Reset;
-  EXPECT_FALSE(sc::parseCommand("jump", parsed));
-  EXPECT_FALSE(sc::parseCommand(nullptr, parsed));
+  EXPECT_FALSE(safecracker::parseCommand("jump", parsed));
+  EXPECT_FALSE(safecracker::parseCommand(nullptr, parsed));
 }
 
 }  // namespace
@@ -146,6 +149,7 @@ TEST(Packml, CommandNamesRoundTrip) {
 // Power of Ten rule 5: a failed assertion stops the program. On the robot
 // that is a panic, and the firmware starts again in Aborted.
 TEST(AssertDeathTest, FailedAssertionStopsTheProgram) {
-  EXPECT_DEATH((void)sc::commandName(static_cast<sc::Command>(99)),
-               "assertion failed");
+  EXPECT_DEATH(
+      (void)safecracker::commandName(static_cast<safecracker::Command>(99)),
+      "assertion failed");
 }

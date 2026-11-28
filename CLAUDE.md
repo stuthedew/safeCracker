@@ -11,5 +11,5 @@ Hobby robot that opens Stuart's own combination safes by manipulation. The proje
 Run from the repository root. `firmware/README.md` has the rest.
 
 - Every host check (format, warnings as errors, tests, clang-tidy): `firmware/tools/check.sh`
-- One group of tests, after a check has built them: `firmware/host/build/sc_tests --gtest_filter='Faults.*'`
+- One group of tests, after a check has built them: `firmware/host/build/safecracker_tests --gtest_filter='Faults.*'`
 - Robot build (needs Arduino CLI): `firmware/tools/build.sh`

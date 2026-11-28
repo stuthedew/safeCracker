@@ -8,7 +8,7 @@
 
 #include <atomic>
 
-namespace sc {
+namespace safecracker {
 
 enum class Status : uint8_t {
   Ok = 0,
@@ -220,4 +220,57 @@ class HostLink {
   virtual void writeLine(const char* line, size_t len) = 0;
 };
 
-}  // namespace sc
+// Raw bytes to the host on the USB serial port. Improv packets share that
+// port with the JSON Lines protocol ("Host communication").
+class ByteSink {
+ public:
+  virtual ~ByteSink() = default;
+  virtual void writeBytes(const uint8_t* data, size_t len) = 0;
+};
+
+// The longest network name and passphrase the Arduino core's station accepts
+// (WiFi/src/STA.cpp: "SSID too long or missing!" above 32 characters,
+// "passphrase too long!" above 64).
+constexpr size_t kSsidMax = 32;
+constexpr size_t kPassphraseMax = 64;
+
+struct WifiNetwork {
+  char ssid[kSsidMax + 1];
+  int8_t rssi;   // dBm
+  bool secured;  // needs a passphrase
+};
+
+// Wi-Fi station (the Arduino core's WiFi library on the robot). Station mode
+// only: the robot never runs as an access point (F11).
+class WifiStation {
+ public:
+  virtual ~WifiStation() = default;
+  // Starts joining a network and returns at once. The station keeps trying
+  // to rejoin it after a disconnect.
+  virtual Status join(const char* ssid, const char* passphrase) = 0;
+  // True once the network given to the last join() is joined and the robot
+  // has an IP address.
+  virtual bool online() = 0;
+  // The robot's IPv4 address as text, at most 15 characters. False when
+  // not online.
+  virtual bool address(char* out, size_t size) = 0;
+  // Starts a scan. A station that is still trying to join stops trying;
+  // the caller calls join() again afterwards.
+  virtual Status startScan() = 0;
+  // Networks found by the last scan, or -1 while it runs.
+  virtual int scanCount() = 0;
+  virtual bool scanResult(int index, WifiNetwork& out) = 0;
+};
+
+// The network name and passphrase, kept in the firmware's own non-volatile
+// storage. The Wi-Fi driver keeps its copy in memory only ("No flash access
+// while the motor turns", item 6).
+class CredentialStore {
+ public:
+  virtual ~CredentialStore() = default;
+  // Buffers of kSsidMax + 1 and kPassphraseMax + 1 bytes.
+  virtual bool load(char* ssid, char* passphrase) = 0;
+  virtual Status save(const char* ssid, const char* passphrase) = 0;
+};
+
+}  // namespace safecracker

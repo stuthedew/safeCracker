@@ -4,21 +4,23 @@ Firmware for the safe-manipulation robot's controller, an Arduino Nano ESP32. Th
 
 ## Status
 
-Done (steps 1 and 2 of the design's "Next steps", USB only):
+Done (steps 1 and 2 of the design's "Next steps"):
 
 - The Core: PackML state machine with Production and Manual modes, the host protocol, settings, sample pairing, the protection checks, and the contact-point fit.
 - The Simulation layer and a simulator the dashboard can connect to.
 - Host tests of the Core, and a test that drives the simulator over TCP.
 - A sketch that builds for the Nano ESP32, starts with the motor driver disabled, reports its version, and answers the protocol on the USB serial port. It has no device drivers yet, so its self-test fails and it stays in Aborted.
+- Wi-Fi: first-time setup over USB (Improv Wi-Fi), the protocol on a TCP server, and service discovery (mDNS and DNS-SD). The logic is in the Core and is tested on the host. The robot's side of it compiles but **has not run on a board yet**; "On-target checks" below lists what to check on the first board.
 
-Not done yet, in the design's bring-up order: Wi-Fi, Improv, mDNS and OTA; the AS5600, HX711, TMC2209 and FRAM drivers; the FreeRTOS tasks; run storage, checkpoints and resume; procedure phases 1 and 3 to 8 (the Core does phase 2, the readings at one position); the check of every message against the dashboard's JSON Schema.
+Not done yet, in the design's bring-up order: the AS5600, HX711, TMC2209 and FRAM drivers; the FreeRTOS tasks; run storage, checkpoints and resume; procedure phases 1 and 3 to 8 (the Core does phase 2, the readings at one position); OTA update and its rollback test (step 7 of "Next steps"); the check of every message against the dashboard's JSON Schema.
 
 ## Layout
 
 | Path | What it is |
 | --- | --- |
-| `libraries/SafecrackerCore/src/sc/` | Core. Plain C++17 with no Arduino, ESP-IDF or FreeRTOS headers, so it builds for the robot and for the host. `hal.h` holds the HAL interfaces |
-| `safecracker/` | Target layer: the Arduino sketch, the board header and the build profile (`sketch.yaml`) |
+| `libraries/SafecrackerCore/src/safecracker/` | Core. Plain C++20 with no Arduino, ESP-IDF or FreeRTOS headers, so it builds for the robot and for the host. `hal.h` holds the HAL interfaces. The folder has the name of the code's namespace, `safecracker`: headers in `src/` itself are a library's public face, and the Arduino library specification says to "place internal header files in a subfolder of the src/ folder" |
+| `libraries/Improv/` | The Improv Wi-Fi C++ SDK 1.2.7, an unchanged copy (Apache 2.0). Its `README.md` says where it came from |
+| `safecracker/` | Target layer: the Arduino sketch, the board header, the build profile (`sketch.yaml`), and `target_net.h` (Wi-Fi, USB port, TCP server, service discovery) |
 | `host/sim/` | Simulation layer: simulated lock, motor and sensors, and the simulator program |
 | `host/tests/` | Host tests |
 | `tools/` | `check.sh` (every host check), `build.sh` (robot build) and `reading_stop_check.py` (the calculation behind the stop rise of a reading) |
@@ -30,26 +32,28 @@ Run from the repository root.
 | To | Command |
 | --- | --- |
 | Run every host check | `firmware/tools/check.sh` |
-| Run one group of tests | `firmware/host/build/sc_tests --gtest_filter='Faults.*'` |
+| Run one group of tests | `firmware/host/build/safecracker_tests --gtest_filter='Faults.*'` |
 | Run the simulator test only | `firmware/tools/check.sh -R sil_protocol` |
 | Build the robot firmware | `firmware/tools/build.sh` |
 | Build and upload over USB | `firmware/tools/build.sh --upload -p <port>` (`arduino-cli board list` shows the port) |
-| Start the simulator | `firmware/host/build/sc_simulator --preset` |
+| Start the simulator | `firmware/host/build/safecracker_simulator --preset` |
 | Format the code | `clang-format -i <files>` |
 
 `check.sh` runs three things and stops at the first failure: formatting (clang-format), the build with warnings as errors followed by the tests, and static analysis (clang-tidy, findings as errors). It takes about a minute.
 
-Tools: [Arduino CLI](https://docs.arduino.cc/arduino-cli/installation/) 1.3.0 or later (built with 1.6.0), CMake 3.20 or later, a C++17 compiler, clang-format and clang-tidy (checked with LLVM 18), Python 3. The first robot build downloads the board package and the libraries pinned in `safecracker/sketch.yaml`. The first host build downloads ArduinoJson, and GoogleTest when it is not installed. The simulator test compares the robot's fit with the dashboard's package when `piecewise-regression` is installed (`pip install piecewise-regression`) and skips that comparison otherwise.
+Tools: [Arduino CLI](https://docs.arduino.cc/arduino-cli/installation/) 1.3.0 or later (built with 1.6.0), CMake 3.20 or later, a C++20 compiler, clang-format and clang-tidy (checked with LLVM 18), Python 3. The first robot build downloads the board package and the libraries pinned in `safecracker/sketch.yaml`. The first host build downloads ArduinoJson, and GoogleTest when it is not installed. The simulator test compares the robot's fit with the dashboard's package when `piecewise-regression` is installed (`pip install piecewise-regression`) and skips that comparison otherwise.
 
 ## Simulator
 
-`sc_simulator` is the Core with a simulated lock. It serves the protocol on TCP port 8765 of this computer only. Its `hello` message carries `"sim":true`.
+`safecracker_simulator` is the Core with a simulated lock. It serves the protocol on TCP port 50505 of this computer only. Its `hello` message carries `"sim":true`.
+
+The TCP stream stands for the robot's USB serial port, so it also answers Improv Wi-Fi packets. pySerial opens it as `socket://127.0.0.1:50505`. The simulated station knows the network `SimNet` with the passphrase `simulator` and the open network `OpenNet`, and joins 2 s after it gets the right credentials.
 
 | Option | Meaning |
 | --- | --- |
 | `--preset` | Fills in the robot settings for the simulated rig, so Start is not refused. Without it every unknown input is not set, as on a new robot |
 | `--speed N` | Runs N times faster than real time (1 to 100) |
-| `--port N` | TCP port (default 8765) |
+| `--port N` | TCP port (default 50505) |
 | `--left N`, `--right N` | Contact points of the simulated lock, in degrees (default 36 and 72, numbers 10 and 20 on a 100-graduation dial) |
 | `--hard-stop N` | Adds a hard stop at N degrees |
 | `--seed N` | Seed of the simulated noise |
@@ -94,8 +98,47 @@ Robot to host:
 | `{"t":"evt","code":"reading_rejected",…}` | A reading failed four times in a row; the robot is holding |
 | `{"t":"set","k":"grad","v":null,"u":"graduations","layer":"run"}` | One setting. `null` means not set |
 | `{"t":"pong","n":7}` | Answer to `ping` |
+| `{"t":"evt","code":"wifi","online":true,"ip":"192.168.1.23","host":"safecracker","port":50505,…}` | Where the robot is on the network. Sent on a change and after each `hello`. `ip` is absent while the robot is not online |
 
 Start is refused with `not_set:<key>` while a setting it needs has no value (F20), and a run is refused with `dial_position_not_set` until the dial position is set.
+
+## Links and Wi-Fi
+
+Design: "Host communication". The sources of each choice are in the design document; the code comments name the source files.
+
+**Which link the robot obeys.** USB and each TCP client are separate links. The robot obeys the link that sent the latest `hello` and sends everything to that link. A line from any other link is ignored unless it is a `hello`. At power-on the USB link is the active one.
+
+**TCP.** The robot listens on port 50505 and serves two clients at once, so a new connection is never refused while an old one is still open. The simulator uses the same port.
+
+**Service discovery.** Host name `safecracker.local`. Service type `_safecracker._tcp`, instance name `safeCracker`, TXT record `txtvers=1`, `fw=<version>`, `proto=1`.
+
+**First-time Wi-Fi setup.** [Improv Wi-Fi over serial](https://www.improv-wifi.com/serial/) on the USB port, which it shares with the JSON lines. A packet can start only at the start of a line.
+
+| Improv command | Answer |
+| --- | --- |
+| `0x01` Send Wi-Fi settings | State Provisioning, then Provisioned and an empty result once the network is joined (the name and passphrase are saved at that moment). After 30 s without joining: error "unable to connect", state Ready, and the robot goes back to the network it had |
+| `0x02` Request current state | Ready (`0x02`), Provisioning (`0x03`) or Provisioned (`0x04`). Stopped (`0x00`) while the motor driver is enabled |
+| `0x03` Request device information | `safeCracker`, the firmware version, `Arduino Nano ESP32`, `safecracker` |
+| `0x04` Request scanned Wi-Fi networks | One result per network name (name, signal in dBm, `YES` or `NO` for "needs a passphrase"), then an empty result. A scan takes a few seconds |
+| `0x07` Get network state | `2` (has Wi-Fi) or `3` (has Wi-Fi and is online). No URL, because the robot has no web page |
+| Any other | Error "unknown RPC command" |
+
+Wi-Fi settings and scans are refused while the motor driver is enabled, because saving the passphrase writes flash ("No flash access while the motor turns"). The passphrase is kept in the robot's non-volatile storage, in plain text as ESPHome keeps it, and never in this repository.
+
+### On-target checks
+
+None of the robot's network code has run on a board. On the first Nano ESP32 (no carrier board or motor needed), check in this order:
+
+1. USB: `hello` is answered, and the `evt` `wifi` line shows `"online":false`.
+2. Improv: device information, a scan that lists the home network, then Wi-Fi settings. Expect Provisioned within 30 s and an `evt` `wifi` line with the robot's address.
+3. A wrong passphrase gives "unable to connect" after 30 s.
+4. After a power cycle the robot joins the network by itself.
+5. Discovery: `dns-sd -L safeCracker _safecracker._tcp` (macOS) shows port 50505 and a TXT record that starts with `txtvers=1`. The order depends on Espressif's mDNS code, which the firmware assumes puts the newest pair first.
+6. TCP: `nc safecracker.local 50505`, send `{"t":"hello","proto":1}`, and the reply arrives there and no longer on USB.
+7. Router off and on again: the robot comes back and a new TCP connection works.
+8. A scan and new Wi-Fi settings while the stored network is out of reach. The firmware stops the driver's own connection attempts first, because the driver refuses both while it is connecting.
+
+Until the FreeRTOS tasks exist the network runs in the same loop as everything else, and a stalled TCP client can hold that loop for seconds. That is acceptable only while no motor driver is fitted.
 
 ## Coding rules
 
@@ -103,9 +146,9 @@ The design's "Coding rules" section applies: the [Power of Ten](https://spinroot
 
 | Rule | How it is checked |
 | --- | --- |
-| 3. No dynamic memory after initialization | ArduinoJson takes its memory from a fixed arena (`protocol.cpp`); the Core has no `new` or `malloc` |
+| 3. No dynamic memory after initialization | ArduinoJson takes its memory from a fixed arena (`protocol.cpp`); the Core has no `new` or `malloc`. Libraries are outside the rules (design, "Coding rules"): the Improv SDK builds two strings while it reads a Wi-Fi settings packet, and the Wi-Fi and network libraries allocate as they run |
 | 4. Functions of at most about 60 lines | clang-tidy `readability-function-size`, limit 60 |
-| 5. Assertions | `SC_ASSERT` (`sc/assert.h`); a failed one is a panic and the firmware restarts in Aborted. 54 assertions in about 110 functions, under the rule's average of two per function |
+| 5. Assertions | `SAFECRACKER_ASSERT` (`safecracker/assert.h`); a failed one is a panic and the firmware restarts in Aborted. 66 assertions in about 140 functions, under the rule's average of two per function |
 | 7. Return values checked | clang-tidy `cert-*` and `bugprone-*`; every HAL call returns a `Status` |
 | 10. All warnings, static analysis | `-Wall -Wextra -Wpedantic -Wshadow -Werror` on the host, `--warnings all` on the robot build, clang-tidy with findings as errors |
 
@@ -113,7 +156,7 @@ Formatting is the [Google C++ Style Guide](https://google.github.io/styleguide/c
 
 ## Values that are judgment, not sourced
 
-Each is a named constant with a comment saying so: 250 ms of load cell samples in the self-test, 80 samples for the tare, 3 repeats of a rejected reading before the robot holds, 10 s of samples kept for `resend` (`machine.h`). The simulated lock's numbers (`host/sim/sim.h`) are test inputs, not measurements.
+Each is a named constant with a comment saying so: 250 ms of load cell samples in the self-test, 80 samples for the tare, 3 repeats of a rejected reading before the robot holds, 10 s of samples kept for `resend` (`machine.h`); two TCP clients, and port number 50505 inside the range the port rules allow (`links.h`); 10 s for a Wi-Fi scan and at most 32 networks read from it (`improv_serial.h`); the fixed host name `safecracker` (`target_net.h`). Two behaviours are also mine: after a failed attempt with new Wi-Fi settings the robot rejoins the network it had, and the `wifi` event that tells the host the robot's address. The simulated lock's numbers (`host/sim/sim.h`) are test inputs, not measurements.
 
 ## Open design points
 

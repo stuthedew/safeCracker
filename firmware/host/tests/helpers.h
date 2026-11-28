@@ -18,12 +18,12 @@ struct Rig {
     }
   }
   sim::World& w() { return *world; }
-  sc::Machine& m() { return world->machine; }
+  safecracker::Machine& m() { return world->machine; }
 
   // Power-on, through Resetting to Idle.
   void toIdle() {
-    m().begin(sc::ResetReason::PowerOn);
-    ASSERT_TRUE(w().runUntil(sc::State::Idle, 2000));
+    m().begin(safecracker::ResetReason::PowerOn);
+    ASSERT_TRUE(w().runUntil(safecracker::State::Idle, 2000));
   }
   // Sends a command and returns whether it was accepted.
   bool cmd(const std::string& body) {
@@ -53,22 +53,22 @@ struct Rig {
     toIdle();
     runSettings();
     ASSERT_TRUE(cmd("\"op\":\"stop\""));
-    ASSERT_TRUE(w().runUntil(sc::State::Stopped, 1000));
+    ASSERT_TRUE(w().runUntil(safecracker::State::Stopped, 1000));
     ASSERT_TRUE(cmd("\"op\":\"mode\",\"mode\":\"manual\""));
     ASSERT_TRUE(cmd("\"op\":\"reset\""));
-    ASSERT_TRUE(w().runUntil(sc::State::Idle, 2000));
+    ASSERT_TRUE(w().runUntil(safecracker::State::Idle, 2000));
     ASSERT_TRUE(cmd("\"op\":\"start\"")) << lastWhy;
-    ASSERT_TRUE(w().runUntil(sc::State::Execute, 3000));
+    ASSERT_TRUE(w().runUntil(safecracker::State::Execute, 3000));
     ASSERT_TRUE(cmd("\"op\":\"dial\",\"n\":0"));
   }
   // Manual mode to set the dial position, then back to Idle in Production.
   void toProductionIdle() {
     toManualExecute();
     ASSERT_TRUE(cmd("\"op\":\"stop\""));
-    ASSERT_TRUE(w().runUntil(sc::State::Stopped, 1000));
+    ASSERT_TRUE(w().runUntil(safecracker::State::Stopped, 1000));
     ASSERT_TRUE(cmd("\"op\":\"mode\",\"mode\":\"production\""));
     ASSERT_TRUE(cmd("\"op\":\"reset\""));
-    ASSERT_TRUE(w().runUntil(sc::State::Idle, 2000));
+    ASSERT_TRUE(w().runUntil(safecracker::State::Idle, 2000));
   }
   // The newest line of type `t` (and event code `code`, when given).
   bool last(const char* t, const char* code, JsonDocument& doc) {

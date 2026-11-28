@@ -2,13 +2,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#include "sc/assert.h"
+#include "safecracker/assert.h"
 
-namespace sc {
+namespace safecracker {
 
 void assertFailed(const char* file, int line) {
   (void)fprintf(stderr, "assertion failed: %s:%d\n", file, line);
   abort();
 }
 
-}  // namespace sc
+}  // namespace safecracker

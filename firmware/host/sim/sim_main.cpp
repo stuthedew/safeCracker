@@ -2,7 +2,13 @@
 // serving the JSON Lines protocol on a local TCP port. The dashboard connects
 // to it as it does to a robot. The `hello` reply carries "sim":true.
 //
-//   sc_simulator [--port N] [--seed N] [--preset] [--speed N]
+// The TCP stream stands for the robot's USB serial port, so it also carries
+// Improv Wi-Fi packets. A serial library that opens socket:// addresses
+// (pySerial does) can run the Wi-Fi setup against it. The simulated station
+// knows the network "SimNet" with the passphrase "simulator" and the open
+// network "OpenNet".
+//
+//   safecracker_simulator [--port N] [--seed N] [--preset] [--speed N]
 //                [--left DEG] [--right DEG] [--hard-stop DEG]
 //
 // --preset loads the simulator's own settings, so that Start is accepted
@@ -29,7 +35,7 @@
 
 namespace {
 
-class TcpLink : public sc::HostLink {
+class TcpLink : public safecracker::HostLink, public safecracker::ByteSink {
  public:
   void writeLine(const char* line, size_t len) override {
     if (fd < 0) {
@@ -37,6 +43,11 @@ class TcpLink : public sc::HostLink {
     }
     out.append(line, len);
     out.push_back('\n');
+  }
+  void writeBytes(const uint8_t* data, size_t len) override {
+    if (fd >= 0) {
+      out.append(reinterpret_cast<const char*>(data), len);
+    }
   }
   void flush() {
     while (fd >= 0 && !out.empty()) {
@@ -78,7 +89,7 @@ void setNonBlocking(int fd) {
 }
 
 struct Options {
-  int port = 8765;
+  int port = safecracker::kDefaultTcpPort;
   bool preset = false;
   int speed = 1;
   sim::LockParams params;
@@ -132,37 +143,52 @@ int listenOn(int port) {
   return server;
 }
 
-// Accepts a host, or reads what the connected host sent and passes each
-// complete line to the firmware.
-void serviceHost(int server, TcpLink& link, std::string& in,
-                 sc::Machine& machine) {
+// The host's side of the simulated USB port: the line reader and the Wi-Fi
+// setup service that share its bytes.
+struct Port {
+  safecracker::LineReader reader;
+  safecracker::ImprovSerial& improv;
+  safecracker::Machine& machine;
+};
+
+// Accepts a host, or reads what the connected host sent. Each byte goes to
+// the Wi-Fi setup service or to the line reader, as on the robot's USB port.
+void serviceHost(int server, TcpLink& link, Port& port) {
   if (link.fd < 0) {
     link.fd = accept(server, nullptr, nullptr);
     if (link.fd >= 0) {
       int yes = 1;
       setNonBlocking(link.fd);
       setsockopt(link.fd, IPPROTO_TCP, TCP_NODELAY, &yes, sizeof(yes));
-      in.clear();
+      port.reader.reset();
     }
     return;
   }
-  char buf[1024];
+  uint8_t buf[1024];
   const ssize_t n = recv(link.fd, buf, sizeof(buf), 0);
-  if (n > 0) {
-    in.append(buf, static_cast<size_t>(n));
-  } else if (n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK)) {
+  if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK)) {
     close(link.fd);
     link.fd = -1;
     link.out.clear();
   }
-  size_t eol = 0;
-  while ((eol = in.find('\n')) != std::string::npos) {
-    machine.handleLine(in.data(), eol);
-    in.erase(0, eol + 1);
+  for (ssize_t i = 0; i < n; ++i) {
+    if (port.improv.feed(buf[i], port.reader.atLineStart())) {
+      continue;
+    }
+    if (port.reader.feed(buf[i])) {
+      port.machine.handleLine(port.reader.line(), port.reader.length());
+    }
   }
-  if (in.size() > 4 * sc::kMaxLine) {
-    in.clear();  // a line that never ends is dropped
-  }
+}
+
+// Tells the firmware where the simulator can be reached, as the robot does
+// once it has joined a network.
+void reportNetwork(sim::SimWifi& wifi, int tcpPort,
+                   safecracker::Machine& machine) {
+  safecracker::NetworkInfo info{false, "", "localhost",
+                                static_cast<uint16_t>(tcpPort)};
+  info.online = wifi.address(info.ip, sizeof(info.ip));
+  machine.onNetwork(info);
 }
 
 }  // namespace
@@ -182,15 +208,25 @@ int main(int argc, char** argv) {
   if (o.preset) {
     sim::presetSettings(world->store);
   }
-  world->machine.begin(sc::ResetReason::PowerOn);
+  world->machine.begin(safecracker::ResetReason::PowerOn);
   (void)printf("safeCracker simulator on 127.0.0.1:%d, seed %u\n", o.port,
                o.params.seed);
   (void)fflush(stdout);
 
-  std::string in;
+  sim::SimWifi wifi(world->clock);
+  sim::MemCredentials credentials;
+  safecracker::ImprovSerial improv(
+      safecracker::ImprovSerial::Deps{world->clock, wifi, credentials, link,
+                                      world->stepper, world->flash},
+      safecracker::DeviceInfo{"safeCracker", "sim", "simulator",
+                              "safecracker"});
+  improv.begin();
+  Port port{safecracker::LineReader(), improv, world->machine};
   const int64_t wall0 = wallUs();
   for (;;) {
-    serviceHost(server, link, in, world->machine);
+    serviceHost(server, link, port);
+    improv.tick();
+    reportNetwork(wifi, o.port, world->machine);
     // Advance the simulated clock to the wall clock times the speed.
     const int64_t target = (wallUs() - wall0) * o.speed;
     for (int i = 0; i < 1000 && world->clock.now < target; ++i) {

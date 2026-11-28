@@ -3,9 +3,9 @@
 // so F9 does not hold while it is in use (docs/firmware-architecture.md,
 // "Data logging").
 #pragma once
-#include "sc/hal.h"
+#include "safecracker/hal.h"
 
-namespace sc {
+namespace safecracker {
 
 class RamLog : public SampleLog {
  public:
@@ -53,4 +53,4 @@ class RamLog : public SampleLog {
   uint32_t newest_ = 0;
 };
 
-}  // namespace sc
+}  // namespace safecracker

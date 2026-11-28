@@ -6,27 +6,27 @@
 
 namespace {
 
-using sc::Fault;
-using sc::State;
+using safecracker::Fault;
+using safecracker::State;
 using test::Rig;
 
 // After a fault: pulses stopped, driver disabled, latch set, state Aborted.
 void expectAborted(Rig& r, Fault f) {
   ASSERT_TRUE(r.w().runUntil(State::Aborted, 200));
-  EXPECT_EQ(r.m().fault(), f) << sc::faultCode(r.m().fault());
+  EXPECT_EQ(r.m().fault(), f) << safecracker::faultCode(r.m().fault());
   EXPECT_FALSE(r.w().stepper.enabled());
   EXPECT_FALSE(r.w().stepper.isRunning());
   EXPECT_TRUE(r.w().stepper.latched());
   EXPECT_EQ(r.w().stepper.enable(),
-            sc::Status::Latched);  // refused until Clear
+            safecracker::Status::Latched);  // refused until Clear
   JsonDocument d;
   ASSERT_TRUE(r.last("evt", "fault", d));
-  EXPECT_STREQ(d["fault"], sc::faultCode(f));
+  EXPECT_STREQ(d["fault"], safecracker::faultCode(f));
 }
 
 TEST(PowerUp, GoesToIdleWithTheDriverDisabled) {
   Rig r;
-  r.m().begin(sc::ResetReason::PowerOn);
+  r.m().begin(safecracker::ResetReason::PowerOn);
   EXPECT_EQ(r.m().state(), State::Stopped);
   EXPECT_FALSE(r.w().stepper.enabled());  // F10
   ASSERT_TRUE(r.w().runUntil(State::Idle, 2000));
@@ -39,9 +39,9 @@ TEST(PowerUp, GoesToIdleWithTheDriverDisabled) {
 }
 
 TEST(PowerUp, WatchdogPanicAndBrownoutStartInAborted) {
-  for (sc::ResetReason reason :
-       {sc::ResetReason::Watchdog, sc::ResetReason::Panic,
-        sc::ResetReason::Brownout, sc::ResetReason::Other}) {
+  for (safecracker::ResetReason reason :
+       {safecracker::ResetReason::Watchdog, safecracker::ResetReason::Panic,
+        safecracker::ResetReason::Brownout, safecracker::ResetReason::Other}) {
     Rig r;
     r.m().begin(reason);
     r.w().runMs(500);
@@ -56,7 +56,7 @@ TEST(PowerUp, WatchdogPanicAndBrownoutStartInAborted) {
 TEST(PowerUp, FailedSelfTestIsAFault) {
   Rig r;
   r.w().angle.magnetOk = false;
-  r.m().begin(sc::ResetReason::PowerOn);
+  r.m().begin(safecracker::ResetReason::PowerOn);
   r.w().runMs(300);
   expectAborted(r, Fault::SelfTest);
   // Clear is refused its way out while the magnet is still missing.
@@ -96,7 +96,7 @@ TEST(Hello, ReportsVersionSensorsStateAndEverySetting) {
       unset += d["v"].isNull() ? 1 : 0;
     }
   }
-  EXPECT_EQ(settings, static_cast<int>(sc::kKeyCount));
+  EXPECT_EQ(settings, static_cast<int>(safecracker::kKeyCount));
   EXPECT_GT(unset, 20);  // the unknown inputs are marked as not set
 }
 
@@ -291,7 +291,7 @@ TEST(Faults, FollowingErrorWhenTheMotorStalls) {
 TEST(Faults, LoadCellDataRepeatedBadSamples) {
   Rig r;
   r.toManualExecute();
-  r.w().loadCell.readResult = sc::Status::Invalid;
+  r.w().loadCell.readResult = safecracker::Status::Invalid;
   r.w().runMs(100);
   expectAborted(r, Fault::LoadCellData);
 }
@@ -308,7 +308,7 @@ TEST(Faults, EncoderReadErrorAndStuckEncoderTask) {
   {
     Rig r;
     r.toManualExecute();
-    r.w().angle.readResult = sc::Status::Timeout;
+    r.w().angle.readResult = safecracker::Status::Timeout;
     r.w().runMs(5);
     expectAborted(r, Fault::Encoder);
   }
@@ -332,7 +332,7 @@ TEST(Faults, DriverFlagsAndCommunication) {
   {
     Rig r;
     r.toManualExecute();
-    r.w().stepper.statusResult = sc::Status::Timeout;
+    r.w().stepper.statusResult = safecracker::Status::Timeout;
     r.w().runMs(1100);
     expectAborted(r, Fault::DriverComm);
   }
@@ -390,7 +390,7 @@ TEST(Faults, MotionTimeout) {
   r.keepAlive(200);
   // The step generator keeps running past the end of the move.
   for (int i = 0; i < 12 && r.m().state() == State::Execute; ++i) {
-    EXPECT_EQ(r.w().stepper.runForward(), sc::Status::Ok);
+    EXPECT_EQ(r.w().stepper.runForward(), safecracker::Status::Ok);
     r.keepAlive(500);
   }
   expectAborted(r, Fault::MotionTimeout);
@@ -461,8 +461,9 @@ TEST(Sampling, EverySampleIsNumberedLoggedAndResendable) {
     ++n;
   }
   EXPECT_EQ(n, 80);  // F3: 80 samples per second
-  sc::Sample s{};
-  EXPECT_EQ(r.w().log.read(static_cast<uint32_t>(prev), s), sc::Status::Ok);
+  safecracker::Sample s{};
+  EXPECT_EQ(r.w().log.read(static_cast<uint32_t>(prev), s),
+            safecracker::Status::Ok);
   r.w().capture.lines.clear();
   r.w().send("{\"t\":\"resend\",\"from\":" + std::to_string(prev - 9) + "}");
   EXPECT_EQ(r.w().capture.lines.size(), 10u);
@@ -482,7 +483,7 @@ TEST(Sampling, SamplesAfterAReversalAreMarkedNotForFitting) {
     if (deserializeJson(d, line) != DeserializationError::Ok || d["t"] != "d")
       continue;
     if (isnan(first)) first = d["a"].as<double>();
-    if ((d["f"].as<int>() & sc::kFlagNotForFit) != 0)
+    if ((d["f"].as<int>() & safecracker::kFlagNotForFit) != 0)
       lastMarked = d["a"].as<double>();
   }
   // Marked until the encoder has moved 1 degree, and not much longer.

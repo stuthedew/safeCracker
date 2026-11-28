@@ -1,11 +1,11 @@
-#include "sc/faults.h"
+#include "safecracker/faults.h"
 
-#include "sc/assert.h"
+#include "safecracker/assert.h"
 
-namespace sc {
+namespace safecracker {
 
 const char* faultCode(Fault f) {
-  SC_ASSERT(f < Fault::Count);
+  SAFECRACKER_ASSERT(f < Fault::Count);
   switch (f) {
     case Fault::None:
       return "none";
@@ -39,4 +39,4 @@ const char* faultCode(Fault f) {
   return "?";
 }
 
-}  // namespace sc
+}  // namespace safecracker

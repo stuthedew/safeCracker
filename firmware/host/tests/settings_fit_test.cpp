@@ -4,22 +4,22 @@
 #include <random>
 #include <vector>
 
-#include "sc/fit.h"
-#include "sc/settings.h"
+#include "safecracker/fit.h"
+#include "safecracker/settings.h"
 #include "sim.h"
 
 namespace {
 
-using sc::Key;
+using safecracker::Key;
 
 TEST(Settings, UnknownInputsHaveNoDefault) {
-  sc::Settings s;
+  safecracker::Settings s;
   // F20: values the design does not know read as not set.
   for (Key k : {Key::LcCountsPerMnm, Key::LcRefTare, Key::RunCurrentMa,
                 Key::HoldCurrentMa, Key::Chopper, Key::TorqueLimitUnm,
                 Key::FerrLimitMdeg, Key::FeedMnps, Key::ResetSpeedMrps,
                 Key::Graduations, Key::ReadStopUnm}) {
-    EXPECT_FALSE(s.isSet(k)) << sc::Settings::def(k).name;
+    EXPECT_FALSE(s.isSet(k)) << safecracker::Settings::def(k).name;
   }
   // Defaults the design fixes.
   EXPECT_EQ(s.get(Key::LcLatencyUs), 0);
@@ -29,45 +29,45 @@ TEST(Settings, UnknownInputsHaveNoDefault) {
 }
 
 TEST(Settings, NamesFitTheNvsKeyLimitAndAreUnique) {
-  for (size_t i = 0; i < sc::kKeyCount; ++i) {
-    const char* name = sc::Settings::def(static_cast<Key>(i)).name;
+  for (size_t i = 0; i < safecracker::kKeyCount; ++i) {
+    const char* name = safecracker::Settings::def(static_cast<Key>(i)).name;
     EXPECT_LE(strlen(name), 15u) << name;
     Key found = Key::Count;
-    ASSERT_TRUE(sc::Settings::find(name, found));
+    ASSERT_TRUE(safecracker::Settings::find(name, found));
     EXPECT_EQ(static_cast<size_t>(found), i) << name;
   }
 }
 
 TEST(Settings, RangeIsChecked) {
-  sc::Settings s;
-  EXPECT_EQ(s.set(Key::Chopper, 2), sc::Status::Invalid);
-  EXPECT_EQ(s.set(Key::StepSign, 0), sc::Status::Invalid);
-  EXPECT_EQ(s.set(Key::StepSign, -1), sc::Status::Ok);
-  EXPECT_EQ(s.set(Key::TorqueLimitUnm, 0), sc::Status::Invalid);
+  safecracker::Settings s;
+  EXPECT_EQ(s.set(Key::Chopper, 2), safecracker::Status::Invalid);
+  EXPECT_EQ(s.set(Key::StepSign, 0), safecracker::Status::Invalid);
+  EXPECT_EQ(s.set(Key::StepSign, -1), safecracker::Status::Ok);
+  EXPECT_EQ(s.set(Key::TorqueLimitUnm, 0), safecracker::Status::Invalid);
   EXPECT_FALSE(s.isSet(Key::TorqueLimitUnm));
 }
 
 TEST(Settings, PersistAcrossRestartAndUnsetRemoves) {
   sim::MemStore store;
-  sc::Settings a;
-  ASSERT_EQ(a.set(Key::TorqueLimitUnm, 30000), sc::Status::Ok);
-  ASSERT_EQ(a.save(Key::TorqueLimitUnm, store), sc::Status::Ok);
-  sc::Settings b;
+  safecracker::Settings a;
+  ASSERT_EQ(a.set(Key::TorqueLimitUnm, 30000), safecracker::Status::Ok);
+  ASSERT_EQ(a.save(Key::TorqueLimitUnm, store), safecracker::Status::Ok);
+  safecracker::Settings b;
   b.load(store);
   EXPECT_TRUE(b.isSet(Key::TorqueLimitUnm));
   EXPECT_EQ(b.get(Key::TorqueLimitUnm), 30000);
   b.unset(Key::TorqueLimitUnm);
-  ASSERT_EQ(b.save(Key::TorqueLimitUnm, store), sc::Status::Ok);
-  sc::Settings c;
+  ASSERT_EQ(b.save(Key::TorqueLimitUnm, store), safecracker::Status::Ok);
+  safecracker::Settings c;
   c.load(store);
   EXPECT_FALSE(c.isSet(Key::TorqueLimitUnm));
   // Run settings are not robot settings and are not stored.
-  EXPECT_EQ(a.save(Key::Graduations, store), sc::Status::Invalid);
+  EXPECT_EQ(a.save(Key::Graduations, store), safecracker::Status::Invalid);
 }
 
 TEST(Settings, RequireNamesTheFirstMissingKey) {
-  sc::Settings s;
-  ASSERT_EQ(s.set(Key::FeedMnps, 1000), sc::Status::Ok);
+  safecracker::Settings s;
+  ASSERT_EQ(s.set(Key::FeedMnps, 1000), safecracker::Status::Ok);
   const Key keys[] = {Key::FeedMnps, Key::AccelSps2, Key::Chopper};
   Key missing = Key::Count;
   EXPECT_FALSE(s.require(keys, 3, missing));
@@ -75,12 +75,13 @@ TEST(Settings, RequireNamesTheFirstMissingKey) {
 }
 
 // A reading with a known contact point: flat, then a rise, with noise.
-std::vector<sc::FitPoint> makeReading(int32_t contactMdeg, double slopePerMdeg,
-                                      double noise, uint32_t seed,
-                                      int dir = 1) {
+std::vector<safecracker::FitPoint> makeReading(int32_t contactMdeg,
+                                               double slopePerMdeg,
+                                               double noise, uint32_t seed,
+                                               int dir = 1) {
   std::mt19937 rng(seed);
   std::normal_distribution<double> n(0.0, noise);
-  std::vector<sc::FitPoint> pts;
+  std::vector<safecracker::FitPoint> pts;
   for (int i = 0; i < 400; ++i) {
     const int32_t x =
         dir * i * 45;  // 0.045 degree per sample (F3 at 1 number/s)
@@ -95,8 +96,9 @@ TEST(Fit, FindsAKnownContactPoint) {
   // 0.55 mN.m per degree at 17000 counts per mN.m = 9.35 counts per 0.001 deg.
   for (uint32_t seed = 1; seed <= 20; ++seed) {
     const auto pts = makeReading(12000, 9.35, 340.0, seed);
-    const sc::FitResult r = sc::fitContactPoint(pts.data(), pts.size());
-    ASSERT_EQ(r.status, sc::FitStatus::Ok);
+    const safecracker::FitResult r =
+        safecracker::fitContactPoint(pts.data(), pts.size());
+    ASSERT_EQ(r.status, safecracker::FitStatus::Ok);
     // The design asks for a fit standard deviation of at most 0.15 degree.
     EXPECT_NEAR(r.breakpointMdeg, 12000, 150) << "seed " << seed;
     EXPECT_NEAR(r.slopeRise, 9.35, 0.5);
@@ -106,32 +108,37 @@ TEST(Fit, FindsAKnownContactPoint) {
 
 TEST(Fit, WorksInTheFallingDirection) {
   const auto pts = makeReading(-9000, 9.35, 340.0, 3, -1);
-  const sc::FitResult r = sc::fitContactPoint(pts.data(), pts.size());
-  ASSERT_EQ(r.status, sc::FitStatus::Ok);
+  const safecracker::FitResult r =
+      safecracker::fitContactPoint(pts.data(), pts.size());
+  ASSERT_EQ(r.status, safecracker::FitStatus::Ok);
   EXPECT_NEAR(r.breakpointMdeg, -9000, 150);
 }
 
 TEST(Fit, OffsetAndGainDoNotMoveTheContactPoint) {
   auto pts = makeReading(12000, 9.35, 0.0, 1);
-  const sc::FitResult a = sc::fitContactPoint(pts.data(), pts.size());
+  const safecracker::FitResult a =
+      safecracker::fitContactPoint(pts.data(), pts.size());
   for (auto& p : pts) {
     p.y = p.y * 2 + 500000;
   }
-  const sc::FitResult b = sc::fitContactPoint(pts.data(), pts.size());
-  ASSERT_EQ(a.status, sc::FitStatus::Ok);
-  ASSERT_EQ(b.status, sc::FitStatus::Ok);
+  const safecracker::FitResult b =
+      safecracker::fitContactPoint(pts.data(), pts.size());
+  ASSERT_EQ(a.status, safecracker::FitStatus::Ok);
+  ASSERT_EQ(b.status, safecracker::FitStatus::Ok);
   EXPECT_NEAR(a.breakpointMdeg, b.breakpointMdeg, 2);
 }
 
 TEST(Fit, RejectsWhatItCannotFit) {
-  std::vector<sc::FitPoint> few = {{0, 1}, {1, 2}, {2, 3}, {3, 4}, {4, 5}};
-  EXPECT_EQ(sc::fitContactPoint(few.data(), few.size()).status,
-            sc::FitStatus::TooFewPoints);
-  EXPECT_EQ(sc::fitContactPoint(nullptr, 10).status,
-            sc::FitStatus::TooFewPoints);
-  std::vector<sc::FitPoint> tooMany(sc::kFitMaxPoints + 1, sc::FitPoint{0, 0});
-  EXPECT_EQ(sc::fitContactPoint(tooMany.data(), tooMany.size()).status,
-            sc::FitStatus::TooFewPoints);
+  std::vector<safecracker::FitPoint> few = {
+      {0, 1}, {1, 2}, {2, 3}, {3, 4}, {4, 5}};
+  EXPECT_EQ(safecracker::fitContactPoint(few.data(), few.size()).status,
+            safecracker::FitStatus::TooFewPoints);
+  EXPECT_EQ(safecracker::fitContactPoint(nullptr, 10).status,
+            safecracker::FitStatus::TooFewPoints);
+  std::vector<safecracker::FitPoint> tooMany(safecracker::kFitMaxPoints + 1,
+                                             safecracker::FitPoint{0, 0});
+  EXPECT_EQ(safecracker::fitContactPoint(tooMany.data(), tooMany.size()).status,
+            safecracker::FitStatus::TooFewPoints);
 }
 
 }  // namespace

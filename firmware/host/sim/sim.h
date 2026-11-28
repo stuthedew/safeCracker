@@ -7,6 +7,7 @@
 #pragma once
 #include <math.h>
 #include <stdint.h>
+#include <stdio.h>
 
 #include <map>
 #include <random>
@@ -14,7 +15,7 @@
 #include <vector>
 
 #include "SafecrackerCore.h"
-#include "sc/ramlog.h"
+#include "safecracker/ramlog.h"
 
 namespace sim {
 
@@ -39,13 +40,13 @@ struct LockParams {
   uint32_t seed = 1;
 };
 
-class SimClock : public sc::Clock {
+class SimClock : public safecracker::Clock {
  public:
   int64_t nowUs() const override { return now; }
   int64_t now = 0;
 };
 
-class NoLock : public sc::Lockable {
+class NoLock : public safecracker::Lockable {
  public:
   void lock() override {
     ++depth;
@@ -56,7 +57,7 @@ class NoLock : public sc::Lockable {
   int locks = 0;
 };
 
-class MemStore : public sc::SettingsStore {
+class MemStore : public safecracker::SettingsStore {
  public:
   bool get(const char* key, int32_t& value) override {
     auto it = values.find(key);
@@ -64,20 +65,20 @@ class MemStore : public sc::SettingsStore {
     value = it->second;
     return true;
   }
-  sc::Status put(const char* key, int32_t value) override {
-    if (failWrites) return sc::Status::IoError;
+  safecracker::Status put(const char* key, int32_t value) override {
+    if (failWrites) return safecracker::Status::IoError;
     values[key] = value;
-    return sc::Status::Ok;
+    return safecracker::Status::Ok;
   }
-  sc::Status remove(const char* key) override {
+  safecracker::Status remove(const char* key) override {
     values.erase(key);
-    return sc::Status::Ok;
+    return safecracker::Status::Ok;
   }
   std::map<std::string, int32_t> values;
   bool failWrites = false;
 };
 
-class CaptureLink : public sc::HostLink {
+class CaptureLink : public safecracker::HostLink {
  public:
   void writeLine(const char* line, size_t len) override {
     lines.emplace_back(line, len);
@@ -86,7 +87,7 @@ class CaptureLink : public sc::HostLink {
 };
 
 // Step pulse generator and driver. Trapezoidal speed profile.
-class SimStepper : public sc::StepperDriver {
+class SimStepper : public safecracker::StepperDriver {
  public:
   void update(double dt) {
     if (!running_) return;
@@ -123,46 +124,46 @@ class SimStepper : public sc::StepperDriver {
   double position() const { return pos_; }
 
   // Test controls
-  sc::DriverStatus status{};
-  sc::Status statusResult = sc::Status::Ok;
-  sc::Status configureResult = sc::Status::Ok;
+  safecracker::DriverStatus status{};
+  safecracker::Status statusResult = safecracker::Status::Ok;
+  safecracker::Status configureResult = safecracker::Status::Ok;
   bool stopButton = false;
   int configureCount = 0;
-  sc::DriverConfig lastConfig{};
+  safecracker::DriverConfig lastConfig{};
 
  protected:
-  sc::Status doConfigure(const sc::DriverConfig& c) override {
+  safecracker::Status doConfigure(const safecracker::DriverConfig& c) override {
     ++configureCount;
     lastConfig = c;
-    if (configureResult == sc::Status::Ok) status.reset = false;
+    if (configureResult == safecracker::Status::Ok) status.reset = false;
     return configureResult;
   }
-  sc::Status doEnable() override { return sc::Status::Ok; }
+  safecracker::Status doEnable() override { return safecracker::Status::Ok; }
   void doDisable() override {
     running_ = false;
     v_ = 0;
   }
-  sc::Status doSetSpeed(uint32_t mHz) override {
+  safecracker::Status doSetSpeed(uint32_t mHz) override {
     speed_ = mHz / 1000.0;
-    return sc::Status::Ok;
+    return safecracker::Status::Ok;
   }
-  sc::Status doSetAcceleration(uint32_t a) override {
+  safecracker::Status doSetAcceleration(uint32_t a) override {
     accel_ = a;
-    return sc::Status::Ok;
+    return safecracker::Status::Ok;
   }
-  sc::Status doMove(int32_t steps) override {
-    if (steps == 0) return sc::Status::Ok;
+  safecracker::Status doMove(int32_t steps) override {
+    if (steps == 0) return safecracker::Status::Ok;
     target_ = round(pos_) + steps;
     dir_ = steps > 0 ? 1 : -1;
     mode_ = Mode::Move;
     running_ = true;
-    return sc::Status::Ok;
+    return safecracker::Status::Ok;
   }
-  sc::Status doRun(bool forward) override {
+  safecracker::Status doRun(bool forward) override {
     dir_ = forward ? 1 : -1;
     mode_ = Mode::Run;
     running_ = true;
-    return sc::Status::Ok;
+    return safecracker::Status::Ok;
   }
   void doStopMove() override {
     if (running_) mode_ = Mode::Stop;
@@ -175,7 +176,7 @@ class SimStepper : public sc::StepperDriver {
   int32_t doPulsePosition() const override {
     return static_cast<int32_t>(lround(pos_));
   }
-  sc::Status doReadStatus(sc::DriverStatus& out) override {
+  safecracker::Status doReadStatus(safecracker::DriverStatus& out) override {
     out = status;
     return statusResult;
   }
@@ -189,48 +190,146 @@ class SimStepper : public sc::StepperDriver {
   int dir_ = 1;
 };
 
-class SimAngle : public sc::AngleSensor {
+class SimAngle : public safecracker::AngleSensor {
  public:
   const char* name() const override { return "SimAngle"; }
   uint32_t countsPerRev() const override { return kEncoderCounts; }
-  sc::Status configure(int32_t) override { return sc::Status::Ok; }
-  sc::Status read(uint16_t& counts) override {
+  safecracker::Status configure(int32_t) override {
+    return safecracker::Status::Ok;
+  }
+  safecracker::Status read(uint16_t& counts) override {
     double turn = fmod(dialDeg, 360.0);
     if (turn < 0) turn += 360.0;
     counts = static_cast<uint16_t>(
         static_cast<uint32_t>(turn / 360.0 * kEncoderCounts) % kEncoderCounts);
     return readResult;
   }
-  sc::Status selfTest() override {
-    return magnetOk ? sc::Status::Ok : sc::Status::IoError;
+  safecracker::Status selfTest() override {
+    return magnetOk ? safecracker::Status::Ok : safecracker::Status::IoError;
   }
   double dialDeg = 0;
-  sc::Status readResult = sc::Status::Ok;
+  safecracker::Status readResult = safecracker::Status::Ok;
   bool magnetOk = true;
 };
 
-class SimLoadCell : public sc::LoadCellAdc {
+class SimLoadCell : public safecracker::LoadCellAdc {
  public:
   const char* name() const override { return "SimLoadCell"; }
-  sc::Status read(int32_t& counts) override {
+  safecracker::Status read(int32_t& counts) override {
     counts = value;
     return readResult;
   }
-  sc::Status selfTest() override { return selfTestResult; }
+  safecracker::Status selfTest() override { return selfTestResult; }
   int32_t value = 0;
-  sc::Status readResult = sc::Status::Ok;
-  sc::Status selfTestResult = sc::Status::Ok;
+  safecracker::Status readResult = safecracker::Status::Ok;
+  safecracker::Status selfTestResult = safecracker::Status::Ok;
 };
 
 // Sample log in RAM. `fail` makes every write fail, as a FRAM write that
 // fails its check would.
-class SimLog : public sc::RamLog {
+class SimLog : public safecracker::RamLog {
  public:
-  using sc::RamLog::RamLog;
-  sc::Status append(const sc::Sample& sample) override {
-    return fail ? sc::Status::IoError : sc::RamLog::append(sample);
+  using safecracker::RamLog::RamLog;
+  safecracker::Status append(const safecracker::Sample& sample) override {
+    return fail ? safecracker::Status::IoError
+                : safecracker::RamLog::append(sample);
   }
   bool fail = false;
+};
+
+// A Wi-Fi station that joins the networks in `networks` when the passphrase
+// matches, `joinDelayUs` after join() is called.
+class SimWifi : public safecracker::WifiStation {
+ public:
+  struct Network {
+    std::string ssid;
+    std::string passphrase;  // empty: an open network
+    int8_t rssi;
+  };
+  explicit SimWifi(const safecracker::Clock& clock) : clock_(clock) {}
+
+  safecracker::Status join(const char* ssid, const char* passphrase) override {
+    ++joins;
+    joinedSsid = ssid;
+    readyUs_ = -1;
+    for (const Network& n : networks) {
+      if (n.ssid == ssid && n.passphrase == passphrase) {
+        readyUs_ = clock_.nowUs() + joinDelayUs;
+      }
+    }
+    return joinResult;
+  }
+  bool online() override { return readyUs_ >= 0 && clock_.nowUs() >= readyUs_; }
+  bool address(char* out, size_t size) override {
+    if (!online()) return false;
+    (void)snprintf(out, size, "%s", ip.c_str());
+    return true;
+  }
+  safecracker::Status startScan() override {
+    ++scans;
+    if (!online()) readyUs_ = -1;  // a scan ends a join that is under way
+    scanReadyUs_ = clock_.nowUs() + scanDelayUs;
+    return scanResultStatus;
+  }
+  int scanCount() override {
+    return clock_.nowUs() >= scanReadyUs_ ? static_cast<int>(networks.size())
+                                          : -1;
+  }
+  bool scanResult(int index, safecracker::WifiNetwork& out) override {
+    if (index < 0 || index >= static_cast<int>(networks.size())) return false;
+    const Network& n = networks[static_cast<size_t>(index)];
+    (void)snprintf(out.ssid, sizeof(out.ssid), "%s", n.ssid.c_str());
+    out.rssi = n.rssi;
+    out.secured = !n.passphrase.empty();
+    return true;
+  }
+
+  std::vector<Network> networks = {{"SimNet", "simulator", -52},
+                                   {"SimNet", "simulator", -71},
+                                   {"OpenNet", "", -60}};
+  std::string ip = "127.0.0.1";
+  std::string joinedSsid;
+  int joins = 0;
+  int scans = 0;
+  int64_t joinDelayUs = 2000000;
+  int64_t scanDelayUs = 1500000;
+  safecracker::Status joinResult = safecracker::Status::Ok;
+  safecracker::Status scanResultStatus = safecracker::Status::Ok;
+
+ private:
+  const safecracker::Clock& clock_;
+  int64_t readyUs_ = -1;
+  int64_t scanReadyUs_ = 0;
+};
+
+class MemCredentials : public safecracker::CredentialStore {
+ public:
+  bool load(char* ssidOut, char* passphraseOut) override {
+    if (ssid.empty()) return false;
+    (void)snprintf(ssidOut, safecracker::kSsidMax + 1, "%s", ssid.c_str());
+    (void)snprintf(passphraseOut, safecracker::kPassphraseMax + 1, "%s",
+                   passphrase.c_str());
+    return true;
+  }
+  safecracker::Status save(const char* ssidIn,
+                           const char* passphraseIn) override {
+    if (saveResult == safecracker::Status::Ok) {
+      ssid = ssidIn;
+      passphrase = passphraseIn;
+    }
+    return saveResult;
+  }
+  std::string ssid;
+  std::string passphrase;
+  safecracker::Status saveResult = safecracker::Status::Ok;
+};
+
+class ByteCapture : public safecracker::ByteSink {
+ public:
+  void writeBytes(const uint8_t* data, size_t len) override {
+    bytes.insert(bytes.end(), data, data + len);
+  }
+  std::vector<uint8_t> bytes;
 };
 
 // The whole robot on the host: Core, simulated HAL and simulated lock, on a
@@ -238,15 +337,16 @@ class SimLog : public sc::RamLog {
 class World {
  public:
   explicit World(const LockParams& p = LockParams(),
-                 sc::HostLink* link = nullptr)
+                 safecracker::HostLink* link = nullptr)
       : lock(p),
         rng_(p.seed),
         log(logBuf_, kLogSamples),
         sampler(stepper, angle, log, spin),
-        machine(sc::Machine::Deps{clock, stepper, angle, loadCell, log, store,
-                                  link != nullptr ? *link : capture, sampler,
-                                  flash},
-                sc::MachineConfig{kStepsPerRev, "sim", true}) {}
+        machine(safecracker::Machine::Deps{clock, stepper, angle, loadCell, log,
+                                           store, links, sampler, flash},
+                safecracker::MachineConfig{kStepsPerRev, "sim", true}) {
+    (void)links.add(link != nullptr ? *link : capture);
+  }
 
   // Torque the lock puts on the dial at `deg` while it turns in `dir`.
   double torqueMnm(double deg, int dir) const {
@@ -301,16 +401,16 @@ class World {
     clock.now = physicsUs_;
     if (encoderRuns) {
       uint16_t counts = 0;
-      const sc::Status st = angle.read(counts);
+      const safecracker::Status st = angle.read(counts);
       sampler.onEncoder(clock.now, st, counts);
     }
     if (lcPending_) {
       lcPending_ = false;
       int32_t raw = 0;
-      const sc::Status st = loadCell.read(raw);
+      const safecracker::Status st = loadCell.read(raw);
       sampler.onLoadCell(lcTimeUs_, st, raw, false);
     }
-    sc::Sample s{};
+    safecracker::Sample s{};
     for (int i = 0; i < 4 && sampler.service(s); ++i) {
       machine.onSample(s);
     }
@@ -321,15 +421,15 @@ class World {
     for (int64_t i = 0; i < ms; ++i) step();
   }
   // Runs until the machine is in `s`, at most `maxMs`. Returns true if reached.
-  bool runUntil(sc::State s, int64_t maxMs) {
+  bool runUntil(safecracker::State s, int64_t maxMs) {
     for (int64_t i = 0; i < maxMs; ++i) {
       if (machine.state() == s) return true;
       step();
     }
     return machine.state() == s;
   }
-  void send(const std::string& line) {
-    machine.handleLine(line.c_str(), line.size());
+  void send(const std::string& line, size_t link = 0) {
+    machine.handleLine(line.c_str(), line.size(), link);
   }
 
   LockParams lock;
@@ -338,6 +438,7 @@ class World {
   NoLock flash;
   MemStore store;
   CaptureLink capture;
+  safecracker::LinkSwitch links;
   SimStepper stepper;
   SimAngle angle;
   SimLoadCell loadCell;
@@ -348,12 +449,12 @@ class World {
  private:
   static constexpr uint32_t kLogSamples = 8192;
   std::mt19937 rng_;
-  sc::Sample logBuf_[kLogSamples];
+  safecracker::Sample logBuf_[kLogSamples];
 
  public:
   SimLog log;
-  sc::Sampler sampler;
-  sc::Machine machine;
+  safecracker::Sampler sampler;
+  safecracker::Machine machine;
 
  private:
   int64_t physicsUs_ = 0;

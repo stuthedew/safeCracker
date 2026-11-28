@@ -7,12 +7,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "sc/faults.h"
-#include "sc/hal.h"
-#include "sc/packml.h"
-#include "sc/settings.h"
+#include "safecracker/faults.h"
+#include "safecracker/hal.h"
+#include "safecracker/packml.h"
+#include "safecracker/settings.h"
 
-namespace sc {
+namespace safecracker {
 
 constexpr int kProtocolVersion = 1;
 constexpr size_t kMaxLine = 256;
@@ -108,6 +108,8 @@ class Reporter {
   void position(int32_t midMnum, int32_t leftMnum, int32_t rightMnum,
                 uint32_t seq);
   void pong(uint32_t n);
+  void network(bool online, const char* ip, const char* host, uint16_t port,
+               uint32_t seq);
   void setting(const SettingDef& d, bool isSet, int32_t value);
 
   // Lines that did not fit in kMaxLine bytes and were not sent.
@@ -121,4 +123,4 @@ class Reporter {
   char line_[kMaxLine + 1];
 };
 
-}  // namespace sc
+}  // namespace safecracker

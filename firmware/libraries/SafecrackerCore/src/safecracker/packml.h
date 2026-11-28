@@ -4,7 +4,7 @@
 #pragma once
 #include <stdint.h>
 
-namespace sc {
+namespace safecracker {
 
 // State values are those of OPC 30050 Annex B, Table B.1.
 enum class State : uint8_t {
@@ -65,4 +65,4 @@ const char* modeName(UnitMode m);
 bool parseCommand(const char* text, Command& out);
 bool parseMode(const char* text, UnitMode& out);
 
-}  // namespace sc
+}  // namespace safecracker

@@ -8,7 +8,7 @@ Starts the simulator, connects over TCP like the dashboard, and checks:
      (piecewise-regression, the package the dashboard uses), and
   4. a Production run to Complete.
 
-Usage: sil_test.py <path to sc_simulator>
+Usage: sil_test.py <path to safecracker_simulator>
 """
 import json
 import socket
@@ -18,6 +18,39 @@ import time
 
 SPEED = 10  # simulated seconds per real second
 MAX_LINE = 256
+IMPROV = b"IMPROV"
+
+
+def strings(data):
+    """The strings of an Improv RPC result: command, length, then the list."""
+    out, i = [], 2
+    while i < 2 + data[1]:
+        out.append(data[i + 1:i + 1 + data[i]].decode())
+        i += 1 + data[i]
+    return out
+
+
+def wifi_setup(r, port):
+    """Improv Wi-Fi on the same stream as the JSON lines."""
+    wifi = [m for m in r.msgs if m["t"] == "evt" and m.get("code") == "wifi"][-1]
+    assert wifi["online"] is False and wifi["port"] == port, wifi  # sent after hello
+    r.rpc(0x02)  # current state
+    assert r.wait_improv(1, 2, "state") == [(0x01, b"\x02")]  # ready for credentials
+    r.rpc(0x03)  # device information
+    (kind, data), = r.wait_improv(1, 2, "device information")
+    assert kind == 0x04 and strings(data)[0] == "safeCracker", data
+    r.rpc(0x04)  # scan
+    found = r.wait_improv(3, 3, "scan")
+    assert [strings(d) for _, d in found] == [
+        ["SimNet", "-52", "YES"], ["OpenNet", "-60", "NO"], []], found
+    mark = len(r.msgs)
+    r.rpc(0x01, bytes([6]) + b"SimNet" + bytes([9]) + b"simulator")
+    assert r.wait_improv(1, 2, "provisioning") == [(0x01, b"\x03")]
+    done = r.wait_improv(2, 3, "provisioned")
+    assert done[0] == (0x01, b"\x04") and done[1][0] == 0x04, done
+    wifi = r.wait(lambda m: m["t"] == "evt" and m.get("code") == "wifi"
+                  and m["online"], 2, "wifi online", start=mark)
+    assert wifi["ip"] == "127.0.0.1" and wifi["host"] == "localhost", wifi
 
 
 class Robot:
@@ -34,6 +67,7 @@ class Robot:
         self.sock.settimeout(0.01)
         self.buf = b""
         self.msgs = []
+        self.improv = []  # (packet type, data) of each Improv packet received
         self.next_id = 0
         self.last_ping = 0.0
         self.state = None
@@ -54,7 +88,21 @@ class Robot:
         if not data:
             raise RuntimeError("simulator closed the connection")
         self.buf += data
-        while b"\n" in self.buf:
+        while self.buf:
+            if self.buf.startswith(IMPROV[:len(self.buf)]):
+                # An Improv packet: header, version, type, length, data,
+                # checksum, newline. It may hold newline bytes of its own.
+                if len(self.buf) < 9 or len(self.buf) < 11 + self.buf[8]:
+                    break
+                end = 9 + self.buf[8]
+                assert self.buf[6] == 1, self.buf
+                assert sum(self.buf[:end]) & 0xFF == self.buf[end], self.buf
+                assert self.buf[end + 1] == 10, self.buf
+                self.improv.append((self.buf[7], bytes(self.buf[9:end])))
+                self.buf = self.buf[end + 2:]
+                continue
+            if b"\n" not in self.buf:
+                break
             line, self.buf = self.buf.split(b"\n", 1)
             assert len(line) <= MAX_LINE, f"line of {len(line)} bytes: {line!r}"
             assert line.startswith(b'{"t":"'), line
@@ -63,9 +111,26 @@ class Robot:
             if msg["t"] == "evt" and msg.get("code") == "state":
                 self.state = msg["name"]
 
-    def wait(self, pred, seconds, what):
-        """Waits for the first new message that satisfies pred."""
-        start = len(self.msgs)
+    def rpc(self, command, payload=b""):
+        """Sends one Improv RPC command packet, as the reference client does."""
+        data = bytes([command, len(payload)]) + payload
+        packet = IMPROV + bytes([1, 0x03, len(data)]) + data
+        self.sock.sendall(packet + bytes([sum(packet) & 0xFF, 10]))
+
+    def wait_improv(self, count, seconds, what):
+        """Waits until `count` Improv packets have arrived and returns them."""
+        deadline = time.time() + seconds
+        while len(self.improv) < count:
+            assert time.time() < deadline, f"timed out waiting for {what}: {self.improv}"
+            self.pump()
+        got, self.improv = self.improv[:count], self.improv[count:]
+        return got
+
+    def wait(self, pred, seconds, what, start=None):
+        """Waits for the first message from index `start` (default: the first
+        new one) that satisfies pred."""
+        if start is None:
+            start = len(self.msgs)
         deadline = time.time() + seconds
         seen = start
         while time.time() < deadline:
@@ -120,6 +185,7 @@ def main():
         assert hello["proto"] == 1 and hello["sim"] is True, hello
         assert {"angle", "load"} <= set(hello["sensors"]), hello
         r.wait_state("Idle", 3)
+        wifi_setup(r, port)
         for key, value in [("grad", 100), ("n_read", 3), ("cr_mid_mnum", 15000),
                            ("cr_span_mnum", 7000), ("rd_stop_unm", 2000)]:
             r.cmd("set", k=key, v=value)
@@ -129,6 +195,9 @@ def main():
         r.cmd("mode", mode="manual")
         r.cmd("reset"); r.wait_state("Idle", 3)
         r.cmd("start"); r.wait_state("Execute", 3)
+        # With the driver enabled, Wi-Fi setup is unavailable (state 0).
+        r.rpc(0x02)
+        assert r.wait_improv(1, 2, "state while enabled") == [(0x01, b"\x00")]
         r.cmd("dial", n=0)
         cid = r.cmd("goto", to=15)
         r.wait(lambda m: m["t"] == "done" and m["id"] == cid, 5, "goto done")
