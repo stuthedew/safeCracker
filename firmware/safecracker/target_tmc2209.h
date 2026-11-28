@@ -22,6 +22,7 @@ class Tmc2209Uart : public safecracker::Tmc2209Port {
   static constexpr uint32_t kBaud = 115200;
   void begin();
   void discardInput() override;
+  void waitIdle() override;
   void send(const uint8_t* data, size_t len) override;
   size_t receive(uint8_t* out, size_t len, uint32_t timeoutUs) override;
   void setEnable(bool enabled) override;

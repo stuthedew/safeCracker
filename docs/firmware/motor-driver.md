@@ -37,12 +37,13 @@ This note belongs to the Motor driver work package (`firmware/README.md`, "Worki
 | Every write confirmed through IFCNT, up to 5 tries | "Each accepted write datagram becomes acknowledged by the receiver by incrementing an internal cyclic datagram counter (8 bit)" (DS p. 18). Klipper's `set_register` writes, reads IFCNT and accepts a count one higher, up to 5 times. The count read last is kept, so IFCNT going back to 0 after a driver reset costs one retry |
 | Every read tried up to 5 times | Klipper's `_do_get_register` |
 | 5 ms per reply | TMCStepper's reply timeout, `abort_window = 5` (ms). A read takes about 1.1 ms at 115,200 baud: 12 bytes × 10 bits, plus the chip's default reply delay of 8 bit times (DS p. 19; my arithmetic) |
+| Every datagram starts after 12 bit times of idle line, through `Tmc2209Port::waitIdle()` (105 µs at 115,200 baud) | After an error "the transmission needs to be restarted after a failure recovery time of minimum 12 bit times of bus idle time", and a wrong CRC is "treated the same way" (DS p. 18). The driver cannot tell when the chip rejected a write until it reads IFCNT, so it waits before every datagram. Added 28 Nov |
 | `Status::Timeout` only when the chip never answered; `IoError` for a wrong CRC, a short reply, a broken echo or a write that IFCNT never confirmed | The brief asks for a timeout as `Timeout`. A silent driver is what a pressed Stop button or an unpowered 12 V supply looks like (design, "Hardware Stop button") |
 | Hardware UART1 at 115,200 baud on D0 (RX) and D1 (TX) | Marlin uses 115,200 baud on hardware serial ports (`TMC_BAUD_RATE`). The datasheet allows 9,000 baud to f_CLK/16 (DS p. 18). UART1, not UART0: the Arduino core's ESP-IDF build sends its console to UART0 (`CONFIG_ESP_CONSOLE_UART_NUM=0` and log level 1, errors, in `tools/esp32s3-libs/3.3.13/sdkconfig`). Once D0 and D1 belong to UART1, console text cannot reach the driver's line |
 
 ## Configuration
 
-`configure()` checks every value first, then reads OTP_READ and GSTAT, clears GSTAT, and writes five registers, each confirmed through IFCNT. 13 UART datagrams in all, about 14 ms (my arithmetic from the times above).
+`configure()` checks every value first, then reads IOIN, OTP_READ and GSTAT, clears GSTAT, and writes five registers, each confirmed through IFCNT. 14 UART accesses in all, about 17 ms (my arithmetic: the 13 accesses before 28 Nov took about 14 ms by the times above; the IOIN read adds about 1.1 ms, and the idle before each datagram 14 × 105 µs).
 
 | Register | Value | Reason and source |
 | --- | --- | --- |
@@ -51,6 +52,8 @@ This note belongs to the Motor driver work package (`firmware/README.md`, "Worki
 | IHOLD\_IRUN | IRUN and IHOLD from the current settings; IHOLDDELAY = the chip's own value | The register is write-only (DS p. 28), so IHOLDDELAY must be written too. Its power-up value comes from OTP and is decoded from OTP_READ (DS p. 26) |
 | CHOPCONF | TOFF, TBL, HSTRT, HEND from the settings or the chip's defaults; vsense from the current; intpol = 1; MRES 0 | Field layout DS pp. 33-34. intpol keeps its reset value 1 (DS p. 32, reset default 0x10000053). MRES is not used while mstep_reg_select = 0 (DS p. 33) |
 | TCOOLTHRS, SGTHRS | 0, 0 | Keeps StallGuard's output off DIAG: it is enabled only while "TCOOLTHRS ≥ TSTEP > TPWMTHRS" (DS p. 29). Both are already 0 after a reset ("All registers become reset to 0 upon power up, unless otherwise noted", DS p. 22); writing them undoes the DIAG test below |
+| IOIN (read only) | Read first; any version but 0x21 gets `IoError` before any write | "VERSION: 0x21=first version of the IC" (DS p. 25). Another chip in the socket, such as a TMC2208 module, would otherwise take this chip's settings. janelia-arduino's TMC2209 library checks the same field (`isCommunicating()`). Added 28 Nov (`driver-review.md`, Part 2) |
+| GCONF, with the SPREAD pin high | en\_SpreadCycle written inverted; `spreadPinHigh()` reports the pin (IOIN bit 8) | "A high level on the pin SPREAD inverts this flag" (DS p. 23), so the chopper is still the one the `chopper` setting asks for. Added 28 Nov |
 
 Values and ranges:
 

@@ -26,6 +26,7 @@ constexpr uint8_t kGconf = 0x00;
 constexpr uint8_t kGstat = 0x01;
 constexpr uint8_t kIfcnt = 0x02;
 constexpr uint8_t kOtpRead = 0x05;
+constexpr uint8_t kIoin = 0x06;
 constexpr uint8_t kIholdIrun = 0x10;
 constexpr uint8_t kTcoolthrs = 0x14;
 constexpr uint8_t kSgthrs = 0x40;
@@ -47,6 +48,11 @@ constexpr uint32_t kGconfEnSpreadCycle = 1u << 2;
 constexpr uint32_t kGconfPdnDisable = 1u << 6;
 constexpr uint32_t kGconfMultistepFilt = 1u << 8;
 // GSTAT bits (DS p. 24).
+// IOIN (DS p. 25): "VERSION: 0x21=first version of the IC" in bits 31..24,
+// and the level of the SPREAD pin in bit 8.
+constexpr int kIoinVersionShift = 24;
+constexpr uint32_t kVersion = 0x21;
+constexpr uint32_t kIoinSpread = 1u << 8;
 constexpr uint32_t kGstatReset = 1u << 0;
 constexpr uint32_t kGstatDrvErr = 1u << 1;
 constexpr uint32_t kGstatUvCp = 1u << 2;
@@ -101,6 +107,10 @@ class Tmc2209Port {
   virtual ~Tmc2209Port() = default;
   // Drops any bytes already received.
   virtual void discardInput() = 0;
+  // Keeps the line idle for the chip's failure recovery time, 12 bit times:
+  // after an error "the transmission needs to be restarted after a failure
+  // recovery time of minimum 12 bit times of bus idle time" (DS p. 18).
+  virtual void waitIdle() = 0;
   // Sends the bytes and returns once the last stop bit has left.
   virtual void send(const uint8_t* data, size_t len) = 0;
   // Reads up to `len` bytes, waiting at most `timeoutUs` for each. Returns
@@ -173,6 +183,9 @@ class Tmc2209 : public StepperDriver {
   // The motor supply from the last stopButtonPressed(), in millivolts.
   int32_t supplyMv() const { return supplyMv_.load(); }
   Status chopperDefaults(ChopperDefaults& out) override;
+  // The SPREAD pin's level from the last configure() that read IOIN. A high
+  // level inverts en_SpreadCycle (DS p. 23); configure() allows for it.
+  bool spreadPinHigh() const { return spreadPin_; }
 
  protected:
   Status doConfigure(const DriverConfig& c) override;
@@ -194,6 +207,7 @@ class Tmc2209 : public StepperDriver {
   Status readOnce(uint8_t reg, uint32_t& value);
   bool sendChecked(const uint8_t* data, size_t len);
   Status clearGstat();
+  Status readIdentity();
   Status writeConfig(const DriverConfig& c, const tmc2209::ChipDefaults& d,
                      const tmc2209::CurrentBits& cb);
 
@@ -204,6 +218,7 @@ class Tmc2209 : public StepperDriver {
   tmc2209::ChipDefaults defaults_{};
   bool defaultsKnown_ = false;
   int ifcnt_ = -1;  // last IFCNT read, -1 = unknown
+  bool spreadPin_ = false;
   std::atomic<bool> enableCommanded_{false};
   bool supplyLow_ = true;  // until a reading shows 10.0 V
   std::atomic<int32_t> supplyMv_{-1};

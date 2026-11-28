@@ -177,11 +177,15 @@ using tmc2209::kGstatReset;
 using tmc2209::kGstatUvCp;
 using tmc2209::kIfcnt;
 using tmc2209::kIholdIrun;
+using tmc2209::kIoin;
+using tmc2209::kIoinSpread;
+using tmc2209::kIoinVersionShift;
 using tmc2209::kOtpRead;
 using tmc2209::kReadLength;
 using tmc2209::kReplyLength;
 using tmc2209::kSgthrs;
 using tmc2209::kTcoolthrs;
+using tmc2209::kVersion;
 using tmc2209::kWriteLength;
 
 namespace {
@@ -217,8 +221,12 @@ Tmc2209::Tmc2209(Tmc2209Port& port, StepGenerator& steps,
 
 // ------------------------------------------------------- register access
 
+// Every datagram starts after the 12-bit-time recovery idle (DS p. 18). The
+// driver cannot tell whether the chip saw an error in the last one: a write
+// the chip rejected shows only in the IFCNT read that follows it.
 bool Tmc2209::sendChecked(const uint8_t* data, size_t len) {
   SAFECRACKER_ASSERT(len <= kWriteLength);
+  port_.waitIdle();
   port_.discardInput();
   port_.send(data, len);
   // RX sits on the line, so the datagram comes back first. A missing or
@@ -311,8 +319,11 @@ Status Tmc2209::clearGstat() {
 // TCOOLTHRS=0 keeps the StallGuard output off DIAG (DS p. 29).
 Status Tmc2209::writeConfig(const DriverConfig& c, const ChipDefaults& d,
                             const CurrentBits& cb) {
+  // "A high level on the pin SPREAD inverts this flag" (DS p. 23), so the
+  // bit is inverted too when the pin is high.
+  const bool spreadCycle = (c.chopper == 1) != spreadPin_;
   const uint32_t gconf = kGconfPdnDisable | kGconfMultistepFilt |
-                         (c.chopper == 1 ? kGconfEnSpreadCycle : 0u);
+                         (spreadCycle ? kGconfEnSpreadCycle : 0u);
   const uint32_t iholdIrun =
       cb.ihold | (cb.irun << 8) | (static_cast<uint32_t>(d.iholddelay) << 16);
   const uint32_t chopconf =
@@ -341,8 +352,12 @@ Status Tmc2209::doConfigure(const DriverConfig& c) {
       !currentBits(c.runCurrentMa, c.holdCurrentMa, board_.senseMilliohm, cb)) {
     return Status::Invalid;
   }
+  Status s = readIdentity();
+  if (s != Status::Ok) {
+    return s;
+  }
   ChipDefaults d{};
-  Status s = readDefaults(d);
+  s = readDefaults(d);
   if (s != Status::Ok) {
     return s;
   }
@@ -356,6 +371,24 @@ Status Tmc2209::doConfigure(const DriverConfig& c) {
   }
   s = clearGstat();
   return s == Status::Ok ? writeConfig(full, d, cb) : s;
+}
+
+// IOIN: the chip version and the SPREAD pin (DS p. 25). Any version but
+// 0x21 is a different chip, such as a TMC2208 module in the socket, and
+// gets IoError before any register is written. janelia-arduino's TMC2209
+// library checks the same field (isCommunicating(), getVersion() ==
+// VERSION).
+Status Tmc2209::readIdentity() {
+  uint32_t ioin = 0;
+  const Status s = readRegister(kIoin, ioin);
+  if (s != Status::Ok) {
+    return s;
+  }
+  if ((ioin >> kIoinVersionShift) != kVersion) {
+    return Status::IoError;
+  }
+  spreadPin_ = (ioin & kIoinSpread) != 0;
+  return Status::Ok;
 }
 
 // The chip's power-up values, from OTP_READ, kept for chopperDefaults().

@@ -41,6 +41,12 @@ void Tmc2209Uart::discardInput() {
   }
 }
 
+// 12 bit times, rounded up: 105 us at 115,200 baud (DS p. 18).
+void Tmc2209Uart::waitIdle() {
+  constexpr uint32_t kIdleUs = (12u * 1000000u + kBaud - 1) / kBaud;
+  delayMicroseconds(kIdleUs);
+}
+
 void Tmc2209Uart::send(const uint8_t* data, size_t len) {
   (void)Serial1.write(data, len);
   Serial1.flush();  // returns when the last bit has left
