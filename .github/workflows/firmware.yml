@@ -6,11 +6,14 @@
 # build.sh then builds firmware that takes no update over Wi-Fi.
 name: Firmware checks
 
+# Pull requests: every pull request starts the workflow, and the two check
+# jobs run only when it changes firmware/ or this file (Stuart's choice,
+# 28 Nov 2026). They are skipped by a job condition, not by a `paths`
+# filter, because a skipped job reports success and a required check of a
+# workflow skipped by `paths` stays "Pending" and blocks the merge
+# (docs.github.com, "Troubleshooting required status checks").
 on:
   pull_request:
-    paths:
-      - "firmware/**"
-      - ".github/workflows/firmware.yml"
   push:
     branches: [main]
     paths:
@@ -27,8 +30,36 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    name: Find firmware changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      firmware: ${{ steps.diff.outputs.firmware }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: diff
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ "$EVENT" != pull_request ]; then
+            firmware=true  # push to main and manual runs: paths filtered above
+          elif git diff --name-only "origin/$BASE_REF...HEAD" |
+              grep -qE '^(firmware/|\.github/workflows/firmware\.yml$)'; then
+            firmware=true
+          else
+            firmware=false
+          fi
+          echo "firmware=$firmware" | tee -a "$GITHUB_OUTPUT"
+
   host-checks:
     name: Host checks (check.sh)
+    needs: changes
+    if: needs.changes.outputs.firmware == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     defaults:
@@ -58,6 +89,8 @@ jobs:
 
   robot-build:
     name: Robot build (build.sh)
+    needs: changes
+    if: needs.changes.outputs.firmware == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
