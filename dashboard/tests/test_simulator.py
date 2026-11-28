@@ -148,11 +148,15 @@ def test_a_whole_run_on_the_wheel_pack(simulator, tmp_path):
         return s, r
 
     s, r = asyncio.run(main())
-    assert [p["ph"] for p in r.positions].count(4) == 40
+    # The first wheel found: its Mapping reads 40 positions and its Narrowing
+    # gives gate 53. With phases 6 and 7 (firmware PR #101) the run goes on
+    # to the other wheels, so only the first Mapping and gate are checked.
+    first_gate = next(i for i, p in enumerate(r.positions) if p["ph"] == 5)
+    assert [p["ph"] for p in r.positions[:first_gate]].count(4) == 40
     gate = [lp for lp in r.low_points if lp["ph"] == 5]
-    assert gate and gate[-1]["n"] == 53
+    assert gate and gate[0]["n"] == 53
     run = [x for x in r.readings if x.source == "run"]
-    assert run and all(x.phase in (2, 4, 5) for x in run)
+    assert run and all(x.phase in (2, 4, 5, 6) for x in run)
     # Every reading of this run rose by the stop rise, so each has its fit
     # event, with the confirmation travel after the stop-rise sample.
     assert all(x.detail and x.s0 < x.detail["trig"] < x.s1 and "x" in x.detail for x in run)
