@@ -56,9 +56,16 @@ class SimClock : public safecracker::Clock {
   int64_t now = 0;
 };
 
+// Counts its locks. A second lock while held fails an assertion. The
+// simulation has one thread, so a second lock is a lock by the holder, and
+// on the robot the holder would wait for itself for ever: a FreeRTOS mutex
+// is not recursive ("The xSemaphoreTakeRecursive() and
+// xSemaphoreGiveRecursive() macros must not be used", semphr.h,
+// xSemaphoreCreateMutex).
 class NoLock : public safecracker::Lockable {
  public:
   void lock() override {
+    SAFECRACKER_ASSERT(depth == 0);
     ++depth;
     ++locks;
   }
