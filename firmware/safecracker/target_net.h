@@ -14,16 +14,22 @@
 
 namespace target {
 
-// mDNS host name ("safecracker.local") and Improv device name. A default
-// without a setting: on a name conflict the mDNS component renames the
-// host to "safecracker-2" (RFC 6762, section 9), and the dashboard finds
-// the robot by service type.
-constexpr char kHostName[] = "safecracker";
+// The robot's host name is a setting (safecracker/host_name.h); HostNames
+// below stores it and hands it to the mDNS component.
 // DNS-SD service type "_safecracker._tcp": 11 characters, inside RFC 6763's
 // limit of 15.
 constexpr char kServiceName[] = "safecracker";
 // The TCP clients served at once (safecracker/links.h explains the number).
 constexpr size_t kTcpClients = safecracker::kMaxLinks - 1;
+
+// The name the robot gives its DHCP server. The interface takes at most 32
+// bytes (ESP-IDF, esp_netif_set_hostname), and a name the mDNS component
+// lengthened after a conflict may be longer, so it is cut to fit.
+inline void setDhcpHostName(const char* name) {
+  char dhcpName[safecracker::kHostNameSetMax + 1];
+  (void)snprintf(dhcpName, sizeof(dhcpName), "%s", name);
+  (void)WiFi.setHostname(dhcpName);
+}
 
 // Wi-Fi station through the Arduino core's WiFi library.
 class EspWifi : public safecracker::WifiStation {
@@ -34,9 +40,9 @@ class EspWifi : public safecracker::WifiStation {
   // The core reconnects by itself after a disconnect (STA.cpp,
   // _is_staReconnectableReason); setAutoReconnect(true) is its default and is
   // set here so the behavior does not depend on that default.
-  bool begin() {
+  bool begin(const char* hostName) {
     WiFi.persistent(false);
-    (void)WiFi.setHostname(kHostName);
+    setDhcpHostName(hostName);
     if (!WiFi.mode(WIFI_STA)) {
       return false;
     }
@@ -123,6 +129,75 @@ class NvsCredentials : public safecracker::CredentialStore {
 
  private:
   Preferences prefs_;
+};
+
+// The robot's host name: stored in non-volatile storage, in a namespace of
+// its own, and announced by Espressif's mDNS component.
+class HostNames : public safecracker::HostNameStore,
+                  public safecracker::NameResponder {
+ public:
+  bool begin() { return prefs_.begin("net", false); }
+  bool load(char* name) override {
+    name[0] = '\0';
+    if (!prefs_.isKey("host")) {
+      return false;
+    }
+    (void)prefs_.getString("host", name, safecracker::kHostNameMax + 1);
+    return name[0] != '\0';
+  }
+  safecracker::Status save(const char* name) override {
+    return prefs_.putString("host", name) == strlen(name)
+               ? safecracker::Status::Ok
+               : safecracker::Status::IoError;
+  }
+  // The host name and the DNS-SD instance name are the same text, as in
+  // RepRapFirmware, where one machine name serves both (M550). The name the
+  // robot gives its DHCP server follows at the next join.
+  safecracker::Status setHostName(const char* name) override {
+    setDhcpHostName(name);
+    if (!started_) {
+      return safecracker::Status::Ok;  // startDiscovery() announces it
+    }
+    const bool ok = mdns_hostname_set(name) == ESP_OK &&
+                    mdns_instance_name_set(name) == ESP_OK;
+    return ok ? safecracker::Status::Ok : safecracker::Status::IoError;
+  }
+  bool takeRenamed(char* name) override {
+    bool taken = false;
+    portENTER_CRITICAL(&lock_);
+    if (renamedSet_) {
+      (void)memcpy(name, renamed_, sizeof(renamed_));
+      renamedSet_ = false;
+      taken = true;
+    }
+    portEXIT_CRITICAL(&lock_);
+    return taken;
+  }
+  // After MDNS.begin(): the component then tells this object each new host
+  // name, also one it chose itself after a conflict ("Register a callback
+  // notified when the hostname changes", mdns.h).
+  void watch() {
+    started_ = true;
+    (void)mdns_register_hostname_changed_callback(&HostNames::onChanged, this);
+  }
+
+ private:
+  // "Called from the mDNS service task ... Do not call mDNS APIs from this
+  // callback" (mdns.h). It only copies the name; HostName::tick() takes it
+  // from the loop.
+  static void onChanged(const char* hostname, void* arg) {
+    auto* self = static_cast<HostNames*>(arg);
+    portENTER_CRITICAL(&self->lock_);
+    (void)snprintf(self->renamed_, sizeof(self->renamed_), "%s", hostname);
+    self->renamedSet_ = true;
+    portEXIT_CRITICAL(&self->lock_);
+  }
+
+  Preferences prefs_;
+  portMUX_TYPE lock_ = portMUX_INITIALIZER_UNLOCKED;
+  char renamed_[safecracker::kHostNameMax + 1] = {};
+  bool renamedSet_ = false;
+  bool started_ = false;
 };
 
 // The USB serial port: JSON Lines and Improv packets, both ways.
@@ -267,14 +342,14 @@ inline void setDiscoveryUpdate(const char* result) {
   }
 }
 
-inline bool startDiscovery(const char* fwVersion, const char* keyId,
-                           const char* updateResult) {
+inline bool startDiscovery(const char* hostName, const char* fwVersion,
+                           const char* keyId, const char* updateResult) {
   static char proto[8];
   (void)snprintf(proto, sizeof(proto), "%d", safecracker::kProtocolVersion);
-  if (!MDNS.begin(kHostName)) {
+  if (!MDNS.begin(hostName)) {
     return false;
   }
-  MDNS.setInstanceName("safeCracker");
+  MDNS.setInstanceName(hostName);
   if (!MDNS.addService(kServiceName, "tcp", safecracker::kDefaultTcpPort)) {
     return false;
   }
@@ -293,8 +368,9 @@ inline bool startDiscovery(const char* fwVersion, const char* keyId,
 // server socket each time the connection comes back.
 class NetworkWatch {
  public:
-  void service(EspWifi& wifi, TcpServer& tcp, safecracker::Machine& machine) {
-    safecracker::NetworkInfo info{false, "", kHostName,
+  void service(EspWifi& wifi, TcpServer& tcp, safecracker::Machine& machine,
+               const char* hostName) {
+    safecracker::NetworkInfo info{false, "", hostName,
                                   safecracker::kDefaultTcpPort};
     info.online = wifi.address(info.ip, sizeof(info.ip));
     if (info.online && !wasOnline_) {

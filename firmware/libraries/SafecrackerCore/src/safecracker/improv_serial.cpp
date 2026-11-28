@@ -125,6 +125,11 @@ bool ImprovSerial::onCommand(const improv::ImprovCommand& c) {
     case improv::GET_NETWORK_STATE:
       sendNetworkState();
       return true;
+    case improv::HOSTNAME:
+      // The SDK hands over the command only. Its data is still in the
+      // packet: command, data length, data.
+      hostName(&rx_[kImprovHeader + 2], rx_[kImprovHeader + 1]);
+      return true;
     default:
       sendError(improv::ERROR_UNKNOWN_RPC);
       return false;
@@ -267,6 +272,40 @@ void ImprovSerial::sendNetworks(int found) {
     }
   }
   sendEmpty(improv::GET_WIFI_NETWORKS);
+}
+
+// "Get/Set Hostname" (Improv via Serial, command 0x05): "Sending the command
+// with no data will return the current hostname in the response. Sending the
+// command with data will set the hostname to the data and also return the
+// updated hostname", and "Error code 0x05 will be returned if the hostname
+// provided is not acceptable." The standard asks for the Authorized state.
+// The robot has no authorization step, so the name is set whenever Wi-Fi
+// settings can be: not while new settings are tried, and not while the motor
+// driver is enabled, because the name is saved to flash.
+void ImprovSerial::hostName(const uint8_t* data, size_t len) {
+  SAFECRACKER_ASSERT(data != nullptr && len <= kImprovDataMax);
+  if (len > 0) {
+    // One byte more than the longest name, so that a longer one fails the
+    // check and is not cut to fit. A zero byte cannot be part of a name.
+    char name[kHostNameSetMax + 2] = {};
+    const size_t n = len < sizeof(name) - 1 ? len : sizeof(name) - 1;
+    (void)memcpy(name, data, n);
+    const bool busy = state_ == improv::STATE_PROVISIONING || !available();
+    Status s = Status::Invalid;
+    if (memchr(data, 0, len) == nullptr) {
+      s = busy ? Status::Refused : d_.hostName.set(name);
+    }
+    if (s != Status::Ok) {
+      sendError(s == Status::Invalid ? improv::ERROR_BAD_HOSTNAME
+                                     : improv::ERROR_UNKNOWN);
+      return;
+    }
+  }
+  Buffer buf;
+  improv::RpcResponseBuilder b(buf, improv::HOSTNAME);
+  if (b.add_string(d_.hostName.name())) {
+    sendResponse(b.finish(false));
+  }
 }
 
 // The first string is the flags byte as a decimal number. The robot has no

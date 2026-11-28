@@ -16,6 +16,7 @@
 #include <span>
 
 #include "safecracker/hal.h"
+#include "safecracker/host_name.h"
 
 namespace safecracker {
 
@@ -62,6 +63,7 @@ class ImprovSerial {
     // motor driver is disabled ("No flash access while the motor turns").
     const StepperDriver& stepper;
     Lockable& flashMutex;
+    HostName& hostName;
   };
 
   ImprovSerial(const Deps& deps, const DeviceInfo& info);
@@ -89,6 +91,7 @@ class ImprovSerial {
   void sendNetworks(int found);
   bool strongest(int index, int found, const WifiNetwork& n);
   void sendNetworkState();
+  void hostName(const uint8_t* data, size_t len);
   void sendEmpty(improv::Command command);
   void sendResponse(std::span<const uint8_t> response);
   void sendByte(improv::ImprovSerialType type, uint8_t value);

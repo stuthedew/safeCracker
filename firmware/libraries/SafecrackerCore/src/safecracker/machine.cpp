@@ -1096,10 +1096,15 @@ void Machine::reportSettings() {
 }
 
 void Machine::onNetwork(const NetworkInfo& n) {
-  SAFECRACKER_ASSERT(n.host != nullptr);
+  SAFECRACKER_ASSERT(n.host != nullptr && strlen(n.host) <= kHostNameMax);
+  // The host name is compared with a copy: the caller's text changes in
+  // place when the robot is renamed.
   const bool changed = n.online != net_.online || n.port != net_.port ||
-                       strcmp(n.ip, net_.ip) != 0;
+                       strcmp(n.ip, net_.ip) != 0 ||
+                       strcmp(n.host, netHost_) != 0;
   net_ = n;
+  (void)snprintf(netHost_, sizeof(netHost_), "%s", n.host);
+  net_.host = netHost_;
   if (changed) {
     out_.network(net_.online, net_.ip, net_.host, net_.port, lastSeq_);
   }

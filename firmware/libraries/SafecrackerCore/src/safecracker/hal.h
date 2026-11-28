@@ -368,4 +368,38 @@ class CredentialStore {
   virtual Status save(const char* ssid, const char* passphrase) = 0;
 };
 
+// The longest host name: one DNS label. "Host software MUST handle host
+// names of up to 63 characters" (RFC 1123, 2.1), and Espressif's mDNS
+// component has the same limit (mdns.h, MDNS_NAME_MAX_LEN 64 with its
+// terminator).
+constexpr size_t kHostNameMax = 63;
+// The longest name a user may set: the Wi-Fi interface takes a host name of
+// "Maximum length 32 bytes" (ESP-IDF, esp_netif_set_hostname). FluidNC, on
+// the same chip family, has the same limit (NetSettings.cpp,
+// MAX_HOSTNAME_LENGTH). A name the responder lengthens after a conflict may
+// be longer, up to kHostNameMax.
+constexpr size_t kHostNameSetMax = 32;
+
+// The robot's host name in the firmware's own non-volatile storage.
+class HostNameStore {
+ public:
+  virtual ~HostNameStore() = default;
+  // A buffer of kHostNameMax + 1 bytes. False when no name is stored.
+  virtual bool load(char* name) = 0;
+  virtual Status save(const char* name) = 0;
+};
+
+// The mDNS responder (Espressif's mDNS component on the robot), as far as
+// names go.
+class NameResponder {
+ public:
+  virtual ~NameResponder() = default;
+  // Announces the robot under this host name and service instance name.
+  virtual Status setHostName(const char* name) = 0;
+  // A host name the responder chose by itself after a name conflict, into a
+  // buffer of kHostNameMax + 1 bytes. False when it chose none since the
+  // last call.
+  virtual bool takeRenamed(char* name) = 0;
+};
+
 }  // namespace safecracker

@@ -405,6 +405,38 @@ class MemCredentials : public safecracker::CredentialStore {
   safecracker::Status saveResult = safecracker::Status::Ok;
 };
 
+// The stored host name and the mDNS responder, in memory. `renamed` is a
+// name the simulated responder chose after a conflict; the test sets it.
+class MemNames : public safecracker::HostNameStore,
+                 public safecracker::NameResponder {
+ public:
+  bool load(char* name) override {
+    if (stored.empty()) return false;
+    (void)snprintf(name, safecracker::kHostNameMax + 1, "%s", stored.c_str());
+    return true;
+  }
+  safecracker::Status save(const char* name) override {
+    ++saves;
+    if (saveResult == safecracker::Status::Ok) stored = name;
+    return saveResult;
+  }
+  safecracker::Status setHostName(const char* name) override {
+    announced = name;
+    return safecracker::Status::Ok;
+  }
+  bool takeRenamed(char* name) override {
+    if (renamed.empty()) return false;
+    (void)snprintf(name, safecracker::kHostNameMax + 1, "%s", renamed.c_str());
+    renamed.clear();
+    return true;
+  }
+  std::string stored;
+  std::string announced;
+  std::string renamed;
+  int saves = 0;
+  safecracker::Status saveResult = safecracker::Status::Ok;
+};
+
 class ByteCapture : public safecracker::ByteSink {
  public:
   void writeBytes(const uint8_t* data, size_t len) override {
