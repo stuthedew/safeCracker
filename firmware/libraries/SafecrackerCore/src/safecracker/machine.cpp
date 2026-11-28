@@ -1156,6 +1156,7 @@ void Machine::handleLine(const char* line, size_t len, size_t link) {
       resending_ = false;  // a resend belongs to the session that asked
       sendHello();
       out_.state(state_, mode_, lastSeq_, holdWhy());
+      out_.dialZero(lastSeq_, zeroSet_, zeroMdeg_);
       if (faultBits_ != 0) {
         out_.fault(fault_, faultBits_, faultState_, lastSeq_, lastHostUs_,
                    d_.sampler.angleMdeg(), d_.sampler.lastRaw());
@@ -1473,6 +1474,16 @@ void Machine::cmdManual(const Message& m) {
     out_.ack(m.id, true, nullptr);
     return;
   }
+  if (m.op == Op::JogStop) {
+    // The button was let go: the jog ends now, not when the hold-to-run
+    // timeout runs out. Grbl's Jog Cancel "is ignored, if not in a JOG
+    // state" (commands.md, 0x85), so this is accepted without a jog too.
+    if (move_.kind == MoveKind::Jog && !move_.stopping) {
+      move_.holdUntilUs = now - 1;  // the next pass ends it as "released"
+    }
+    out_.ack(m.id, true, nullptr);
+    return;
+  }
   if (move_.kind != MoveKind::None) {
     out_.ack(m.id, false, "busy");
     return;
@@ -1502,6 +1513,9 @@ void Machine::cmdManual(const Message& m) {
     out_.ack(m.id, false, "refused");
   } else {
     out_.ack(m.id, true, nullptr);
+    if (m.op == Op::Dial) {
+      out_.dialZero(lastSeq_, zeroSet_, zeroMdeg_);
+    }
   }
 }
 

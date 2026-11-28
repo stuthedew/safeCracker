@@ -28,9 +28,10 @@ enum class Op : uint8_t {
   Packml,  // reset, start, stop, hold, unhold, abort, clear
   Mode,    // unit mode change
   Jog,
-  Dial,  // set the dial position (Set zero is dial position 0)
-  Goto,  // go to number
-  Read,  // one reading
+  JogStop,  // the jog button was released
+  Dial,     // set the dial position (Set zero is dial position 0)
+  Goto,     // go to number
+  Read,     // one reading
   Set,
   Unset,
   Settings,     // report every setting
@@ -152,6 +153,7 @@ class Reporter {
                   const int32_t* levelUnm, int turns, const int32_t* pickMnum,
                   const bool* pickFound, uint32_t seq);
   void driverReg(uint32_t seq, uint8_t reg, uint32_t value);
+  void dialZero(uint32_t seq, bool set, int32_t zeroMdeg);
   void pong(uint32_t n);
   void network(bool online, const char* ip, const char* host, uint16_t port,
                uint32_t seq);
