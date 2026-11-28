@@ -81,8 +81,7 @@ const char* Procedure::startRefusal() const {
 }
 
 DialSequence Procedure::sequence() const {
-  return DialSequence(settings_.get(Key::Wheels),
-                      settings_.get(Key::OpenUp) != 0 ? 1 : -1,
+  return DialSequence(wheels_, settings_.get(Key::OpenUp) != 0 ? 1 : -1,
                       settings_.get(Key::Graduations) * 1000);
 }
 
@@ -91,6 +90,7 @@ int32_t Procedure::middle(const DialSequence& seq) const {
 }
 
 void Procedure::start() {
+  wheels_ = settings_.get(Key::Wheels);
   opened_ = false;
   hold_ = nullptr;
   regionKnown_ = false;
@@ -102,9 +102,11 @@ void Procedure::start() {
 
 void Procedure::resume() {
   hold_ = nullptr;
-  if (phase_ == Phase::Trials || phase_ == Phase::LastNumber) {
+  if (phase_ == Phase::Trials || phase_ == Phase::LastNumber ||
+      phase_ == Phase::WheelCount) {
     // Where the wheels stand after a stop in the middle of a move is not
-    // known for sure, so the combination is dialed again from its Reset.
+    // known for sure. A combination is dialed again from its Reset, and the
+    // wheel count parks the wheels again and starts its turns over.
     stage_ = 0;
   } else if (phase_ == Phase::ContactRegion) {
     if (!entered_) {
@@ -126,6 +128,8 @@ void Procedure::enter(Phase p) {
     side_ = 0;
     index_ = 0;
     repeats_ = 0;
+  } else if (p == Phase::WheelCount) {
+    stage_ = 0;
   }
 }
 
@@ -202,7 +206,7 @@ void Procedure::watchZone(const DialSequence& seq, int32_t& startMnum,
 }
 
 ProcStep Procedure::trialStep() const {
-  const int n = settings_.get(Key::Wheels);
+  const int n = wheels_;
   SAFECRACKER_ASSERT(stage_ >= 0 && stage_ <= n + 2);
   if (stage_ < n) {
     return goTo(moves_[stage_]);
@@ -258,6 +262,8 @@ ProcStep Procedure::step() const {
       return trialStep();
     case Phase::ContactRegion:
       return regionStep();
+    case Phase::WheelCount:
+      return countStep();
     case Phase::Done:
       break;
   }
@@ -277,7 +283,16 @@ void Procedure::moveDone() {
     }
     return;
   }
-  const int n = settings_.get(Key::Wheels);
+  if (phase_ == Phase::WheelCount) {
+    SAFECRACKER_ASSERT(stage_ == 0);
+    stage_ = 1;
+    int32_t rise = torque_.unmToCounts(settings_.get(Key::CountRiseUnm));
+    rise = rise < 1 ? 1 : rise;
+    counter_.begin(static_cast<int32_t>(settings_.get(Key::LcRefTare)), rise);
+    countStarted_ = false;
+    return;
+  }
+  const int n = wheels_;
   SAFECRACKER_ASSERT(stage_ < n || stage_ == n + 1);
   ++stage_;
   if (stage_ == n && plan_.firstMnum == 0) {
@@ -300,10 +315,20 @@ void Procedure::beginWatch() {
                torque_.torqueLimitCounts());
 }
 
-bool Procedure::watchSample(const Sample& s) { return final_.sample(s); }
+bool Procedure::watchSample(const Sample& s) {
+  if (phase_ == Phase::WheelCount) {
+    countSample(s);
+    return false;  // the turns of the count end at their travel
+  }
+  return final_.sample(s);
+}
 
 void Procedure::watchDone(uint32_t seq) {
-  const int n = settings_.get(Key::Wheels);
+  if (phase_ == Phase::WheelCount) {
+    endCount(seq);
+    return;
+  }
+  const int n = wheels_;
   SAFECRACKER_ASSERT(phase_ == Phase::Trials || phase_ == Phase::LastNumber);
   SAFECRACKER_ASSERT(stage_ == n || stage_ == n + 2);
   // The turn ended at the hard stop of the retracted bolt, or at the end of
@@ -321,8 +346,8 @@ void Procedure::watchDone(uint32_t seq) {
 // goes on to the next phase.
 void Procedure::endTrial(bool opened, uint32_t seq) {
   out_.trial(phase_ == Phase::Trials ? kPhaseTrials : kPhaseLastNumber, combo_,
-             settings_.get(Key::Wheels), opened,
-             opened ? units_.mdegToMnum(final_.stopMdeg()) : 0, seq);
+             wheels_, opened, opened ? units_.mdegToMnum(final_.stopMdeg()) : 0,
+             seq);
   if (opened) {
     opened_ = true;
     enter(Phase::Done);
@@ -334,7 +359,7 @@ void Procedure::endTrial(bool opened, uint32_t seq) {
 }
 
 void Procedure::know(int k, int32_t mnum) {
-  SAFECRACKER_ASSERT(k >= 1 && k <= settings_.get(Key::Wheels));
+  SAFECRACKER_ASSERT(k >= 1 && k <= wheels_);
   isKnown_[k - 1] = true;
   known_[k - 1] = sequence().wrap(mnum);
 }
@@ -374,13 +399,105 @@ void Procedure::readingDone(const ReadingOutcome& o) {
   rightMnum_ = units_.mdegToMnum(median(cp_[1], n));
   regionKnown_ = true;
   out_.position(middle(sequence()), leftMnum_, rightMnum_, o.seq);
-  // The last number is searched once every other number is known.
+  enter(Phase::WheelCount);
+}
+
+// ------------------------------------------------------------ wheel count
+
+// Phase 3. S&G's procedure with its directions (guide p. 11): the wheels
+// are parked by turning right, the opening direction, "at least six times",
+// and counted turning left. Counting against the opening direction cannot
+// retract the bolt, whatever the wheels hold. The parked number is the one
+// opposite the contact region, as S&G's 60 is for contact points at 6 and
+// 14.
+int32_t Procedure::countParkMnum(const DialSequence& seq) const {
+  return seq.outOfTheWay(middle(seq));
+}
+
+ProcStep Procedure::countStep() const {
+  SAFECRACKER_ASSERT(stage_ == 0 || stage_ == 1);
+  const DialSequence seq = sequence();
+  if (stage_ == 0) {
+    return goTo({countParkMnum(seq), seq.openDir(), kCountTurns});
+  }
+  ProcStep st{};
+  st.kind = ProcStep::Kind::Watch;
+  // A quarter turn more than the six, so that the dial slows down after the
+  // last turn and not in it: a move with no acceleration setting slows down
+  // over at most a quarter turn (machine.cpp, accelSps2).
+  st.travelMnum =
+      -seq.openDir() * (kCountTurns * seq.fullMnum() + seq.fullMnum() / 4);
+  // 0.001 rev/s times the graduations is 0.001 number/s.
+  st.speedMnps = kCountSpeedMrps * settings_.get(Key::Graduations);
+  return st;
+}
+
+// One sample of the six turns, as travel from the parked number. The first
+// sample comes after the reversal zone, so its own distance from the parked
+// number is added to the travel the encoder shows from there.
+void Procedure::countSample(const Sample& s) {
+  SAFECRACKER_ASSERT(phase_ == Phase::WheelCount && stage_ == 1);
+  if (!countStarted_) {
+    const DialSequence seq = sequence();
+    const int32_t full = seq.fullMnum();
+    const int64_t past = static_cast<int64_t>(units_.mdegToMnum(s.angleMdeg)) -
+                         countParkMnum(seq);
+    const int32_t lead = seq.wrap(-seq.openDir() * past);
+    // More than half a turn means just short of the parked number.
+    countLeadMdeg_ =
+        lead > full / 2
+            ? 0
+            : static_cast<int32_t>(static_cast<int64_t>(lead) * 360000 / full);
+    countFromMdeg_ = s.angleMdeg;
+    countStarted_ = true;
+  }
+  const int64_t moved = static_cast<int64_t>(s.angleMdeg) - countFromMdeg_;
+  counter_.sample(
+      static_cast<int32_t>((moved < 0 ? -moved : moved) + countLeadMdeg_),
+      s.raw);
+}
+
+// The six turns have ended. The run goes on with the measured count, or
+// with the lock profile's when the turns gave no clear count or the run is
+// set to use the profile's (count_wheels 0).
+void Procedure::endCount(uint32_t seq) {
+  SAFECRACKER_ASSERT(phase_ == Phase::WheelCount && stage_ == 1);
+  const DialSequence dial = sequence();
+  const WheelCountResult r = counter_.result();
+  const bool measure = settings_.get(Key::CountWheels) != 0;
+  const int profile = settings_.get(Key::Wheels);
+  wheels_ = r.clear && measure ? r.wheels : profile;
+
+  int32_t unm[kCountTurns];
+  for (int t = 0; t < kCountTurns; ++t) {
+    const int32_t c = r.level[t];
+    unm[t] = c < 0 ? -torque_.countsToUnm(-static_cast<int64_t>(c))
+                   : torque_.countsToUnm(c);
+  }
+  int32_t pick[kMaxWheels] = {};
+  const int32_t park = countParkMnum(dial);
+  for (int i = 0; i < r.wheels; ++i) {
+    // Hundredths of a turn against the opening direction, as a dial number.
+    const int64_t off =
+        static_cast<int64_t>(r.pickupCturn[i]) * (dial.fullMnum() / kCountBins);
+    pick[i] = dial.wrap(park - dial.openDir() * off);
+  }
+  out_.wheelCount(wheels_, r.clear ? r.wheels : 0, park, unm, kCountTurns, pick,
+                  r.pickupFound, seq);
+  afterCount();
+  if (r.clear && !measure && r.wheels != profile) {
+    hold_ = kHoldWheelCount;
+  }
+}
+
+// On to the next phase. The last number is searched once every other number
+// is known; phases 4 to 7, which find them, are not written.
+void Procedure::afterCount() {
   int known = 0;
-  for (int i = 0; i < settings_.get(Key::Wheels); ++i) {
+  for (int i = 0; i < wheels_; ++i) {
     known += isKnown_[i] ? 1 : 0;
   }
-  enter(known == settings_.get(Key::Wheels) - 1 ? Phase::LastNumber
-                                                : Phase::Done);
+  enter(known == wheels_ - 1 ? Phase::LastNumber : Phase::Done);
 }
 
 }  // namespace safecracker

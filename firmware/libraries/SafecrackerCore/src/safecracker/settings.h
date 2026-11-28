@@ -62,6 +62,10 @@ enum class Key : uint8_t {
   FinalStopUnm,     // rise above the turn's baseline that ends it; not set:
                     // half the room below the torque limit
   OpenStopMnum,     // where the dial stops when the lock opens, once known
+  CountWheels,      // 1: the run goes on with the wheel count it measures;
+                    // 0: with `wheels`, and holds if the measured one differs
+  CountRiseUnm,     // wheel count: the smallest rise in running torque from
+                    // one turn to the next that counts as a pickup
   Count
 };
 constexpr size_t kKeyCount = static_cast<size_t>(Key::Count);

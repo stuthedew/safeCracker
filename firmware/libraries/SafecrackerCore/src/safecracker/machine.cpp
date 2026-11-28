@@ -670,15 +670,19 @@ Status Machine::procStartReading(int32_t travelMnum) {
   return s;
 }
 
-// The watched part of the procedure's move "Final turn": turns by the
-// step's travel at its speed. Every sample of the move goes to the
-// procedure, which says when the dial has met the hard stop (onSample).
+// A watched travel of the procedure, the watched part of a Final turn or the
+// turns of the wheel count: turns by the step's travel at its speed, and
+// never faster than the rapid speed, which is the fastest the motor's torque
+// allows (rapidMHz). Every sample of the move goes to the procedure, which
+// says when the move must stop (onSample).
 Status Machine::procStartWatch(const ProcStep& st) {
   SAFECRACKER_ASSERT(st.kind == ProcStep::Kind::Watch);
   const int32_t t = st.travelMnum;
   const int32_t travel = mnumToMdeg(t < 0 ? -t : t) *
                          settings_.get(Key::DialSign) * (t < 0 ? -1 : 1);
-  return beginMove(MoveKind::Watch, 0, travel, feedMHz(st.speedMnps));
+  const uint32_t speed = feedMHz(st.speedMnps);
+  const uint32_t rapid = rapidMHz();
+  return beginMove(MoveKind::Watch, 0, travel, speed < rapid ? speed : rapid);
 }
 
 // Gives the procedure the reading that has just ended, then does what it
