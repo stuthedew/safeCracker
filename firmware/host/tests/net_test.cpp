@@ -429,6 +429,23 @@ TEST(Improv, AScanListsEachNetworkNameOnceThenAnEmptyReply) {
   EXPECT_TRUE(r[2].strings().empty());
 }
 
+TEST(Improv, AScanListsOnlyTheStrongestSixteenEntries) {
+  ImprovRig rig;
+  rig.wifi.networks.clear();
+  for (int i = 0; i < 20; ++i) {  // strongest first, as the driver sorts
+    rig.wifi.networks.push_back(
+        {"Net" + std::to_string(i), "", static_cast<int8_t>(-40 - i)});
+  }
+  rig.improv.begin();
+  rig.send(rpc(0x04));
+  rig.runMs(2000);
+  const auto r = rig.replies();
+  ASSERT_EQ(r.size(), static_cast<size_t>(safecracker::kScanMax) + 1);
+  EXPECT_EQ(r[0].strings()[0], "Net0");
+  EXPECT_EQ(r[15].strings()[0], "Net15");
+  EXPECT_TRUE(r[16].strings().empty());
+}
+
 TEST(Improv, AScanThatCannotStartOrNeverEndsStillGetsItsEmptyReply) {
   ImprovRig rig;
   rig.improv.begin();
