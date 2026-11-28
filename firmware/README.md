@@ -244,10 +244,14 @@ Several threads write the firmware at the same time. Each has a work package wit
 
 | Work package | Files it owns | Design note |
 | --- | --- | --- |
-| Integration | `libraries/SafecrackerCore/`, `host/sim/`, `host/tests/` outside `devices/`, `safecracker/safecracker.ino` and the `target_*` files of today, `tools/`, this README, `docs/firmware-architecture.md` | The design document |
+| Integration | `libraries/SafecrackerCore/`, `host/sim/`, `host/tests/` outside `devices/`, `safecracker/safecracker.ino` and the `target_*` files of today, `tools/`, this README, `docs/firmware-architecture.md`, each apart from the files another package owns | The design document |
 | Sensors | `as5600.*` and `hx711.*` in the devices folder and in `host/tests/devices/`, `safecracker/target_as5600.*`, `safecracker/target_hx711.*` | `docs/firmware/sensors.md` |
 | Motor driver | `tmc2209*` in the devices folder and in `host/tests/devices/`, `safecracker/target_tmc2209.*` | `docs/firmware/motor-driver.md` |
 | Sample log | `fram*` and `sample_ring*` in the devices folder and in `host/tests/devices/`, `safecracker/target_fram.*` | `docs/firmware/sample-log.md` |
+| Dialing procedure | In the Core: `procedure.*` (what the run does next) and `reading.*` (one reading). `host/tests/procedure_test.cpp`, `host/tests/reading_test.cpp` | `docs/firmware/dialing-procedure.md` |
+| Lock simulator | `host/sim/lock_model.*`, `host/tests/lock_model_test.cpp` | `docs/firmware/lock-simulator.md` |
+| Run storage | In the Core: `checkpoint.*`, `run_store.*`, `crc32.*`. `host/tests/run_store_test.cpp`, `safecracker/target_run_store.*` | `docs/firmware/run-storage.md` |
+| Design document evidence | The passages of `docs/firmware-architecture.md` it is rewriting (its brief lists them) | The design document |
 | Protocol schema and GitHub checks | `firmware/protocol/`, `host/tests/schema_*`, `.github/` | `docs/firmware/protocol-schema.md` |
 
 1. Change only the files of your package. Two shared files take additions: a block of your own in `safecracker/board_nano_carrier.h` for your pins, and one line in `safecracker/sketch.yaml` for a library you need, pinned to a version.
@@ -256,6 +260,15 @@ Several threads write the firmware at the same time. Each has a work package wit
 4. A driver class implements its HAL interface from `hal.h`. Its code for the Arduino core goes in `safecracker/target_<chip>.h` and `.cpp`. Arduino CLI compiles every `.cpp` in the sketch folder, so `build.sh` checks that code before anything uses it. The Integration thread connects the drivers to the sketch when it writes the FreeRTOS tasks.
 5. Write your decisions, their sources and your on-target checks in your design note. The Integration thread links it from the design document and carries the on-target checks into this README.
 6. Everything else in this README and in the design document applies: the coding rules, the assertion rules, and "has not run on a board" stated wherever it is true.
+
+### How the procedure connects to the state machine
+
+The state machine (`machine.*`) carries out moves and owns the PackML states. Two classes decide and measure, and neither commands motion or reads a clock, so both are tested with scripted input:
+
+- `Procedure` (`procedure.h`) is a sequencer. The state machine asks `step()` what to do next and gets one of four answers: go to a dial number, take a reading with a given travel, hold with a cause, or complete. It reports the end of a move with `moveDone()` and the outcome of a reading with `readingDone()`. After a hold it calls `resume()`, and the interrupted step starts again.
+- `Reading` (`reading.h`) takes the samples of one reading's move. It keeps them for the fit, finds the baseline, says when the move must stop, and gives the outcome. The `read` command in Manual mode uses the same class.
+
+A new kind of step, or a new input a step needs from the state machine, is a change to `ProcStep` in `procedure.h` plus a few lines in `Machine::tickProcedure`: the Dialing procedure thread sends the Integration thread those lines.
 
 ## Coding rules
 
