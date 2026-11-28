@@ -121,6 +121,19 @@ const SettingDef kDefs[kKeyCount] = {
     {"rd_bo_lo_mdeg", "mdeg", N, true, 3000, 1500, 90000},
     {"rd_bo_hi_mdeg", "mdeg", N, true, 8000, 1500, 90000},
     {"rd_bo_cycle", "", N, true, 1, 0, 1},
+    // False-contact checks (dialing-procedure.md, "False contact points";
+    // short back-off review, "Decided", item 4): "Each reading goes 0.5 deg
+    // past the trigger, then a line check and a slope check run. The
+    // starting cutoffs are set at a 0.27% false-reject rate: rising-line RMS
+    // within 2.0 x noise, and slope within 0.91 x to 1.11 x of this side's
+    // earlier slope". The range for a reading with no earlier slope comes
+    // from bench test T4 and is not set until then.
+    {"rd_confirm_mdeg", "mdeg", N, true, 500, 0, 5000},
+    {"rd_line_max", "0.001", N, true, 2000, 0, kMax},
+    {"rd_slope_lo", "0.001", N, true, 910, 0, kMax},
+    {"rd_slope_hi", "0.001", N, true, 1110, 0, kMax},
+    {"rd_slope_min", "uN.m/deg", N, false, 0, 1, kMax},
+    {"rd_slope_max", "uN.m/deg", N, false, 0, 1, kMax},
 };
 
 }  // namespace

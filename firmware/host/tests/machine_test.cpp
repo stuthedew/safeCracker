@@ -1315,6 +1315,26 @@ TEST(Production, OnePositionGivesBothContactPoints) {
   }
   EXPECT_EQ(locating, 2);
   EXPECT_EQ(readings, 8);  // 2 contact points: 1 locating reading, 3 kept
+  // Each reading's dial went on half a degree past the stop rise, which is
+  // 11 samples at 1 number/s, and its fit line holds what the false-contact
+  // checks measured. No reading was rejected.
+  int fits = 0;
+  for (const std::string& line : r.w().capture.lines) {
+    if (deserializeJson(d, line) != DeserializationError::Ok ||
+        d["code"] != "fit")
+      continue;
+    const uint32_t trig = d["trig"].as<uint32_t>();
+    ASSERT_EQ(angle.count(trig), 1u) << line;
+    EXPECT_NEAR(fabs(angle[d["s"].as<uint32_t>()] - angle[trig]), 0.5, 0.1)
+        << line;
+    EXPECT_NEAR(fabs(d["mr"].as<double>()), 0.55 * 17000, 0.55 * 17000 * 0.1)
+        << line;
+    EXPECT_NEAR(d["x"].as<double>(), angle[trig], 4.0) << line;
+    EXPECT_LE(d["lc"].as<double>(), 2.0) << line;
+    EXPECT_GT(d["nz"].as<int>(), 0) << line;
+    ++fits;
+  }
+  EXPECT_EQ(fits, 8);
   EXPECT_EQ(r.w().flash.depth, 0);
   EXPECT_GT(r.w().flash.locks, 10);  // the flash mutex was held for every move
   // The run goes on to the wheel count. End run: Stop, then Reset.
