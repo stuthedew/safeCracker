@@ -34,12 +34,13 @@ struct DeviceInfo {
 constexpr int64_t kImprovRxTimeoutUs = 100000;
 constexpr int64_t kJoinTimeoutUs = 30000000;
 // A scan is given 10 s. The limit has to lie between two sourced times: a
-// scan of all 14 channels at the Wi-Fi driver's default of 120 ms a channel
-// takes 1.7 s (esp_wifi_types_generic.h, WIFI_ACTIVE_SCAN_MAX_DEFAULT_TIME),
-// and the reference client stops waiting for the list after 30 s
-// (sdk-serial-js, SCAN_TIMEOUT). No source gives a value between them
-// (judgment). The Arduino core's own limit, 60 s (WiFiScan.cpp), is longer
-// than the client waits.
+// scan of all 14 channels at the Arduino core's 300 ms a channel takes up to
+// 4.2 s (WiFiScan.h, scanNetworks max_ms_per_chan = 300), and the reference
+// client stops waiting for the list after 30 s (sdk-serial-js,
+// SCAN_TIMEOUT). No source gives a value between them (judgment). The
+// Arduino core's own limit, 60 s (WiFiScan.cpp), and ESPHome's fallback,
+// 31 s (wifi_component.cpp, WIFI_SCAN_TIMEOUT_MS), are longer than the
+// client waits.
 // At most 16 entries are read from a scan, strongest first: the driver's
 // list "is sorted in descending order based on RSSI" (esp_wifi.h). 16 is the
 // default of Espressif's provisioning manager, "the maximum number of entries
