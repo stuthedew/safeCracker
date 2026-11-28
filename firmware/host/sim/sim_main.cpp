@@ -212,9 +212,9 @@ void serviceHost(int server, TcpLink& link, Port& port) {
 
 // Tells the firmware where the simulator can be reached, as the robot does
 // once it has joined a network.
-void reportNetwork(sim::SimWifi& wifi, int tcpPort,
+void reportNetwork(sim::SimWifi& wifi, int tcpPort, const char* host,
                    safecracker::Machine& machine) {
-  safecracker::NetworkInfo info{false, "", "localhost",
+  safecracker::NetworkInfo info{false, "", host,
                                 static_cast<uint16_t>(tcpPort)};
   info.online = wifi.address(info.ip, sizeof(info.ip));
   machine.onNetwork(info);
@@ -244,18 +244,26 @@ int main(int argc, char** argv) {
 
   sim::SimWifi wifi(world->clock);
   sim::MemCredentials credentials;
+  // The simulator's name is "localhost" until one is set, so that a host
+  // that follows the reported name still reaches this computer.
+  sim::MemNames names;
+  names.stored = "localhost";
+  safecracker::HostName hostName(
+      safecracker::HostName::Deps{names, names, world->stepper, world->flash});
+  hostName.begin();
   safecracker::ImprovSerial improv(
       safecracker::ImprovSerial::Deps{world->clock, wifi, credentials, link,
-                                      world->stepper, world->flash},
+                                      world->stepper, world->flash, hostName},
       safecracker::DeviceInfo{"safeCracker", "sim", "simulator",
-                              "safecracker"});
+                              hostName.name()});
   improv.begin();
   Port port{safecracker::LineReader(), improv, *world};
   const int64_t wall0 = wallUs();
   for (;;) {
     serviceHost(server, link, port);
     improv.tick();
-    reportNetwork(wifi, o.port, world->machine);
+    (void)hostName.tick();
+    reportNetwork(wifi, o.port, hostName.name(), world->machine);
     // Advance the simulated clock to the wall clock times the speed.
     const int64_t target = (wallUs() - wall0) * o.speed;
     for (int i = 0; i < 1000 && world->clock.now < target; ++i) {

@@ -304,6 +304,7 @@ class Machine : public FaultSink {
   uint32_t badLines_ = 0;
   uint32_t ignoredLines_ = 0;
   NetworkInfo net_{false, "", "", 0};
+  char netHost_[kHostNameMax + 1] = {};  // the name net_.host points to
 
   // Firmware update
   const char* startHold_ = nullptr;

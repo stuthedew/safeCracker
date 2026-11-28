@@ -159,6 +159,20 @@ TEST(Links, WifiStatusIsReportedOnAChangeAndAfterHello) {
   EXPECT_TRUE(rig.last("evt", "wifi", doc));
 }
 
+TEST(Links, ANewHostNameIsReportedLikeANewAddress) {
+  test::Rig rig;
+  rig.toIdle();
+  char name[safecracker::kHostNameMax + 1] = "safecracker";
+  safecracker::NetworkInfo info{false, "", name, safecracker::kDefaultTcpPort};
+  rig.m().onNetwork(info);
+  // The robot is renamed: the caller's text changes in place.
+  (void)snprintf(name, sizeof(name), "safecracker-2");
+  rig.m().onNetwork(info);
+  JsonDocument doc;
+  ASSERT_TRUE(rig.last("evt", "wifi", doc));
+  EXPECT_STREQ(doc["host"].as<const char*>(), "safecracker-2");
+}
+
 // --------------------------------------------------------------- Improv
 
 constexpr uint8_t kCurrentState = 0x01;
@@ -214,10 +228,11 @@ struct Reply {
 struct ImprovRig {
   ImprovRig()
       : wifi(clock),
+        hostName(safecracker::HostName::Deps{names, names, stepper, flash}),
         improv(safecracker::ImprovSerial::Deps{clock, wifi, credentials, out,
-                                               stepper, flash},
+                                               stepper, flash, hostName},
                safecracker::DeviceInfo{"safeCracker", "v1.2-3", "ESP32-S3",
-                                       "safecracker"}) {}
+                                       hostName.name()}) {}
 
   void send(const Bytes& bytes) {
     for (const uint8_t b : bytes) {
@@ -266,6 +281,8 @@ struct ImprovRig {
   sim::ByteCapture out;
   sim::SimStepper stepper;
   sim::NoLock flash;
+  sim::MemNames names;
+  safecracker::HostName hostName;
   safecracker::ImprovSerial improv;
   safecracker::LineReader reader;
   std::vector<std::string> lines;
@@ -303,6 +320,146 @@ TEST(Improv, DeviceInformationHasFourStrings) {
   const std::vector<std::string> want = {"safeCracker", "v1.2-3", "ESP32-S3",
                                          "safecracker"};
   EXPECT_EQ(r[0].strings(), want);
+}
+
+Bytes hostNameRpc(const std::string& name = "") {
+  return rpc(0x05, Bytes(name.begin(), name.end()));
+}
+
+TEST(HostName, OnlyLettersDigitsAndInnerHyphensMakeAName) {
+  EXPECT_TRUE(safecracker::validHostName("safecracker"));
+  EXPECT_TRUE(safecracker::validHostName("Vault-2"));
+  EXPECT_TRUE(safecracker::validHostName("7"));
+  EXPECT_TRUE(safecracker::validHostName(std::string(32, 'a').c_str()));
+  EXPECT_FALSE(safecracker::validHostName(std::string(33, 'a').c_str()));
+  EXPECT_FALSE(safecracker::validHostName(""));
+  EXPECT_FALSE(safecracker::validHostName(nullptr));
+  EXPECT_FALSE(safecracker::validHostName("-vault"));
+  EXPECT_FALSE(safecracker::validHostName("vault-"));
+  EXPECT_FALSE(safecracker::validHostName("my vault"));
+  EXPECT_FALSE(safecracker::validHostName("vault.local"));
+  EXPECT_FALSE(safecracker::validHostName("vault_2"));
+  // A name the responder lengthened may pass the user's limit.
+  EXPECT_TRUE(safecracker::storableHostName(std::string(63, 'a').c_str()));
+  EXPECT_FALSE(safecracker::storableHostName(std::string(64, 'a').c_str()));
+}
+
+TEST(HostName, ARobotThatWasNeverNamedHasTheDefaultName) {
+  ImprovRig rig;
+  rig.hostName.begin();
+  EXPECT_STREQ(rig.hostName.name(), "safecracker");
+  rig.names.stored = "not a name";  // a damaged store
+  rig.hostName.begin();
+  EXPECT_STREQ(rig.hostName.name(), "safecracker");
+  rig.names.stored = "vault-2";
+  rig.hostName.begin();
+  EXPECT_STREQ(rig.hostName.name(), "vault-2");
+}
+
+TEST(HostName, ANewNameIsSavedThenAnnounced) {
+  ImprovRig rig;
+  rig.hostName.begin();
+  EXPECT_EQ(rig.hostName.set("vault"), safecracker::Status::Ok);
+  EXPECT_STREQ(rig.hostName.name(), "vault");
+  EXPECT_EQ(rig.names.stored, "vault");
+  EXPECT_EQ(rig.names.announced, "vault");
+  EXPECT_EQ(rig.flash.locks, 1);
+  EXPECT_EQ(rig.flash.depth, 0);
+
+  EXPECT_EQ(rig.hostName.set("my vault"), safecracker::Status::Invalid);
+  rig.names.saveResult = safecracker::Status::IoError;
+  EXPECT_EQ(rig.hostName.set("other"), safecracker::Status::IoError);
+  EXPECT_STREQ(rig.hostName.name(), "vault");  // the robot keeps its name
+  EXPECT_EQ(rig.names.announced, "vault");
+}
+
+TEST(HostName, NoNameIsSavedWhileTheMotorDriverIsEnabled) {
+  ImprovRig rig;
+  rig.hostName.begin();
+  ASSERT_EQ(rig.stepper.enable(), safecracker::Status::Ok);
+  EXPECT_EQ(rig.hostName.set("vault"), safecracker::Status::Refused);
+  EXPECT_STREQ(rig.hostName.name(), "safecracker");
+  EXPECT_EQ(rig.names.saves, 0);
+}
+
+// RFC 6762, section 9: after a conflict "record this newly chosen name in
+// persistent storage so that the device will use the same name the next
+// time it is power-cycled".
+TEST(HostName, ANameTheResponderChoseAfterAConflictIsUsedAndStored) {
+  ImprovRig rig;
+  rig.hostName.begin();
+  EXPECT_FALSE(rig.hostName.tick());
+  rig.names.renamed = "safecracker";  // the responder repeats the name set
+  EXPECT_FALSE(rig.hostName.tick());
+  EXPECT_EQ(rig.names.saves, 0);
+
+  ASSERT_EQ(rig.stepper.enable(), safecracker::Status::Ok);
+  rig.names.renamed = "safecracker-2";
+  EXPECT_TRUE(rig.hostName.tick());
+  EXPECT_STREQ(rig.hostName.name(), "safecracker-2");
+  EXPECT_EQ(rig.names.saves, 0);  // not while the motor driver is enabled
+  EXPECT_FALSE(rig.hostName.tick());
+  rig.stepper.disable();
+  EXPECT_FALSE(rig.hostName.tick());
+  EXPECT_EQ(rig.names.stored, "safecracker-2");
+  EXPECT_EQ(rig.names.saves, 1);
+  EXPECT_FALSE(rig.hostName.tick());
+  EXPECT_EQ(rig.names.saves, 1);  // stored once
+}
+
+// Improv via Serial, "Get/Set Hostname" (command 0x05).
+TEST(Improv, TheHostNameIsReadAndSetWithImprovsOwnCommand) {
+  ImprovRig rig;
+  rig.improv.begin();
+  rig.send(hostNameRpc());
+  auto r = rig.replies();
+  ASSERT_EQ(r.size(), 1u);
+  EXPECT_EQ(r[0].command(), 0x05);
+  EXPECT_EQ(r[0].strings(), std::vector<std::string>{"safecracker"});
+
+  rig.send(hostNameRpc("vault-2"));
+  r = rig.replies();
+  ASSERT_EQ(r.size(), 1u);
+  EXPECT_EQ(r[0].strings(), std::vector<std::string>{"vault-2"});
+  EXPECT_EQ(rig.names.stored, "vault-2");
+  EXPECT_EQ(rig.names.announced, "vault-2");
+
+  rig.send(rpc(0x03));  // the device name of the device information follows
+  r = rig.replies();
+  ASSERT_EQ(r.size(), 1u);
+  EXPECT_EQ(r[0].strings().at(3), "vault-2");
+}
+
+TEST(Improv, ANameThatIsNotAHostNameGetsTheBadHostnameError) {
+  ImprovRig rig;
+  rig.improv.begin();
+  const std::string bad[] = {"my vault", "-vault", std::string(33, 'a'),
+                             std::string("va\0ult", 6)};
+  for (const std::string& name : bad) {
+    rig.send(hostNameRpc(name));
+    const auto r = rig.replies();
+    ASSERT_GE(r.size(), 1u) << name;
+    EXPECT_EQ(r.back().type, kErrorState) << name;
+    EXPECT_EQ(r.back().data, Bytes{0x05}) << name;
+  }
+  EXPECT_STREQ(rig.hostName.name(), "safecracker");
+  EXPECT_EQ(rig.names.saves, 0);
+}
+
+TEST(Improv, TheHostNameIsNotSetWhileTheMotorDriverIsEnabled) {
+  ImprovRig rig;
+  rig.improv.begin();
+  ASSERT_EQ(rig.stepper.enable(), safecracker::Status::Ok);
+  rig.send(hostNameRpc("vault"));
+  auto r = rig.replies();
+  ASSERT_EQ(r.size(), 1u);
+  EXPECT_EQ(r[0].type, kErrorState);
+  EXPECT_EQ(r[0].data, Bytes{0xFF});
+  EXPECT_EQ(rig.names.saves, 0);
+  rig.send(hostNameRpc());  // reading it is still answered
+  r = rig.replies();
+  ASSERT_EQ(r.size(), 2u);  // the error is cleared, then the name
+  EXPECT_EQ(r[1].strings(), std::vector<std::string>{"safecracker"});
 }
 
 TEST(Improv, TheSpecificationsExamplePacketIsUnderstood) {
@@ -517,7 +674,7 @@ TEST(Improv, BadPacketsGetAnErrorAndTheNextCommandClearsIt) {
   EXPECT_EQ(r[0].type, kErrorState);
   EXPECT_EQ(r[0].data, Bytes{0x01});  // Invalid RPC packet
 
-  rig.send(rpc(0x05));  // Get hostname: not implemented
+  rig.send(rpc(0x06));  // Get device name: not implemented
   r = rig.replies();
   ASSERT_EQ(r.size(), 2u);
   EXPECT_EQ(r[0].data, Bytes{0x00});  // the new command clears the error
