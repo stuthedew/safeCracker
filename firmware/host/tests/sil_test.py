@@ -121,7 +121,7 @@ def main():
         assert {"angle", "load"} <= set(hello["sensors"]), hello
         r.wait_state("Idle", 3)
         for key, value in [("grad", 100), ("n_read", 3), ("cr_mid_mnum", 15000),
-                           ("cr_span_mnum", 6000), ("rd_stop_unm", 22500)]:
+                           ("cr_span_mnum", 7000), ("rd_stop_unm", 2000)]:
             r.cmd("set", k=key, v=value)
 
         # Manual mode: Stop, mode change, Reset, Start, then the dial position.
@@ -132,7 +132,7 @@ def main():
         r.cmd("dial", n=0)
         cid = r.cmd("goto", to=15)
         r.wait(lambda m: m["t"] == "done" and m["id"] == cid, 5, "goto done")
-        cid = r.cmd("read", to=22, dir=1, stop_mNm=21.5)
+        cid = r.cmd("read", to=22, dir=1, stop_mNm=2.0)
         done = r.wait(lambda m: m["t"] == "done" and m["id"] == cid, 5, "read done")
         assert done["why"] == "torque_stop" and done["fit"] == "ok", done
         assert abs(done["cp"] - 20.0) < 0.125, done

@@ -204,7 +204,7 @@ TEST(Manual, ReadingFindsTheContactPoint) {
   r.toManualExecute();
   EXPECT_TRUE(r.cmd("\"op\":\"goto\",\"to\":15"));
   r.keepAlive(1500);
-  EXPECT_TRUE(r.cmd("\"op\":\"read\",\"to\":22,\"dir\":1,\"stop_mNm\":21.5"));
+  EXPECT_TRUE(r.cmd("\"op\":\"read\",\"to\":22,\"dir\":1,\"stop_mNm\":2.0"));
   r.keepAlive(9000);
   JsonDocument d;
   ASSERT_TRUE(r.last("done", nullptr, d));
@@ -212,6 +212,41 @@ TEST(Manual, ReadingFindsTheContactPoint) {
   EXPECT_EQ(d["fit"], "ok");
   // The design asks for a contact point within 0.45 degree (0.125 number).
   EXPECT_NEAR(d["cp"].as<double>(), 20.0, 0.125);
+}
+
+// A reading ends on the rise above its own baseline, so the same stop setting
+// works whatever the free-running drag of the lock is.
+TEST(Manual, ReadingStopDoesNotDependOnDrag) {
+  for (const double drag : {2.0, 20.0, 45.0}) {
+    sim::LockParams p;
+    p.dragMnm = drag;
+    Rig r(p);
+    r.toManualExecute();
+    EXPECT_TRUE(r.cmd("\"op\":\"goto\",\"to\":15"));
+    r.keepAlive(1500);
+    EXPECT_TRUE(r.cmd("\"op\":\"read\",\"to\":25,\"dir\":1,\"stop_mNm\":2.0"));
+    r.keepAlive(9000);
+    JsonDocument d;
+    ASSERT_TRUE(r.last("done", nullptr, d)) << drag;
+    EXPECT_EQ(d["why"], "torque_stop") << drag;
+    EXPECT_EQ(d["fit"], "ok") << drag;
+    EXPECT_NEAR(d["cp"].as<double>(), 20.0, 0.125) << drag;
+  }
+}
+
+// With no contact point inside the travel, the reading ends at its target and
+// the fit reports that it found none.
+TEST(Manual, ReadingWithoutAContactPointEndsAtItsTarget) {
+  Rig r;
+  r.toManualExecute();
+  EXPECT_TRUE(r.cmd("\"op\":\"goto\",\"to\":12"));
+  r.keepAlive(1500);
+  EXPECT_TRUE(r.cmd("\"op\":\"read\",\"to\":18,\"dir\":1,\"stop_mNm\":2.0"));
+  r.keepAlive(9000);
+  JsonDocument d;
+  ASSERT_TRUE(r.last("done", nullptr, d));
+  EXPECT_EQ(d["why"], "target");
+  EXPECT_EQ(d["fit"], "no_contact");
 }
 
 TEST(Faults, TorqueLimitActsWithinOneSample) {

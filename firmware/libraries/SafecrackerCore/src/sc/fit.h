@@ -35,8 +35,9 @@ struct FitResult {
   uint16_t nRise;
 };
 
-// A line needs two points and a third gives it a residual, so three is the
-// fewest that can be judged (my judgment, not a sourced threshold).
+// Fewest samples on each line. Klipper's load cell probe fits the same two
+// lines and sets the same minimum: "at least 3 samples each below and above
+// the contact point are required" (https://www.klipper3d.org/Load_Cell.html).
 constexpr size_t kFitMinPerLine = 3;
 // Longest reading the fit accepts: 12.8 s at 80 samples/s.
 constexpr size_t kFitMaxPoints = 1024;

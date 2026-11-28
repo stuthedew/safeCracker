@@ -21,7 +21,7 @@ Not done yet, in the design's bring-up order: Wi-Fi, Improv, mDNS and OTA; the A
 | `safecracker/` | Target layer: the Arduino sketch, the board header and the build profile (`sketch.yaml`) |
 | `host/sim/` | Simulation layer: simulated lock, motor and sensors, and the simulator program |
 | `host/tests/` | Host tests |
-| `tools/` | `check.sh` (every host check) and `build.sh` (robot build) |
+| `tools/` | `check.sh` (every host check), `build.sh` (robot build) and `reading_stop_check.py` (the calculation behind the stop rise of a reading) |
 
 ## Commands
 
@@ -73,7 +73,7 @@ Host to robot:
 | `{"t":"cmd","id":9,"op":"dial","n":0}` | Dial position: the dial now shows number `n` (Set zero is `n` 0) |
 | `{"t":"cmd","id":10,"op":"jog","dir":1,"nps":2.0}` | Jog toward rising (`1`) or falling (`-1`) numbers at `nps` numbers per second. Hold-to-run: repeat it within 300 ms or the jog stops |
 | `{"t":"cmd","id":11,"op":"goto","to":15,"dir":0,"turns":0}` | Go to number `to`. `dir` 0 is the shorter way; `turns` adds full turns |
-| `{"t":"cmd","id":12,"op":"read","to":25,"dir":1,"nps":0,"stop_mNm":22.5}` | One reading: turn toward `to` at the measurement feed rate (`nps` 0 uses the setting) until the torque rises by `stop_mNm`, then fit the contact point |
+| `{"t":"cmd","id":12,"op":"read","to":25,"dir":1,"nps":0,"stop_mNm":2.0}` | One reading: turn toward `to` at the measurement feed rate (`nps` 0 uses the setting) until the load has risen `stop_mNm` above the reading's own baseline (the first 1° of travel), then fit the contact point. `stop_mNm` 0 uses the setting `rd_stop_unm` |
 
 `dial`, `jog`, `goto` and `read` are accepted in Execute in Manual mode. Numbers in commands are in dial numbers and mN·m. Settings are whole numbers in the unit each `set` message names.
 
@@ -83,7 +83,7 @@ Robot to host:
 | --- | --- |
 | `{"t":"hello","proto":1,"fw":"…","sim":false,"sensors":{…},"log":"ram","log_safe":false,"reset":"power_on"}` | Firmware version, simulated or not, sensor names and resolutions, sample log, reset reason |
 | `{"t":"ack","id":5,"ok":false,"why":"wrong_state"}` | Every command is accepted or refused with a reason. A command the robot cannot understand gets `bad_command` |
-| `{"t":"done","id":11,"why":"target","s0":15692,"s1":15732}` | A move ended: `target`, `torque_stop`, `released`, `heartbeat`, `stopped`, `held` or `fault`, with its first and last sample numbers. A reading adds `fit` and `cp` |
+| `{"t":"done","id":11,"why":"target","s0":15692,"s1":15732}` | A move ended: `target`, `torque_stop`, `released`, `heartbeat`, `stopped`, `held` or `fault`, with its first and last sample numbers. A reading adds `fit` and `cp`; `fit` is `ok`, `no_contact` (the turn reached `to` without the rise), `too_few_points`, `no_breakpoint`, `out_of_range` or `too_long` |
 | `{"t":"d","s":801,"us":10025000,"st":0,"a":0,"raw":123731,"f":0}` | One sample: sequence number, time in µs, step count, dial angle in 0.001°, load cell counts, flags (1 not for fit, 2 late, 4 bad, 8 gap, 16 unpaired) |
 | `{"t":"evt","code":"state","name":"Idle","sv":4,"mode":"Production","s":800}` | State change, with the PackML state value |
 | `{"t":"evt","code":"fault",…}` | Fault record: first fault, all fault bits, state, sample number, time, angle, load cell counts |
@@ -113,9 +113,8 @@ Formatting is the [Google C++ Style Guide](https://google.github.io/styleguide/c
 
 ## Values that are judgment, not sourced
 
-Each is a named constant with a comment saying so: 250 ms of load cell samples in the self-test, 80 samples for the tare, 3 repeats of a rejected reading before the robot holds, 10 s of samples kept for `resend` (`machine.h`); at least 3 points on each line of the fit (`fit.h`). The simulated lock's numbers (`host/sim/sim.h`) are test inputs, not measurements.
+Each is a named constant with a comment saying so: 250 ms of load cell samples in the self-test, 80 samples for the tare, 3 repeats of a rejected reading before the robot holds, 10 s of samples kept for `resend` (`machine.h`). The simulated lock's numbers (`host/sim/sim.h`) are test inputs, not measurements.
 
 ## Open design points
 
-- What ends the slow turn of a reading. The design does not say. This code stops when the torque is `rd_stop_unm` above the run tare, so the setting has to be above the free-running drag. A stop on the rise above the reading's own free-running level would not depend on the drag.
 - The fit reports `ok` for any reading with a breakpoint inside the sampled range. Thresholds for rejecting a poor fit wait for bench tests T3 and T4.

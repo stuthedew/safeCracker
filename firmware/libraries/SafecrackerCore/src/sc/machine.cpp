@@ -384,18 +384,32 @@ bool Machine::moveFinished(int64_t now) {
   return !d_.stepper.isRunning();
 }
 
-FitResult Machine::fitReading() const {
-  return fitContactPoint(points_, nPoints_);
+// The outcome of the reading that has just ended. A reading that reached the
+// end of its travel without the load rising found no contact point, and is
+// not fitted. A CNC probing move ends the same way: "If the probe is not
+// tripped before the destination is reached G38.2 and G38.4 will signal an
+// error" (LinuxCNC G-code reference, G38.n).
+const char* Machine::readingResult(FitResult& r, bool& ok) const {
+  ok = false;
+  if (!move_.triggered) {
+    return "no_contact";
+  }
+  if (move_.overflow) {
+    return "too_long";
+  }
+  r = fitContactPoint(points_, nPoints_);
+  ok = r.status == FitStatus::Ok;
+  return fitStatusName(r.status);
 }
 
 void Machine::reportMoveDone(const char* why) {
   const bool measured =
       strcmp(why, "target") == 0 || strcmp(why, "torque_stop") == 0;
   if (move_.kind == MoveKind::Read && measured) {
-    const FitResult r = fitReading();
-    const bool ok = r.status == FitStatus::Ok && !move_.overflow;
-    out_.doneReading(move_.id, why, move_.s0, lastSeq_,
-                     move_.overflow ? "too_long" : fitStatusName(r.status), ok,
+    FitResult r{};
+    bool ok = false;
+    const char* fit = readingResult(r, ok);
+    out_.doneReading(move_.id, why, move_.s0, lastSeq_, fit, ok,
                      ok ? mdegToMnum(r.breakpointMdeg) : 0);
   } else {
     out_.done(move_.id, why, move_.s0, lastSeq_);
@@ -563,9 +577,9 @@ void Machine::procFinishReading() {
   SC_ASSERT(side_ == 0 || side_ == 1);
   SC_ASSERT(index_ >= 0 && index_ < kMaxReadings);
   SC_ASSERT(n >= 1 && n <= kMaxReadings);
-  const FitResult r = fitReading();
-  const bool ok = r.status == FitStatus::Ok && !move_.overflow;
-  const char* fit = move_.overflow ? "too_long" : fitStatusName(r.status);
+  FitResult r{};
+  bool ok = false;
+  const char* fit = readingResult(r, ok);
   endMove(move_.why);
   out_.reading(side_, index_, fit, ok, ok ? mdegToMnum(r.breakpointMdeg) : 0,
                lastSeq_);
@@ -781,20 +795,43 @@ void Machine::onSample(const Sample& s) {
   // A sample taken before the move began can still arrive here, because it
   // waits up to 1 ms for its dial angle. It is not part of the reading.
   if (move_.kind == MoveKind::Read && move_.collecting && s.seq >= move_.s0 &&
-      (s.flags & kFlagUnpaired) == 0) {
-    if ((s.flags & kFlagNotForFit) == 0) {
-      if (nPoints_ < kFitMaxPoints) {
-        points_[nPoints_++] = {s.angleMdeg, s.raw};
-      } else {
-        move_.overflow = true;
-      }
+      (s.flags & (kFlagUnpaired | kFlagNotForFit)) == 0) {
+    readingSample(s);
+  }
+}
+
+// One sample of a reading, past the reversal zone. It goes to the fit. The
+// first degree of travel sets the reading's baseline; after that the reading
+// ends when the load is the stop setting away from the baseline. Until the
+// baseline is known, and always, the torque limit protects the lock.
+void Machine::readingSample(const Sample& s) {
+  SC_ASSERT(move_.kind == MoveKind::Read && move_.collecting);
+  SC_ASSERT(move_.stopCounts > 0);
+  if (nPoints_ < kFitMaxPoints) {
+    points_[nPoints_++] = {s.angleMdeg, s.raw};
+  } else {
+    move_.overflow = true;
+  }
+  if (!move_.baseSet) {
+    if (move_.baseN == 0) {
+      move_.baseStartMdeg = s.angleMdeg;
     }
-    if (iabs(static_cast<int64_t>(s.raw) - runTare_) >= move_.stopCounts) {
-      move_.collecting = false;
-      move_.stopping = true;
-      move_.why = "torque_stop";
-      d_.stepper.stopMove();
+    move_.baseSum += s.raw;
+    ++move_.baseN;
+    if (iabs(static_cast<int64_t>(s.angleMdeg) - move_.baseStartMdeg) >=
+        kBaselineMdeg) {
+      move_.baseCounts = static_cast<int32_t>(move_.baseSum / move_.baseN);
+      move_.baseSet = true;
     }
+    return;
+  }
+  if (iabs(static_cast<int64_t>(s.raw) - move_.baseCounts) >=
+      move_.stopCounts) {
+    move_.collecting = false;
+    move_.triggered = true;
+    move_.stopping = true;
+    move_.why = "torque_stop";
+    d_.stepper.stopMove();
   }
 }
 

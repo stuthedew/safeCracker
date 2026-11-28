@@ -45,8 +45,8 @@ struct Rig {
     ASSERT_TRUE(cmd("\"op\":\"set\",\"k\":\"grad\",\"v\":100"));
     ASSERT_TRUE(cmd("\"op\":\"set\",\"k\":\"n_read\",\"v\":3"));
     ASSERT_TRUE(cmd("\"op\":\"set\",\"k\":\"cr_mid_mnum\",\"v\":15000"));
-    ASSERT_TRUE(cmd("\"op\":\"set\",\"k\":\"cr_span_mnum\",\"v\":6000"));
-    ASSERT_TRUE(cmd("\"op\":\"set\",\"k\":\"rd_stop_unm\",\"v\":22500"));
+    ASSERT_TRUE(cmd("\"op\":\"set\",\"k\":\"cr_span_mnum\",\"v\":7000"));
+    ASSERT_TRUE(cmd("\"op\":\"set\",\"k\":\"rd_stop_unm\",\"v\":2000"));
   }
   // Idle, Manual mode, Execute, with the dial position set to the true one.
   void toManualExecute() {

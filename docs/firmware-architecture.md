@@ -449,10 +449,57 @@ The direction of each phase is a setting, because the Sparrows manual is inconsi
 These steps are the design document's "How the robot reads one contact point".
 
 1. Go to the middle of the contact region.
-2. Turn at the measurement feed rate toward one side of the drive cam gate. Every sample carries dial angle and load. After the reversal, samples are marked as not for fitting until the encoder has moved 1° (see Backlash at reversals).
+2. Turn at the measurement feed rate toward one side of the drive cam gate. Every sample carries dial angle and load. The turn ends as set out in What ends a reading. After the reversal, samples are marked as not for fitting until the encoder has moved 1° (see Backlash at reversals).
 3. Fit one line to the free-running samples and one to the rising samples. The breakpoint where they meet is the contact point. This is segmented regression ([Muggeo, segmented](https://search.r-project.org/CRAN/refmans/segmented/html/segmented.html)).
 4. Back off and repeat. The number of readings per contact point is a setting, 3 to 5 in the design document. Keep the median.
 5. Repeat on the other side. Store the position, the left contact point and the right contact point.
+
+### What ends a reading
+
+A reading ends when the load has risen a set amount above that reading's own free-running level. The starting value is 2 mN·m. The earlier documents did not say what ends the slow turn, and you asked for best practice (28 Nov).
+
+**Requirement.** The turn must end at the same place on the torque rise every time, whatever the lock's free-running drag is. Blaze: "The important thing here is consistency; given the same lock and wheel pack state, one must be able to recognize the contact point as being at the same point every time" ([Blaze 2004](https://www.mattblaze.org/papers/safelocks.pdf), p. 26). Running torque on federal-specification locks is 0.13 to 0.17 N·m (design document), a spread of 40 mN·m. The rise to detect is about 2 mN·m.
+
+**What the closest instruments do.** Each one approaches a contact slowly and has to decide when to stop.
+
+| Instrument | Why it is close | What ends its approach |
+| --- | --- | --- |
+| Klipper load cell probe (3D printer bed probing) | Same parts: stepper motor, HX711-family load cell amplifier, microcontroller. Same two-line fit | "When a homing move starts the endstop tares itself with the current reading from the load cell. `trigger_force` is measured from that tare value." A separate limit, `force_safety_limit`, is "the maximum absolute force, relative to `reference_tare_counts`" ([Klipper, Load Cell](https://www.klipper3d.org/Load_Cell.html)) |
+| Atlas Copco tightening controller | Same signal: torque against angle, with a running torque before the rise | "The torque compensation point is set by referring back to a specified angle from Rundown complete and calculating a value for the torque used during rundown", which is then added to the target torque ([Power Focus 8, Torque Compensation](https://picontent.atlascopco.com/cont/external/short/html/Power_Focus_8/en-US/61335179.html)) |
+| Atomic force microscope, force curve | A slow approach to contact on a baseline that drifts | Relative trigger: "relative to the data at the right of the plot where the cantilever is typically undeflected ... the total force is maintained, even as the system drifts". Absolute trigger: "as the system drifts ... total force increases" ([Bruker NanoScope help](https://www.nanophys.kth.se/nanolab/afm/icon/bruker-help/Content/Force%20Imaging/Mode%20Parameter%20List.htm)) |
+| CNC touch probing, G38.2 | A motion controller's move to contact | "probe toward workpiece, stop on contact, signal error if failure". "If the probe is not tripped before the destination is reached G38.2 and G38.4 will signal an error" ([LinuxCNC](https://linuxcnc.org/docs/html/gcode/g-code.html#gcode:g38)) |
+| Kaba-Mas automatic dialer (patent application) | Same task: reading contact points on a safe lock | No force level. It starts "approximately four dial positions from the contact point" and moves "toward the contact point at predetermined acceleration and velocity settings"; a vibration sensor picks up the contact ([US 2005/0261804 A1](https://patents.google.com/patent/US20050261804A1/en)) |
+
+**Options, with this rig's numbers.**
+
+| Option | Result |
+| --- | --- |
+| A. A fixed level above the run tare (the first code) | Fails. The level has to sit above the drag, and the drag is not known to better than 40 mN·m. At the gentlest contact slope the design accepts, 0.55 mN·m/° (T4), that is 40 ÷ 0.55 = 73° of dial travel |
+| B. A rise above the reading's own baseline (Klipper, Atlas Copco, the microscope's relative trigger) | Works. Calculation below |
+| C. A continuous tare, which is a high-pass filter (Klipper's optional drift filter) | Fails here. The rise is slow: 0.55 mN·m/° × 3.6°/s = 2 mN·m/s. Behind a 0.5 Hz filter, Klipper's suggested starting value, a ramp settles at rate ÷ (2π × 0.5 Hz) = 0.63 mN·m, 6 times the noise, and stays there, so there is no long rising line to fit. Klipper warns that the filter can "filter out a probe event" |
+| D. A fixed travel from a known start (Kaba-Mas) | Needs the contact point before the reading. In phase 2 it is not known. The torque at the end of the turn is not set by anything |
+
+**Calculation for B.** Inputs from the design document: noise 0.11 mN·m RMS per sample, one sample every 0.045° at 1 number/s, slope 0.55 mN·m/°, and the pass mark of test T3, a standard deviation of 0.15° or less. I simulated 2,000 readings for each stop rise and fitted them with the firmware's fit.
+
+| Stop rise | Standard deviation of the contact point | Dial travel past the contact point |
+| --- | --- | --- |
+| 0.5 mN·m | 1.78°, fails | 0.8° |
+| 1.0 mN·m | 0.098° | 1.7° |
+| 1.5 mN·m | 0.078° | 2.6° |
+| 2.0 mN·m | 0.067° | 3.5° |
+| 3.0 mN·m | 0.059° | 5.3° |
+
+At 2 mN·m the result is 2.2 times inside the pass mark, the rise is 18 times the noise, and the dial goes about 1 number past the contact point. A larger rise gains little. At a steeper slope of 2 mN·m/° the same setting gives 0.030° and 1° of travel. The simulation assumes white noise and 5° of free-running travel before the contact point (my assumptions). It leaves out drag ripple, which test T5 measures. Test T3 on the real lock sets the final value. The script is `firmware/tools/reading_stop_check.py`.
+
+**Rules.**
+
+- Baseline: the mean load over the first 1° of dial travel after the reversal zone. At 1 number/s that is 22 samples and 17 cycles of 60 Hz mains. Klipper averages its tare over 4 mains cycles "to cancel power line noise" ([Klipper, Configuration reference](https://www.klipper3d.org/Config_Reference.html#load_cell_probe)). The noise of the mean is 0.11 ÷ √22 = 0.023 mN·m.
+- The reading ends at the first sample that differs from the baseline by the stop rise. The stop rise is a run default, sent with Start.
+- The torque limit stays as it is, measured from the reference tare value. It is the separate protection that Klipper calls `force_safety_limit`.
+- A reading that reaches the end of its travel without the rise has found no contact point. It is not fitted. It is repeated like any rejected reading, and after 3 repeats (my choice of number) the robot holds and asks. Reporting a move that found no contact as a failure is G38.2's rule.
+- The travel of a reading has to cover the distance to the contact point plus stop rise ÷ slope.
+- The torque on the lock at the end of a reading is drag + stop rise + overshoot. The overshoot is one sample of travel, 0.045° (0.025 mN·m at the gentlest slope), plus the stopping distance, which the acceleration setting fixes. Klipper: "There is always some overshoot of this value".
+- The fit needs at least 3 samples on each line, the same minimum as Klipper's fit: "at least 3 samples each below and above the contact point are required".
 
 ### Where the fit runs
 
@@ -860,6 +907,7 @@ Some values are not known yet. Each stays a setting with no default, and the fir
 | Following error limit | Robot setting | Above the floor in Following error: about 2.2° at the measurement feed rate and 2.6° to 3.4° at the reset speed. Test T9 measures the drive windup and gripper play |
 | Reset speed upper bound | Robot setting | The first torque logs: peak torque of a deliberate hard stop at rising speeds |
 | Reading rejection thresholds | Run defaults, sent with Start | Bench tests T3, repeatability, and T4, contact slope |
+| Stop rise of a reading | Run default, sent with Start. Starting value 2 mN·m (see What ends a reading) | Bench tests T3, repeatability, and T5, drag ripple |
 | Timeouts, sample age limits and repeat counts | Robot settings. The task watchdog timeout and the I²C timeout are firmware constants | Set at implementation, from measured task, read and move times |
 
 ### Premortem
@@ -1024,6 +1072,11 @@ Every link used in this document, by group. The Sparrows practice vault manual i
 - [Improv Wi-Fi code](https://www.improv-wifi.com/code/)
 - [JSON Lines](https://jsonlines.org/)
 - [ISTQB Foundation Level syllabus 4.0.1](https://www.istqb.org/wp-content/uploads/2024/11/ISTQB_CTFL_Syllabus_v4.0.1.pdf)
+- [Klipper, Load Cell](https://www.klipper3d.org/Load_Cell.html)
+- [Atlas Copco Power Focus 8, Torque Compensation](https://picontent.atlascopco.com/cont/external/short/html/Power_Focus_8/en-US/61335179.html)
+- [Bruker NanoScope help, force curve triggers](https://www.nanophys.kth.se/nanolab/afm/icon/bruker-help/Content/Force%20Imaging/Mode%20Parameter%20List.htm)
+- [LinuxCNC G-code reference, G38.n](https://linuxcnc.org/docs/html/gcode/g-code.html#gcode:g38)
+- [US 2005/0261804 A1, Kaba-Mas](https://patents.google.com/patent/US20050261804A1/en)
 
 ### Datasheets
 

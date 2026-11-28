@@ -47,6 +47,15 @@ constexpr int32_t kTareSamples = 80;
 constexpr int32_t kMaxRepeats = 3;
 constexpr size_t kResendSamples = 800;
 constexpr int kMaxReadings = 9;
+// A reading ends when the load has risen by the stop setting above that
+// reading's own baseline: the mean load over the first degree of dial travel
+// after the reversal zone. Klipper's load cell probe does the same ("When a
+// homing move starts the endstop tares itself with the current reading ...
+// trigger_force is measured from that tare value") and averages its tare over
+// whole mains cycles (tare_time). One degree at 1 number/s is 22 samples and
+// 17 cycles of 60 Hz; the mean's noise is 0.11 / sqrt(22) = 0.023 mN.m.
+// Source and calculation: docs/firmware-architecture.md, "One reading".
+constexpr int32_t kBaselineMdeg = 1000;
 
 class Machine : public FaultSink {
  public:
@@ -98,8 +107,14 @@ class Machine : public FaultSink {
     bool slowStart = false;   // reversal: starts at the measurement feed rate
     bool collecting = false;  // a reading: samples go to the fit
     bool overflow = false;
-    bool stopping = false;  // a controlled stop was already asked for
-    int32_t stopCounts = 0;
+    bool stopping = false;   // a controlled stop was already asked for
+    int32_t stopCounts = 0;  // load rise above the baseline that ends it
+    bool baseSet = false;    // the reading's baseline is known
+    bool triggered = false;  // the load rose by the stop setting
+    int32_t baseStartMdeg = 0;
+    int32_t baseN = 0;
+    int64_t baseSum = 0;
+    int32_t baseCounts = 0;
     const char* why = "target";
   };
 
@@ -129,6 +144,7 @@ class Machine : public FaultSink {
   void tickSupervision(int64_t now);
   void tickControlledStop(bool disable);
   void tickUnholding();
+  void readingSample(const Sample& s);
   void tickClearing();
   bool selfTestNow(bool& drv, bool& enc, bool& lc);
   Status enableDriver();
@@ -142,7 +158,7 @@ class Machine : public FaultSink {
                        uint32_t accel) const;
   bool moveFinished(int64_t now);
   void endMove(const char* why);
-  FitResult fitReading() const;
+  const char* readingResult(FitResult& r, bool& ok) const;
   void reportMoveDone(const char* why);
 
   // Units

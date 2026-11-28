@@ -47,7 +47,7 @@ enum class Key : uint8_t {
   ReadingsPerPoint,
   CrMidMnum,    // middle of the contact region
   CrSpanMnum,   // farthest travel from the middle in one reading
-  ReadStopUnm,  // torque rise that ends a reading
+  ReadStopUnm,  // torque rise above a reading's baseline that ends it
   Count
 };
 constexpr size_t kKeyCount = static_cast<size_t>(Key::Count);
