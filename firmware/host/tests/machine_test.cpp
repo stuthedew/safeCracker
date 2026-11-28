@@ -1003,6 +1003,32 @@ TEST(Production, OnePositionGivesBothContactPoints) {
   EXPECT_TRUE(r.w().runUntil(State::Idle, 2000));
 }
 
+// A reading that finds no contact point is not repeated: the robot holds and
+// asks at once, as a CNC controller reports a probing move that met nothing.
+TEST(Production, AReadingWithoutAContactPointHoldsAtOnce) {
+  sim::LockParams p;
+  p.leftContactDeg = 180.0;   // dial numbers 50 and 60: outside the contact
+  p.rightContactDeg = 216.0;  // region of the run settings, 8 to 22
+  Rig r(p);
+  r.toProductionIdle();
+  EXPECT_TRUE(r.cmd("\"op\":\"start\"")) << r.lastWhy;
+  ASSERT_TRUE(r.w().runUntil(State::Held, 60000));
+  EXPECT_TRUE(r.w().stepper.enabled());
+  JsonDocument d;
+  ASSERT_TRUE(r.last("evt", "reading_rejected", d));
+  int readings = 0;
+  for (const std::string& line : r.w().capture.lines) {
+    if (deserializeJson(d, line) != DeserializationError::Ok ||
+        d["code"] != "reading")
+      continue;
+    EXPECT_EQ(d["fit"], "no_contact") << line;
+    ++readings;
+  }
+  EXPECT_EQ(readings, 1);
+  EXPECT_TRUE(r.cmd("\"op\":\"stop\""));
+  EXPECT_TRUE(r.w().runUntil(State::Stopped, 2000));
+}
+
 TEST(Production, StartNeedsTheDialPosition) {
   Rig r;
   r.toIdle();

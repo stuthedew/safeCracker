@@ -49,7 +49,11 @@ class UpdateGuard {
 
   // At start-up, before the motor driver can be enabled (it may write the
   // store). `pendingVerify`: the running image awaits confirmation.
-  void begin(bool pendingVerify);
+  // `otherImageInvalid`: the bootloader's record holds an image that did not
+  // confirm itself, so the robot went back to this one. Espressif's OTA
+  // example reads the same record to report that "The firmware has been
+  // rolled back to the previous version" (native_ota_example.c).
+  void begin(bool pendingVerify, bool otherImageInvalid);
   // Step 4: after an image has been written over Wi-Fi, before the restart.
   Status imageWrittenOverWifi();
   // On every pass of the main loop.

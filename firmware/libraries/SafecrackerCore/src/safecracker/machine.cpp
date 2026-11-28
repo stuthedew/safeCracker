@@ -676,6 +676,7 @@ void Machine::procFinishReading() {
   SAFECRACKER_ASSERT(n >= 1 && n <= kMaxReadings);
   FitResult r{};
   bool ok = false;
+  const bool contact = move_.triggered;
   const char* fit = readingResult(r, ok);
   endMove(move_.why);
   out_.reading(side_, index_, fit, ok, ok ? mdegToMnum(r.breakpointMdeg) : 0,
@@ -684,8 +685,12 @@ void Machine::procFinishReading() {
   if (ok) {
     cp_[side_][index_++] = r.breakpointMdeg;
     repeats_ = 0;
-  } else if (++repeats_ > kMaxRepeats) {
-    // A reading that keeps being rejected: hold and ask on the dashboard.
+  } else if (!contact || ++repeats_ > kMaxRepeats) {
+    // Hold and ask on the dashboard. A reading that found no contact point
+    // is not repeated: the same move would end the same way, and a CNC
+    // controller reports a probing move that met nothing at once (Grbl alarm
+    // 5, LinuxCNC G38.2, Klipper "No trigger on probe after full movement").
+    // A reading whose fit is rejected is repeated first (kMaxRepeats).
     repeats_ = 0;
     out_.event("reading_rejected", lastSeq_);
     command(Command::Hold, 0, false);

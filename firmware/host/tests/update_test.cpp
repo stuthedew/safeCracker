@@ -29,7 +29,7 @@ struct GuardRig {
 
 TEST(UpdateGuard, AnOrdinaryStartHasNothingToDecide) {
   GuardRig r;
-  r.guard.begin(false);
+  r.guard.begin(false, false);
   EXPECT_FALSE(r.guard.pending());
   EXPECT_EQ(r.guard.result(), UpdateResult::None);
   EXPECT_EQ(r.guard.tick(kAllPass), UpdateVerdict::None);
@@ -38,7 +38,7 @@ TEST(UpdateGuard, AnOrdinaryStartHasNothingToDecide) {
 
 TEST(UpdateGuard, AUsbImageIsConfirmedWithoutWifi) {
   GuardRig r;
-  r.guard.begin(true);  // no mark: the image did not arrive over Wi-Fi
+  r.guard.begin(true, false);  // no mark: the image did not arrive over Wi-Fi
   EXPECT_TRUE(r.guard.pending());
   EXPECT_FALSE(r.guard.arrivedOverWifi());
   EXPECT_EQ(r.guard.tick({true, true, false}), UpdateVerdict::Confirm);
@@ -52,7 +52,7 @@ TEST(UpdateGuard, AWifiImageWaitsForWifi) {
   GuardRig r;
   ASSERT_EQ(r.guard.imageWrittenOverWifi(), safecracker::Status::Ok);
   EXPECT_TRUE(r.marked());
-  r.guard.begin(true);
+  r.guard.begin(true, false);
   EXPECT_TRUE(r.guard.arrivedOverWifi());
   EXPECT_EQ(r.guard.tick({true, true, false}), UpdateVerdict::Waiting);
   r.clock.now += 20'000'000;
@@ -66,7 +66,7 @@ TEST(UpdateGuard, AWifiImageWaitsForWifi) {
 TEST(UpdateGuard, AWifiImageThatNeverRejoinsGoesBackAfterTheWindow) {
   GuardRig r;
   ASSERT_EQ(r.guard.imageWrittenOverWifi(), safecracker::Status::Ok);
-  r.guard.begin(true);
+  r.guard.begin(true, false);
   r.clock.now += safecracker::kUpdateConfirmUs - 1;
   EXPECT_EQ(r.guard.tick({true, true, false}), UpdateVerdict::Waiting);
   r.clock.now += 1;
@@ -79,7 +79,7 @@ TEST(UpdateGuard, EachFailedCheckGoesBackAfterTheWindow) {
   const UpdateChecks failing[] = {{false, true, true}, {true, false, true}};
   for (const UpdateChecks& c : failing) {
     GuardRig r;
-    r.guard.begin(true);
+    r.guard.begin(true, false);
     EXPECT_EQ(r.guard.tick(c), UpdateVerdict::Waiting);
     r.clock.now += safecracker::kUpdateConfirmUs;
     EXPECT_EQ(r.guard.tick(c), UpdateVerdict::RollBack);
@@ -89,15 +89,34 @@ TEST(UpdateGuard, EachFailedCheckGoesBackAfterTheWindow) {
 TEST(UpdateGuard, ThePreviousFirmwareReportsTheRollbackOnce) {
   GuardRig r;
   ASSERT_EQ(r.guard.imageWrittenOverWifi(), safecracker::Status::Ok);
-  r.guard.begin(false);  // the running image is not the new one
+  r.guard.begin(false, false);  // the running image is not the new one
   EXPECT_EQ(r.guard.result(), UpdateResult::RolledBack);
   EXPECT_FALSE(r.guard.pending());
   EXPECT_FALSE(r.marked());
   EXPECT_EQ(r.guard.tick(kAllPass), UpdateVerdict::None);
 
   UpdateGuard next(r.clock, r.store);  // the start after that
-  next.begin(false);
+  next.begin(false, false);
   EXPECT_EQ(next.result(), UpdateResult::None);
+}
+
+// The bootloader's record of an image that did not confirm itself tells a
+// rollback too. It needs no mark, so it also covers a USB upload, and it
+// stays until the next update.
+TEST(UpdateGuard, TheBootloadersRecordReportsARollbackAtEveryStart) {
+  GuardRig r;
+  r.guard.begin(false, true);
+  EXPECT_EQ(r.guard.result(), UpdateResult::RolledBack);
+  EXPECT_FALSE(r.guard.pending());
+  EXPECT_EQ(r.guard.tick(kAllPass), UpdateVerdict::None);
+
+  UpdateGuard next(r.clock, r.store);  // the start after that
+  next.begin(false, true);
+  EXPECT_EQ(next.result(), UpdateResult::RolledBack);
+
+  UpdateGuard updated(r.clock, r.store);  // a new image is pending
+  updated.begin(true, false);
+  EXPECT_EQ(updated.result(), UpdateResult::Pending);
 }
 
 TEST(UpdateGuard, ResultNames) {

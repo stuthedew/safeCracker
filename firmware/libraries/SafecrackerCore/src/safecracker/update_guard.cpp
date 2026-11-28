@@ -22,7 +22,7 @@ const char* updateResultName(UpdateResult r) {
 UpdateGuard::UpdateGuard(Clock& clock, SettingsStore& store)
     : clock_(clock), store_(store) {}
 
-void UpdateGuard::begin(bool pendingVerify) {
+void UpdateGuard::begin(bool pendingVerify, bool otherImageInvalid) {
   int32_t mark = 0;
   const bool marked = store_.get(kUpdateMarkKey, mark) && mark != 0;
   startUs_ = clock_.nowUs();
@@ -33,14 +33,14 @@ void UpdateGuard::begin(bool pendingVerify) {
   }
   overWifi_ = false;
   if (marked) {
-    // An image was written over Wi-Fi and this is not it: the bootloader or
-    // the new firmware itself went back to this one. If the mark cannot be
-    // removed the report repeats at the next start, which does no harm.
-    result_ = UpdateResult::RolledBack;
+    // An image was written over Wi-Fi and this is not it. If the mark cannot
+    // be removed the report repeats at the next start, which does no harm.
     (void)store_.remove(kUpdateMarkKey);
-  } else {
-    result_ = UpdateResult::None;
   }
+  // The bootloader's record covers an image from either link and stays
+  // until the next update. The mark also covers an image that never started.
+  result_ = (otherImageInvalid || marked) ? UpdateResult::RolledBack
+                                          : UpdateResult::None;
 }
 
 Status UpdateGuard::imageWrittenOverWifi() {
