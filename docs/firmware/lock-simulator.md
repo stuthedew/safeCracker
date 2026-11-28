@@ -2,7 +2,7 @@
 
 The simulated wheel pack lets every phase of the manipulation procedure run on the laptop, without the robot or a safe. It models a lever-fence combination lock, the design [Blaze 2004](https://www.mattblaze.org/papers/safelocks.pdf) describes for Group 2 locks (section 2) and the Sparrows practice vault uses. Its only input is the dial angle. Its only output is the torque the lock puts on the dial.
 
-Code: `firmware/host/sim/lock_model.h`. Tests: `firmware/host/tests/lock_model_test.cpp` (19 tests). The model runs only on the laptop; nothing in it runs on the robot.
+Code: `firmware/host/sim/lock_model.h`. Tests: `firmware/host/tests/lock_model_test.cpp` (21 tests). The model runs only on the laptop; nothing in it runs on the robot.
 
 ## What the model does
 
@@ -42,7 +42,7 @@ When the fence drops, both contact points move toward each other. `highSideShare
 
 ### Opening and the hard stop
 
-When every wheel is within its tolerance, the fence drops fully, the nose seats in the cam gate, and "Continued clockwise rotation, with the lever nose fully mated with the cam gate, pulls the lever, which in turn retracts the bolt. Once the bolt is fully retracted, the dial cannot be turned further clockwise" (Blaze, p. 10). The Sparrows manual: "Turn the dial CW until the safe bolt retracts and comes to a hard stop" (p. 1). In the model, the torque past the open-side contact point rises at the contact slope for `boltTravelDeg`, then at `hardSlopeMnmPerDeg`.
+When every wheel is within its tolerance, the fence drops fully, the nose seats in the cam gate, and "Continued clockwise rotation, with the lever nose fully mated with the cam gate, pulls the lever, which in turn retracts the bolt. Once the bolt is fully retracted, the dial cannot be turned further clockwise" (Blaze, p. 10). The Sparrows manual: "Turn the dial CW until the safe bolt retracts and comes to a hard stop" (p. 1). The nose can seat only when the cam gate comes under it: "As the cam gate moves under the lever nose, the nose is pushed downward in to the gate" (Blaze, p. 10). In the model the nose seats when the dial reaches the contact region with every gate under the fence, and lifts out again when the dial turns back out over the other wall by more than `rampDeg`. Once it is seated, the torque past the open-side contact point rises at the contact slope for `boltTravelDeg`, then at `hardSlopeMnmPerDeg`. The first version had no seated state, so a right combination whose last number lay 5.6 to 50 numbers past the open-side contact point stopped where the final turn began (found by the dialing thread, fixed 28 Nov).
 
 ## Parameters
 
@@ -90,6 +90,7 @@ Every value is a simulator input. "Assumption" means no source gives the value; 
 | `AFixedFlyShiftsTheNumberDialedTheOtherWay` | A fixed fly parks lower when carried the other way; a movable fly does not |
 | `TheSparrowsExampleOpensOnTwoNumbers`, `TheSparrowsExampleNarrowsByTwoNumbersAtItsGate` | The second lock behaves as the manual describes |
 | `TheHardStopIsWhereTheBoltEnds` | The final turn stops one bolt travel past the open-side contact point |
+| `TheFinalTurnReachesTheContactRegionBeforeTheBoltRetracts`, `TurningBackOutLiftsTheNose` | The bolt retracts only after the final turn reaches the contact region, whatever the last number; turning back out lifts the nose |
 | `PeekDoesNotMoveAnything`, `DragHoldsAtRestAndRelaxesWhenReleased`, `DefaultsAreValid`, `RejectsValuesItCannotRun` | The interface the simulator uses |
 
 ## What the model leaves out
