@@ -1203,8 +1203,7 @@ TEST(Production, OnePositionGivesBothContactPoints) {
   Rig r;
   r.toProductionIdle();
   EXPECT_TRUE(r.cmd("\"op\":\"start\"")) << r.lastWhy;
-  ASSERT_TRUE(r.w().runUntil(State::Complete, 120000));  // no host needed (F8)
-  EXPECT_FALSE(r.w().stepper.enabled());
+  ASSERT_TRUE(r.runUntilEvent("position", 120000));  // no host needed (F8)
   JsonDocument d;
   ASSERT_TRUE(r.last("evt", "position", d));
   EXPECT_NEAR(d["left"].as<double>(), 10.0, 0.125);
@@ -1223,7 +1222,11 @@ TEST(Production, OnePositionGivesBothContactPoints) {
   EXPECT_EQ(readings, 6);  // 3 readings per contact point, 2 contact points
   EXPECT_EQ(r.w().flash.depth, 0);
   EXPECT_GT(r.w().flash.locks, 10);  // the flash mutex was held for every move
-  EXPECT_TRUE(r.cmd("\"op\":\"reset\""));  // End run
+  // The run goes on to the wheel count. End run: Stop, then Reset.
+  EXPECT_TRUE(r.cmd("\"op\":\"stop\""));
+  ASSERT_TRUE(r.w().runUntil(State::Stopped, 2000));
+  EXPECT_FALSE(r.w().stepper.enabled());
+  EXPECT_TRUE(r.cmd("\"op\":\"reset\""));
   EXPECT_TRUE(r.w().runUntil(State::Idle, 2000));
 }
 
@@ -1285,7 +1288,7 @@ TEST(Production, HoldKeepsTheDriverEnabledAndUnholdResumes) {
   ASSERT_TRUE(r.w().runUntil(State::Execute, 2000));
   ASSERT_TRUE(r.last("evt", "state", d));
   EXPECT_TRUE(d["why"].isNull()) << "only Holding and Held carry a cause";
-  ASSERT_TRUE(r.w().runUntil(State::Complete, 120000));
+  ASSERT_TRUE(r.runUntilEvent("position", 120000));
   ASSERT_TRUE(r.last("evt", "position", d));
   EXPECT_NEAR(d["right"].as<double>(), 20.0, 0.125);
 }

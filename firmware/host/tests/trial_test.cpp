@@ -89,7 +89,7 @@ TEST(Trial, AListThatDoesNotOpenTheLockLeadsIntoTheContactRegion) {
   ASSERT_TRUE(r.cmd("\"op\":\"trial\",\"n\":[10,20,30]"));
   r.w().capture.lines.clear();
   EXPECT_TRUE(r.cmd("\"op\":\"start\"")) << r.lastWhy;
-  ASSERT_TRUE(r.w().runUntil(State::Complete, 200000));
+  ASSERT_TRUE(r.runUntilEvent("wheel_count", 200000));
   JsonDocument d;
   ASSERT_TRUE(r.last("evt", "trial", d));
   EXPECT_EQ(d["opened"], false);

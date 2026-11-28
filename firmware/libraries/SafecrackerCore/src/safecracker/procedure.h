@@ -15,14 +15,20 @@
 //    then the readings at its middle;
 //  - phase 3, Wheel count: all wheels parked, six turns the other way, and
 //    the rises in running torque counted (wheel_count.h);
+//  - phase 4, Mapping: the contact region read with the wheels on each of 40
+//    numbers round the dial, and the low point of that graph;
+//  - phase 5, Narrowing: the same at the 11 numbers round the low point,
+//    which gives the gate number (low_point.h);
 //  - phase 8, Last number: once every number but one is known, trial
 //    combinations with the last one at 40 places round the dial.
-// Phases 4 to 7 are not written yet. Until they are, nothing in the firmware
-// supplies the known numbers (know()), so a run ends after phase 3.
+// Phases 6 and 7 are not written yet. Until they are, nothing in the
+// firmware says which wheel a gate number belongs to (know()), so a run ends
+// after phase 5.
 #pragma once
 #include <stdint.h>
 
 #include "safecracker/hal.h"
+#include "safecracker/low_point.h"
 #include "safecracker/moves.h"
 #include "safecracker/protocol.h"
 #include "safecracker/settings.h"
@@ -46,6 +52,9 @@ constexpr char kHoldReadingRejected[] = "reading_rejected";
 // hold, and ask on the dashboard" (design, user requirement U6). Resume goes
 // on with the profile's count.
 constexpr char kHoldWheelCount[] = "wheel_count";
+// A Mapping or a Narrowing whose graph shows no low point: no position is
+// narrower than the Mapping's high level. Resume maps the wheel pack again.
+constexpr char kHoldNoLowPoint[] = "no_low_point";
 // The most trial combinations the run's list holds. A size of the list in
 // memory and nothing more: no source sets it.
 constexpr int kMaxTrials = 16;
@@ -53,8 +62,20 @@ constexpr int kMaxTrials = 16;
 // test from 0-100 in 2 1/2 increments" (Sparrows manual p. 9), which is 40
 // on a dial with 100 graduations.
 constexpr int kLastNumberTrials = 40;
-// The phases as the design numbers them, sent with each `trial` event.
+// Mapping reads the contact region at "40 positions, at intervals of 2.5
+// dial graduations (e.g., at 0, 2.5, 5, 7.5, 10, 12.5, etc)" (Blaze 2004,
+// p. 28): fortieths of a turn.
+constexpr int kMapPositions = 40;
+// Narrowing reads "the eleven graduated dial positions +-5 from the
+// identified low point" (Blaze p. 28): hundredths of a turn, 5 either side.
+constexpr int kNarrowPositions = 11;
+static_assert(kMapPositions <= kMaxGraph, "a graph holds the Mapping");
+// The phases as the design numbers them, sent with each `trial`, `position`
+// and `low_point` event.
 constexpr int kPhaseTrials = 1;
+constexpr int kPhaseContactRegion = 2;
+constexpr int kPhaseMapping = 4;
+constexpr int kPhaseNarrowing = 5;
 constexpr int kPhaseLastNumber = 8;
 static_assert(kMaxCombination == kMaxWheels, "one number for each wheel");
 
@@ -162,12 +183,20 @@ class Procedure {
   void know(int k, int32_t mnum);
   // A Final turn of this run ended at the hard stop.
   bool opened() const { return opened_; }
+  // The gate number phase 5 found, in thousandths of a number. False: none
+  // yet.
+  bool gate(int32_t& mnum) const {
+    mnum = gateMnum_;
+    return gateKnown_;
+  }
 
  private:
   enum class Phase : uint8_t {
     Trials,
     ContactRegion,
     WheelCount,
+    Mapping,
+    Narrowing,
     LastNumber,
     Done
   };
@@ -182,7 +211,18 @@ class Procedure {
   void watchZone(const DialSequence& seq, int32_t& startMnum,
                  int32_t& regionMnum, int32_t& zoneMnum) const;
   ProcStep trialStep() const;
-  ProcStep regionStep() const;
+  // A position: the wheels dialed to their numbers, the turn into the
+  // contact region, and the readings of both contact points. Phases 2, 4
+  // and 5 are made of positions.
+  bool atPositions() const;
+  int positionsInPhase() const;
+  int32_t positionMnum(const DialSequence& seq) const;
+  void beginPosition();
+  ProcStep positionStep() const;
+  void positionDone(int32_t leftMnum, int32_t rightMnum, uint32_t seq);
+  void endMapping(uint32_t seq);
+  void endNarrowing(uint32_t seq);
+  void noLowPoint(int phase, const LowPoint& lp, uint32_t seq);
   ProcStep countStep() const;
   int32_t countParkMnum(const DialSequence& seq) const;
   void countSample(const Sample& s);
@@ -216,8 +256,10 @@ class Procedure {
   int stage_ = 0;
   FinalTurn final_;
 
-  // The contact region (phase 2).
-  bool parked_ = false;   // every wheel is parked opposite the region
+  // The position being read (phases 2, 4 and 5). Its moves are in moves_,
+  // and stage_ counts those carried out.
+  int posIndex_ = 0;      // which position of the phase
+  int moveCount_ = 0;     // moves that dial the wheels to their numbers
   bool entered_ = false;  // the dial has turned into the region since
   bool atMid_ = false;    // the dial is at the middle of the region
   int side_ = 0;
@@ -227,6 +269,17 @@ class Procedure {
   bool regionKnown_ = false;
   int32_t leftMnum_ = 0;  // the contact points phase 2 found
   int32_t rightMnum_ = 0;
+
+  // The graphs of contact region widths (phases 4 and 5), in thousandths of
+  // a number, and what they gave.
+  int32_t mapWidth_[kMapPositions] = {};
+  int32_t narrowWidth_[kNarrowPositions] = {};
+  int32_t highWidth_ = 0;      // the Mapping's high level
+  int32_t spreadWidth_ = 0;    // and its median absolute deviation
+  int32_t lowMnum_ = 0;        // the Mapping's low point
+  int32_t narrowMidMnum_ = 0;  // the middle one of the Narrowing's numbers
+  bool gateKnown_ = false;
+  int32_t gateMnum_ = 0;  // the gate number the Narrowing gave
 
   // The wheel count (phase 3). stage_ 0: the wheels are being parked; 1: the
   // six turns.

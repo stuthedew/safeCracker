@@ -87,7 +87,7 @@ TEST(CountRun, ARunCountsTheThreeWheelsOfTheWheelPack) {
     EXPECT_GE(d["pick"][i].as<double>(), 59.0) << i;
     EXPECT_LE(d["pick"][i].as<double>(), 61.0) << i;
   }
-  ASSERT_TRUE(r.w().runUntil(State::Complete, 10000));
+  // The event comes as the turns end: all three wheels are carried.
   EXPECT_EQ(r.count("evt", "fault"), 0);
   EXPECT_EQ(r.w().wheelPack->carriedWheels(), 3);
 }
@@ -144,7 +144,7 @@ TEST(CountRun, AHoldInTheSixTurnsStartsTheCountAgain) {
   EXPECT_EQ(r.count("evt", "position"), 1);
   EXPECT_EQ(r.count("evt", "wheel_count"), 0);
   EXPECT_TRUE(r.cmd("\"op\":\"unhold\""));
-  ASSERT_TRUE(r.w().runUntil(State::Complete, 200000));
+  ASSERT_TRUE(r.runUntilEvent("wheel_count", 200000));
   JsonDocument d;
   ASSERT_TRUE(r.last("evt", "wheel_count", d));
   EXPECT_EQ(d["n"], 3);
@@ -168,7 +168,12 @@ TEST(CountRun, WithCountWheelsOffADifferentCountHoldsTheRun) {
   ASSERT_TRUE(r.last("evt", "state", d));
   EXPECT_EQ(d["why"], "wheel_count");
   EXPECT_TRUE(r.cmd("\"op\":\"unhold\""));
-  ASSERT_TRUE(r.w().runUntil(State::Complete, 10000));
+  // The run goes on with the profile's two wheels: the first position of
+  // the Mapping dials two numbers.
+  ASSERT_TRUE(r.runUntilEvent("position", 60000));
+  ASSERT_TRUE(r.last("evt", "position", d));
+  EXPECT_EQ(d["ph"], 4);
+  EXPECT_EQ(d["n"].size(), 2U);
 }
 
 TEST(CountRun, TheSettingsHaveTheirDefaults) {
