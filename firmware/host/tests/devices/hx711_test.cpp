@@ -15,13 +15,13 @@ using safecracker::Status;
 struct Rig {
   sim::SimHx711 chip;
   Hx711 lc{chip};
-  // Reads the four samples a restart discards.
+  // One sample inside the settling time after the first read, then the
+  // clock moves past it.
   void settle() {
-    for (uint32_t i = 0; i < safecracker::hx711::kSettlingSamples; ++i) {
-      chip.convert(0x000100);
-      int32_t c = 0;
-      EXPECT_EQ(lc.read(c), Status::NotReady);
-    }
+    chip.convert(0x000100);
+    int32_t c = 0;
+    EXPECT_EQ(lc.read(c), Status::NotReady);
+    chip.now += safecracker::hx711::kSettlingUs;
     chip.pulses = 0;
   }
   Status readRaw(uint32_t raw, int32_t& counts) {
@@ -74,16 +74,37 @@ TEST(Hx711, NotReadySendsNoPulse) {
   EXPECT_TRUE(r.lc.dataReady());
 }
 
-TEST(Hx711, DiscardsFourSamplesAfterARestart) {
+// 50 ms at 80 samples/s (datasheet p. 3, Table 2): the samples at 0, 12.5,
+// 25 and 37.5 ms are discarded, the one at 50 ms is kept.
+TEST(Hx711, DiscardsSamplesForFiftyMsAfterARestart) {
   Rig r;
   int32_t counts = 0;
   for (int i = 0; i < 4; ++i) {
+    r.chip.now = i * 12500;
     EXPECT_EQ(r.readRaw(0x7FFFFF, counts), Status::NotReady);  // not judged
   }
+  r.chip.now = 50000;
   EXPECT_EQ(r.readRaw(5, counts), Status::Ok);
   r.lc.restart();
+  r.chip.now += 12500;
   EXPECT_EQ(r.readRaw(5, counts), Status::NotReady);
   EXPECT_EQ(r.chip.pulses, 25 * 6);  // discarded samples are still read out
+}
+
+// The settling time is time, not a number of samples: samples that come
+// sooner than every 12.5 ms are still discarded until 50 ms have passed.
+TEST(Hx711, SettlingCountsTimeNotSamples) {
+  Rig r;
+  r.lc.restart();
+  int32_t counts = 0;
+  for (int i = 0; i < 10; ++i) {
+    r.chip.now = i * 4990;  // 0 to 44.9 ms
+    EXPECT_EQ(r.readRaw(5, counts), Status::NotReady) << i;
+  }
+  r.chip.now = 49999;
+  EXPECT_EQ(r.readRaw(5, counts), Status::NotReady);
+  r.chip.now = 50000;
+  EXPECT_EQ(r.readRaw(5, counts), Status::Ok);
 }
 
 TEST(Hx711, SaturationIsABadSample) {

@@ -42,6 +42,9 @@ class SimHx711 : public safecracker::Hx711Pins {
     return doutHigh() ? true : level;
   }
 
+  int64_t nowUs() override { return now; }
+
+  int64_t now = 0;  // microseconds, moved on by the test
   uint32_t raw = 0;
   bool ready = false;
   int seen = 0;    // pulses the chip has seen in this conversion

@@ -5,6 +5,7 @@
 // board (docs/firmware/sensors.md, On-target checks).
 #pragma once
 #include <Arduino.h>
+#include <esp_timer.h>
 #include <safecracker/devices/hx711.h>
 
 namespace target {
@@ -16,6 +17,7 @@ class GpioHx711Pins : public safecracker::Hx711Pins {
   void begin();
   bool doutHigh() override;
   bool pulse() override;
+  int64_t nowUs() override;
 
  private:
   portMUX_TYPE mux_ = portMUX_INITIALIZER_UNLOCKED;
