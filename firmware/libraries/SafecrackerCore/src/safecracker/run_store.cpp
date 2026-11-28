@@ -460,6 +460,16 @@ Status RunStore::reopenRun(uint32_t runId) {
   return Status::Ok;
 }
 
+// ---- The save rule
+// -----------------------------------------------------------
+
+bool saveDue(const SampleLog& log) {
+  const uint64_t cap = log.capacity();
+  const uint64_t unsaved = log.unsavedCount();
+  SAFECRACKER_ASSERT(unsaved <= cap);  // the ring's own invariant
+  return cap > 0 && unsaved * 100 >= cap * kSaveDuePercent;
+}
+
 // ---- Resume ----------------------------------------------------------------
 
 const char* resumeWhyName(ResumeWhy w) {
