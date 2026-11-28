@@ -10,8 +10,8 @@ Status, step by step:
 | --- | --- | --- |
 | 1 | Checkpoint record, two copies, CRC-32 in the Core | Merged (PR #56) |
 | 2 | Run file in flash and the save sequence (ring, file, checkpoint, ring mark) | Merged (PR #63) |
-| 3 | Resume decision with a named reason for every failure | This pull request. What to do when the dial moved during the cut is with Stuart; the code offers Set zero, then resume |
-| 4 | Save rule at 75% of the ring; update refused while records are unsaved | Not written |
+| 3 | Resume decision with a named reason for every failure | Merged (PR #67). Dial moved during the cut: Set zero, then resume (Stuart, 28 Nov) |
+| 4 | Save rule at 75% of the ring; update refused while records are unsaved | This pull request |
 | 5 | Full flash: at Start, delete only runs the laptop has copied until a whole run fits, else refuse Start (Stuart, 28 Nov: "Delete copied runs"). The dashboard copies every uncopied run before it sends Start. If a run outgrows the room, the robot deletes copied runs at the next stop between positions, and holds only when none is left. "Copied" means the laptop has confirmed the whole run with a matching check value | Decided, not written |
 
 ## Summary
@@ -94,6 +94,20 @@ A cut after step 2 and before step 4 leaves records in the ring that the file al
 
 If a save fails, the mark stays where it was. The ring then refuses new records rather than overwrite ones the file lacks (`SampleRing` returns `Full`), and the next save copies them all.
 
+## The save rule
+
+`saveDue(log)` is true once the ring's unsaved slots reach 75% of its slots: about 77 s of samples on the 256 KB chip in phase 1 (firmware architecture, "Ring length"). The state machine checks it at the end of each reading. When it is true, the machine:
+
+1. holds, with `why` = `log_save`;
+2. commits;
+3. unholds by itself.
+
+This is item 5 of the design's "Data logging". The threshold works as a write-ahead log's size trigger does: "SQLite does a checkpoint automatically when the WAL file reaches a threshold size of 1000 pages" ([SQLite, write-ahead logging](https://www.sqlite.org/wal.html)). The commit at the end of each position remains the normal save. The 75% rule acts only in a position longer than about 77 s.
+
+`logSaved(log)` is true when the ring holds no unsaved record. A firmware update is accepted only then, and otherwise is refused with `log_unsaved`. The reason is data loss: a new firmware may use another ring layout, and the ring refuses a layout it does not know (`sample-log.md`, Decisions), so the records would never reach flash. The state machine saves the ring at power-up in Stopped (design, States table), so the refusal lasts only until that save has run.
+
+Until the run store is connected, `machine.cpp` releases ring records without saving them once half the ring is unsaved. That stopgap goes when `commit()` and `saveDue()` are called.
+
 ## Resume
 
 `planResume()` runs these checks in order after a restart, in Resetting with the driver disabled, and stops at the first failure. Its name goes to the host.
@@ -127,7 +141,7 @@ The procedure then continues at the first unfinished position (design, "Checkpoi
 - A CNC mill's guide: "Find Home", then "Return to Home 0", re-enter Z=0 by hand, and restart the file ([Tworks wiki](https://tworks-wiki.gitbook.io/cnc-3-axis-turn-mill/tips-and-tricks/recovering-loss-of-power)).
 - Marlin homes X and Y before it resumes ([Marlin, Power-loss Recovery](https://marlinfw.org/docs/features/power_loss_recovery.html); read in summary, not word for word).
 
-For the robot that means Set zero. When the zero has been set since the restart, checks 5 and 6 are skipped and the new zero is used. Every other check still applies. Whether resume offers this, or refuses and offers only End run, is Stuart's choice (asked 28 Nov).
+For the robot that means Set zero. When the zero has been set since the restart, checks 5 and 6 are skipped and the new zero is used. Every other check still applies. Decided by Stuart, 28 Nov: "Set zero, then resume". The other option was to refuse and offer only End run. Its cost was losing the run's finished positions; this option's cost is that a wrongly entered number offsets later readings from earlier ones in the same run.
 
 **Order.** The checks that change nothing come first, and the run settings are restored last. A refused resume therefore leaves the settings as they were, and a later Start does not run with the old run's settings.
 
@@ -174,6 +188,7 @@ The run store takes the ring id from `SampleLog::ringId()`. The Sampler does not
 | `CheckpointPower.*` | Four saves with the power cut after every byte, for a copy written in place, a file truncated and rewritten, and a random byte at the cut. After each restart the robot finds the last record whose save returned Ok, unchanged, or none before the first; then it saves again and finds that one after another restart |
 | `RunStore.*` | A run without a cut keeps every record once; a small stage buffer still copies everything; refused while the motor turns with nothing written; a formatted ring starts a new segment; no file, a damaged file; the Format and Info chunks; a failed save keeps the records in the ring, which refuses new ones rather than overwrite them |
 | `RunStorePower.*` | Four positions of 20 samples and 2 protocol lines each, with the power cut before every write to flash or FRAM in turn. After each restart the robot reopens the run, carries on for 2 more positions and ends it. The file then holds every record the ring accepted, each once, in whole chunks, and the checkpoint names its last record and last sample. Once with a large stage buffer and once with one chunk's worth |
+| `SaveRule.*` | Not due one slot below 75%, due at 75%; a commit clears it and `logSaved()` turns true; the two protocol names |
 | `Resume.*` | A resume from the checkpoint keeps every dial number; a small move across the encoder's wrap is accepted; `auto_resume` follows the run setting; a formatted ring is reported and the run goes on; each of the 15 failures gives its name and leaves the settings unchanged; the tolerance is inclusive; names are distinct snake_case; Set zero after the restart replaces the angle check and keeps the rest |
 
 Deliberate faults caught: writing always to the same checkpoint copy, and no CRC check (`CheckpointPower`); resuming the copy from the ring's mark instead of the file (`RunStorePower`); moving the ring's mark before the file is written (`AFailedSaveKeepsTheRecordsInTheRing`).

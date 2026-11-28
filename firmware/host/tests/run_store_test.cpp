@@ -1349,3 +1349,38 @@ TEST(Resume, SetZeroAfterTheRestartReplacesTheAngleCheck) {
   y.now.selfTestOk = false;
   EXPECT_EQ(y.plan().why, ResumeWhy::SelfTest);
 }
+
+// ------------------------------------------------------------ save rule
+
+TEST(SaveRule, DueAtThreeQuartersOfTheRing) {
+  Power power;
+  MemFs fs(power);
+  CutRingStore ringMem(
+      power, safecracker::kRingBase + kRingSlots * safecracker::kSlotBytes);
+  Robot r(power, fs, ringMem, 64 * 1024);
+  safecracker::RecoveryReport rep{};
+  ASSERT_EQ(r.ring.open(rep), Status::Ok);
+  Checkpoint cp{};
+  CheckpointReport crep{};
+  r.cps.load(cp, crep);
+  ASSERT_EQ(r.store.openRun(kRunId, kInfo, 4), Status::Ok);
+  const uint32_t cap = r.ring.capacity();
+  const uint32_t due = (cap * 75 + 99) / 100;  // first count at 75% or more
+  EXPECT_TRUE(safecracker::logSaved(r.ring));
+  Taken t;
+  while (r.ring.unsavedCount() + 1 < due) ASSERT_TRUE(appendSample(r, t));
+  EXPECT_FALSE(safecracker::saveDue(r.ring));
+  EXPECT_FALSE(safecracker::logSaved(r.ring));
+  ASSERT_TRUE(appendSample(r, t));
+  EXPECT_TRUE(safecracker::saveDue(r.ring));
+  // The save clears it, and an update may go ahead.
+  cp.status = RunStatus::InProgress;
+  ASSERT_EQ(r.store.commit(cp), Status::Ok);
+  EXPECT_FALSE(safecracker::saveDue(r.ring));
+  EXPECT_TRUE(safecracker::logSaved(r.ring));
+}
+
+TEST(SaveRule, TheNamesAreTheProtocolValues) {
+  EXPECT_STREQ(safecracker::kHoldWhyLogSave, "log_save");
+  EXPECT_STREQ(safecracker::kUpdateWhyLogUnsaved, "log_unsaved");
+}

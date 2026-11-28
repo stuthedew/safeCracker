@@ -166,6 +166,29 @@ class RunStore {
   uint8_t scratch_[2 * kChunkMax] = {};  // text chunks, the file's tail
 };
 
+// ---- The save rule
+// -----------------------------------------------------------
+//
+// "If unsaved samples pass 75% of the ring, the firmware holds at the end of
+// the current reading, saves, and carries on" (design, "Data logging",
+// item 5). The state machine asks saveDue() once per reading and, when it
+// is true, holds with the cause kHoldWhyLogSave, commits, and unholds.
+// The threshold works as a write-ahead log's size trigger: "SQLite does a
+// checkpoint automatically when the WAL file reaches a threshold size"
+// (https://www.sqlite.org/wal.html).
+constexpr uint32_t kSaveDuePercent = 75;
+// The Holding and Held state line's `why` for this hold.
+inline constexpr char kHoldWhyLogSave[] = "log_save";
+// The reason a firmware update is not accepted while the ring holds records
+// that are not in flash: a new firmware may read another ring layout and
+// refuse the old records (sample-log.md, "another layout is refused").
+inline constexpr char kUpdateWhyLogUnsaved[] = "log_unsaved";
+
+// True when the ring's unsaved slots reach kSaveDuePercent of its slots.
+bool saveDue(const SampleLog& log);
+// True when every record the ring holds is saved: an update may go ahead.
+inline bool logSaved(const SampleLog& log) { return log.unsavedCount() == 0; }
+
 // ---- Resume ----------------------------------------------------------------
 //
 // After a restart, the checks before a run continues from its checkpoint
