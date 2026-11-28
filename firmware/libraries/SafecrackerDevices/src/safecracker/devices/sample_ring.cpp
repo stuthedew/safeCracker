@@ -11,7 +11,8 @@ namespace {
 
 // Layout header (slot 0).
 constexpr uint32_t kMagic = 0x47524353;  // "SCRG", little-endian
-constexpr uint16_t kVersion = 1;
+constexpr uint16_t kVersion = 2;         // 2: ring id in bytes 16-19
+constexpr size_t kRingIdAt = 16;
 constexpr uint32_t kMarkAddr = kSlotBytes;  // two copies of kMarkBytes
 constexpr uint32_t kMarkBytes = 16;
 constexpr uint32_t kCrcAt = kSlotBytes - 4;  // CRC of bytes 0-27
@@ -137,11 +138,12 @@ Status MemoryStore::write(uint32_t addr, const uint8_t* data, size_t len) {
 }
 
 SampleRing::SampleRing(RingStore& store, Lockable& writeLock, const char* name,
-                       bool survivesPowerLoss)
+                       bool survivesPowerLoss, uint32_t (*newId)())
     : store_(store),
       lock_(writeLock),
       name_(name),
-      survives_(survivesPowerLoss) {}
+      survives_(survivesPowerLoss),
+      newId_(newId) {}
 
 // ---- slots -----------------------------------------------------------------
 
@@ -487,6 +489,61 @@ Status SampleRing::readRecord(uint32_t number, Record& out) const {
   return Status::Invalid;  // the middle of a line
 }
 
+Status SampleRing::readRecords(uint32_t first, Record* out, size_t max,
+                               size_t& count) {
+  SAFECRACKER_ASSERT(out != nullptr && max > 0);
+  count = 0;
+  if (!open_ || first < oldest_.load() || first >= head_.load()) {
+    return readRecord(first, out[0]);
+  }
+  const uint32_t head = head_.load();
+  const uint32_t perRead = sizeof(scan_) / kSlotBytes;
+  uint32_t n = first;
+  while (count < max && n < head) {
+    // One transfer, up to the head or the end of the ring, where the slot
+    // order wraps.
+    const uint32_t index = (n - 1) % slots_;
+    uint32_t span = head - n < perRead ? head - n : perRead;
+    span = slots_ - index < span ? slots_ - index : span;
+    if (store_.read(slotAddr(n), scan_, size_t{span} * kSlotBytes) !=
+        Status::Ok) {
+      break;
+    }
+    uint32_t k = 0;
+    while (k < span && count < max) {
+      const uint8_t* b = scan_ + size_t{k} * kSlotBytes;
+      if (!sealed(b) || get32(b) != n + k) {
+        break;
+      }
+      Record& r = out[count];
+      if (isKind(b, RecordKind::Sample)) {
+        r.number = n + k;
+        r.slots = 1;
+        r.kind = RecordKind::Sample;
+        decodeSample(b, r.sample);
+        ++k;
+      } else if (isKind(b, RecordKind::LineStart)) {
+        // Lines are about 2% of slots: read them slot by slot.
+        if (readRecord(n + k, r) != Status::Ok) {
+          break;
+        }
+        k += r.slots;
+      } else {
+        break;
+      }
+      ++count;
+    }
+    if (k < span && count < max) {
+      break;  // a slot readRecord() would not return Ok for
+    }
+    n += k;
+  }
+  if (count == 0) {
+    return readRecord(first, out[0]);
+  }
+  return Status::Ok;
+}
+
 // ---- start-up recovery -----------------------------------------------------
 
 Status SampleRing::open(RecoveryReport& report) {
@@ -568,6 +625,7 @@ Status SampleRing::checkLayout(RecoveryReport& report) {
   if (sealed(h) && get32(h) == kMagic && get16(h + 4) == kVersion &&
       get16(h + 6) == kSlotBytes && get32(h + 8) == slots_ &&
       get32(h + 12) == store_.sizeBytes()) {
+    ringId_ = get32(h + kRingIdAt);
     return Status::Ok;
   }
   if (sealed(h) && get32(h) == kMagic) {
@@ -594,6 +652,17 @@ Status SampleRing::erase() {
 // Empties the ring. The header is written last, so a format cut short is
 // done again at the next start.
 Status SampleRing::format() {
+  uint8_t old[kSlotBytes];
+  if (store_.read(0, old, kSlotBytes) != Status::Ok) {
+    return Status::IoError;
+  }
+  // Any header of this ring, of any version: count on from its id (0 in
+  // version 1, which had none). Otherwise a new id.
+  if (sealed(old) && get32(old) == kMagic) {
+    ringId_ = get32(old + kRingIdAt) + 1;
+  } else {
+    ringId_ = newId_ != nullptr ? newId_() : ringCrc32(old, kSlotBytes);
+  }
   memset(scan_, 0, sizeof(scan_));
   const uint32_t end = kRingBase + slots_ * kSlotBytes;
   for (uint32_t a = kRingBase; a < end; a += sizeof(scan_)) {
@@ -622,6 +691,7 @@ Status SampleRing::format() {
   put16(h + 6, static_cast<uint16_t>(kSlotBytes));
   put32(h + 8, slots_);
   put32(h + 12, store_.sizeBytes());
+  put32(h + kRingIdAt, ringId_);
   seal(h);
   return writeChecked(0, h, kSlotBytes);
 }

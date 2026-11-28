@@ -6,7 +6,8 @@
 // "Data logging".
 //
 // Layout of the store, in 32-byte slots:
-//   bytes 0-31   layout header (magic, version, slot size, slot count, CRC)
+//   bytes 0-31   layout header (magic, version, slot size, slot count, store
+//                size, ring id, CRC)
 //   bytes 32-63  the saved mark, two 16-byte copies
 //   bytes 64-    the ring: slot i holds record number n where i = (n-1) % N
 // Every slot ends with a CRC-32 of its first 28 bytes. A record is one slot
@@ -16,7 +17,8 @@
 //
 // Threads: open() runs before any task starts. append() and appendLine()
 // run under the write lock given to the constructor. markSaved(),
-// markSavedThrough() and readRecord() belong to one task (the Storage task).
+// markSavedThrough(), readRecord() and readRecords() belong to one task (the
+// Storage task).
 // A slot is overwritten only after it is saved, so a reader of unsaved
 // records never meets a slot that is being written.
 #pragma once
@@ -85,8 +87,11 @@ class SampleRing : public SampleLog {
  public:
   // `writeLock` guards append() and appendLine(), which the Load cell task
   // and the task that sends events both call.
+  // `newId` gives the ring id when a format finds no earlier header (a new
+  // or blank chip): esp_random() on the robot. Without it the id comes from
+  // the bytes the store held.
   SampleRing(RingStore& store, Lockable& writeLock, const char* name,
-             bool survivesPowerLoss);
+             bool survivesPowerLoss, uint32_t (*newId)() = nullptr);
 
   // Checks the layout (formats the store if it has none), reads the saved
   // mark and finds the newest complete record. Clears an incomplete record
@@ -98,6 +103,13 @@ class SampleRing : public SampleLog {
   // Empties the store and writes this version's layout. Call open() after.
   Status erase();
   bool isOpen() const { return open_; }
+  // Changes at every format and erase, when record numbers start again at 1.
+  // The Run storage checkpoint keeps it with the last record number copied:
+  // another id means a new ring, not records already copied. It is the
+  // previous id plus one when the old header can be read, so it does not
+  // repeat on one chip (SQLite's WAL salt-1 likewise counts up at each
+  // reset), and newId() otherwise.
+  uint32_t ringId() const { return ringId_; }
 
   // SampleLog. capacity() and unsavedCount() count slots: a sample takes
   // one, a line takes up to 12.
@@ -121,6 +133,13 @@ class SampleRing : public SampleLog {
   uint32_t headNumber() const override { return head_.load(); }
   uint32_t savedThrough() const override { return saved_.load(); }
   Status readRecord(uint32_t number, Record& out) const override;
+  // Reads up to `max` records from `first`, with one SPI transfer for up to
+  // 16 slots instead of one per slot. `count` is the number of records
+  // filled; step on by their slots. It stops at the head, and before a
+  // record that readRecord() does not return Ok for. When that record is
+  // the first, out[0] and the status are readRecord()'s. Not for use while
+  // open() or erase() runs (they share the bulk buffer).
+  Status readRecords(uint32_t first, Record* out, size_t max, size_t& count);
   // Stores the mark before the mark in memory moves.
   Status markSavedThrough(uint32_t lastSlot) override;
   // Result of the last write of the saved mark.
@@ -157,6 +176,8 @@ class SampleRing : public SampleLog {
   Lockable& lock_;
   const char* name_;
   bool survives_;
+  uint32_t (*newId_)();
+  uint32_t ringId_ = 0;
   bool open_ = false;
   uint32_t slots_ = 0;
   std::atomic<uint32_t> head_{1};    // next record number
@@ -166,7 +187,7 @@ class SampleRing : public SampleLog {
   uint32_t markGen_ = 0;
   uint8_t markCopy_ = 0;  // copy holding the newest mark
   Status markStatus_ = Status::Ok;
-  uint8_t scan_[16 * kSlotBytes] = {};  // bulk read buffer for open()
+  uint8_t scan_[16 * kSlotBytes] = {};  // bulk buffer: open(), readRecords()
 };
 
 }  // namespace safecracker

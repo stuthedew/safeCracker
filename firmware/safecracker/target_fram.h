@@ -7,7 +7,9 @@
 // Use, at initialization and before the tasks start:
 //   target::SpiFramBus framBus;  framBus.begin();
 //   safecracker::FramChip chip(framBus);
-//   if (chip.begin() == Ok) { FramLog log(chip, lock); log.open(report); }
+//   if (chip.begin() == Ok) {
+//     FramLog log(chip, lock, target::ringId);  log.open(report);
+//   }
 //   otherwise the ring in RAM.
 #pragma once
 #include <SafecrackerDevices.h>
@@ -27,5 +29,13 @@ class SpiFramBus : public safecracker::FramBus {
   safecracker::Status read(const uint8_t* head, size_t headLen, uint8_t* out,
                            size_t len) override;
 };
+
+// A ring id for a blank FRAM chip, from the hardware random number
+// generator (esp_random()). Before Wi-Fi starts it may be pseudo-random:
+// the RNG "produces true random numbers so long as" the RF subsystem or the
+// SAR ADC entropy source is on (ESP-IDF, Random Number Generation). That is
+// enough here: the id only has to differ from the one a checkpoint holds,
+// and a blank chip holds no records of a checkpoint's ring.
+uint32_t ringId();
 
 }  // namespace target
