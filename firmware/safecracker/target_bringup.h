@@ -6,6 +6,7 @@
 #include <Arduino.h>
 #include <Preferences.h>
 #include <SafecrackerCore.h>
+#include <driver/gpio.h>
 #include <esp_system.h>
 #include <esp_timer.h>
 
@@ -48,6 +49,14 @@ class NvsStore : public safecracker::SettingsStore {
 // between. For the failed-assertion handler, which must not rely on any
 // object's state.
 inline void disableDriverNow() { digitalWrite(board::kPinEnableCommand, HIGH); }
+
+// The same from an interrupt service routine: one register write and no
+// log line.
+inline void disableDriverFromIsr() {
+  (void)gpio_set_level(
+      static_cast<gpio_num_t>(digitalPinToGPIONumber(board::kPinEnableCommand)),
+      1);
+}
 
 inline safecracker::ResetReason resetReason() {
   switch (esp_reset_reason()) {

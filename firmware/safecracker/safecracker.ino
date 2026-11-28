@@ -156,7 +156,9 @@ void logTaskMargins() {
 // (machine.h). A pass takes at most as many samples as the queue holds, so
 // a tick always follows.
 void procedureTask(void*) {
+  target::watchThisTask();
   for (;;) {
+    target::feedWatchdog();
     procedureCalls.serve(1);
     safecracker::Sample s{};
     for (size_t n = 0; n < target::kSampleQueueLength && sampleQueue.take(s);
@@ -246,6 +248,20 @@ void assertFailed(const char* file, int line) {
   abort();
 }
 }  // namespace safecracker
+
+// Target layer: what the task watchdog does when a watched task has not
+// made a pass in time. ESP-IDF's watchdog interrupt calls this function
+// before it panics: "It can be defined in user code to handle TWDT events"
+// and "has the same limitations as the interrupt function"
+// (esp_task_wdt.h). The first step is the one of a failed assertion: the
+// driver's enable line goes to disabled. A stuck Procedure task no longer
+// ends a jog, and FastAccelStepper's own task would go on sending the
+// jog's step pulses until the restart. The panic then saves a core
+// dump and restarts the chip, and the firmware starts in Aborted because
+// the reset reason is a watchdog.
+extern "C" void esp_task_wdt_isr_user_handler(void) {
+  target::disableDriverFromIsr();
+}
 
 // The Arduino core confirms a new image by itself at start-up unless this
 // returns true: "delay verification and handle it manually later"

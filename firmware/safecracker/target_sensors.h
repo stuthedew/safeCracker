@@ -142,8 +142,10 @@ class EncoderTask {
       : angle_(angle), sampler_(sampler) {}
 
   [[noreturn]] void run() {
+    watchThisTask();
     TickType_t last = xTaskGetTickCount();
     for (;;) {
+      feedWatchdog();
       // xTaskDelayUntil() returns "pdFALSE otherwise", that is when the
       // task was not delayed because the wake time had passed (task.h). A
       // read that waits for the I2C timeout takes 50 ms. The period then
@@ -189,7 +191,9 @@ class LoadCellTask : private safecracker::Hx711Ready,
     // always be allocated on the core that runs this function"
     // (esp_intr_alloc.h). This task runs on core 1, away from Wi-Fi.
     attachInterruptArg(board::kPinHxDout, onDataReady, this, FALLING);
+    watchThisTask();
     for (;;) {
+      feedWatchdog();
       if (reader_.pass() > 0) {
         // The encoder sample that this one is paired with comes within the
         // Encoder task's period, one tick. The wait also limits this task
