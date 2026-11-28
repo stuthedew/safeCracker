@@ -325,3 +325,47 @@ TEST(SampleRing, WorksAsTheRamFallback) {
   Sample out{};
   EXPECT_EQ(ring.read(0, out), Status::Ok);
 }
+
+// The saved mark is written under the same lock as the appends, so its
+// WREN and WRITE never interleave with theirs on the FRAM chip.
+TEST(SampleRing, MarkWriteTakesTheWriteLock) {
+  struct CountingLock : safecracker::Lockable {
+    void lock() override { ++locks; }
+    void unlock() override { ++unlocks; }
+    int locks = 0;
+    int unlocks = 0;
+  };
+  fram_sim::CutStore store{kRingBase + kSlots * kSlotBytes};
+  CountingLock lock;
+  SampleRing ring(store, lock, "test", true);
+  RecoveryReport r{};
+  ASSERT_EQ(ring.open(r), Status::Ok);
+  ASSERT_EQ(ring.append(sample(0)), Status::Ok);
+  const int before = lock.locks;
+  ASSERT_EQ(ring.markSavedThrough(1), Status::Ok);
+  EXPECT_EQ(lock.locks, before + 1);
+  EXPECT_EQ(lock.unlocks, lock.locks);
+}
+
+// A header from another format version is refused, not wiped: its records
+// may be unsaved. erase() wipes on request.
+TEST(SampleRing, AnotherFormatVersionIsRefusedNotWiped) {
+  Fixture f;
+  ASSERT_EQ(f.open(), Status::Ok);
+  ASSERT_EQ(f.ring.append(sample(1)), Status::Ok);
+  std::vector<uint8_t>& m = f.store.memory();
+  m[4] = 2;  // format version 2
+  uint32_t crc = safecracker::ringCrc32(m.data(), 28);
+  for (int i = 0; i < 4; ++i) {
+    m[28 + i] = static_cast<uint8_t>(crc >> (8 * i));
+  }
+  const std::vector<uint8_t> before = m;
+  EXPECT_EQ(f.open(), Status::Refused);
+  EXPECT_TRUE(f.report.otherLayout);
+  EXPECT_FALSE(f.report.formatted);
+  EXPECT_EQ(m, before);
+  EXPECT_EQ(f.ring.append(sample(2)), Status::NotReady);
+  ASSERT_EQ(f.ring.erase(), Status::Ok);
+  ASSERT_EQ(f.open(), Status::Ok);
+  EXPECT_EQ(f.report.records, 0u);
+}

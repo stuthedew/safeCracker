@@ -334,8 +334,14 @@ Status SampleRing::markSavedThrough(uint32_t lastSlot) {
   // The stored mark is written first. Lost power before the RAM copy moves
   // costs nothing; the other order could free a slot whose mark never
   // reached the store.
+  // The write lock keeps the mark's WREN and WRITE from interleaving with
+  // an append's on the chip. Whether the write enable latch survives
+  // another task's WRITE in between is a property of each FRAM part; with
+  // the lock no part has to be checked for it.
+  lock_.lock();
   markStatus_ = storeMark(lastSlot);
   saved_.store(lastSlot);
+  lock_.unlock();
   return markStatus_;
 }
 
@@ -564,7 +570,24 @@ Status SampleRing::checkLayout(RecoveryReport& report) {
       get32(h + 12) == store_.sizeBytes()) {
     return Status::Ok;
   }
+  if (sealed(h) && get32(h) == kMagic) {
+    // Written by another firmware version or for another chip size. A
+    // database does the same with a file of another format: SQLite refuses
+    // it rather than rewriting it (docs/firmware/sample-log.md).
+    report.otherLayout = true;
+    return Status::Refused;
+  }
   report.formatted = true;
+  return format();
+}
+
+Status SampleRing::erase() {
+  open_ = false;
+  const uint32_t size = store_.sizeBytes();
+  if (size < kRingBase + kMinSlots * kSlotBytes) {
+    return Status::Invalid;
+  }
+  slots_ = (size - kRingBase) / kSlotBytes;
   return format();
 }
 

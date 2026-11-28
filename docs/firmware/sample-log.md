@@ -69,6 +69,8 @@ A line holds one protocol line of at most 256 bytes (`firmware/README.md`, "Host
 | Every write is read back and compared | The Core's `Fault::SampleLog` is "FRAM write failed its check" (`faults.h`). The read-back catches a chip that ignores writes (block protect set, write enable latch lost) and a chip that does not answer. Cost at 8 MHz: 36 more bytes, about 36 µs a sample (my arithmetic) |
 | WREN before every WRITE | The write enable latch is reset "after power ON" (FRAM datasheet p. 5). The latch would otherwise stay set: "after WRITE command" the device "can be programmed continually" (p. 5). Sending WREN each time covers a chip that restarted on its own. It costs 1 byte per write |
 | Clear block protect at start-up | BP1 and BP0 are non-volatile and make WRITE skip part of the array (p. 11). A chip set by an earlier owner would ignore writes there. WRSR is allowed with WEL set and WP high (p. 11, Writing Protect table); WP is tied to 3.3 V (circuit board document) |
+| A valid header of another format version or size is refused, not wiped | Its records may not be saved yet. SQLite rejects a file of an unknown format rather than rewriting it, and a LevelDB reader may "skip record types they do not understand" ([LevelDB log format](https://github.com/google/leveldb/blob/main/doc/log_format.md)). `open()` returns `Status::Refused` with `otherLayout`, the robot uses the ring in RAM, and `erase()` wipes on request. The Integration thread is asked to refuse a firmware update while the ring holds unsaved records, so a format change normally meets an empty ring |
+| The saved mark is written under the write lock | A FRAM write is two SPI transactions, WREN then WRITE. The lock keeps another task's WREN and WRITE from falling between them, on every part the driver takes, without relying on how each part keeps its write enable latch |
 | Chip size from the density code; codes 7 to 9 taken | RDID returns manufacturer 04h, continuation code 7Fh, and a density code in the low 5 bits of the first product ID byte, 01000b for 2 Mbit (p. 9). Size = 1 KB × 2^code matches every RAMXEED entry in Adafruit FRAM SPI's device table (MB85RS16 to MB85RS4MTY). Codes 7 to 9 (1 to 4 Mbit) take 24-bit addresses; Adafruit sets 3 address bytes only above 64 KB, so smaller parts are refused and the robot falls back to the ring in RAM |
 | A device ID of all ones or all zeros means no chip | With no chip, nothing drives the data line. The design falls back to the ring in RAM "if nothing answers or the code is unknown" (controller document) |
 | SPI mode 0, 8 MHz | The chip takes modes 0 and 3 and up to 40 MHz at 2.7 to 3.6 V (p. 1, p. 14). D10 to D13 reach the SPI peripheral through the GPIO matrix, and "when an SPI Host is set to 40 MHz or lower frequencies, routing SPI pins via the GPIO matrix will behave the same compared to routing them via IOMUX" (ESP-IDF SPI master). The same page asks for the input delay to be set "for better timing performance at high frequency (over 8MHz)", and the Arduino SPI library has no such setting, so 8 MHz is the fastest clock that needs none. Adafruit FRAM SPI defaults to 1 MHz. At 8 MHz an append (WREN, WRITE and the read-back, 73 bytes) takes about 73 µs, under 1% of the 12.5 ms between samples (my arithmetic) |
@@ -91,6 +93,22 @@ What this changes against the controller document (which assumed 8-byte records)
 - The 4 Mbit chip doubles the length with no code change. The circuit board document priced it at $14 more per board.
 
 The Integration thread owns the design document's numbers and has this table.
+
+## How the format compares with established logs
+
+Checked 28 Nov 2026, standards first, then analogs that agree with each other.
+
+| Feature | Standard or analogs | This ring |
+| --- | --- | --- |
+| Check value per record | CRC-32 is standardized (IEEE 802.3, ISO 3309 HDLC). Per-record checks: LevelDB ("crc32c of type and data"), SQLite WAL (a checksum in every frame header, "used to guard against incomplete writes"), littlefs (CRC per commit). PX4 ULog has none | CRC-32 per slot. Agrees |
+| Records split across fixed blocks | LevelDB: 32 KB blocks, records split into FIRST, MIDDLE and LAST fragments, each with its own check value | Lines split into a first slot and following slots, each with its own CRC. Agrees |
+| Stale data from an earlier lap | SQLite WAL: salt values that change at each checkpoint, so old frames fail; littlefs: revision counts compared "using sequence arithmetic" | Record numbers that never repeat, checked against the slot index. Agrees |
+| Recovery | SQLite WAL: frames up to the last valid commit count, later ones are ignored. LevelDB: skip a corrupt block | Newest complete record kept, an incomplete one cleared. Agrees |
+| Byte order and time | PX4 ULog: little-endian, `uint64_t` timestamps in µs since start | Little-endian; time in µs since start, 48 bits. Agrees; 48 bits covers 8.9 years |
+| Self-describing format | PX4 ULog ("the format is self-describing"), ArduPilot FMT messages | Not self-describing: one version number. Acceptable for a buffer that only this firmware reads; the run files in flash, which the laptop reads, should be self-describing (sent to the Integration thread) |
+| Unknown format version | SQLite and LevelDB keep or skip what they do not understand | Refused, not wiped (fixed 28 Nov, see Decisions) |
+
+Manufacturer guidance on F-RAM data integrity beyond the datasheet, Infineon AN302 "F-RAM SPI read and write internal operation and data integrity", is behind a sign-in and was not read. The RAMXEED datasheet's write and power-off rules are followed.
 
 ## What the tasks must do
 
