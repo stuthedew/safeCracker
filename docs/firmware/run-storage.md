@@ -146,7 +146,19 @@ The rule is the one rsync's `--remove-source-files` uses: it deletes a source fi
 
 **During a run.** Each save checks the free space first. If it is short, the save deletes copied runs. If none is left, it returns `Status::Full` without writing, the ring keeps the records, and the state machine holds with `why` = `flash_full`. After the laptop has copied a run, the next save goes on. This only happens when the run outgrows the room asked for at Start.
 
-**Margin.** 64 KB is kept free beyond what is written, for littlefs's own copy-on-write blocks. This is an estimate (16 blocks of 4 KB) with no source. On-target check 7 measures it.
+**Margin.** 24 KB (six 4 KB blocks) is kept free beyond the bytes a save writes. These are the blocks littlefs itself takes during one save, each found in its source:
+
+| Blocks | What takes them | Source |
+| --- | --- | --- |
+| 1 | Appending to a file copies its incomplete last block to a new one: "just copy out the last block if it is incomplete" | `lfs_ctz_extend` in [lfs.c](https://github.com/littlefs-project/littlefs/blob/master/lfs.c) |
+| 1 | The checkpoint copy rewritten whole. At 1,761 bytes it is too large to live inside the metadata: inline files must be "<= cache_size, <= attr_max, and <= block_size/8", and block_size/8 is 512 bytes | `inline_max` in [lfs.h](https://github.com/littlefs-project/littlefs/blob/master/lfs.h) |
+| 2 × 2 | Each of the save's two commits (run file, checkpoint) may move its metadata to a new pair of blocks. A pair is split once it passes half full (DESIGN.md: "we split the metadata pair once we exceed 50% capacity"), and moved after `block_cycles` erases ("evicts metadata logs and moves the metadata to another block", lfs.h) | `lfs_dir_alloc`: "allocate pair of dir blocks" |
+
+The block size is 4,096 bytes: esp_littlefs's "ESP32 can only operate at 4kb" ([esp_littlefs.c](https://github.com/joltwallet/esp_littlefs/blob/master/src/esp_littlefs.c)). The free space the robot reads errs on the safe side. esp_littlefs counts used bytes as `block_size * lfs_fs_size()`, and littlefs warns that this count "is best effort. If files share COW structures, the returned size may be larger than the filesystem actually is" (lfs.h).
+
+The loggers' larger margins do a different job. ArduPilot's `LOG_FILE_MB_FREE` is "Old logs on the SD card will be deleted to maintain this amount of free space. Set this such that the free space is larger than your largest typical flight log" ([AP_Logger.cpp](https://github.com/ArduPilot/ardupilot/blob/master/libraries/AP_Logger/AP_Logger.cpp)). PX4's `SDLOG_MAX_SIZE` "also reserves headroom so that a full new file always fits after cleanup" ([PX4 logging](https://docs.px4.io/main/en/dev_log/logging)). Here that job is done by the room for a whole run asked for at Start (about 2.0 MB in phase 1, "Full flash" above). PX4 also keeps "at least `(100 - SDLOG_ROTATE)%` of the disk" free (`SDLOG_ROTATE` default 90, so 10%); the page states no reason for the 10%.
+
+On-target check 7 confirms the 24 KB on the board.
 
 **Run ids.** The robot has no clock, so runs are numbered: one above the highest run in flash and above the checkpoint's run. PX4 numbers its log sessions the same way when it has no time ("session directories (`sess001`) when it doesn't", [PX4, logging](https://docs.px4.io/main/en/dev_log/logging.html)). The laptop names a run by the host clock time in its Info chunk.
 
@@ -254,4 +266,4 @@ Each needs a bare Nano ESP32 (the FRAM chip too for check 3); none needs the mot
 4. **Unreadable copy.** Delete one copy's file by hand: the robot reports `otherDamaged` false and loads the other. Overwrite it with zeros: `otherDamaged` true.
 5. **Copy before Start.** Time the copy of one whole run (about 1.6 MB in phase 1) to the laptop over Wi-Fi and over USB, and time the delete of one run file. Both hold up Start. Espressif's best lab figure for ESP32-S3 TCP is 20 Mbit/s ([ESP-IDF, Wi-Fi throughput](https://docs.espressif.com/projects/esp-idf/en/v6.0/esp32s3/api-guides/wifi-driver/wifi-performance-and-power-save.html)).
 6. **Resume across a cut.** Set zero, save a checkpoint, cut the power. With the dial untouched, the resume is `ok` and the dial number read back matches the one before the cut. Turned by hand past `resume_tol_mdeg` while off, it is `dial_moved`. Record the move the encoder shows with the dial untouched: it sets a floor for `resume_tol_mdeg`.
-7. **Full flash.** Fill the partition with run files until an append fails. Record what `freeBytes()` reported just before: that sets `kFlashMarginBytes`. Then mark one run copied and check that the next save deletes it and succeeds.
+7. **Full flash.** Fill the partition with run files until an append fails. Record what `freeBytes()` reported just before. Then fill again with saves only, and check that none fails while `freeBytes()` is above the save's bytes plus 24 KB. Then mark one run copied and check that the next save deletes it and succeeds.
