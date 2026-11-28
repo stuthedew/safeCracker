@@ -1,0 +1,8 @@
+# Python packages of the dashboard: pip install -r dashboard/requirements.txt
+# Python 3.11 or newer (NiceGUI 4.1.0 needs it).
+# nicegui is pinned: the screens use its element and event API, which
+# changes between releases. Checked with the versions in the comments.
+nicegui==4.1.0
+pyserial>=3.5               # USB serial link (3.5)
+numpy>=2.0                  # the laptop fit (2.5.3)
+piecewise-regression>=1.5   # the laptop fit (1.5.0)

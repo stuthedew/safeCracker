@@ -1,0 +1,83 @@
+# Dashboard checks: the dashboard's tests against the firmware simulator,
+# built from the same commit (dashboard/README.md, "Tests").
+#
+# Same pattern as firmware.yml: every pull request starts the workflow, and
+# the test job runs only when the pull request changes dashboard/, firmware/
+# (the simulator and the protocol the tests drive) or this file. A skipped
+# job reports success, so a required check never waits on it
+# (docs.github.com, "Troubleshooting required status checks").
+#
+# No secret is used.
+name: Dashboard checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    paths:
+      - "dashboard/**"
+      - "firmware/**"
+      - ".github/workflows/dashboard.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dashboard-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  changes:
+    name: Find dashboard changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      dashboard: ${{ steps.diff.outputs.dashboard }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: diff
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ "$EVENT" != pull_request ]; then
+            dashboard=true  # push to main and manual runs: paths filtered above
+          elif git diff --name-only "origin/$BASE_REF...HEAD" |
+              grep -qE '^(dashboard/|firmware/|\.github/workflows/dashboard\.yml$)'; then
+            dashboard=true
+          else
+            dashboard=false
+          fi
+          echo "dashboard=$dashboard" | tee -a "$GITHUB_OUTPUT"
+
+  tests:
+    name: Dashboard tests (pytest)
+    needs: changes
+    if: needs.changes.outputs.dashboard == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install the dashboard and its test packages
+        run: pip install -r dashboard/requirements-test.txt
+      - name: Build the firmware simulator
+        run: |
+          cmake -S firmware/host -B firmware/host/build > /dev/null
+          cmake --build firmware/host/build --parallel --target safecracker_simulator
+      - name: Run the tests; fail if one was skipped
+        run: |
+          python -m pytest -q -rs dashboard/tests 2>&1 | tee "$RUNNER_TEMP/pytest.log"
+          if grep -q "SKIPPED" "$RUNNER_TEMP/pytest.log"; then
+            echo "A test was skipped here; every test must run on GitHub." >&2
+            exit 1
+          fi
