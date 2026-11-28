@@ -1,0 +1,19 @@
+# Static analysis of the firmware's own code (Power of Ten, rule 10).
+# NewDeleteLeaks is off because its only reports are inside ArduinoJson, whose
+# memory comes from a fixed arena that is reset as a whole; the firmware's own
+# code has no new or delete.
+# readability-function-size enforces rule 4: "no more than about 60 lines of
+# code per function" (https://spinroot.com/gerard/pdf/P10.pdf).
+# Run by the host build: cmake -DSC_CLANG_TIDY=ON (see README.md).
+Checks: >
+  clang-analyzer-*,
+  bugprone-*,
+  cert-*,
+  performance-*,
+  readability-function-size,
+  -bugprone-easily-swappable-parameters,
+  -clang-analyzer-cplusplus.NewDeleteLeaks
+WarningsAsErrors: '*'
+HeaderFilterRegex: '(sc/|sim/).*'
+CheckOptions:
+  readability-function-size.LineThreshold: 60

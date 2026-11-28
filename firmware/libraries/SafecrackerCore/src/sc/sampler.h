@@ -1,0 +1,110 @@
+// Sampling and the time-critical fault checks. The Encoder task calls
+// onEncoder() every 1 ms and the Load cell task calls onLoadCell() for every
+// load cell sample; on the host the simulator calls both in time order.
+// Design: docs/firmware-architecture.md, "Motion and sampling timing" and
+// "Fault reaction". Integer arithmetic only.
+#pragma once
+#include <stdint.h>
+
+#include <atomic>
+
+#include "sc/faults.h"
+#include "sc/hal.h"
+
+namespace sc {
+
+// Limits in the units the checks use. Written only at standstill.
+struct SamplerLimits {
+  int32_t refTare;            // counts
+  int32_t torqueLimitCounts;  // distance from refTare, either direction
+  int32_t ferrLimitMdeg;
+  int32_t stepSign;  // +1 or -1
+  int32_t stepsPerRev;
+  int32_t lcBadMax;
+  int64_t lcAgeUs;
+  int64_t encAgeUs;
+  int64_t lcLatencyUs;
+  int64_t encLatencyUs;
+};
+
+// Samples within this encoder travel after a reversal are marked as not for
+// fitting (one-load-cell review, 26 Nov).
+constexpr int32_t kReversalMdeg = 1000;
+
+class Sampler {
+ public:
+  Sampler(StepperDriver& stepper, AngleSensor& angle, SampleLog& log,
+          Lockable& lock);
+
+  void setFaultSink(FaultSink* sink) { sink_ = sink; }
+  void configure(const SamplerLimits& limits);
+  // Sets the reference for the following error. Call at standstill, after
+  // the driver is enabled.
+  void syncFollowing();
+  // The next samples are marked not-for-fitting until the encoder has moved
+  // kReversalMdeg.
+  void markReversal();
+  // While flash is busy the sensor tasks are suspended: the missed-sample
+  // checks pause and the next sample is marked as following a gap.
+  void setFlashBusy(bool busy);
+
+  // Encoder task. `st` is the status of the read.
+  void onEncoder(int64_t tUs, Status st, uint16_t counts);
+  // Load cell task. `late` marks a timestamp that was taken late.
+  void onLoadCell(int64_t tUs, Status st, int32_t raw, bool late);
+  // Load cell task, after onLoadCell(): pairs the waiting sample with a dial
+  // angle once the encoder sample after it exists, writes it to the log and
+  // returns it. Returns false while nothing is ready.
+  bool service(Sample& out);
+
+  int32_t angleMdeg() const { return angleMdeg_.load(); }
+  int32_t lastRaw() const { return lastRaw_.load(); }
+  int32_t followingErrorMdeg() const { return ferrMdeg_.load(); }
+  uint32_t nextSeq() const { return seq_; }
+
+ private:
+  struct EncSample {
+    int64_t tUs;
+    int32_t mdeg;
+  };
+  static constexpr int kRing = 16;
+
+  void raise(Fault f);
+  bool interpolate(int64_t tUs, int32_t& mdeg) const;
+
+  StepperDriver& stepper_;
+  AngleSensor& angle_;
+  SampleLog& log_;
+  Lockable& lock_;
+  FaultSink* sink_ = nullptr;
+  SamplerLimits lim_{};
+  bool configured_ = false;
+
+  // Encoder side
+  EncSample ring_[kRing]{};
+  int ringHead_ = 0;  // index of the newest entry
+  int ringCount_ = 0;
+  bool haveEnc_ = false;
+  uint16_t lastCounts_ = 0;
+  int64_t cumCounts_ = 0;
+  int64_t lastEncUs_ = 0;
+  int32_t syncPulse_ = 0;
+  int32_t syncMdeg_ = 0;
+  int32_t reversalMdeg_ = 0;
+  std::atomic<bool> reversal_{false};
+  std::atomic<int32_t> angleMdeg_{0};
+  std::atomic<int32_t> ferrMdeg_{0};
+
+  // Load cell side
+  bool pending_ = false;
+  Sample pendingSample_{};
+  int64_t lastLcUs_ = 0;
+  bool haveLc_ = false;
+  int32_t badRun_ = 0;
+  uint32_t seq_ = 0;
+  std::atomic<int32_t> lastRaw_{0};
+  std::atomic<bool> flashBusy_{false};
+  std::atomic<bool> gap_{false};
+};
+
+}  // namespace sc

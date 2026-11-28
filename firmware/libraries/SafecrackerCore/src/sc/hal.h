@@ -1,0 +1,223 @@
+// Hardware abstraction layer (HAL): interfaces only. The Target layer
+// implements them for the ESP32 and the Simulation layer for the host
+// (docs/firmware-architecture.md, F17 and "Module structure and testing").
+// Every call returns a status and the caller checks it (Power of Ten, rule 7).
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+
+#include <atomic>
+
+namespace sc {
+
+enum class Status : uint8_t {
+  Ok = 0,
+  NotReady,  // no new data yet
+  Timeout,
+  IoError,
+  Invalid,  // bad argument or bad sample
+  Refused,  // not allowed in the present condition
+  Latched,  // the fault latch is set
+  NotSet,   // a setting this needs has no value
+  Full,
+};
+
+// Time in microseconds since start, 64-bit (esp_timer_get_time() on target).
+class Clock {
+ public:
+  virtual ~Clock() = default;
+  virtual int64_t nowUs() const = 0;
+};
+
+// A short mutual-exclusion region. Used for the spinlock critical section
+// around shared sample data, and for the flash mutex.
+class Lockable {
+ public:
+  virtual ~Lockable() = default;
+  virtual void lock() = 0;
+  virtual void unlock() = 0;
+};
+
+// Dial angle sensor (AS5600 on the robot).
+class AngleSensor {
+ public:
+  virtual ~AngleSensor() = default;
+  virtual const char* name() const = 0;
+  virtual uint32_t countsPerRev() const = 0;
+  // filter: the sensor's own filter setting, or -1 to keep the chip default.
+  virtual Status configure(int32_t filter) = 0;
+  // Raw angle, 0 to countsPerRev() - 1.
+  virtual Status read(uint16_t& counts) = 0;
+  // Magnet detected and field strength in range.
+  virtual Status selfTest() = 0;
+};
+
+// Load cell amplifier (HX711 on the robot). Values are sign-extended counts.
+class LoadCellAdc {
+ public:
+  virtual ~LoadCellAdc() = default;
+  virtual const char* name() const = 0;
+  // Status::Invalid marks a bad sample (transfer slipped, or saturated).
+  virtual Status read(int32_t& counts) = 0;
+  virtual Status selfTest() = 0;
+};
+
+struct DriverConfig {
+  int32_t runCurrentMa;
+  int32_t holdCurrentMa;
+  int32_t chopper;  // 0 = StealthChop, 1 = SpreadCycle
+  // SpreadCycle settings (Trinamic AN001). -1 keeps the driver's own default.
+  int32_t toff;
+  int32_t tbl;
+  int32_t hstrt;
+  int32_t hend;
+};
+
+// TMC2209 DRV_STATUS and GSTAT flags (datasheet rev 1.09, pp. 25, 38).
+struct DriverStatus {
+  bool overtempWarning;  // otpw: reported as a warning only
+  bool overtemp;         // ot
+  bool shortToGround;    // s2ga or s2gb
+  bool lowSideShort;     // s2vsa or s2vsb
+  bool reset;            // GSTAT reset: registers are back at reset values
+  bool driverError;      // GSTAT drv_err
+  bool chargePumpUv;     // GSTAT uv_cp
+  bool anyError() const {
+    return overtemp || shortToGround || lowSideShort || reset || driverError ||
+           chargePumpUv;
+  }
+};
+
+// Stepper motor driver and step pulse generator (TMC2209 with
+// FastAccelStepper on the robot). The method names follow FastAccelStepper.
+//
+// The fault latch lives here: while it is set, enable() and every move are
+// refused, and only resetLatch() (the Clearing state) clears it. The enable
+// line is never given to the step library.
+class StepperDriver {
+ public:
+  virtual ~StepperDriver() = default;
+
+  Status configure(const DriverConfig& c) {
+    return latch_.load() ? Status::Latched : doConfigure(c);
+  }
+  Status enable() {
+    if (latch_.load()) {
+      return Status::Latched;
+    }
+    const Status s = doEnable();
+    enabled_.store(s == Status::Ok);
+    return s;
+  }
+  void disable() {
+    doDisable();
+    enabled_.store(false);
+  }
+  bool enabled() const { return enabled_.load(); }
+
+  Status setSpeedInMilliHz(uint32_t mHz) {
+    return latch_.load() ? Status::Latched : doSetSpeed(mHz);
+  }
+  Status setAcceleration(uint32_t stepsPerS2) {
+    return latch_.load() ? Status::Latched : doSetAcceleration(stepsPerS2);
+  }
+  Status move(int32_t steps) { return guard() ? doMove(steps) : refusal(); }
+  Status runForward() { return guard() ? doRun(true) : refusal(); }
+  Status runBackward() { return guard() ? doRun(false) : refusal(); }
+  // Controlled stop: decelerates to standstill.
+  void stopMove() { doStopMove(); }
+  // No further step is issued (forceStopAndNewPosition).
+  void forceStop() { doForceStop(); }
+  bool isRunning() const { return doIsRunning(); }
+  // Steps that have left the step pin, from the pulse counter.
+  int32_t pulsePosition() const { return doPulsePosition(); }
+  Status readStatus(DriverStatus& out) { return doReadStatus(out); }
+  // True when the enable line reads off although the firmware drives it on.
+  bool stopButtonPressed() { return doStopButtonPressed(); }
+
+  // Fault reaction, steps 1 to 3: stop the pulses, disable the driver, set
+  // the latch. Safe to call from any task and more than once.
+  void faultReaction() {
+    latch_.store(true);
+    doForceStop();
+    doDisable();
+    enabled_.store(false);
+  }
+  bool latched() const { return latch_.load(); }
+  void resetLatch() { latch_.store(false); }
+
+ protected:
+  virtual Status doConfigure(const DriverConfig& c) = 0;
+  virtual Status doEnable() = 0;
+  virtual void doDisable() = 0;
+  virtual Status doSetSpeed(uint32_t mHz) = 0;
+  virtual Status doSetAcceleration(uint32_t stepsPerS2) = 0;
+  virtual Status doMove(int32_t steps) = 0;
+  virtual Status doRun(bool forward) = 0;
+  virtual void doStopMove() = 0;
+  virtual void doForceStop() = 0;
+  virtual bool doIsRunning() const = 0;
+  virtual int32_t doPulsePosition() const = 0;
+  virtual Status doReadStatus(DriverStatus& out) = 0;
+  virtual bool doStopButtonPressed() = 0;
+
+ private:
+  bool guard() const { return !latch_.load() && enabled_.load(); }
+  Status refusal() const {
+    return latch_.load() ? Status::Latched : Status::Refused;
+  }
+  std::atomic<bool> latch_{false};
+  std::atomic<bool> enabled_{false};
+};
+
+// Sample status flags, field "f" of the `d` message.
+constexpr uint16_t kFlagNotForFit = 1u
+                                    << 0;  // within 1 degree after a reversal
+constexpr uint16_t kFlagLate = 1u << 1;    // timestamp taken late
+constexpr uint16_t kFlagBad = 1u << 2;     // bad load cell sample
+constexpr uint16_t kFlagGap = 1u << 3;     // first sample after flash was busy
+constexpr uint16_t kFlagUnpaired = 1u << 4;  // no encoder sample to pair with
+
+// One load cell sample paired with a dial angle.
+struct Sample {
+  uint32_t seq;       // sequence number, one counter for all samples
+  int64_t tUs;        // timestamp of the data-ready signal
+  int32_t steps;      // pulse counter position
+  int32_t angleMdeg;  // dial angle from the encoder, cumulative, 0.001 degree
+  int32_t raw;        // load cell counts
+  uint16_t flags;
+};
+
+// The sample ring: FramLog on the robot, RamLog as the fallback and on the
+// host. Sequence numbers link it to the flash files and to resend requests.
+class SampleLog {
+ public:
+  virtual ~SampleLog() = default;
+  virtual const char* name() const = 0;
+  virtual bool survivesPowerLoss() const = 0;
+  virtual uint32_t capacity() const = 0;
+  // Samples not yet saved to flash.
+  virtual uint32_t unsavedCount() const = 0;
+  virtual Status append(const Sample& s) = 0;
+  virtual Status read(uint32_t seq, Sample& out) const = 0;
+  virtual void markSaved(uint32_t lastSavedSeq) = 0;
+};
+
+// Robot settings store (NVS through Preferences on the robot). Keys have at
+// most 15 characters.
+class SettingsStore {
+ public:
+  virtual ~SettingsStore() = default;
+  virtual bool get(const char* key, int32_t& value) = 0;
+  virtual Status put(const char* key, int32_t value) = 0;
+  virtual Status remove(const char* key) = 0;
+};
+
+// One JSON Lines link to the host. `line` has no newline; the link adds it.
+class HostLink {
+ public:
+  virtual ~HostLink() = default;
+  virtual void writeLine(const char* line, size_t len) = 0;
+};
+
+}  // namespace sc

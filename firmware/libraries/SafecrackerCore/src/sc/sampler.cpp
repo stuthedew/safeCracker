@@ -1,0 +1,213 @@
+#include "sc/sampler.h"
+
+#include "sc/assert.h"
+
+namespace sc {
+
+namespace {
+int64_t absDiff(int64_t a, int64_t b) { return a > b ? a - b : b - a; }
+}  // namespace
+
+Sampler::Sampler(StepperDriver& stepper, AngleSensor& angle, SampleLog& log,
+                 Lockable& lock)
+    : stepper_(stepper), angle_(angle), log_(log), lock_(lock) {}
+
+void Sampler::configure(const SamplerLimits& limits) {
+  SC_ASSERT(limits.stepsPerRev > 0);
+  SC_ASSERT(limits.stepSign == 1 || limits.stepSign == -1);
+  lock_.lock();
+  lim_ = limits;
+  configured_ = true;
+  lock_.unlock();
+}
+
+void Sampler::syncFollowing() {
+  lock_.lock();
+  syncPulse_ = stepper_.pulsePosition();
+  syncMdeg_ = angleMdeg_.load();
+  ferrMdeg_.store(0);
+  lock_.unlock();
+}
+
+void Sampler::markReversal() {
+  reversalMdeg_ = angleMdeg_.load();
+  reversal_.store(true);
+}
+
+void Sampler::setFlashBusy(bool busy) {
+  if (!busy && flashBusy_.load()) {
+    gap_.store(true);
+    // The age checks start again from now.
+    haveLc_ = false;
+    haveEnc_ = false;
+  }
+  flashBusy_.store(busy);
+}
+
+// Fault reaction, steps 1 to 4: this task stops the pulses, disables the
+// driver and sets the latch itself, then tells the Procedure task.
+void Sampler::raise(Fault f) {
+  SC_ASSERT(f != Fault::None && f < Fault::Count);
+  stepper_.faultReaction();
+  if (sink_ != nullptr) {
+    sink_->faultRaised(f);
+  }
+}
+
+void Sampler::onEncoder(int64_t tUs, Status st, uint16_t counts) {
+  SC_ASSERT(ringHead_ >= 0 && ringHead_ < kRing);
+  SC_ASSERT(ringCount_ >= 0 && ringCount_ <= kRing);
+  const bool active = stepper_.enabled() && configured_ && !flashBusy_.load();
+  if (st != Status::Ok) {
+    if (active) {
+      raise(Fault::Encoder);
+    }
+    return;
+  }
+  const int32_t cpr = static_cast<int32_t>(angle_.countsPerRev());
+  if (!haveEnc_ && ringCount_ == 0) {
+    lastCounts_ = counts;
+  }
+  // Unwrap: the shortest way round from the previous reading.
+  int32_t delta =
+      static_cast<int32_t>(counts) - static_cast<int32_t>(lastCounts_);
+  if (delta > cpr / 2) {
+    delta -= cpr;
+  } else if (delta < -cpr / 2) {
+    delta += cpr;
+  }
+  lastCounts_ = counts;
+  cumCounts_ += delta;
+  const int32_t mdeg = static_cast<int32_t>(cumCounts_ * 360000 / cpr);
+
+  lock_.lock();
+  ringHead_ = (ringHead_ + 1) % kRing;
+  ring_[ringHead_] = {tUs, mdeg};
+  if (ringCount_ < kRing) {
+    ++ringCount_;
+  }
+  const int32_t syncPulse = syncPulse_;
+  const int32_t syncMdeg = syncMdeg_;
+  lock_.unlock();
+  angleMdeg_.store(mdeg);
+  lastEncUs_ = tUs;
+  haveEnc_ = true;
+
+  if (reversal_.load() && absDiff(mdeg, reversalMdeg_) >= kReversalMdeg) {
+    reversal_.store(false);
+  }
+  if (!active) {
+    return;
+  }
+  // Following error: commanded position from the pulse counter on the step
+  // pin, minus the encoder position.
+  const int64_t pulses =
+      static_cast<int64_t>(stepper_.pulsePosition()) - syncPulse;
+  const int64_t commanded = pulses * lim_.stepSign * 360000 / lim_.stepsPerRev;
+  const int64_t err = commanded - (static_cast<int64_t>(mdeg) - syncMdeg);
+  ferrMdeg_.store(static_cast<int32_t>(err));
+  if (absDiff(err, 0) > lim_.ferrLimitMdeg) {
+    raise(Fault::FollowingError);
+    return;
+  }
+  // The two sensor tasks check each other's newest sample.
+  if (haveLc_ && tUs - lastLcUs_ > lim_.lcAgeUs) {
+    raise(Fault::LoadCellData);
+  }
+}
+
+void Sampler::onLoadCell(int64_t tUs, Status st, int32_t raw, bool late) {
+  SC_ASSERT(badRun_ >= 0);
+  const bool active = stepper_.enabled() && configured_ && !flashBusy_.load();
+  uint16_t flags = late ? kFlagLate : 0;
+  if (st != Status::Ok) {
+    flags |= kFlagBad;
+    ++badRun_;
+    if (active && badRun_ >= lim_.lcBadMax) {
+      raise(Fault::LoadCellData);
+    }
+  } else {
+    badRun_ = 0;
+    lastRaw_.store(raw);
+    // Torque limit: two-sided, measured from the reference tare value, and
+    // checked before pairing or logging.
+    if (active && absDiff(raw, lim_.refTare) > lim_.torqueLimitCounts) {
+      raise(Fault::TorqueLimit);
+    }
+  }
+  lastLcUs_ = tUs;
+  haveLc_ = true;
+  if (active && haveEnc_ && tUs - lastEncUs_ > lim_.encAgeUs) {
+    raise(Fault::Encoder);
+  }
+  if (gap_.exchange(false)) {
+    flags |= kFlagGap;
+  }
+  if (reversal_.load()) {
+    flags |= kFlagNotForFit;
+  }
+  if (pending_) {
+    // The previous sample never got its angle: keep it, marked.
+    pendingSample_.flags |= kFlagUnpaired;
+    pendingSample_.angleMdeg = angleMdeg_.load();
+    if (log_.append(pendingSample_) != Status::Ok && active) {
+      raise(Fault::SampleLog);
+    }
+  }
+  pendingSample_ = {seq_++, tUs, stepper_.pulsePosition(), 0, raw, flags};
+  pending_ = true;
+}
+
+// Linear interpolation between the encoder samples before and after tUs.
+// Encoder timestamps are moved back by the encoder latency.
+bool Sampler::interpolate(int64_t tUs, int32_t& mdeg) const {
+  SC_ASSERT(ringCount_ >= 0 && ringCount_ <= kRing);
+  if (ringCount_ == 0) {
+    return false;
+  }
+  const EncSample newest = ring_[ringHead_];
+  if (newest.tUs - lim_.encLatencyUs < tUs) {
+    return false;  // the sample after tUs does not exist yet
+  }
+  EncSample after = newest;
+  for (int i = 1; i < ringCount_; ++i) {
+    const EncSample before = ring_[(ringHead_ - i + kRing) % kRing];
+    const int64_t tb = before.tUs - lim_.encLatencyUs;
+    const int64_t ta = after.tUs - lim_.encLatencyUs;
+    if (tb <= tUs) {
+      const int64_t span = ta - tb;
+      mdeg = span > 0
+                 ? before.mdeg +
+                       static_cast<int32_t>(
+                           (static_cast<int64_t>(after.mdeg) - before.mdeg) *
+                           (tUs - tb) / span)
+                 : after.mdeg;
+      return true;
+    }
+    after = before;
+  }
+  mdeg = after.mdeg;  // older than the ring: the oldest sample is the best left
+  return true;
+}
+
+bool Sampler::service(Sample& out) {
+  if (!pending_) {
+    return false;
+  }
+  int32_t mdeg = 0;
+  lock_.lock();
+  const bool ok = interpolate(pendingSample_.tUs - lim_.lcLatencyUs, mdeg);
+  lock_.unlock();
+  if (!ok) {
+    return false;
+  }
+  pendingSample_.angleMdeg = mdeg;
+  pending_ = false;
+  out = pendingSample_;
+  if (log_.append(out) != Status::Ok && stepper_.enabled()) {
+    raise(Fault::SampleLog);  // F9 no longer holds
+  }
+  return true;
+}
+
+}  // namespace sc

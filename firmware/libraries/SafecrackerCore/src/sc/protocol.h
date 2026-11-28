@@ -1,0 +1,124 @@
+// Host protocol: JSON Lines, one JSON object per line, at most 256 bytes,
+// the same on Wi-Fi and USB (docs/firmware-architecture.md, F13 and "Host
+// communication"; message types from the dashboard document, "Message
+// protocol"). JSON is read and written with ArduinoJson, with its memory
+// taken from a fixed arena so nothing is allocated after initialization.
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+
+#include "sc/faults.h"
+#include "sc/hal.h"
+#include "sc/packml.h"
+#include "sc/settings.h"
+
+namespace sc {
+
+constexpr int kProtocolVersion = 1;
+constexpr size_t kMaxLine = 256;
+// ArduinoJson takes one 4096-byte pool plus its strings for a 256-byte line
+// (measured on the host build; the tests fail if a message does not fit).
+constexpr size_t kJsonArenaBytes = 12288;
+
+enum class MsgType : uint8_t { Hello, Cmd, Ping, Resend };
+
+enum class Op : uint8_t {
+  Packml,  // reset, start, stop, hold, unhold, abort, clear
+  Mode,    // unit mode change
+  Jog,
+  Dial,  // set the dial position (Set zero is dial position 0)
+  Goto,  // go to number
+  Read,  // one reading
+  Set,
+  Unset,
+  Settings,  // report every setting
+};
+
+// One parsed line from the host. Numbers arrive as JSON numbers in the units
+// of the dashboard document (dial numbers, numbers per second, mN.m) and are
+// held here as integers in thousandths.
+struct Message {
+  MsgType type;
+  int32_t proto;  // hello
+  uint32_t n;     // ping
+  uint32_t from;  // resend
+  uint32_t id;    // cmd
+  bool hasId;     // cmd: the id was readable, so the command can be refused
+  Op op;
+  Command command;  // Op::Packml
+  UnitMode mode;    // Op::Mode
+  int32_t dir;      // jog, goto: +1 rising numbers, -1 falling, 0 shortest
+  int32_t turns;    // goto: extra full turns
+  int32_t toMnum;   // goto, read, dial ("n")
+  int32_t mnps;     // jog, read: speed; 0 = use the setting
+  int32_t stopUnm;  // read: torque rise that ends it; 0 = use the setting
+  char key[16];     // set, unset
+  int32_t value;    // set
+};
+
+enum class ParseResult : uint8_t {
+  Ok,
+  BadJson,
+  TooLong,
+  UnknownType,
+  BadField
+};
+
+class Parser {
+ public:
+  ParseResult parse(const char* line, size_t len, Message& out);
+
+ private:
+  uint8_t arena_[kJsonArenaBytes];
+};
+
+struct HelloInfo {
+  const char* fw;
+  bool simulated;
+  const char* angleName;
+  uint32_t angleCountsPerRev;
+  int32_t angleLatencyUs;
+  const char* loadName;
+  int32_t loadLatencyUs;
+  const char* logName;
+  bool logSurvivesPowerLoss;
+  const char* resetReason;
+};
+
+// Writes messages to one link. One Reporter per task that writes.
+class Reporter {
+ public:
+  explicit Reporter(HostLink& link) : link_(link) {}
+
+  void hello(const HelloInfo& h);
+  void ack(uint32_t id, bool ok, const char* why);
+  void done(uint32_t id, const char* why, uint32_t s0, uint32_t s1);
+  void doneReading(uint32_t id, const char* why, uint32_t s0, uint32_t s1,
+                   const char* fit, bool hasCp, int32_t cpMnum);
+  void sample(const Sample& s);
+  void state(State st, UnitMode mode, uint32_t seq);
+  void fault(Fault f, uint32_t bits, State st, uint32_t seq, int64_t us,
+             int32_t angleMdeg, int32_t raw);
+  void event(const char* code, uint32_t seq);
+  void eventValue(const char* code, uint32_t seq, const char* field, int32_t v);
+  void selfTest(bool driver, bool encoder, bool loadCell, int32_t noiseCounts,
+                uint32_t seq);
+  void reading(int side, int index, const char* fit, bool hasCp, int32_t cpMnum,
+               uint32_t seq);
+  void position(int32_t midMnum, int32_t leftMnum, int32_t rightMnum,
+                uint32_t seq);
+  void pong(uint32_t n);
+  void setting(const SettingDef& d, bool isSet, int32_t value);
+
+  // Lines that did not fit in kMaxLine bytes and were not sent.
+  uint32_t dropped() const { return dropped_; }
+
+ private:
+  friend struct ReporterAccess;
+  HostLink& link_;
+  uint32_t dropped_ = 0;
+  uint8_t arena_[kJsonArenaBytes];
+  char line_[kMaxLine + 1];
+};
+
+}  // namespace sc

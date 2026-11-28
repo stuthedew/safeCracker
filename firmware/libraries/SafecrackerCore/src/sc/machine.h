@@ -1,0 +1,213 @@
+// The Procedure task's logic: an active object that owns the PackML state
+// machine, commands motion and runs the manipulation procedure. Other tasks
+// reach it only through handleLine(), onSample() and faultRaised().
+// Design: docs/firmware-architecture.md, "State machine", "Manipulation
+// procedure" and "Faults and stop".
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+
+#include <atomic>
+
+#include "sc/faults.h"
+#include "sc/fit.h"
+#include "sc/hal.h"
+#include "sc/packml.h"
+#include "sc/protocol.h"
+#include "sc/sampler.h"
+#include "sc/settings.h"
+
+namespace sc {
+
+struct MachineConfig {
+  int32_t stepsPerRev;    // motor full steps x microsteps
+  const char* fwVersion;  // `git describe --dirty`, compiled in (F18)
+  bool simulated;         // true in the software-in-the-loop simulator
+};
+
+enum class ResetReason : uint8_t {
+  PowerOn,
+  Software,
+  Watchdog,
+  Panic,
+  Brownout,
+  Other
+};
+const char* resetReasonName(ResetReason r);
+
+// Fixed by the design documents.
+constexpr int64_t kHeartbeatTimeoutUs = 1000000;  // host heartbeat timeout, 1 s
+constexpr int64_t kHoldToRunUs = 300000;          // hold-to-run timeout, 300 ms
+constexpr int64_t kDriverPollUs = 1000000;        // driver status poll, 1 s
+// Not fixed by a source (my judgment): 250 ms of load cell samples in the
+// self-test, 80 samples (1 s) for the tare, 3 repeats of a rejected reading
+// before the robot holds and asks, and 10 s of samples for `resend`.
+constexpr int64_t kSelfTestUs = 250000;
+constexpr int32_t kTareSamples = 80;
+constexpr int32_t kMaxRepeats = 3;
+constexpr size_t kResendSamples = 800;
+constexpr int kMaxReadings = 9;
+
+class Machine : public FaultSink {
+ public:
+  struct Deps {
+    Clock& clock;
+    StepperDriver& stepper;
+    AngleSensor& angle;
+    LoadCellAdc& loadCell;
+    SampleLog& log;
+    SettingsStore& store;
+    HostLink& link;
+    Sampler& sampler;
+    Lockable& flashMutex;
+  };
+
+  Machine(const Deps& deps, const MachineConfig& config);
+
+  // Loads the settings and picks the initial state from the reset reason.
+  void begin(ResetReason reason);
+  // One line from the host, without its newline.
+  void handleLine(const char* line, size_t len);
+  // Every sample the Sampler finishes, in order.
+  void onSample(const Sample& s);
+  // Called at least every 10 ms: timeouts, state activities, move progress.
+  void tick();
+  // From the task that detected a fault. Safe from any task.
+  void faultRaised(Fault f) override;
+
+  State state() const { return state_; }
+  UnitMode mode() const { return mode_; }
+  Fault fault() const { return fault_; }
+  Settings& settings() { return settings_; }
+  bool dialPositionKnown() const { return zeroSet_; }
+  // Dial number at the opening index, in thousandths of a number.
+  int32_t dialMnum() const;
+  uint32_t badLines() const { return badLines_; }
+
+ private:
+  enum class MoveKind : uint8_t { None, Jog, Goto, Read };
+  struct Move {
+    MoveKind kind = MoveKind::None;
+    uint32_t id = 0;          // host command id, 0 when the procedure moves
+    uint32_t s0 = 0;          // first sample number of the move
+    int64_t deadlineUs = 0;   // motion timeout
+    int64_t holdUntilUs = 0;  // jog: hold-to-run deadline
+    int32_t startMdeg = 0;
+    int32_t dir = 0;
+    uint32_t speedMHz = 0;
+    bool slowStart = false;   // reversal: starts at the measurement feed rate
+    bool collecting = false;  // a reading: samples go to the fit
+    bool overflow = false;
+    bool stopping = false;  // a controlled stop was already asked for
+    int32_t stopCounts = 0;
+    const char* why = "target";
+  };
+
+  // State machine
+  void enter(State s);
+  void complete();
+  void command(Command c, uint32_t id, bool fromHost);
+  void abortWith(uint32_t bits);
+  void fail(Fault f);
+  void handleCommand(const Message& m);
+  void cmdMode(const Message& m);
+  void cmdSetting(const Message& m);
+  void cmdManual(const Message& m);
+  const char* cmdDial(const Message& m);
+  const char* cmdJog(const Message& m, int64_t now, Status& s);
+  const char* cmdGotoOrRead(const Message& m, Status& s);
+  uint32_t resetMHz() const;
+  bool startAllowed(Key& missing, const char*& why) const;
+
+  // State activities
+  void tickResetting(int64_t now);
+  void tickStarting();
+  void tickManual(int64_t now);
+  void tickProcedure(int64_t now);
+  Status procStartReading();
+  void procFinishReading();
+  void tickSupervision(int64_t now);
+  void tickControlledStop(bool disable);
+  void tickUnholding();
+  void tickClearing();
+  bool selfTestNow(bool& drv, bool& enc, bool& lc);
+  Status enableDriver();
+  bool checkDriver();
+
+  // Moves
+  Status beginMove(MoveKind kind, uint32_t id, int32_t deltaMdeg,
+                   uint32_t speedMHz);
+  Status commandMotion(int32_t steps, uint32_t feed, uint32_t accel);
+  int64_t moveDeadline(int64_t now, int32_t steps, uint32_t feed,
+                       uint32_t accel) const;
+  bool moveFinished(int64_t now);
+  void endMove(const char* why);
+  FitResult fitReading() const;
+  void reportMoveDone(const char* why);
+
+  // Units
+  int32_t grad() const { return settings_.get(Key::Graduations); }
+  int32_t mnumToMdeg(int64_t mnum) const;
+  int32_t deltaToNumber(int32_t toMnum, int32_t dir, int32_t turns) const;
+  int32_t mdegToMnum(int32_t mdeg) const;
+  uint32_t feedMHz(int32_t mnps) const;
+  int32_t unmToCounts(int64_t unm) const;
+
+  void reportSettings();
+  void sendHello();
+
+  Deps d_;
+  MachineConfig cfg_;
+  Settings settings_;
+  Parser parser_;
+  Reporter out_;
+
+  State state_ = State::Stopped;
+  UnitMode mode_ = UnitMode::Production;
+  int step_ = 0;  // sub-step inside the present state
+  int64_t stateT0_ = 0;
+  ResetReason resetReason_ = ResetReason::PowerOn;
+  bool autoReset_ = false;
+
+  std::atomic<uint32_t> pendingFaults_{0};
+  uint32_t faultBits_ = 0;
+  Fault fault_ = Fault::None;
+  State faultState_ = State::Stopped;
+
+  int64_t lastHostUs_ = 0;
+  int64_t lastDriverPollUs_ = 0;
+  bool otpwReported_ = false;
+  uint32_t badLines_ = 0;
+
+  // Dial position
+  bool zeroSet_ = false;
+  int32_t zeroMdeg_ = 0;
+
+  // Move and reading
+  Move move_;
+  int32_t lastDir_ = 0;
+  bool flashHeld_ = false;
+  FitPoint points_[kFitMaxPoints];
+  size_t nPoints_ = 0;
+
+  // Self-test and tare
+  int32_t stMin_ = 0, stMax_ = 0, stCount_ = 0;
+  int64_t tareSum_ = 0;
+  int32_t tareN_ = 0;
+  int32_t runTare_ = 0;
+  int32_t holdMdeg_ = 0;
+
+  // Procedure: readings at one position
+  int procStep_ = 0;
+  int side_ = 0;
+  int index_ = 0;
+  int repeats_ = 0;
+  int32_t cp_[2][kMaxReadings];
+
+  // Newest samples, for `resend`
+  Sample recent_[kResendSamples];
+  size_t recentCount_ = 0;
+  uint32_t lastSeq_ = 0;
+};
+
+}  // namespace sc
