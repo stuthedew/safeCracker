@@ -5,7 +5,9 @@
 // register goes back to its reset value when the supply returns (p. 23,
 // "Reset default"), and the chip neither answers nor counts without motor
 // supply (Klipper's TMC driver guide: the driver "generally needs motor power
-// before it can communicate").
+// before it can communicate"). After a datagram it rejects, the chip ignores
+// the line until it has been idle for 12 bit times (p. 18); waitIdle() is
+// that idle time here.
 #pragma once
 #include <stdint.h>
 #include <string.h>
@@ -53,9 +55,12 @@ class Chip : public safecracker::Tmc2209Port {
   }
   // Failures to inject, each for the next `n` datagrams.
   int badCrcReplies = 0;  // replies with a wrong checksum
-  int lostWrites = 0;     // writes the chip does not accept
+  int lostWrites = 0;     // writes the chip does not accept (seen as errors)
   int shortReplies = 0;   // replies cut after 3 bytes
   bool echo = true;       // false: the TX path is broken
+  uint32_t version = t::kVersion;  // IOIN bits 31..24
+  bool spreadPin = false;          // the SPREAD pin's level, IOIN bit 8
+  int idleWaits = 0;
 
   // ---- board pins
   bool enabled = false;
@@ -66,6 +71,10 @@ class Chip : public safecracker::Tmc2209Port {
 
   // ---- Tmc2209Port
   void discardInput() override { rx_.clear(); }
+  void waitIdle() override {
+    ++idleWaits;
+    recovering_ = false;
+  }
   void send(const uint8_t* data, size_t len) override {
     ++datagrams;
     if (echo) {
@@ -88,8 +97,8 @@ class Chip : public safecracker::Tmc2209Port {
 
  private:
   void handle(const std::vector<uint8_t>& d) {
-    if (!powered_ || d.size() < 4 || d[0] != t::kSync || d[1] != address_ ||
-        t::crc8(d.data(), d.size() - 1) != d.back()) {
+    if (!powered_ || recovering_ || d.size() < 4 || d[0] != t::kSync ||
+        d[1] != address_ || t::crc8(d.data(), d.size() - 1) != d.back()) {
       return;
     }
     const uint8_t reg = d[2] & 0x7F;
@@ -105,6 +114,7 @@ class Chip : public safecracker::Tmc2209Port {
   void write(uint8_t reg, uint32_t v) {
     if (lostWrites > 0) {
       --lostWrites;
+      recovering_ = true;
       return;
     }
     regs_[t::kIfcnt] = (regs_[t::kIfcnt] + 1) & 0xFF;
@@ -116,7 +126,12 @@ class Chip : public safecracker::Tmc2209Port {
     }
   }
   void reply(uint8_t reg) {
-    const uint32_t v = regs_[reg];
+    uint32_t v = regs_[reg];
+    if (reg == t::kIoin) {
+      // MS1 (bit 2) and MS2 (bit 3) give the node address (p. 15).
+      v = version << t::kIoinVersionShift | (spreadPin ? t::kIoinSpread : 0u) |
+          (address_ & 1u) << 2 | (address_ >> 1 & 1u) << 3;
+    }
     uint8_t out[t::kReplyLength] = {t::kSync,
                                     t::kMasterAddress,
                                     reg,
@@ -141,6 +156,7 @@ class Chip : public safecracker::Tmc2209Port {
   uint8_t address_;
   uint32_t otp_;
   bool powered_ = true;
+  bool recovering_ = false;
   std::map<uint8_t, uint32_t> regs_;
   std::map<uint8_t, int> written_;
   std::deque<uint8_t> rx_;

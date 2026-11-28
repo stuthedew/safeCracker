@@ -147,6 +147,35 @@ TEST(Tmc2209Configure, SettingsOverrideDefaults) {
             r.chip.reg(t::kChopconf));
 }
 
+// IOIN VERSION 0x21 (DS p. 25). Another chip in the socket, here a TMC2208
+// (0x20), is refused before any register is written.
+TEST(Tmc2209Identity, WrongVersionRefusedBeforeAnyWrite) {
+  Rig r;
+  r.chip.version = 0x20;
+  EXPECT_EQ(Status::IoError, r.drv.configure(config()));
+  EXPECT_EQ(0u, r.chip.reg(t::kIfcnt));
+  EXPECT_FALSE(r.chip.hasWritten(t::kGconf));
+}
+
+// "A high level on the pin SPREAD inverts this flag" (DS p. 23): with the
+// pin high, en_SpreadCycle is written inverted, so the chopper is still the
+// one the setting asks for.
+TEST(Tmc2209Identity, SpreadPinHighInvertsTheBit) {
+  Rig r;
+  r.chip.spreadPin = true;
+  ASSERT_EQ(Status::Ok, r.drv.configure(config()));  // StealthChop
+  EXPECT_TRUE(r.drv.spreadPinHigh());
+  EXPECT_EQ(0x144u, r.chip.reg(t::kGconf));
+  DriverConfig c = config();
+  c.chopper = 1;  // SpreadCycle
+  ASSERT_EQ(Status::Ok, r.drv.configure(c));
+  EXPECT_EQ(0x140u, r.chip.reg(t::kGconf));
+  r.chip.spreadPin = false;
+  ASSERT_EQ(Status::Ok, r.drv.configure(c));
+  EXPECT_FALSE(r.drv.spreadPinHigh());
+  EXPECT_EQ(0x144u, r.chip.reg(t::kGconf));
+}
+
 TEST(Tmc2209Configure, OutOfRangeRefusedBeforeAnyWrite) {
   const auto bad = [](void (*change)(DriverConfig&)) {
     Rig r;
@@ -212,6 +241,20 @@ TEST(Tmc2209Failure, LostWriteRetriedThroughIfcnt) {
   EXPECT_EQ(0x140u, r.chip.reg(t::kGconf));
   r.chip.lostWrites = 5;
   EXPECT_EQ(Status::IoError, r.drv.writeRegister(t::kGconf, 0x144));
+}
+
+// After a datagram it rejects, the chip ignores the line until it has been
+// idle for 12 bit times (DS p. 18). Every datagram waits for that first, so
+// a rejected write costs no further attempt.
+TEST(Tmc2209Failure, EveryDatagramWaitsForTheRecoveryIdle) {
+  Rig r;
+  r.chip.lostWrites = 1;
+  const int before = r.chip.datagrams;
+  ASSERT_EQ(Status::Ok, r.drv.writeRegister(t::kGconf, 0x140));
+  const int sent = r.chip.datagrams - before;
+  EXPECT_EQ(r.chip.idleWaits, r.chip.datagrams);
+  // IFCNT, lost write, IFCNT, write, IFCNT: no read was lost.
+  EXPECT_EQ(5, sent);
 }
 
 TEST(Tmc2209Failure, MissingEchoIsIoError) {
