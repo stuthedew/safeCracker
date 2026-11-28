@@ -1,0 +1,10 @@
+# Dependabot version updates. Keeps the actions in .github/workflows/
+# up to date: they are pinned to full commit SHAs, and Dependabot updates
+# the SHA and the version comment next to it. Decisions and sources:
+# docs/repository-security.md.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
