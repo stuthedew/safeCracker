@@ -339,7 +339,7 @@ The firmware reports each state by its PackML name and its state value from [OPC
 | --- | --- | --- | --- |
 | Stopped | 2 | Waits. At power-up: loads settings and copies any samples left in FRAM to flash | Disabled |
 | Resetting | 15 | Runs the self-test: driver communication, encoder magnet status, load cell noise (U2). "No hazardous motion should happen in this state" (6.3.8) | Disabled |
-| Idle | 4 | Waits for Start. Settings changes, dial position entry and firmware update happen here | Disabled |
+| Idle | 4 | Waits for Start. Settings changes and firmware update happen here | Disabled |
 | Starting | 3 | Opens the run log with the driver still disabled, then enables the driver and tares the load cell | Enabled |
 | Execute | 6 | Runs the procedure phases (next section) | Enabled |
 | Holding | 10 | Ends the current reading with a controlled stop and saves a checkpoint | Enabled |

@@ -41,7 +41,7 @@ enum class Key : uint8_t {
   EncAgeMs,
   MoveMarginMs,   // motion timeout margin
   ResumeTolMdeg,  // dial angle tolerance when a held run resumes
-  AutoResume,
+  AutoResume,     // run layer: resume by itself after a power loss
   // Run settings
   Graduations,
   ReadingsPerPoint,

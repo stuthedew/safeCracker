@@ -19,7 +19,9 @@ constexpr Layer N = Layer::Run;
 //    its default setting): "Pairing each load cell sample with a dial angle".
 //  - enc_filter and the four SpreadCycle settings -1 = keep the chip's own
 //    default: "SpreadCycle settings and motor current".
-//  - auto_resume 0: "Initial state".
+//  - auto_resume 0: "Initial state". It is a run default that the host sends
+//    for each run and that is saved with the run (dashboard document), so it
+//    is in the run layer.
 // Ranges are only what the meaning of the value allows (a sign is +1 or -1,
 // a time is not negative). Register field ranges are checked by the driver.
 const SettingDef kDefs[kKeyCount] = {
@@ -48,7 +50,7 @@ const SettingDef kDefs[kKeyCount] = {
     {"enc_age_ms", "ms", R, false, 0, 1, kMax},
     {"move_margin_ms", "ms", R, false, 0, 0, kMax},
     {"resume_tol_mdeg", "mdeg", R, false, 0, 0, kMax},
-    {"auto_resume", "", R, true, 0, 0, 1},
+    {"auto_resume", "", N, true, 0, 0, 1},
     {"grad", "graduations", N, false, 0, 1, 1000},
     {"n_read", "readings", N, false, 0, 1, 9},
     {"cr_mid_mnum", "0.001 number", N, false, 0, 0, kMax},
