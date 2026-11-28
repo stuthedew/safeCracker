@@ -11,14 +11,14 @@ This document sets the architecture of the robot's firmware before any code is w
 | Topic | Choice |
 | --- | --- |
 | Platform | Arduino core for ESP32 on the Nano ESP32. The FastAccelStepper library generates the step pulses |
-| Tasks and cores | Wi-Fi and the network on core 0. Sensors, step pulses and the procedure on core 1, above every built-in task |
+| Tasks and cores | Wi-Fi and the network on core 0. Sensors, step pulses and the procedure on core 1, above the network tasks |
 | Timing | The load cell amplifier sets the pace at 80 samples/s. Each sample is timestamped in the interrupt service routine, paired with a dial angle, and checked against the torque limit. No flash access while the motor turns |
-| State machine | PackML states and commands. A fault always ends in Aborted, and only Clear leaves it |
+| State machine | PackML states and commands. A fault always ends in Aborted, and only Clear leaves it. Jog and Set zero run in PackML's Manual mode |
 | Manipulation procedure | Contact-point graphing in eight phases, built from four moves. The robot fits each reading itself |
-| Faults and stop | Hold, Stop and Abort are stop categories 2, 1 and 0 of IEC 60204-1. Every fault disables the motor driver |
+| Faults and stop | Hold, Stop and Abort are stop categories 2, 1 and 0 of IEC 60204-1. The task that detects a fault disables the motor driver itself, and the fault latches |
 | Settings | Robot settings in the ESP32's non-volatile storage. Lock profiles on the host. Each run carries a full copy of its settings |
 | Host communication | Wi-Fi by default: the robot joins your network, the dashboard finds it by service discovery, and the same protocol runs over USB as the backup. No cloud and no sign-in |
-| Firmware update | Over the air (OTA) on Wi-Fi, with automatic rollback. USB recovery stays |
+| Firmware update | Over the air (OTA) on Wi-Fi. A new firmware must confirm itself within 60 s, or the previous one returns. USB upload stays |
 | Testing | The logic sits behind a hardware abstraction layer and builds for the robot and for the host. The host build runs unit tests and a simulator that the dashboard can connect to |
 
 ### Your requests of 27 Nov
@@ -32,6 +32,18 @@ This document sets the architecture of the robot's firmware before any code is w
 - The flash rule now covers reads as well as writes. Stored data therefore downloads only while the motor is stopped, and a download during a run advances in steps.
 - Some words changed to the standard terms: torque limit (was torque cap), following error and stall detection (was stall check), measurement feed rate (was approach speed), reading (was sweep), position (was start position), fault data (was black box).
 - The firmware reports each state by its PackML name and state value. The name shown on the dashboard stays a dashboard decision.
+
+### Changes after the independent review of 28 Nov
+
+A second reviewer read the first version and found 23 points, 3 of them serious. All are fixed in this version except one that has no source I could open (see Next steps).
+
+- Firmware update: a USB upload takes the same rollback path as a Wi-Fi update. The confirmation test now checks only the firmware itself, within 60 s.
+- Faults: the task that detects a fault now disables the driver itself and sets a fault latch. Before, the driver stayed enabled until a lower-priority task reacted.
+- Flash rule: one flash mutex now enforces it, and the sensor fault checks pause while flash is busy at standstill.
+- Torque limit: two-sided, and measured from the reference tare value stored at calibration.
+- Following error: the commanded position now comes from a pulse counter on the step pin.
+- Jog and Set zero moved from Idle to PackML's Manual mode.
+- Corrected facts: the board's default partition table, the priorities of two library tasks, and the load cell amplifier's settling time.
 
 ### What is not decided here
 
@@ -92,9 +104,12 @@ The Arduino core for ESP32 ships as prebuilt libraries. Their system options are
 | App rollback after a failed update | Compiled in | `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y`, same file |
 | Core dump | Saved to flash | `CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y`, same file |
 | Interrupt watchdog timer (IWDT) timeout | 300 ms | `CONFIG_ESP_INT_WDT_TIMEOUT_MS=300`, same file |
-| Partition table | Two 3 MB OTA app partitions, a 9.8 MB data partition, a 512 kB factory app partition (the recovery firmware), a 64 kB core dump partition | [app3M\_spiffs9M\_fact512k\_16MB.csv](https://github.com/espressif/arduino-esp32/blob/master/tools/partitions/app3M_spiffs9M_fact512k_16MB.csv) |
+| Partition table | Two 3 MB OTA app partitions, a 9.8 MB data partition labelled `ffat`, a 512 kB factory app partition (the recovery firmware), a 64 kB core dump partition | `nano_nora.build.partitions=app3M_fat9M_fact512k_16MB` in [boards.txt](https://github.com/espressif/arduino-esp32/blob/master/boards.txt); [the partition file](https://github.com/espressif/arduino-esp32/blob/master/tools/partitions/app3M_fat9M_fact512k_16MB.csv) |
+| File system on the data partition | LittleFS, mounted by the label `ffat` | Arduino's `LittleFS.begin()` looks for the label `spiffs` unless given another ([LittleFS.h](https://github.com/espressif/arduino-esp32/blob/master/libraries/LittleFS/src/LittleFS.h)). The library finds a partition by its label alone ([esp\_littlefs.c](https://github.com/joltwallet/esp_littlefs/blob/master/src/esp_littlefs.c)) |
+| USB task (TinyUSB) | Highest priority, not pinned to a core | `xTaskCreate(usb_device_task, "usbd", 4096, NULL, configMAX_PRIORITIES - 1, NULL)` in [esp32-hal-tinyusb.c](https://github.com/espressif/arduino-esp32/blob/master/cores/esp32/esp32-hal-tinyusb.c) |
+| Arduino network event task | Priority 19, core 1 for this board | `ESP_TASKD_EVENT_PRIO - 1` in [NetworkEvents.cpp](https://github.com/espressif/arduino-esp32/blob/master/libraries/Network/src/NetworkEvents.cpp), one below the system event loop's 20; `nano_nora.build.event_core` in [boards.txt](https://github.com/espressif/arduino-esp32/blob/master/boards.txt) |
 | Pin numbers in code | Arduino pin names (D2, A4), translated by the core | `BOARD_HAS_PIN_REMAP` and "By Arduino pin (default)" in [boards.txt](https://github.com/espressif/arduino-esp32/blob/master/boards.txt) |
-| USB upload | DFU (device firmware upgrade). A double tap on reset starts the recovery firmware | `nano_nora.upload.tool=dfu-util` in [boards.txt](https://github.com/espressif/arduino-esp32/blob/master/boards.txt); [variant.cpp](https://github.com/espressif/arduino-esp32/blob/master/variants/arduino_nano_nora/variant.cpp) |
+| USB upload | DFU (device firmware upgrade). The running firmware writes the upload through the `Update` library and then restarts ([dfu\_callbacks.cpp](https://github.com/espressif/arduino-esp32/blob/master/variants/arduino_nano_nora/dfu_callbacks.cpp)). A double tap on reset starts the recovery firmware | `nano_nora.upload.tool=dfu-util` in [boards.txt](https://github.com/espressif/arduino-esp32/blob/master/boards.txt); [variant.cpp](https://github.com/espressif/arduino-esp32/blob/master/variants/arduino_nano_nora/variant.cpp) |
 | OTA upload | Defined for this board | `nano_nora.upload.tool.network=esp_ota` in [boards.txt](https://github.com/espressif/arduino-esp32/blob/master/boards.txt) |
 
 ### Build tool: three options
@@ -107,6 +122,15 @@ The Arduino core for ESP32 ships as prebuilt libraries. Their system options are
 
 Recommendation: option A. It is the only one of the three where the tool's maintainers support this board and the toolchain is Arduino-style. Its cost is one extra CMake file for host unit tests.
 
+The build profile for option A pins four things:
+
+- The board and its options, as one fully qualified board name.
+- The Arduino core version, 3.1.0 or later. "Arduino core v3.0.x uses esp-idf v5.0 up to v5.1 and FastAccelStepper will fail to compile" ([FastAccelStepper README](https://github.com/gin66/FastAccelStepper)).
+- Each library with its version.
+- The Improv SDK as a local library in the repository. The profile's `dir:` entry "is available since Arduino CLI 1.3.0" ([Arduino CLI](https://docs.arduino.cc/arduino-cli/sketch-project-file/)).
+
+The profile has no field for the Arduino CLI version itself, so the repository's build instructions name it.
+
 The fixed system options in option A are acceptable because the firmware never touches flash memory while the motor turns (see Motion and sampling timing). That rule removes the need for the IRAM-safe interrupt options that only option C can switch on (my reasoning).
 
 The choice is reversible. The logic is plain C++ behind a hardware abstraction layer (see Module structure and testing), and it builds under all three tools.
@@ -118,13 +142,13 @@ The choice is reversible. The logic is plain C++ behind a hardware abstraction l
 | 1. Hardware pulse peripheral through the FastAccelStepper library | The ESP32-S3's RMT or MCPWM peripheral times each pulse. The library is "fully interrupt/task driven" and does "no float calculation" ([README](https://github.com/gin66/FastAccelStepper)) | Up to 200,000 steps/s on the ESP32-S3 against 3,200 steps/s needed, a 62× margin (my arithmetic). Speed can change during a move. `forceStop()` "can be called from an interrupt" ([FastAccelStepper.h](https://github.com/gin66/FastAccelStepper/blob/master/src/FastAccelStepper.h)) |
 | 2. Own timer interrupt service routine that schedules every step | Klipper's microcontroller code works this way: timer functions "run with interrupts disabled" and "should always complete within a few micro-seconds" ([Klipper](https://www.klipper3d.org/Code_Overview.html)) | Meets the timing, but the step scheduler, acceleration ramp and tests would all be new code |
 
-Concept 1 is used, with the RMT peripheral: "If the interrupt load is not an issue, then rmt is the better choice ... less complex and way more straightforward" ([FastAccelStepper ESP32 notes](https://github.com/gin66/FastAccelStepper/blob/master/extras/doc/platforms/esp32.md)).
+Concept 1 is used, with the RMT peripheral: "If the interrupt load is not an issue, then rmt is the better choice ... less complex and way more straightforward" ([FastAccelStepper ESP32 notes](https://github.com/gin66/FastAccelStepper/blob/master/extras/doc/platforms/esp32.md)). The firmware asks for it by name, `stepperConnectToPin(pin, DRIVER_RMT)`, and checks `driverType()` at initialization ([FastAccelStepperEngine.h](https://github.com/gin66/FastAccelStepper/blob/master/src/FastAccelStepperEngine.h), [FastAccelStepper.h](https://github.com/gin66/FastAccelStepper/blob/master/src/FastAccelStepper.h)).
 
-One known gap comes with it. The same notes list "No queue-progress watchdog. A lost drain interrupt is runaway motion". The firmware therefore keeps its own independent checks: stall detection, the torque limit and a motion timeout (see Faults and stop).
+The same notes list one gap for the library's other ESP32 driver, MCPWM/PCNT: "No queue-progress watchdog. A lost drain interrupt is runaway motion". That driver is not used here. The firmware still does not rely on the library to notice a runaway: stall detection, the torque limit and a motion timeout are independent of it (see Faults and stop).
 
 ## Tasks and cores
 
-Wi-Fi and the network run on core 0. Everything that times the motor or reads a sensor runs on core 1, at a higher priority than any built-in task there. One task owns the state machine, and other tasks reach it only by posting events to its queue.
+Wi-Fi and the network run on core 0. Everything that times the motor or reads a sensor runs on core 1, above the network tasks. One task owns the state machine, and other tasks reach it only by posting events to its queue.
 
 Diagram (task layout · 2 cores, 7 tasks): see the [readable page](https://claude.ai/artifact/YcKEYFyJ2TpSfynVkuuHb6).
 
@@ -137,7 +161,7 @@ The ESP32-S3 has two processor cores, 0 and 1. A task is an independent thread w
 | Rule | Source |
 | --- | --- |
 | Time-critical work goes on core 1 | "Assign the interrupt on a CPU where built-in Wi-Fi/Bluetooth tasks are not configured to run, which means assigning the interrupt on Core 1 by default." Wi-Fi driver task: priority 23, core 0. High-resolution timer task: 22, core 0. Event loop: 20, core 0. Network stack: 18 ([ESP-IDF speed guide](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-guides/performance/speed.html)) |
-| Time-critical tasks run at priority 19 or higher | "Using priority 19 or higher will guarantee an application task can run on Core 1 without being preempted by any built-in task" ([ESP-IDF v5.1 speed guide](https://docs.espressif.com/projects/esp-idf/en/v5.1/esp32s3/api-guides/performance/speed.html)). Later versions of the page dropped the sentence but kept the priority table it follows from |
+| Time-critical tasks run at priority 19 or higher | "Using priority 19 or higher will guarantee an application task can run on Core 1 without being preempted by any built-in task" ([ESP-IDF v5.1 speed guide](https://docs.espressif.com/projects/esp-idf/en/v5.1/esp32s3/api-guides/performance/speed.html)). Later versions of the page dropped the sentence but kept the priority table it follows from. The sentence covers ESP-IDF's own tasks. The Arduino core and FastAccelStepper add three more, listed under Tasks |
 | Tasks that use the network run below priority 18 | "Any task that does TCP/IP network operations should run at lower priority than the lwIP TCP/IP task (18) to avoid priority inversion issues" (same v5.1 page) |
 | Among time-critical tasks, the shorter period gets the higher priority | "Assign the priority of each task according to its period, so that the shorter the period the higher the priority" ([Barr Group, rate monotonic scheduling](https://barrgroup.com/blog/introduction-rate-monotonic-scheduling)) |
 | Deferred interrupt processing: the interrupt service routine (ISR) records the event and unblocks a task, and the task does the work | "It is normally considered best practice to keep ISRs as short as possible" ([FreeRTOS kernel book, 7.3](https://github.com/FreeRTOS/FreeRTOS-Kernel-Book/blob/main/ch07.md)) |
@@ -154,15 +178,19 @@ The ESP32-S3 has two processor cores, 0 and 1. A task is an independent thread w
 | --- | --- | --- | --- | --- |
 | Encoder | 1 | 21 | Every 1 ms | Read the dial angle and timestamp it. Run stall detection |
 | Load cell | 1 | 20 | When the load cell amplifier signals data ready, 80 times/s | Read the load cell. Pair the reading with the dial angle. Check the torque limit. Write the sample to FRAM. Queue it for the host |
-| Step generator | 1 | Set by the library | Every 4 ms, plus the pulse peripheral's interrupt | FastAccelStepper's own task refills the step command queue. `engine.init(1)` pins it to core 1 ([FastAccelStepperEngine.h](https://github.com/gin66/FastAccelStepper/blob/master/src/FastAccelStepperEngine.h)) |
+| Step generator | 1 | Highest (`configMAX_PRIORITIES - 1`), set by the library | Every 4 ms, plus the pulse peripheral's interrupt | FastAccelStepper's own task refills the step command queue. `engine.init(1)` pins it to core 1 ([FastAccelStepperEngine.h](https://github.com/gin66/FastAccelStepper/blob/master/src/FastAccelStepperEngine.h), [esp32\_queue.cpp](https://github.com/gin66/FastAccelStepper/blob/master/src/pd_esp32/esp32_queue.cpp)) |
+| USB stack (TinyUSB) | Not pinned | Highest, set by the Arduino core | On USB events | Serves the USB serial port and USB uploads |
+| Arduino network events | 1 | 19, set by the Arduino core | On Wi-Fi and network events | Passes network events to the firmware's handlers |
 | Procedure | 1 | 10 | On each event | Owns the state machine. Runs the manipulation procedure. Commands motion |
 | Communication | 0 | 5 | When bytes arrive or samples wait | Wi-Fi and USB protocol, service discovery, heartbeat |
-| Storage | 0 | 3 | Only while the motor is stopped | Copy FRAM to the flash file system. Save settings. Serve downloads |
+| Storage | 0 | 3 | Only at standstill, under the flash mutex | Copy FRAM to the flash file system. Save settings. Serve downloads |
 | Arduino loop | 1 | 1 | Initialization | Creates the tasks, then idles |
 
-The priority numbers are proposals inside the limits in the rules table. The limits are what the sources fix.
+The priority numbers of the firmware's own tasks are proposals inside the limits in the rules table. The limits are what the sources fix.
 
-Events flow one way. The load cell amplifier's data-ready interrupt notifies the Load cell task. The Load cell, Encoder and Communication tasks post events (sample result, fault, command) to the Procedure task's event queue. The Procedure task is the only code that changes state or commands the motor, apart from two cases in Faults and stop, where the Load cell task and the Encoder task stop the step pulses themselves.
+Two library tasks outrank the Encoder and Load cell tasks: the step generator, which must, and the USB stack, which can run on either core. The on-target timing check therefore runs with USB traffic as well as Wi-Fi traffic (see Module structure and testing).
+
+Events flow one way. The load cell amplifier's data-ready interrupt notifies the Load cell task. The Load cell, Encoder and Communication tasks post events (sample result, fault, command) to the Procedure task's event queue. The Procedure task is the only code that changes state or commands the motor, with one exception: the task that detects a fault stops the step pulses and disables the driver itself (see Faults and stop).
 
 ## Motion and sampling timing
 
@@ -187,35 +215,60 @@ The load cell amplifier (HX711) sets the pace at 80 samples/s. Each sample gets 
 ### Reading the load cell amplifier
 
 1. The HX711 signals new data on its DOUT pin: "When DOUT goes to low, it indicates data is ready for retrieval" ([datasheet](https://cdn.sparkfun.com/datasheets/Sensors/ForceFlex/hx711_english.pdf)).
-2. The interrupt service routine (ISR) on that edge stores `esp_timer_get_time()` and notifies the Load cell task. That function "is fast and has no locking mechanisms" and gives "the accuracy of 1 μs, in tasks as well as in ISR routines" ([ESP-IDF](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/system/esp_timer.html)).
-3. The Load cell task clocks out the 24 data bits plus 1 gain pulse. Interrupts are off only for the duration of each single clock pulse, as Klipper's HX711 driver does ([sensor\_hx71x.c](https://github.com/Klipper3d/klipper/blob/master/src/sensor_hx71x.c)).
+2. The interrupt service routine (ISR) on that edge stores `esp_timer_get_time()`, turns off its own pin interrupt and notifies the Load cell task. That function "is fast and has no locking mechanisms" and gives "the accuracy of 1 μs, in tasks as well as in ISR routines" ([ESP-IDF](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/system/esp_timer.html)). The ISR turns its interrupt off because DOUT is also the chip's data line, "Serial data output" (datasheet, pin description): the data bits of the read would otherwise trigger the ISR again (my reasoning).
+3. The Load cell task checks that DOUT is still low, then clocks out the 24 data bits plus 1 gain pulse. Interrupts are off only for the duration of each single clock pulse, as Klipper's HX711 driver does ([sensor\_hx71x.c](https://github.com/Klipper3d/klipper/blob/master/src/sensor_hx71x.c)).
 4. The reason for step 3: if the clock stays high longer than 60 µs, the HX711 powers down in the middle of the read and the remaining bits read as 1 ([bogde/HX711 source comment](https://github.com/bogde/HX711/blob/master/src/HX711.cpp); [datasheet](https://cdn.sparkfun.com/datasheets/Sensors/ForceFlex/hx711_english.pdf), Fig. 3).
-5. Three checks mark a bad sample. The first two are Klipper's.
+5. After pulse 25 the task clears any waiting notification and turns the pin interrupt back on. If DOUT is already low at that moment, the next sample became ready during the read and its edge was missed. The task then reads it at once and marks its timestamp as late (my reasoning).
+6. Three checks mark a bad sample. The first two are Klipper's.
    - DOUT is not high after pulse 25. "The 25th pulse at PD\_SCK input will pull DOUT pin back to high" (datasheet), so anything else means the transfer slipped.
    - The next sample became ready before this read finished.
    - The value sits at either end of the range. "When input differential signal goes out of the 24 bit range, the output data will be saturated" (datasheet).
-6. The 24-bit value is sign-extended to 32 bits ([one-load-cell review](https://claude.ai/artifact/G86qf3kXFi3g3Z5kmbzMKD)).
+7. The 24-bit value is sign-extended to 32 bits ([one-load-cell review](https://claude.ai/artifact/G86qf3kXFi3g3Z5kmbzMKD)).
 
 ### Pairing each load cell sample with a dial angle
 
 - The Encoder task stores every angle sample with its own `esp_timer_get_time()` timestamp.
-- For a load cell sample taken at time t, the Load cell task interpolates linearly between the two encoder samples nearest t. The samples are 1 ms apart, which meets F5.
+- For a load cell sample taken at time t, the firmware interpolates linearly between the encoder samples before and after t. The samples are 1 ms apart, which meets F5.
+- The later of those two samples does not exist yet when the load cell read ends. Pairing therefore happens up to 1 ms after the read. The torque limit check does not wait for it (my reasoning).
 - At the measurement feed rate the dial moves at most 0.0036° between encoder samples (3.6°/s × 1 ms, my arithmetic). That is 1/24 of the encoder resolution, so interpolation adds no visible error.
-- Load cell latency is a setting, in milliseconds, default 0. The firmware subtracts it from t before pairing. It corrects for the load cell amplifier's step response time: the "duration between the instant when an input quantity value ... is subjected to an abrupt change ... and the instant when a corresponding indication settles within specified limits around its final steady value" ([VIM 4.23](https://jcgm.bipm.org/vim/en/4.23.html)). The HX711 datasheet does not give this value ([design document](https://claude.ai/artifact/9Q9X86SykJi6WSMuqWM3oy)). The reversal log, test T9, gives it. At 1 dial number per second, every 10 ms of latency moves a contact point by 0.036° (my arithmetic).
+- Load cell latency is a setting, in milliseconds, default 0. The firmware subtracts it from t before pairing. It corrects for the load cell amplifier's step response time: the "duration between the instant when an input quantity value ... is subjected to an abrupt change ... and the instant when a corresponding indication settles within specified limits around its final steady value" ([VIM 4.23](https://jcgm.bipm.org/vim/en/4.23.html)). The HX711 datasheet gives an output settling time of 50 ms at 80 samples/s, defined as "the time from power up, reset, input channel change and gain change to valid stable output data" ([datasheet](https://cdn.sparkfun.com/datasheets/Sensors/ForceFlex/hx711_english.pdf), Table 2). It gives no figure for a change of the input signal, so 50 ms is only the expected size (my reasoning). The reversal log, test T9, gives the value. At 1 dial number per second, every 10 ms of latency moves a contact point by 0.036° (my arithmetic).
+- Encoder latency is a second setting, subtracted the same way. The AS5600's output filter has a settling time of 2.2 ms at its default setting and 0.286 ms at its fastest ([datasheet](https://www.infineon.com/assets/row/public/documents/24/49/infineon-as5600-datasheet-en.pdf), timing table). The filter setting is a robot setting that starts at the chip's default, and the encoder latency starts at the settling time of that setting. In 2.2 ms the dial turns 0.008° at the measurement feed rate and 0.79° at 1 rev/s (my arithmetic).
 
 ### Torque limit
 
-- The Load cell task compares each raw sample with the limit as an integer, before pairing or logging.
-- Over the limit, it calls FastAccelStepper's `forceStopAndNewPosition()`: "No further step will be issued" ([FastAccelStepper.h](https://github.com/gin66/FastAccelStepper/blob/master/src/FastAccelStepper.h)). Plain `forceStop()` lets the stepper "stop within approx. 20ms" (same file), which is longer than F6 allows.
+- The Load cell task compares each raw sample with the limit, as integers, before pairing or logging.
+- The check is two-sided: it takes the distance of the sample from the reference tare value, in either direction. One load cell carries both directions ([one-load-cell review](https://claude.ai/artifact/G86qf3kXFi3g3Z5kmbzMKD)).
+- The reference tare value is the load cell's zero-force reading stored at calibration, a robot setting. Klipper's load cell probe works the same way. Its `force_safety_limit` is described as "The safe limit for probing force relative to the reference\_tare\_counts on the load\_cell. The default is +/-2Kg.", and `reference_tare_counts` is "the baseline tare value that is set by LOAD\_CELL\_CALIBRATE" ([Klipper configuration reference](https://www.klipper3d.org/Config_Reference.html), [Klipper load cell](https://www.klipper3d.org/Load_Cell.html)).
+- The limit is therefore active whenever the driver is enabled, in Manual mode as well as in a run. The tare taken in the Starting state sets only the zero of the logged torque, so a bad tare cannot move the limit. Starting refuses to go on if that tare is further from the reference tare value than a set amount (my reasoning).
+- Over the limit, it calls FastAccelStepper's `forceStopAndNewPosition()`: "No further step will be issued" ([FastAccelStepper.h](https://github.com/gin66/FastAccelStepper/blob/master/src/FastAccelStepper.h)). Plain `forceStop()` lets the stepper "stop within approx. 20ms" (same file), which is longer than F6 allows. The Load cell task then disables the driver itself (see Fault reaction in Faults and stop).
 - That call discards the library's step position. The dial angle always comes from the encoder, so nothing is lost.
-- Reaction time is one sample period, 12.5 ms, plus the read. The dial travels 0.045° in that time at 1 dial number per second (my arithmetic).
+- Reaction time to a measured value is one sample period, 12.5 ms, plus the read. The dial travels 0.045° in that time at 1 dial number per second (my arithmetic). The amplifier's own response time comes on top (see load cell latency above): 50 ms would add 0.18° (my arithmetic).
 
 At 1 rev/s the dial travels 4.5° in one sample period, so the torque limit cannot protect a move at reset speed that meets a hard stop. Two faster protections cover those moves:
 
 - Stall detection checks the following error every 1 ms (F7).
 - The driver's run current bounds the motor's torque ([circuit board document](https://claude.ai/artifact/TYr7gVWuGocac9M3DFAktv)).
 
+Neither of the two limits the first impact, which comes from the inertia of the moving parts (my reasoning). Speed is the only protection there, so the reset speed is a setting. Its upper bound comes from the first torque logs: the peak torque of a deliberate hard stop at rising speeds. The stiffness of the lock's stop is not known, so the peak cannot be calculated.
+
 Any move that is expected to end at a hard stop, such as the final turn of a trial combination, runs at the measurement feed rate. The speed of each phase is a setting.
+
+### Following error
+
+Stall detection compares two positions every 1 ms: the commanded position and the encoder position.
+
+- The commanded position comes from a pulse counter on the step pin, not from the library's own position. "While a move is running, this value leads the step pin", and "If the pulses that have already left the pin are what matters, attach a pulse counter and use readPulseCounter()" ([FastAccelStepper.h](https://github.com/gin66/FastAccelStepper/blob/master/src/FastAccelStepper.h)). The library's `attachToPulseCounter()` sets this up.
+- The encoder position lags by the encoder latency and by up to one sample period.
+- The encoder's own error is ±1°: "System INL", the deviation from the best line fit with no zero-programming ([AS5600 datasheet](https://www.infineon.com/assets/row/public/documents/24/49/infineon-as5600-datasheet-en.pdf)).
+
+| Term at 1 rev/s | Size |
+| --- | --- |
+| Encoder filter settling time, default setting | 0.79° |
+| One encoder sample period, 1 ms | 0.36° |
+| Encoder nonlinearity | ±1° |
+| Drive windup and gripper play | About 1.2° ([controller document](https://claude.ai/artifact/XL92GzR8sSubD2mMXdHnvf)) |
+
+The following error limit stays a setting. These terms give its floor at the reset speed: about 3.4°, or about 2.6° once the encoder latency is subtracted (my arithmetic). At the measurement feed rate the two speed-dependent terms are each below 0.01°, and the floor is about 2.2°.
 
 ### Backlash at reversals
 
@@ -229,12 +282,17 @@ The earlier rule covered flash writes. Espressif's documentation extends it to r
 - While the caches are off, "all non-IRAM-safe interrupts will be disabled, and all other tasks are suspended. The other core will be polling in a busy loop" (same page).
 - Erases "can take tens or hundreds of milliseconds to complete" ([ESP-IDF interrupt allocation](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/system/intr_alloc.html)).
 
-The firmware applies this in four ways:
+The firmware applies this in seven ways:
 
 1. All settings are read into memory at initialization.
-2. The Storage task works only in states where the motor is stopped. File downloads to the host wait for the same condition.
-3. The Wi-Fi driver is told to keep its configuration in memory only (`WIFI_STORAGE_RAM`). Its default, `WIFI_STORAGE_FLASH`, stores "in both memory and flash" ([ESP-IDF Wi-Fi API](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/network/esp_wifi.html)). The firmware keeps the network name and password in its own settings.
-4. Samples go to FRAM during motion. FRAM sits on its own SPI bus, and "there are no such constraints and impacts for flash chips connected to other SPI buses" (SPI flash concurrency page).
+2. One flash mutex guards every flash access. A mutex "is used to control access to a resource that is shared between two or more tasks" ([FreeRTOS kernel book, 8.3](https://github.com/FreeRTOS/FreeRTOS-Kernel-Book/blob/main/ch08.md)). The Procedure task holds it for the whole of every move. Every flash user takes it for one flash operation at a time: the Storage task, a settings save, Wi-Fi credentials arriving through Improv, a firmware update and the update confirmation.
+3. The Storage task works only at standstill. File downloads to the host wait for the same condition.
+4. Flash access at standstill with the driver enabled (between positions, in Holding and in Held) still suspends the sensor tasks while it lasts, so samples are missed. The flash user sets a flag for that time. While the flag is set, the checks that count missed or late samples are paused and the log marks the gap. The torque limit and the following error check act again on the first sample after it (my reasoning from the quotes above).
+5. Stopping and Completing disable the driver before they save.
+6. The Wi-Fi driver is told to keep its configuration in memory only (`WIFI_STORAGE_RAM`). Its default, `WIFI_STORAGE_FLASH`, stores "in both memory and flash" ([ESP-IDF Wi-Fi API](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/network/esp_wifi.html)). The firmware keeps the network name and password in its own settings.
+7. Samples go to FRAM during motion. FRAM sits on its own SPI bus, and "there are no such constraints and impacts for flash chips connected to other SPI buses" (SPI flash concurrency page).
+
+One flash user is outside the firmware's control. The Arduino core writes a USB upload to flash whenever the host sends one, in any state ([dfu\_callbacks.cpp](https://github.com/espressif/arduino-esp32/blob/master/variants/arduino_nano_nora/dfu_callbacks.cpp)). A USB upload during a run therefore ends the run the way a power loss does: the samples already in FRAM are kept, and the run can resume from its checkpoint after the restart.
 
 ### StealthChop automatic tuning and speed
 
@@ -268,22 +326,40 @@ The firmware reports each state by its PackML name and its state value from [OPC
 | --- | --- | --- | --- |
 | Stopped | 2 | Waits. At power-up: loads settings and copies any samples left in FRAM to flash | Disabled |
 | Resetting | 15 | Runs the self-test: driver communication, encoder magnet status, load cell noise (U2). "No hazardous motion should happen in this state" (6.3.8) | Disabled |
-| Idle | 4 | Waits for Start. Settings changes, dial position entry, Set zero, jog and firmware update happen here | Disabled, except during jog and Set zero |
-| Starting | 3 | Enables the driver, tares the load cell, opens the run log | Enabled |
+| Idle | 4 | Waits for Start. Settings changes, dial position entry and firmware update happen here | Disabled |
+| Starting | 3 | Opens the run log with the driver still disabled, then enables the driver and tares the load cell | Enabled |
 | Execute | 6 | Runs the procedure phases (next section) | Enabled |
 | Holding | 10 | Ends the current reading with a controlled stop and saves a checkpoint | Enabled |
 | Held | 11 | Waits for Unhold. During-run settings may change | Enabled, holding the dial at standstill |
 | Unholding | 12 | Repeats the self-test and compares the dial angle with the checkpoint | Enabled |
-| Completing | 16 | Writes the result and copies FRAM to flash | Enabled, then disabled |
+| Completing | 16 | Disables the driver, then writes the result and copies FRAM to flash | Enabled, then disabled |
 | Complete | 17 | Keeps the result on show until Reset | Disabled |
-| Stopping | 7 | Controlled stop, checkpoint, copy FRAM to flash | Enabled, then disabled |
+| Stopping | 7 | Controlled stop, then driver disabled, then checkpoint and copy FRAM to flash | Enabled, then disabled |
 | Aborting | 8 | Uncontrolled stop (stop category 0, see Faults and stop). Records the fault | Disabled |
 | Aborted | 9 | Holds the fault until Clear | Disabled |
 | Clearing | 1 | Checks that the fault condition is gone, then goes to Stopped | Disabled |
 
+The torque limit, the following error check and the sensor fault checks run in every state where the driver is enabled. Flash access follows the flash mutex (see No flash access while the motor turns).
+
 Annex B recommends the state name itself as the English display name. The dashboard documents use other words for some states: Ready for Idle, Paused for Held, Fault for Aborted, Self-check for Resetting ([control-screen review](https://claude.ai/artifact/6HyeS3oPJsQHrruJ18SEAC)). The firmware sends the PackML name and value, and the display name stays a dashboard decision.
 
 The three Suspend states are not used. PackML reserves them for "conditions external to the unit/machine", such as a blocked production line (6.3.8). A machine may leave out states it has no use for ([Beckhoff, PackML overview](https://beckhoff-usa-community.github.io/SPT-Libraries/Getting_Started/PackML%20Overview.html)).
+
+### Unit modes
+
+PackML groups states into unit modes: "a manual mode may be used when the unit is being manually controlled for troubleshooting" ([OPC 30050, 4.2.4](https://reference.opcfoundation.org/specs/OPC-30050/4.2.4)). The firmware has two.
+
+| Unit mode | Used for | States |
+| --- | --- | --- |
+| Production | A run | All states in the table above |
+| Manual | Jog and Set zero | The same, without the Hold and Complete states |
+
+- Every mode must support "Aborted, Stopped, Idle, and Execute. Of these states only Aborted and Stopped allow for a mode change" ([Beckhoff, PackML overview](https://beckhoff-usa-community.github.io/SPT-Libraries/Getting_Started/PackML%20Overview.html)). The firmware accepts a mode change in Stopped.
+- In Manual mode, Execute is the only state that accepts jog and Set zero. The driver is enabled there, with the same torque limit, following error check and fault reaction as in a run.
+- Grbl, the closest analog firmware, also gives jogging its own state. Its machine states are "Idle, Run, Hold, Jog, Alarm, Door, Check, Home, Sleep" ([Grbl interface](https://github.com/gnea/grbl/blob/master/doc/markdown/interface.md)).
+- The firmware reports the unit mode with every state.
+
+The first version of this document put jog and Set zero in Idle, which left Idle with the driver sometimes enabled. A note goes to the dashboard work: before the first jog the dashboard now sends Stop, the mode change, Reset and Start, and the reverse before a run. What you see on the screen does not have to change.
 
 ### Commands
 
@@ -294,6 +370,8 @@ The three Suspend states are not used. PackML reserves them for "conditions exte
 | Resume, while Held | Unhold | Held | Unholding, then Execute |
 | Stop | Stop | Any state inside Running | Stopping, then Stopped |
 | Stop, pressed again in Stopping | None | Stopping | Driver disabled at once ([control-screen review](https://claude.ai/artifact/6HyeS3oPJsQHrruJ18SEAC)) |
+| Jog, Set zero | None. They are the activity of Execute in Manual mode | Execute, Manual mode | The move runs. The hold-to-run timeout and the host heartbeat timeout apply |
+| None. The dashboard sends it around the dial position step | Mode change | Stopped | The unit mode changes |
 | Clear fault | Clear | Aborted | Clearing, then Stopped |
 | Resume, after a stop or a fault | Reset, then Start | Stopped | Resetting, then the run continues from its checkpoint |
 | End run | Reset | Stopped, Complete | Resetting, then Idle |
@@ -314,8 +392,10 @@ PackML leaves the initial state open: "typically the state machine uses either t
 | Reset reason | Initial state |
 | --- | --- |
 | Power-on with no run in progress | Stopped, then Resetting and Idle |
-| Power-on with a run in progress (power loss) | Stopped, with Resume and End run offered. Automatic resume is a setting, default off ([controller document](https://claude.ai/artifact/XL92GzR8sSubD2mMXdHnvf)) |
+| Power-on with a run in progress (power loss) | Stopped, with Resume and End run offered. Automatic resume is a setting, default off ([controller document](https://claude.ai/artifact/XL92GzR8sSubD2mMXdHnvf)). Switched on, it is the one case where motion starts without a command (F10) |
+| Software restart, `ESP_RST_SW`: after a firmware update, a USB upload or a rollback | As for power-on, in Production mode |
 | Watchdog reset, panic or brownout | Aborted, with the reset reason as the fault |
+| Any other reset reason | Aborted, with the reset reason as the fault. An unexplained restart is treated as a fault (my reasoning) |
 
 ## Manipulation procedure
 
@@ -386,40 +466,56 @@ These steps are the design document's "How the robot reads one contact point".
 
 ## Faults and stop
 
-Every fault ends the same way: the step pulses stop, the motor driver is disabled, and the state machine stays in Aborted until you send Clear. Hold, Stop and Abort are three different stops, and each matches one stop category of IEC 60204-1.
+Every fault ends the same way: the step pulses stop, the motor driver is disabled, and the state machine stays in Aborted until you send Clear. The task that detects the fault does the first two itself. Hold, Stop and Abort are three different stops, and each matches one stop category of IEC 60204-1.
 
 ### Stop categories
 
 | Command | IEC 60204-1 stop category | What the firmware does |
 | --- | --- | --- |
 | Hold | 2: "a controlled stop with power left available to the machine actuators" | Decelerates to standstill. The driver stays enabled and holds the dial |
-| Stop | 1: "a controlled stop (see 3.11) with power available to the machine actuators to achieve the stop and then removal of power when the stop is achieved" | Decelerates to standstill, saves, then disables the driver |
+| Stop | 1: "a controlled stop (see 3.11) with power available to the machine actuators to achieve the stop and then removal of power when the stop is achieved" | Decelerates to standstill, disables the driver, then saves |
 | Abort, a second Stop, the hardware Stop button | 0: "stopping by immediate removal of power to the machine actuators (i.e. an uncontrolled stop)" | Stops the step pulses and sets the driver's ENN pin high |
 
 The category definitions are from IEC 60204-1 as quoted by [Machinery Safety 101](https://machinerysafety101.com/2010/09/27/emergency-stop-categories/). The same page says category 2 "may only be used for operational or 'normal' stopping functions", so only Hold uses it.
 
 ENN high is the TMC2209's own power-off: "The power stage becomes switched off (all motor outputs floating) when this pin becomes driven to a high level" ([datasheet](https://www.analog.com/media/en/technical-documentation/data-sheets/TMC2209_datasheet_rev1.09.pdf) rev 1.09, p. 10).
 
+### Fault reaction
+
+The reaction to a fault does not wait for the Procedure task. The task that detects the fault acts in this order:
+
+1. It stops the step pulses with `forceStopAndNewPosition()`.
+2. It drives the driver's enable line to its disabled level with `gpio_set_level()` ([ESP-IDF GPIO](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/peripherals/gpio.html)).
+3. It sets the fault latch, a flag in the motor driver's HAL module. While the latch is set, that module refuses every enable and every move. Only the Clearing state resets it.
+4. It sets the fault's bit in the Procedure task's notification value. Setting bits this way "allows a task notification to be used as a faster and lighter-weight alternative to an event group" ([FreeRTOS kernel book, chapter 10](https://github.com/FreeRTOS/FreeRTOS-Kernel-Book/blob/main/ch10.md)). A fault therefore never waits behind samples in the event queue, and it is not lost if the queue is full.
+5. The Procedure task raises Abort, which records the fault and latches the state.
+
+This order applies to every fault detected in the Load cell task or the Encoder task. A fault detected in the Procedure task gets steps 1 to 3 there, then Abort.
+
+The latch is the firmware's own because the library's does not hold. After a forced stop FastAccelStepper refuses new commands only on its low-level interface: "The high-level API needs no call -- the ramp clears the latch itself on the next fill\_queue() pass" ([FastAccelStepper.h](https://github.com/gin66/FastAccelStepper/blob/master/src/FastAccelStepper.h)). The enable pin is also kept out of the library's hands, so the library cannot enable the driver again (my reasoning).
+
 ### Faults
 
 | Fault | Detected in | Detection | Response |
 | --- | --- | --- | --- |
-| Torque limit exceeded | Load cell task | Raw sample over the limit, every sample (12.5 ms) | The Load cell task stops the step pulses itself, then Abort |
-| Following error (stall) | Encoder task | Commanded position minus encoder position over the following error limit, every 1 ms | The Encoder task stops the step pulses itself, then Abort |
-| Load cell data fault | Load cell task | Repeated bad samples (the three checks in Reading the load cell amplifier), or no data-ready signal within a timeout | Abort |
-| Encoder fault | Encoder task | AS5600 STATUS register: MD ("Magnet was detected") clear, ML ("magnet too weak") or MH ("magnet too strong") set ([datasheet](https://www.infineon.com/assets/row/public/documents/24/49/infineon-as5600-datasheet-en.pdf)); or an I²C error or timeout | Abort |
-| Driver fault | Procedure task, polled every 1 s | TMC2209 DRV\_STATUS flags ot (overtemperature), s2ga and s2gb (short to ground), s2vsa and s2vsb (low-side short); GSTAT flags reset, drv\_err and uv\_cp (datasheet pp. 25, 38) | Abort. The overtemperature prewarning flag, otpw, is reported as a warning only |
+| Torque limit exceeded | Load cell task | Sample further from the reference tare value than the limit, in either direction, every sample (12.5 ms) | Fault reaction by the Load cell task, then Abort |
+| Following error (stall) | Encoder task | Pulse counter position minus encoder position over the following error limit, every 1 ms | Fault reaction by the Encoder task, then Abort |
+| Load cell data fault | Load cell task | Repeated bad samples (the three checks in Reading the load cell amplifier), or no data-ready signal within a timeout. The Encoder task also raises it when the newest load cell sample is older than a set age | Abort |
+| Encoder fault | Encoder task | AS5600 STATUS register: MD ("Magnet was detected") clear, ML ("magnet too weak") or MH ("magnet too strong") set ([datasheet](https://www.infineon.com/assets/row/public/documents/24/49/infineon-as5600-datasheet-en.pdf)); or an I²C error or timeout. The Load cell task also raises it when the newest encoder sample is older than a set age | Abort |
+| Driver fault | Procedure task, polled every 1 s and before every move | TMC2209 DRV\_STATUS flags ot (overtemperature), s2ga and s2gb (short to ground), s2vsa and s2vsb (low-side short); GSTAT flags reset, drv\_err and uv\_cp (datasheet pp. 25, 38) | Abort. The overtemperature prewarning flag, otpw, is reported as a warning only |
 | Driver communication fault | Procedure task | A register write that does not increase IFCNT, the driver's count of successful UART writes (datasheet pp. 19, 26) | Retry, then Abort |
 | FRAM fault | Load cell task | A write that fails its check | Abort, because F9 no longer holds |
 | Motion timeout | Procedure task | A move that runs longer than its expected time plus a margin | Abort |
-| Hardware Stop button | Procedure task | Pin D8 reads the driver's EN line high while the firmware drives it low ([circuit board document](https://claude.ai/artifact/TYr7gVWuGocac9M3DFAktv)) | The button has already disabled the driver in hardware. Abort, so that the state is latched and shown |
+| Hardware Stop button | Procedure task | Pin D8 reads the driver's EN line high while the firmware drives it low ([circuit board document](https://claude.ai/artifact/TYr7gVWuGocac9M3DFAktv)) | The button has already disabled the driver in hardware. It is a latching button, so the driver stays off until you release it (circuit board document). Abort, so that the state is latched and shown |
 | Watchdog reset, panic or brownout | Next power-up | `esp_reset_reason()` | Initial state is Aborted (see State machine) |
 
 Notes on the table:
 
 - The driver polling follows Klipper, which reads DRV\_STATUS and GSTAT every 1 s, treats the same flags as errors and otpw as a warning, and checks every register write through IFCNT with up to 5 retries ([tmc.py](https://github.com/Klipper3d/klipper/blob/master/klippy/extras/tmc.py), [tmc\_uart.py](https://github.com/Klipper3d/klipper/blob/master/klippy/extras/tmc_uart.py)).
 - A set reset flag in GSTAT means "All registers have been cleared to reset values" (datasheet p. 25). Klipper reads it as "the driver has reset itself" ([Klipper TMC drivers](https://www.klipper3d.org/TMC_Drivers.html)). The Clearing state therefore rewrites the whole driver configuration.
-- The motion timeout covers the gap named in Platform and build: FastAccelStepper has no watchdog on its step command queue.
+- Between a driver reset and its detection the driver runs on its reset values, not the configured ones. The following error check and the torque limit do not depend on the driver's registers, so they still act in that interval (my reasoning). The reset values themselves are not stated here: see Next steps.
+- The two sensor tasks check each other. Each one looks at the age of the other's newest sample, so a stuck sensor task is caught by its neighbour within milliseconds, long before the task watchdog (my reasoning). The age limits are settings.
+- The motion timeout does not rely on the library noticing a stalled step command queue (see Platform and build).
 - Fault thresholds, repeat counts and timeouts are settings (F20).
 
 Two conditions look like faults and are not:
@@ -434,12 +530,16 @@ Two conditions look like faults and are not:
 | Mechanism | Watches | Timeout | Response |
 | --- | --- | --- | --- |
 | Interrupt watchdog timer (IWDT) | Interrupts blocked for too long | 300 ms, fixed in the Arduino build | Panic, core dump, reset |
-| Task watchdog timer (TWDT) | The Encoder, Load cell and Procedure tasks | Set at implementation | Panic, core dump, reset (`CONFIG_ESP_TASK_WDT_PANIC=y`) |
+| Task watchdog timer (TWDT) | The Encoder, Load cell and Procedure tasks | 5 s by default (`CONFIG_ESP_TASK_WDT_TIMEOUT_S`, [ESP-IDF Kconfig](https://github.com/espressif/esp-idf/blob/v5.5/components/esp_system/Kconfig)). Lowered at initialization to a value set at implementation from measured task times | Panic, core dump, reset (`CONFIG_ESP_TASK_WDT_PANIC=y`) |
+| Sensor sample age | Each sensor task, checked by the other | A setting | Fault reaction, then Abort |
+| I²C timeout | Each encoder read | 50 ms by default ([Wire.h](https://github.com/espressif/arduino-esp32/blob/master/libraries/Wire/src/Wire.h)). Lowered with `Wire.setTimeOut()` to a value set at implementation from the measured read time | Encoder fault |
 | Host heartbeat timeout | Messages from the host | 1 s | Stops motion the host commands directly, such as jog. A run carries on (F8) |
 | Hold-to-run timeout | Repeats of the jog command while the button is held | 300 ms | Stops the jog ([dashboard document](https://claude.ai/artifact/VrA8VVpLCVSadChkMRLEP4)) |
 | Motion timeout | Each move | Expected time plus a margin | Abort |
 
 - "By default the TWDT watches the Idle Tasks of each CPU, however any task can subscribe to be watched by the TWDT." A task subscribes with `esp_task_wdt_add()` and feeds the watchdog with `esp_task_wdt_reset()` ([ESP-IDF watchdogs](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/system/wdts.html)).
+- The task watchdog timeout can be changed while the firmware runs: "It is also possible to change this timeout at runtime" (same ESP-IDF page).
+- The I²C default is too long for stall detection: at 1 rev/s the dial turns 18° in 50 ms (my arithmetic).
 - A reset leaves the driver disabled without any firmware. With the Nano in reset, the 4.7 kΩ pull-up on the EN line "turns the driver off whatever the firmware is doing" ([circuit board document](https://claude.ai/artifact/TYr7gVWuGocac9M3DFAktv)).
 - Klipper works the same way. Its microcontroller "goes into a 'shutdown' state which is designed to turn off all heaters and stepper motors" when the host stops confirming ([Klipper FAQ](https://www.klipper3d.org/FAQ.html)). Here the host heartbeat timeout stops only host-commanded motion, because the run lives on the robot.
 
@@ -455,7 +555,8 @@ Two conditions look like faults and are not:
 1. The fault latches. "The machine can only exit the ABORTED state after an explicit Clear command" ([OPC 30050, 6.3.6](https://reference.opcfoundation.org/specs/OPC-30050/6.3.6)).
 2. Clear starts the Clearing state. It checks that the fault condition is gone, for example that the Stop button is released, the magnet is detected and the driver flags are clear.
 3. It rewrites the driver configuration and confirms each write through IFCNT.
-4. The state machine goes to Stopped. Resume or End run follow as in State machine.
+4. It resets the fault latch.
+5. The state machine goes to Stopped. Resume or End run follow as in State machine.
 
 ## Settings storage
 
@@ -468,7 +569,7 @@ The six settings layers are those in the [control-screen review](https://claude.
 | Layer | Examples | Stored | Changed |
 | --- | --- | --- | --- |
 | Board configuration | Pin map, driver UART address | Compiled in, as one board header file | Rebuild, then firmware update |
-| Robot settings | Load cell calibration factor, capacity and latency. Motor run current and hold current. Chopper mode. Torque limit. Following error limit. Measurement feed rate. Reset speed. Wi-Fi credentials | NVS on the robot | From the host, in Idle |
+| Robot settings | Load cell calibration factor, reference tare value, capacity and latency. Encoder filter setting and latency. Motor run current and hold current. Chopper mode. Torque limit. Following error limit. Measurement feed rate. Reset speed. Wi-Fi credentials | NVS on the robot | From the host, in Idle |
 | Run defaults and Lock profile | Readings per contact point, dial graduations, default wheel count, logging | On the host (U20) | On the host |
 | This run | The full copy of the lock profile and run defaults, and the trial combinations | Sent with Start. Saved with the run's data in the robot's flash file system | At Start |
 | During run | The settings that U13 lets you change in the middle of a run | With the run's data. Each change is logged | In Held |
@@ -483,7 +584,7 @@ The six settings layers are those in the [control-screen review](https://claude.
 | A power loss during a save costs at most the value being written | "One should be able to power off the device at any point and time and then power it back on. This should not result in loss of data, except for the new key-value pair if it was being written at the moment of powering off" (ESP-IDF NVS) |
 | Every setting with a known value has a compiled-in default, used when its key is missing | The Preferences `getX` methods "return a default value if an error is encountered", and the caller supplies that value (Preferences page) |
 | An unknown input has no default. It reads as not set, and the firmware refuses Start, or the move that needs it, with the reason in the `ack` message | F20 |
-| Settings are read into memory at initialization and written to flash only while the motor is stopped | Motion and sampling timing |
+| Settings are read into memory at initialization and written to flash only under the flash mutex | Motion and sampling timing |
 | Robot settings change only in Idle. During-run settings change only in Held | F15. Grbl: "'$' command cannot be used unless Grbl is IDLE" ([Grbl interface](https://github.com/gnea/grbl/blob/master/doc/markdown/interface.md)) |
 | Settings persist across power cycles | Grbl: "All of these settings are persistent and kept in EEPROM" ([Grbl settings](https://github.com/gnea/grbl/blob/master/doc/markdown/settings.md)). Marlin's M500 saves "all configurable settings to EEPROM" ([Marlin M500](https://marlinfw.org/docs/gcode/M500.html)) |
 | The pin map is a compile-time board file | grblHAL: "Pin assignments and board specific config is in `*_map.h` files for each individual board" ([grblHAL ESP32](https://github.com/grblHAL/ESP32)) |
@@ -492,7 +593,7 @@ The six settings layers are those in the [control-screen review](https://claude.
 
 FluidNC handles the pin map the other way: "There is no need to compile the firmware", and a configuration file on the ESP32 describes the machine ([FluidNC](https://github.com/bdring/FluidNC)). That suits one firmware serving many machines. This robot has one circuit board, and its wiring is fixed by that board (my reasoning), so the pin map stays a board file.
 
-The Nano ESP32's NVS partition is 20 kB ([partition table](https://github.com/espressif/arduino-esp32/blob/master/tools/partitions/app3M_spiffs9M_fact512k_16MB.csv)).
+The Nano ESP32's NVS partition is 20 kB ([partition table](https://github.com/espressif/arduino-esp32/blob/master/tools/partitions/app3M_fat9M_fact512k_16MB.csv)).
 
 The settings with no default are listed in Unknown inputs, premortem and next steps.
 
@@ -513,9 +614,9 @@ The logging design is in the [controller document](https://claude.ai/artifact/XL
 
 | Part | Job |
 | --- | --- |
-| SampleLog interface | The ring. FramLog writes to the FRAM chip. RamLog keeps the same ring in PSRAM if no FRAM chip answers |
+| SampleLog interface | The ring. FramLog writes to the FRAM chip. RamLog keeps the same ring in PSRAM if no FRAM chip answers. F9 does not hold then: PSRAM "loses the unsaved samples and the black box on a power cut", and the self-test result says which store is in use ([dashboard document](https://claude.ai/artifact/VrA8VVpLCVSadChkMRLEP4)) |
 | Load cell task | Appends each sample to the SampleLog and to the 10 s RAM buffer |
-| Storage task | Copies FRAM to LittleFS, writes checkpoints, serves stored data to the host. Runs only while the motor is stopped |
+| Storage task | Copies FRAM to LittleFS, writes checkpoints, serves stored data to the host. Works only at standstill, under the flash mutex |
 | Sequence numbers | One counter for all samples. It links the FRAM ring, the flash files and the host's resend requests |
 
 At initialization the firmware reads the FRAM chip's device ID and sizes the ring from its density code ([controller document](https://claude.ai/artifact/XL92GzR8sSubD2mMXdHnvf)).
@@ -571,6 +672,7 @@ The firmware side uses the Improv C++ SDK ([Improv code](https://www.improv-wifi
 ### Wi-Fi behaviour
 
 - On a disconnect the firmware reconnects and reopens its server socket. "The most common event handle code for this event in application is to call esp\_wifi\_connect() to reconnect the Wi-Fi", and "the application callback can choose to close all sockets and re-create them" ([ESP-IDF Wi-Fi guide](https://docs.espressif.com/projects/esp-idf/en/v5.5/esp32s3/api-guides/wifi.html)).
+- Wi-Fi power saving is switched off with `WiFi.setSleep(false)` ([WiFiGeneric.h](https://github.com/espressif/arduino-esp32/blob/master/libraries/WiFi/src/WiFiGeneric.h)). "The default Modem-sleep mode is WIFI\_PS\_MIN\_MODEM", in which the "station wakes up every DTIM to receive beacon" ([ESP-IDF Wi-Fi guide](https://docs.espressif.com/projects/esp-idf/en/v5.5/esp32s3/api-guides/wifi.html)). Commands to the robot can wait for that wake-up, against a hold-to-run timeout of 300 ms, and the robot runs from a 12 V supply with no need to save power (my reasoning).
 - A run does not depend on Wi-Fi (F8). Only host-commanded motion stops when the host heartbeat times out.
 - mDNS works on the local network only. That matches the decision to keep the robot off the Internet.
 - Any device on your home network can connect, because there is no sign-in (U22).
@@ -583,34 +685,44 @@ The firmware side uses the Improv C++ SDK ([Improv code](https://www.improv-wifi
 
 ## Firmware update
 
-The firmware can be updated over Wi-Fi (OTA), with automatic rollback if the new firmware fails its self-test. The Nano ESP32 already has what this needs, so no hardware changes.
+The firmware can be updated over Wi-Fi (OTA). A new firmware must confirm itself within 60 s of its first start, or the previous one returns. A USB upload takes the same path. The Nano ESP32 already has what this needs, so no hardware changes.
 
 ### What the board already provides
 
 | Item | Fact | Source |
 | --- | --- | --- |
-| Two OTA app partitions | 3 MB each | [Partition table](https://github.com/espressif/arduino-esp32/blob/master/tools/partitions/app3M_spiffs9M_fact512k_16MB.csv). "OTA requires configuring the Partition Tables of the device with at least two OTA app slot partitions" ([ESP-IDF OTA](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/system/ota.html)) |
+| Two OTA app partitions | 3 MB each | [Partition table](https://github.com/espressif/arduino-esp32/blob/master/tools/partitions/app3M_fat9M_fact512k_16MB.csv). "OTA requires configuring the Partition Tables of the device with at least two OTA app slot partitions" ([ESP-IDF OTA](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/system/ota.html)) |
 | Safe against power loss during an update | The running firmware is not overwritten | If "power is cut off during the update, the chip will remain operational and capable of booting the current application" (ESP-IDF OTA) |
-| App rollback | Compiled into the Arduino build | Platform and build |
+| App rollback | Compiled into the Arduino build. It also needs the bootloader already on the board to support it, and a USB upload does not replace the bootloader. An on-target test checks this (see Module structure and testing) | Platform and build |
 | OTA upload tool | `esp_ota`, defined for this board | Platform and build |
-| USB recovery | DFU upload, and the factory app partition reached by a double tap on reset | Platform and build |
+| USB upload and recovery | DFU upload, written by the running firmware through the same `Update` library and followed by a restart. The factory app partition is reached by a double tap on reset | Platform and build; [dfu\_callbacks.cpp](https://github.com/espressif/arduino-esp32/blob/master/variants/arduino_nano_nora/dfu_callbacks.cpp) |
 
 ### Update sequence
 
-1. The host sends the new firmware image with the ArduinoOTA library's protocol, which ships with the Arduino core ([ArduinoOTA](https://github.com/espressif/arduino-esp32/blob/master/libraries/ArduinoOTA/src/ArduinoOTA.h)).
-2. The firmware accepts an update only in Idle and Stopped, where the motor driver is disabled. An update writes flash, so the flash rule applies.
+1. The host starts the update with the ArduinoOTA library's protocol, which ships with the Arduino core ([ArduinoOTA](https://github.com/espressif/arduino-esp32/blob/master/libraries/ArduinoOTA/src/ArduinoOTA.h)). The host sends an invitation over UDP. The robot then opens a TCP connection back to the host and fetches the image (`client.connect(_ota_ip, _ota_port)` in [ArduinoOTA.cpp](https://github.com/espressif/arduino-esp32/blob/master/libraries/ArduinoOTA/src/ArduinoOTA.cpp)). The laptop's firewall must allow that incoming connection.
+2. The firmware accepts an update only in Idle and Stopped, where the motor driver is disabled. An update writes flash, so it takes the flash mutex.
 3. The image goes into the OTA app partition that is not running. Its MD5 checksum is checked before it is accepted ([Update library](https://github.com/espressif/arduino-esp32/blob/master/libraries/Update/src/Update.h)).
-4. The robot restarts into the new firmware, which starts as pending verification.
-5. The new firmware runs its self-test and rejoins Wi-Fi. If both succeed it calls `esp_ota_mark_app_valid_cancel_rollback()`.
-6. If the new firmware restarts before that call, the bootloader "marks this application as ESP\_OTA\_IMG\_INVALID in the next booting attempt and rolls back" to the previous firmware (ESP-IDF OTA).
+4. Before the restart, the firmware records in NVS that the image arrived over Wi-Fi.
+5. The robot restarts into the new firmware, which starts as pending verification.
+6. The new firmware has a confirmation window of 60 s. In that time it must show that all its tasks run, that its settings can be read and, if the image arrived over Wi-Fi, that it has rejoined Wi-Fi. If all pass it calls `esp_ota_mark_app_valid_cancel_rollback()`.
+7. If a check fails or the window ends, it calls `esp_ota_mark_app_invalid_rollback_and_reboot()`, and the previous firmware starts.
+8. If the new firmware restarts before either call, the bootloader "marks this application as ESP\_OTA\_IMG\_INVALID in the next booting attempt and rolls back" to the previous firmware (ESP-IDF OTA).
 
-Step 5 follows Espressif: "Upon the first boot, the application checks its state and performs diagnostics. If the diagnostics are successful, the application should call esp\_ota\_mark\_app\_valid\_cancel\_rollback()". The Arduino core exposes this through its `verifyRollbackLater()` hook, which lets the application "delay verification and handle it manually later" ([esp32-hal-misc.c](https://github.com/espressif/arduino-esp32/blob/master/cores/esp32/esp32-hal-misc.c)).
+Steps 6 and 7 follow Espressif: "Upon the first boot, the application checks its state and performs diagnostics. If the diagnostics are successful, the application should call esp\_ota\_mark\_app\_valid\_cancel\_rollback() to confirm the operability of the application. If the diagnostics fail, the application should call esp\_ota\_mark\_app\_invalid\_rollback\_and\_reboot() to roll back to the previous working application." The Arduino core exposes this through its `verifyRollbackLater()` hook, which lets the application "delay verification and handle it manually later" ([esp32-hal-misc.c](https://github.com/espressif/arduino-esp32/blob/master/cores/esp32/esp32-hal-misc.c)).
 
-Rejoining Wi-Fi is part of the diagnostics because a firmware that cannot reach Wi-Fi could not be replaced over Wi-Fi (my reasoning). ESPHome guards the same case with its safe mode, which keeps only "serial logging, network (Wi-Fi or Ethernet) and the OTA component(s)" running after repeated boot failures ([ESPHome safe mode](https://esphome.io/components/safe_mode/)).
+The 60 s window is ESPHome's default for the same decision: `boot_is_good_after` is described as "The amount of time after which the boot is considered successful. Defaults to 1min" ([ESPHome safe mode](https://esphome.io/components/safe_mode/)).
+
+A USB upload is confirmed the same way, because it takes the same path. The Arduino core writes it with the `Update` library and restarts, and at start-up the core checks every image that is pending verification ([dfu\_callbacks.cpp](https://github.com/espressif/arduino-esp32/blob/master/variants/arduino_nano_nora/dfu_callbacks.cpp), [esp32-hal-misc.c](https://github.com/espressif/arduino-esp32/blob/master/cores/esp32/esp32-hal-misc.c)). Two rules follow (my reasoning):
+
+- The checks cover only the firmware itself. A USB upload often happens on the bench with the motor supply off, a sensor unplugged or Wi-Fi down. None of those may send a good firmware back. A missing sensor is still reported by the self-test in Resetting.
+- Wi-Fi is checked only when the image arrived over Wi-Fi, which the record from step 4 tells.
+
+Rejoining Wi-Fi is part of the diagnostics for an OTA image because a firmware that cannot reach Wi-Fi could not be replaced over Wi-Fi (my reasoning). ESPHome guards the same case with its safe mode, which keeps only "serial logging, network (Wi-Fi or Ethernet) and the OTA component(s)" running after repeated boot failures ([ESPHome safe mode](https://esphome.io/components/safe_mode/)).
 
 ### Update password
 
-- ArduinoOTA takes a password: "Sets the password that will be required for OTA" (ArduinoOTA.h). ESPHome does the same: "a password authenticates the uploader" ([ESPHome OTA](https://esphome.io/components/ota/esphome/)).
+- ArduinoOTA takes a password: "Sets the password that will be required for OTA" (ArduinoOTA.h). ESPHome does the same: "a password authenticates the uploader" ([ESPHome OTA](https://esphome.io/components/ota/esphome/)). Current versions of the library store it as a SHA-256 hash and warn that "MD5 is deprecated and insecure" (ArduinoOTA.cpp), so the build profile pins the core version.
+- `ArduinoOTA.begin()` starts its own mDNS announcement by default (ArduinoOTA.cpp). The firmware turns that off with `setMdnsEnabled(false)`, so that only the Communication task sets the robot's host name and service (my reasoning).
 - The dashboard generates the password during USB provisioning and keeps it on the host. The robot stores only its hash in NVS. Nothing goes into the repository (F19).
 - You never type it. It is not a sign-in for the dashboard.
 
@@ -689,10 +801,13 @@ Two notes go to the dashboard work:
 | Check | Method | Source |
 | --- | --- | --- |
 | Step count | Commanded position against encoder position after each move. The encoder is the independent count | FastAccelStepper tests this way with a second pulse counter: "the library's view of the position should match the independently counted one" ([test strategy](https://github.com/gin66/FastAccelStepper/blob/master/extras/doc/testing.md)) |
-| Step timing jitter (F2) while Wi-Fi is busy | Logic analyzer on the step and direction pins | FastAccelStepper: "Captures the step and dir pins with a logic analyzer as the oracle" (same page) |
+| Step timing jitter (F2) while Wi-Fi and USB are busy | Logic analyzer on the step and direction pins | FastAccelStepper: "Captures the step and dir pins with a logic analyzer as the oracle" (same page) |
 | No sample lost on power loss (F9) | Cut the power during a reading, restart, and check that no sequence number is missing | F9 (the test is my reasoning) |
+| Fault reaction | Force each fault. Time the last step pulse and the enable line on the logic analyzer. Check that no move is accepted before Clear | Faults and stop (the test is my reasoning) |
+| Rollback | Upload a firmware that never confirms, once over Wi-Fi and once over USB. The previous firmware must return. Then upload a good firmware over USB with the motor supply off and Wi-Fi down. It must stay | "If the diagnostics fail, the application should call esp\_ota\_mark\_app\_invalid\_rollback\_and\_reboot() to roll back to the previous working application" ([ESP-IDF OTA](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/system/ota.html)) |
+| Flash access at standstill | Save a position with the driver enabled. No load cell data fault may follow, and the log must mark the gap | No flash access while the motor turns (the test is my reasoning) |
 
-The step timing check needs a logic analyzer.
+The step timing and fault reaction checks need a logic analyzer.
 
 ### Coding rules
 
@@ -722,13 +837,15 @@ Some values are not known yet. Each stays a setting with no default, and the fir
 | --- | --- | --- |
 | Pin map | Board header file | The pin table in the [circuit board document](https://claude.ai/artifact/TYr7gVWuGocac9M3DFAktv), once the board is built |
 | Load cell capacity and calibration factor | Robot settings | Calculated from the load cell's label (capacity and rated output in mV/V), the amplifier gain and the arm length (my reasoning) |
+| Reference tare value | Robot setting | Read at calibration, with no load on the arm |
 | Load cell latency | Robot setting, default 0 | The reversal log, test T9 in the [design document](https://claude.ai/artifact/9Q9X86SykJi6WSMuqWM3oy) |
 | Motor run current and hold current | Robot settings | The motor is rated 1.68 A (design document). The driver's maker advises a fan above 1.2 A (circuit board document). The first torque logs set the value |
 | Chopper mode and tuning move | Robot settings | The first torque logs (see StealthChop automatic tuning and speed) |
 | Torque limit | Robot setting | R11 in the design document: "start at 2× measured running torque", well below 0.575 N·m |
-| Following error limit | Robot setting | Above the drive windup and gripper play, about 1.2° in the [controller document](https://claude.ai/artifact/XL92GzR8sSubD2mMXdHnvf). Test T9 measures it |
+| Following error limit | Robot setting | Above the floor in Following error: about 2.2° at the measurement feed rate and 2.6° to 3.4° at the reset speed. Test T9 measures the drive windup and gripper play |
+| Reset speed upper bound | Robot setting | The first torque logs: peak torque of a deliberate hard stop at rising speeds |
 | Reading rejection thresholds | Run defaults, sent with Start | Bench tests T3, repeatability, and T4, contact slope |
-| Timeouts and repeat counts | Robot settings. The task watchdog timeout is a firmware constant | Set at implementation, from measured task and move times |
+| Timeouts, sample age limits and repeat counts | Robot settings. The task watchdog timeout and the I²C timeout are firmware constants | Set at implementation, from measured task, read and move times |
 
 ### Premortem
 
@@ -736,18 +853,21 @@ Assume the firmware was built to this design and failed. These are the likeliest
 
 | Failure | Guard | How it would show |
 | --- | --- | --- |
-| Wi-Fi activity disturbs step timing or load cell reads | Time-critical tasks on core 1 at priority 19 or higher. Interrupts off only for each clock pulse of a load cell read | The logic analyzer check of F2. Bad samples in the log |
-| A library touches flash while the motor turns | The flash rule. Wi-Fi configuration kept in RAM | Bursts of bad or late load cell samples, recorded by the three bad-sample checks |
+| Wi-Fi or USB activity disturbs step timing or load cell reads | Time-critical tasks on core 1 above the network tasks. Interrupts off only for each clock pulse of a load cell read. The USB task outranks them, so the timing check runs with USB traffic | The logic analyzer check of F2. Bad samples in the log |
+| A library touches flash while the motor turns | The flash mutex. Wi-Fi configuration kept in RAM | Bursts of bad or late load cell samples, recorded by the three bad-sample checks |
 | The step generator loses an interrupt and keeps stepping | Stall detection, torque limit, motion timeout | An Abort with one of those faults |
 | A fixed option in the Arduino build blocks a feature | The Core builds under all three build tools | A move to build option C |
 | The robot's fit and the host's fit disagree | Recorded readings go through both before the robot's results are trusted | The comparison test fails |
 | The following error limit is too tight or too loose | It is a setting, taken from test T9 | Aborts at reversals, or a late stop at a hard stop |
-| An update installs firmware that cannot reach Wi-Fi | Self-test and Wi-Fi rejoin before the update is confirmed. App rollback. USB recovery | The robot restarts into the previous firmware |
+| An update installs firmware that cannot reach Wi-Fi | Wi-Fi rejoin before an OTA image is confirmed. App rollback. USB recovery | The robot restarts into the previous firmware |
+| A good firmware is rolled back for an outside reason | The confirmation checks cover only the firmware itself. The rollback test on the board | The previous firmware returns after a USB upload |
+| The board's bootloader does not roll back | The rollback test on the board. USB upload and the recovery firmware do not depend on it | A firmware that never confirms keeps running |
+| The driver is enabled again after a fault | The fault latch in the motor driver's HAL module. The fault reaction test | A move accepted before Clear |
 | The home network blocks mDNS | Typed host name or IP address. USB | The robot does not appear in the dashboard |
 
 ### Decision for you
 
-One trade-off is yours: the build tool (see Platform and build). The options are Arduino CLI, PlatformIO with pioarduino, and ESP-IDF with Arduino as a component. I recommend Arduino CLI. The choice is reversible.
+One trade-off is yours: the build tool (see Platform and build). The options are Arduino CLI, PlatformIO with pioarduino, and ESP-IDF with Arduino as a component. I recommend Arduino CLI. The independent reviewer chose the same option without seeing my recommendation. The choice is reversible.
 
 ### Next steps
 
@@ -762,7 +882,9 @@ The order follows two bring-up procedures for motor controllers.
 4. Stops and faults: Abort, the hardware Stop button and each fault, with the driver's enable line checked.
 5. Motion: jog, then moves at the reset speed and at the measurement feed rate. Step count and step timing checks.
 6. Readings on the Sparrows practice vault. Tests T3, T4 and T9 supply the unknown inputs.
-7. The procedure phases, then OTA update.
+7. The procedure phases, then OTA update and the rollback test.
+
+One point from the independent review is still open. A driver reset in the middle of a move leaves the driver on its reset values until the firmware notices. The TMC2209 datasheet gives those values (run current, microstep resolution), but analog.com refused the download on 28 Nov and I found no other copy I could open. The check is to read them, then decide whether the reference voltage and the address pins on the circuit board should be set so that the reset values are safe. This goes to the circuit board work as a note.
 
 ## Terms and their sources
 
@@ -787,7 +909,8 @@ Each term below is the standard term from the source listed. Lock terms follow t
 | Term | Meaning here | Source |
 | --- | --- | --- |
 | Measurement feed rate | The slow dial speed during a reading | CNC touch probing: Renishaw and LinuxCNC, in the control-screen review |
-| Torque limit | "the configured maximum positive torque/force in the motor" | CiA 402 object 60E0 ([Beckhoff](https://infosys.beckhoff.com/content/1031/ax8xxx_objects/18798591627.html)) |
+| Torque limit | The measured torque at which the firmware stops the motor | Closest analog: Klipper's `force_safety_limit`, "The safe limit for probing force" ([Klipper configuration reference](https://www.klipper3d.org/Config_Reference.html)). CiA 402 object 60E0 uses the words for a different thing, "the configured maximum positive torque/force in the motor", a cap on what the drive produces ([Beckhoff](https://infosys.beckhoff.com/content/1031/ax8xxx_objects/18798591627.html)) |
+| Reference tare value | The load cell's zero-force reading stored at calibration | Klipper's `reference_tare_counts`: "the baseline tare value that is set by LOAD\_CELL\_CALIBRATE" ([Klipper load cell](https://www.klipper3d.org/Load_Cell.html)) |
 | Following error | "the difference between commanded and sensed position" | [LinuxCNC](https://linuxcnc.org/docs/html/config/ini-config.html), FERROR |
 | Stall detection | Detecting that the motor no longer follows its step commands | [Klipper](https://www.klipper3d.org/TMC_Drivers.html) uses the term for the driver's own detection. Here the encoder does it |
 | Backlash | "The amount of 'play' or lost motion that occurs when direction is reversed" | [LinuxCNC glossary](https://linuxcnc.org/docs/html/common/glossary.html) |
@@ -803,6 +926,7 @@ Each term below is the standard term from the source listed. Lock terms follow t
 | Term | Meaning here | Source |
 | --- | --- | --- |
 | State, command, state value | The PackML state model | [OPC 30050, 6.3.6](https://reference.opcfoundation.org/specs/OPC-30050/6.3.6) and [Annex B](https://reference.opcfoundation.org/specs/OPC-30050/annex-b) |
+| Unit mode, Production, Manual | A named subset of the states: "a manual mode may be used when the unit is being manually controlled for troubleshooting" | [OPC 30050, 4.2.4](https://reference.opcfoundation.org/specs/OPC-30050/4.2.4); [Beckhoff, PackML overview](https://beckhoff-usa-community.github.io/SPT-Libraries/Getting_Started/PackML%20Overview.html) |
 | Hierarchical state machine | A state machine with nested states | [Barr Group](https://barrgroup.com/embedded-systems/how-to/introduction-hierarchical-state-machines) |
 | Active object, run-to-completion | A task with its own event queue that "handles one event at a time" | [Quantum Leaps](https://www.state-machine.com/active-object) |
 
@@ -815,6 +939,7 @@ Each term below is the standard term from the source listed. Lock terms follow t
 | Interrupt service routine (ISR), deferred interrupt processing | The ISR records the event and a task does the work | [FreeRTOS kernel book, 7.3](https://github.com/FreeRTOS/FreeRTOS-Kernel-Book/blob/main/ch07.md) |
 | Direct-to-task notification | The way an ISR unblocks its task | [FreeRTOS kernel book, chapter 10](https://github.com/FreeRTOS/FreeRTOS-Kernel-Book/blob/main/ch10.md) |
 | Critical section, spinlock | Short protected access to shared data | ESP-IDF FreeRTOS |
+| Mutex | A token that one task at a time holds to use a shared resource. Here: the flash mutex | [FreeRTOS kernel book, 8.3](https://github.com/FreeRTOS/FreeRTOS-Kernel-Book/blob/main/ch08.md) |
 | Interrupt watchdog timer (IWDT), task watchdog timer (TWDT) | See Faults and stop | [ESP-IDF watchdogs](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/system/wdts.html) |
 | Panic, core dump | The panic handler handles a fatal error. A core dump is the "software state information" it saves | [ESP-IDF fatal errors](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-guides/fatal-errors.html); [core dump](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-guides/core_dump.html) |
 | Reset reason | Why the chip last restarted | [ESP-IDF](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/system/misc_system_api.html) |
@@ -917,7 +1042,7 @@ Every link used in this document, by group. The Sparrows practice vault manual i
 - [main.cpp](https://github.com/espressif/arduino-esp32/blob/master/cores/esp32/main.cpp)
 - [esp32-hal-misc.c](https://github.com/espressif/arduino-esp32/blob/master/cores/esp32/esp32-hal-misc.c)
 - [Nano ESP32 variant.cpp](https://github.com/espressif/arduino-esp32/blob/master/variants/arduino_nano_nora/variant.cpp)
-- [Nano ESP32 partition table](https://github.com/espressif/arduino-esp32/blob/master/tools/partitions/app3M_spiffs9M_fact512k_16MB.csv)
+- [Nano ESP32 partition table](https://github.com/espressif/arduino-esp32/blob/master/tools/partitions/app3M_spiffs9M_fact512k_16MB.csv), SPIFFS menu option (not the default)
 - [ArduinoOTA.h](https://github.com/espressif/arduino-esp32/blob/master/libraries/ArduinoOTA/src/ArduinoOTA.h)
 - [Update.h](https://github.com/espressif/arduino-esp32/blob/master/libraries/Update/src/Update.h)
 - [Library builder defconfig.common](https://github.com/espressif/esp32-arduino-lib-builder/blob/master/configs/defconfig.common)
@@ -984,3 +1109,21 @@ Every link used in this document, by group. The Sparrows practice vault manual i
 
 - [Blaze 2004, Safecracking for the computer scientist](https://www.mattblaze.org/papers/safelocks.pdf)
 - [Muggeo, segmented (R package)](https://search.r-project.org/CRAN/refmans/segmented/html/segmented.html)
+
+### Added with the review fixes of 28 Nov
+
+- [OPC 30050, 4.2.4, unit modes](https://reference.opcfoundation.org/specs/OPC-30050/4.2.4)
+- [Nano ESP32 default partition table](https://github.com/espressif/arduino-esp32/blob/master/tools/partitions/app3M_fat9M_fact512k_16MB.csv)
+- [Nano ESP32 dfu\_callbacks.cpp](https://github.com/espressif/arduino-esp32/blob/master/variants/arduino_nano_nora/dfu_callbacks.cpp)
+- [esp32-hal-tinyusb.c](https://github.com/espressif/arduino-esp32/blob/master/cores/esp32/esp32-hal-tinyusb.c)
+- [NetworkEvents.cpp](https://github.com/espressif/arduino-esp32/blob/master/libraries/Network/src/NetworkEvents.cpp)
+- [LittleFS.h](https://github.com/espressif/arduino-esp32/blob/master/libraries/LittleFS/src/LittleFS.h)
+- [esp\_littlefs.c](https://github.com/joltwallet/esp_littlefs/blob/master/src/esp_littlefs.c)
+- [Wire.h](https://github.com/espressif/arduino-esp32/blob/master/libraries/Wire/src/Wire.h)
+- [WiFiGeneric.h](https://github.com/espressif/arduino-esp32/blob/master/libraries/WiFi/src/WiFiGeneric.h)
+- [ArduinoOTA.cpp](https://github.com/espressif/arduino-esp32/blob/master/libraries/ArduinoOTA/src/ArduinoOTA.cpp)
+- [ESP-IDF GPIO](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/peripherals/gpio.html)
+- [ESP-IDF esp\_system Kconfig, v5.5](https://github.com/espressif/esp-idf/blob/v5.5/components/esp_system/Kconfig)
+- [Klipper, configuration reference](https://www.klipper3d.org/Config_Reference.html)
+- [FastAccelStepper, esp32\_queue.cpp](https://github.com/gin66/FastAccelStepper/blob/master/src/pd_esp32/esp32_queue.cpp)
+- [FreeRTOS kernel book, chapter 8, resource management](https://github.com/FreeRTOS/FreeRTOS-Kernel-Book/blob/main/ch08.md)
