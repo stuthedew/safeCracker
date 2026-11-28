@@ -1496,6 +1496,254 @@ TEST(Checks, StartIsRefusedForASlopeRangeTheWrongWayRound) {
   EXPECT_STREQ(r.proc.startRefusal(), "over_limit:rd_slope_min");
 }
 
+// -------------------------------------------------------------------- defer
+
+// A run with Defer on (run setting rd_defer), at the first position of the
+// Mapping. Every reading starts from the middle.
+struct DeferRig : ProcRig {
+  DeferRig() {
+    set(Key::ReadDefer, 1);
+    toMapping(*this);
+  }
+  // Dials the position that is due and fails it: its first reading finds no
+  // contact point.
+  void fail() {
+    while (proc.step().kind == ProcStep::Kind::GoToNumber) {
+      proc.moveDone();
+    }
+    ASSERT_EQ(proc.step().kind, ProcStep::Kind::Reading);
+    proc.readingDone({false, false, "no_contact", 0, ++seq});
+  }
+  void read(int positions = 1) {
+    for (int i = 0; i < positions; ++i) {
+      (void)position(10000, 20000);
+    }
+  }
+  size_t count(const std::string& text) const {
+    size_t n = 0;
+    for (const std::string& line : link.lines) {
+      n += line.find(text) != std::string::npos ? 1 : 0;
+    }
+    return n;
+  }
+};
+
+TEST(Defer, IsOffUntilTheRunChoosesItAndAFailedPositionHolds) {
+  ProcRig r;
+  EXPECT_EQ(r.settings.get(Key::ReadDefer), 0);
+  toMapping(r);
+  (void)r.move();
+  r.rejected(false);
+  ASSERT_EQ(r.proc.step().kind, ProcStep::Kind::Hold);
+  EXPECT_FALSE(r.sent(R"("code":"deferred")"));
+}
+
+TEST(Defer, AFailedPositionIsLeftOutAndTheNextOneIsRead) {
+  // "Logs the rejected reading, skips to the next position" (dashboard
+  // design document, "When a reading fails", option C).
+  DeferRig r;
+  r.read();
+  r.fail();  // 2.5
+  EXPECT_EQ(
+      r.last("deferred"),
+      R"({"t":"evt","code":"deferred","s":614,"ph":4,"pos":2.5,"n":1,"why":"reading_rejected"})");
+  EXPECT_FALSE(r.sent(R"("code":"reading_rejected")"));
+  const ProcStep st = r.proc.step();
+  ASSERT_EQ(st.kind, ProcStep::Kind::GoToNumber);
+  EXPECT_EQ(st.mnum, 5000);
+  EXPECT_EQ(st.turns, 4);
+}
+
+TEST(Defer, ARejectedFitIsRepeatedBeforeThePositionIsDeferred) {
+  DeferRig r;
+  (void)r.move();
+  for (int i = 0; i < safecracker::kMaxRepeats; ++i) {
+    r.rejected(true);
+    EXPECT_FALSE(r.sent(R"("code":"deferred")")) << i;
+  }
+  r.rejected(true);
+  EXPECT_TRUE(r.sent(R"("ph":4,"pos":0,"n":1,"why":"reading_rejected"})"));
+  EXPECT_EQ(r.proc.step().mnum, 2500);
+}
+
+TEST(Defer, DeferredPositionsAreReadAgainBeforeTheLowPointIsFound) {
+  // A Mapping position that is left out may be the only one inside a gate:
+  // here it is, at 52.5.
+  DeferRig r;
+  r.read(21);
+  r.fail();  // 52.5
+  r.read(17);
+  EXPECT_FALSE(r.sent(R"("code":"redo")"));
+  EXPECT_FALSE(r.sent(R"("code":"low_point")"));
+  ASSERT_EQ(r.proc.step().kind, ProcStep::Kind::GoToNumber);
+  EXPECT_EQ(r.proc.step().mnum, 97500);
+  r.read();
+  EXPECT_NE(r.last(R"("code":"redo")").find(R"("ph":4,"n":1})"),
+            std::string::npos);
+  EXPECT_FALSE(r.sent(R"("code":"low_point")"));
+  const ProcStep st = r.proc.step();
+  ASSERT_EQ(st.kind, ProcStep::Kind::GoToNumber);
+  EXPECT_EQ(st.mnum, 52500);
+  EXPECT_EQ(st.turns, 4);
+  (void)r.position(10250, 19750);
+  EXPECT_TRUE(r.sent(R"("ph":4,"pos":52.5,"n":[52.5,52.5,52.5],)"));
+  EXPECT_EQ(
+      r.last("redone"),
+      R"({"t":"evt","code":"redone","s":848,"ph":4,"pos":52.5,"ok":true,"n":0})");
+  EXPECT_TRUE(r.sent(R"("ph":4,"n":52.5,"w":9.5,"high":10})"));
+  EXPECT_EQ(r.proc.step().mnum, 48000);  // the Narrowing has begun
+}
+
+TEST(Defer, SeveralDeferredPositionsAreReadAgainLowestFirst) {
+  DeferRig r;
+  r.read(5);
+  r.fail();  // 12.5
+  r.read(10);
+  r.fail();  // 40
+  r.read(22);
+  r.fail();  // 97.5, the last position of the phase
+  EXPECT_TRUE(r.sent(R"("ph":4,"pos":97.5,"n":3,"why":"reading_rejected"})"));
+  EXPECT_NE(r.last(R"("code":"redo")").find(R"("ph":4,"n":3})"),
+            std::string::npos);
+  for (int32_t mnum : {12500, 40000, 97500}) {
+    EXPECT_EQ(r.proc.step().mnum, mnum);
+    r.read();
+  }
+  EXPECT_EQ(r.count(R"("code":"redone")"), 3u);
+  EXPECT_TRUE(r.sent(R"("pos":40,"ok":true,"n":1})"));
+  // Every width is 10: the graph of the 40 has no low point.
+  EXPECT_TRUE(r.sent(R"("ph":4,"n":null,"w":10,"high":10})"));
+}
+
+TEST(Defer, TheThirdPositionInARowToFailHolds) {
+  // "Escalates to Hold after 3 consecutive rejected positions" (same
+  // section). A cause that lasts would fail every position.
+  DeferRig r;
+  r.read(7);
+  r.fail();  // 17.5
+  r.fail();  // 20
+  EXPECT_EQ(r.proc.step().kind, ProcStep::Kind::GoToNumber);
+  r.fail();  // 22.5
+  ProcStep st = r.proc.step();
+  ASSERT_EQ(st.kind, ProcStep::Kind::Hold);
+  EXPECT_STREQ(st.why, safecracker::kHoldReadingRejected);
+  EXPECT_TRUE(r.sent(R"("code":"reading_rejected")"));
+  // The first two stay deferred; the third is the one the robot holds at.
+  EXPECT_EQ(r.count(R"("code":"deferred")"), 2u);
+  EXPECT_TRUE(r.sent(R"("pos":20,"n":2,"why":"reading_rejected"})"));
+  // Unhold takes the reading again, at the same position.
+  r.proc.resume();
+  r.read();
+  EXPECT_TRUE(r.sent(R"("ph":4,"pos":22.5,"n":[22.5,22.5,65],)"));
+  EXPECT_EQ(r.proc.step().mnum, 25000);
+}
+
+TEST(Defer, AfterTheHoldAPositionThatFailsAgainHoldsAgain) {
+  DeferRig r;
+  r.fail();
+  r.fail();
+  r.fail();
+  ASSERT_EQ(r.proc.step().kind, ProcStep::Kind::Hold);
+  r.proc.resume();
+  r.fail();
+  ASSERT_EQ(r.proc.step().kind, ProcStep::Kind::Hold);
+  EXPECT_EQ(r.count(R"("code":"deferred")"), 2u);
+}
+
+TEST(Defer, APositionThatIsReadStartsTheCountOfFailuresAgain) {
+  DeferRig r;
+  r.fail();
+  r.fail();
+  r.read();
+  r.fail();
+  r.fail();
+  EXPECT_EQ(r.proc.step().kind, ProcStep::Kind::GoToNumber);
+  EXPECT_TRUE(r.sent(R"("pos":10,"n":4,"why":"reading_rejected"})"));
+  EXPECT_FALSE(r.sent(R"("code":"reading_rejected")"));
+}
+
+TEST(Defer, ADeferredPositionThatFailsAgainHolds) {
+  // "or when a deferred retry fails" (same section).
+  DeferRig r;
+  r.read(3);
+  r.fail();  // 7.5
+  r.read(36);
+  EXPECT_EQ(r.proc.step().mnum, 7500);
+  r.fail();
+  EXPECT_EQ(
+      r.last("redone"),
+      R"({"t":"evt","code":"redone","s":843,"ph":4,"pos":7.5,"ok":false,"n":1})");
+  const ProcStep st = r.proc.step();
+  ASSERT_EQ(st.kind, ProcStep::Kind::Hold);
+  EXPECT_STREQ(st.why, safecracker::kHoldReadingRejected);
+  EXPECT_TRUE(r.sent(R"("code":"reading_rejected")"));
+  // Unhold takes the reading again; the position is then read.
+  r.proc.resume();
+  r.read();
+  EXPECT_TRUE(r.sent(R"("pos":7.5,"ok":true,"n":0})"));
+  EXPECT_TRUE(r.sent(R"("code":"low_point")"));
+}
+
+TEST(Defer, TheNarrowingDefersTooAndFindsTheGateAfterItsRedo) {
+  DeferRig r;
+  r.mapWithLowAt(21);  // 52.5: the Narrowing reads 48 to 58
+  r.read(5);
+  r.fail();  // 53, the gate
+  EXPECT_TRUE(r.sent(R"("ph":5,"pos":53,"n":1,"why":"reading_rejected"})"));
+  r.read(5);
+  EXPECT_NE(r.last(R"("code":"redo")").find(R"("ph":5,"n":1})"),
+            std::string::npos);
+  int32_t gate = 0;
+  EXPECT_FALSE(r.proc.gate(gate));
+  EXPECT_EQ(r.proc.step().mnum, 53000);
+  (void)r.position(10250, 19750);
+  EXPECT_TRUE(r.sent(R"("ph":5,"pos":53,"ok":true,"n":0})"));
+  ASSERT_TRUE(r.proc.gate(gate));
+  EXPECT_EQ(gate, 53000);
+}
+
+TEST(Defer, AMappingThatIsMappedAgainStartsWithNothingDeferred) {
+  DeferRig r;
+  r.fail();
+  r.read(39);
+  r.read();  // the redo of 0; every width is 10, so no low point
+  ASSERT_EQ(r.proc.step().kind, ProcStep::Kind::Hold);
+  r.proc.resume();
+  r.mapWithLowAt(21);
+  EXPECT_EQ(r.count(R"("code":"redo")"), 1u);
+  EXPECT_EQ(r.proc.step().mnum, 48000);  // the Narrowing
+}
+
+TEST(Defer, TheContactRegionHoldsAtOnce) {
+  // "Every later reading needs the contact region, because its travel has
+  // to reach the contact point" (same section, "By phase").
+  ProcRig r;
+  r.set(Key::ReadDefer, 1);
+  r.startParked();
+  r.rejected(false);
+  const ProcStep st = r.proc.step();
+  ASSERT_EQ(st.kind, ProcStep::Kind::Hold);
+  EXPECT_STREQ(st.why, safecracker::kHoldReadingRejected);
+  EXPECT_FALSE(r.sent(R"("code":"deferred")"));
+}
+
+TEST(Defer, AfterADeferredPositionTheLocatingReadingsStartFromTheMiddle) {
+  // The failed position gave no contact points to start before.
+  BackoffRig r;
+  r.set(Key::ReadDefer, 1);
+  r.toMapping();
+  (void)r.readPosition(10000, 20000);
+  while (r.proc.step().kind == ProcStep::Kind::GoToNumber) {
+    r.proc.moveDone();
+  }
+  r.proc.readingDone({false, false, "no_contact", 0, ++r.seq});
+  ASSERT_TRUE(r.sent(R"("code":"deferred")"));
+  const std::vector<ProcStep> readings = r.readPosition(10000, 20000);
+  ASSERT_EQ(readings.size(), 8u);
+  EXPECT_EQ(readings[0].travelMnum, -10000);  // from the middle, 15, to 5
+  EXPECT_EQ(readings[4].travelMnum, 10000);   // from 15 to 25
+}
+
 // ------------------------------------------- on the simulated wheel pack
 
 // Carries out the procedure's steps on the simulated wheel pack, as the

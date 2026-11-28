@@ -244,6 +244,35 @@ The slope column holds each reading against the true slope, as the review did. O
 
 **On the simulated robot.** Every reading of a whole run passes both checks, and the run finds the gate at 53 as before (`mapping_run_test.cpp`). At one position every reading's dial went on 0.5° past the stop rise, and its `fit` line carries both lines and the line check's value (`machine_test.cpp`).
 
+### Defer
+
+**Written.** Decided by Stuart on 28 Nov ([dashboard design document](https://claude.ai/artifact/VrA8VVpLCVSadChkMRLEP4), "When a reading fails"): "Hold stays the default, and Defer is a run setting, off by default." The rule, option C of that section: "Logs the rejected reading, skips to the next position (Opentrons "Skip to next step", ABB TRYNEXT), and retries the deferred positions at the end of mapping, before the low point is found. Escalates to Hold after 3 consecutive rejected positions, or when a deferred retry fails". Defer is OpenPnP's word for a job that logs a failed step and carries on.
+
+**What is coded** (`Procedure::deferPosition`, `afterPosition`). The run setting is `rd_defer`, 0 until the run sets 1.
+
+| Case | With `rd_defer` 1 |
+| --- | --- |
+| A reading of a Mapping or Narrowing position finds no contact point, or is rejected four times in a row | Event `deferred`. The position is left out and the run goes on with the next one |
+| The third position in a row fails | The robot holds with `reading_rejected` at that position. The two before it stay deferred. Unhold takes the reading again |
+| The last position of the phase is done and positions are deferred | Event `redo`. The deferred positions are dialed and read again, lowest first. Only then is the low point or the gate number worked out |
+| A deferred position is read | Its `position` event, then `redone` with `ok` true |
+| A deferred position fails again | `redone` with `ok` false, and the robot holds with `reading_rejected`. Unhold takes the reading again |
+| A reading of the contact region (phase 2) fails | The robot holds at once, as with `rd_defer` 0: "Every later reading needs the contact region, because its travel has to reach the contact point" (same document, "By phase") |
+
+- The count of positions in a row starts again only when a position is read. After the hold at the third position, a reading that fails again holds again.
+- A position that is left out gives no contact points, so the locating readings of the next position start from the middle of the contact region, as after a hold. So do those of a position that is read again.
+- A position that is read again takes the free-running line of its own place in the cycle of variants.
+- A Mapping that is read again after `no_low_point` starts with nothing deferred.
+- Not coded: the Final turn before a failed reading on the opening side is given up (firmware architecture, "Conditions the procedure handles"). It comes with phases 6 and 7.
+
+**What it costs** (same document, "How each option plays out over the rest of the run").
+
+- A cause that lasts, such as a gripper that slips, is seen at the third position and not at the first: two positions later.
+- A cause that comes and goes, never three positions in a row, is seen at the end of the phase, when the first deferred position fails again: up to one Mapping later than with Hold.
+- A position that is read again is measured up to one phase later than its neighbours. Its `redone` line marks it.
+
+**Tests.** `procedure_test.cpp`, suite `Defer`, with scripted readings: each row of the table, the gate at a deferred position of the Mapping and of the Narrowing, and the start from the middle. No reading fails on the whole simulated robot, so Defer has no test there.
+
 ## Phases
 
 Counts are for a three-wheel lock with 100 graduations. Other dials scale the spacing: 40 Mapping positions per turn, and Narrowing in steps of one hundredth of a turn (my reasoning: a gate is a fixed part of the wheel, whatever is printed on the dial).
@@ -395,12 +424,12 @@ Whichever you choose, the zone shrinks to the learned stop after the first openi
 These were decided on 28 Nov and are not reopened here ([short back-off review](https://claude.ai/artifact/A9twsrgBMPyrWmCYFax1xD)).
 
 - False-contact checks as run settings: confirmation travel 0.5°, line check (RMS no more than 2.0 × noise), slope check (0.91 to 1.11 × the earlier slope), each with its own rejection reason. **Written**: "False contact points" above.
-- Defer, a run setting, off by default: a failed reading is skipped and redone at the end of the phase; the robot holds after 3 in a row or a failed redo. The contact region reading always holds at once.
+- Defer, a run setting, off by default: a failed reading is skipped and redone at the end of the phase; the robot holds after 3 in a row or a failed redo. The contact region reading always holds at once. **Written**: "Defer" above.
 - Short back-off, a run setting, default 5°, with the long approach kept for test T3. **Written**: "Short back-off" above.
 
 ## What a checkpoint must hold
 
-The Run storage package saves and restores one fixed-size block that this package defines. It holds: phase, position index and wheel under test; the contact region; the wheel count and whether it was measured; each found number with its wheel; the 40 Mapping widths with their high level and scatter, the low point, the 11 Narrowing widths and the test results of the wheel being worked on; the deferred positions; the learned opening stop position. With the widths saved, a resume goes on from the next position and does not read the phase again from its first. About 545 bytes for any dial. The run's list of trial combinations goes in the block too, because the checkpoint's settings slots hold one value per named setting and the list is not one (agreed with the Run storage thread, 28 Nov): 16 × 4 numbers, 16 lengths and a count, about 273 bytes. Together about 818 bytes by this count. The Run storage thread counts about 1,040 bytes for the same list with every width saved, and raised the block to 1,536 bytes for it (PR #89; `kProcedureBlockMax`, `checkpoint.h`).
+The Run storage package saves and restores one fixed-size block that this package defines. It holds: phase, position index and wheel under test; the contact region; the wheel count and whether it was measured; each found number with its wheel; the 40 Mapping widths with their high level and scatter, the low point, the 11 Narrowing widths and the test results of the wheel being worked on; the deferred positions (one bit for each position of the phase, whether the phase is reading them again, and the count of positions that failed in a row: 10 bytes); the learned opening stop position. With the widths saved, a resume goes on from the next position and does not read the phase again from its first. About 545 bytes for any dial. The run's list of trial combinations goes in the block too, because the checkpoint's settings slots hold one value per named setting and the list is not one (agreed with the Run storage thread, 28 Nov): 16 × 4 numbers, 16 lengths and a count, about 273 bytes. Together about 818 bytes by this count. The Run storage thread counts about 1,040 bytes for the same list with every width saved, and raised the block to 1,536 bytes for it (PR #89; `kProcedureBlockMax`, `checkpoint.h`).
 
 ## On-target checks
 
@@ -417,10 +446,18 @@ None of these can be done before a board and a lock exist.
 9. A Mapping and a Narrowing on the vault with its combination known: the 40 widths, their median and their median absolute deviation, how much narrower the region is at the gate, and whether the gate number found is the wheel's number. This gives the modified Z-score of a real gate on this lock, to compare with the 3.5 of the rule.
 10. Short back-off on the vault: the left and the right contact point of every Mapping position, to see how much either one moves from one position to the next. The locating reading allows 1 number plus its lead. Also the first degree of each repeat's free-running line after the reversal zone: level, or still settling.
 11. False-contact checks on the vault: the `fit` lines of every reading of a Mapping. The line-check values, the slope-check values and the spread of the rising slope from position to position give the cutoffs their first real data. With the combination known, each rejected reading is looked at: real contact or not. Also the highest torque of each reading, against the torque limit.
+12. Defer on the vault: a Mapping and a Narrowing with `rd_defer` 1. How many positions were deferred, whether they came singly or in a row, and whether each one was read on its second try. This checks the reasoning Defer rests on, that a rejected fit is more often a one-off than a lasting fault (same document, "Physics and data").
 
 ## Pull requests
 
-One step each: the four moves (merged, PR #62); phases 1 and 8 (merged, PR #74); phase 3 (merged, PR #87); phases 4 and 5 (merged, PR #90); the wheel count named on Unhold (merged, PR #92); the decided items, one step each: the short back-off (PR #94), the false-contact checks with the fit details (this step), Defer; phases 6 and 7.
+One step each: the four moves (merged, PR #62); phases 1 and 8 (merged, PR #74); phase 3 (merged, PR #87); phases 4 and 5 (merged, PR #90); the wheel count named on Unhold (merged, PR #92); the decided items, one step each: the short back-off (PR #94), the false-contact checks with the fit details (PR #99), Defer (this step); phases 6 and 7 (thread "Write wheel identification phases").
+
+What Defer changed outside the package's own files:
+
+- `settings.h` and `.cpp`: the run setting `rd_defer`.
+- `protocol.h` and `.cpp`: `Reporter::deferred`, `redo` and `redone`, the three new events.
+- `../firmware-architecture.md`, "Conditions the procedure handles": the row for a rejected reading.
+- `firmware/README.md`, "Host protocol", and `firmware/protocol/protocol.schema.json`.
 
 What the false-contact checks changed outside the package's own files:
 

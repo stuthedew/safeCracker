@@ -47,6 +47,13 @@ constexpr int32_t kMaxRepeats = 3;
 // short back-off review refits a logged reading with (1.5 degrees). A
 // reading's baseline takes the first degree of it (reading.h).
 constexpr int32_t kMinBackoffMdeg = 1500;
+// Defer (run setting rd_defer): the position at which this many positions in
+// a row have failed is not deferred, and the robot holds. The dashboard
+// design document's rule ("When a reading fails", option C): "Escalates to
+// Hold after 3 consecutive rejected positions, or when a deferred retry
+// fails". OpenPnP's test branch disables a feeder after 3 failed cycles
+// (same section).
+constexpr int kDeferInRow = 3;
 // The most readings at one position on one side (setting rd_per_pt).
 constexpr int kMaxReadings = 9;
 // Cause of a hold the procedure asks for, sent as `why` with the Holding and
@@ -80,6 +87,8 @@ constexpr int kMapPositions = 40;
 // identified low point" (Blaze p. 28): hundredths of a turn, 5 either side.
 constexpr int kNarrowPositions = 11;
 static_assert(kMapPositions <= kMaxGraph, "a graph holds the Mapping");
+static_assert(kMapPositions <= 64 && kNarrowPositions <= 64,
+              "one bit for each position in Procedure::deferred_");
 // The phases as the design numbers them, sent with each `trial`, `position`
 // and `low_point` event.
 constexpr int kPhaseTrials = 1;
@@ -244,6 +253,9 @@ class Procedure {
   int32_t backoffMdeg() const;
   const char* checkShape(const ReadingOutcome& o, FitReport& report) const;
   void afterReading(uint32_t seq);
+  bool deferPosition(uint32_t seq);
+  int deferredCount() const;
+  void afterPosition(uint32_t seq);
   int32_t readingStart(const DialSequence& seq, int32_t& travelMnum) const;
   void positionDone(int32_t leftMnum, int32_t rightMnum, uint32_t seq);
   void endMapping(uint32_t seq);
@@ -307,6 +319,12 @@ class Procedure {
   // position is complete the first accepted reading's. 0: none yet.
   int32_t slope_[2][kMaxReadings] = {};
   int32_t slopeRef_[2] = {};
+  // Defer. One bit for each position of the phase that was left out and is
+  // still to be read again; how many positions in a row have failed; and
+  // whether the phase is reading its deferred positions again.
+  uint64_t deferred_ = 0;
+  int failedInRow_ = 0;
+  bool redo_ = false;
   bool regionKnown_ = false;
   int32_t leftMnum_ = 0;  // the contact points phase 2 found
   int32_t rightMnum_ = 0;
