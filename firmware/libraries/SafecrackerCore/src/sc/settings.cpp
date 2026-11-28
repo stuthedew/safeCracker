@@ -1,0 +1,161 @@
+#include "sc/settings.h"
+
+#include <limits.h>
+#include <string.h>
+
+#include "sc/assert.h"
+
+namespace sc {
+
+namespace {
+
+constexpr int32_t kMax = INT32_MAX;
+constexpr Layer R = Layer::Robot;
+constexpr Layer N = Layer::Run;
+
+// name, unit, layer, hasDefault, default, min, max.
+// Defaults exist only where a design document fixes the value:
+//  - lc_latency_us 0 and enc_latency_us 2200 (AS5600 filter settling time at
+//    its default setting): "Pairing each load cell sample with a dial angle".
+//  - enc_filter and the four SpreadCycle settings -1 = keep the chip's own
+//    default: "SpreadCycle settings and motor current".
+//  - auto_resume 0: "Initial state". It is a run default that the host sends
+//    for each run and that is saved with the run (dashboard document), so it
+//    is in the run layer.
+// Ranges are only what the meaning of the value allows (a sign is +1 or -1,
+// a time is not negative). Register field ranges are checked by the driver.
+const SettingDef kDefs[kKeyCount] = {
+    {"lc_cnt_per_mnm", "counts/mN.m", R, false, 0, 1, kMax},
+    {"lc_ref_tare", "counts", R, false, 0, INT32_MIN, kMax},
+    {"lc_tare_tol", "uN.m", R, false, 0, 0, kMax},
+    {"lc_latency_us", "us", R, true, 0, 0, kMax},
+    {"enc_latency_us", "us", R, true, 2200, 0, kMax},
+    {"enc_filter", "", R, true, -1, -1, 255},
+    {"step_sign", "", R, false, 0, -1, 1},
+    {"dial_sign", "", R, false, 0, -1, 1},
+    {"run_cur_ma", "mA", R, false, 0, 1, kMax},
+    {"hold_cur_ma", "mA", R, false, 0, 1, kMax},
+    {"chopper", "", R, false, 0, 0, 1},
+    {"sc_toff", "", R, true, -1, -1, 255},
+    {"sc_tbl", "", R, true, -1, -1, 255},
+    {"sc_hstrt", "", R, true, -1, -1, 255},
+    {"sc_hend", "", R, true, -1, -1, 255},
+    {"torque_lim_unm", "uN.m", R, false, 0, 1, kMax},
+    {"ferr_lim_mdeg", "mdeg", R, false, 0, 1, kMax},
+    {"feed_mnps", "0.001 number/s", R, false, 0, 1, kMax},
+    {"reset_mrps", "0.001 rev/s", R, false, 0, 1, kMax},
+    {"accel_sps2", "steps/s2", R, false, 0, 1, kMax},
+    {"lc_bad_max", "samples", R, false, 0, 1, kMax},
+    {"lc_age_ms", "ms", R, false, 0, 1, kMax},
+    {"enc_age_ms", "ms", R, false, 0, 1, kMax},
+    {"move_margin_ms", "ms", R, false, 0, 0, kMax},
+    {"resume_tol_mdeg", "mdeg", R, false, 0, 0, kMax},
+    {"auto_resume", "", N, true, 0, 0, 1},
+    {"grad", "graduations", N, false, 0, 1, 1000},
+    {"n_read", "readings", N, false, 0, 1, 9},
+    {"cr_mid_mnum", "0.001 number", N, false, 0, 0, kMax},
+    {"cr_span_mnum", "0.001 number", N, false, 0, 1, kMax},
+    {"rd_stop_unm", "uN.m", N, false, 0, 1, kMax},
+};
+
+}  // namespace
+
+Settings::Settings() {
+  for (size_t i = 0; i < kKeyCount; ++i) {
+    value_[i] = kDefs[i].def;
+    set_[i] = kDefs[i].hasDefault;
+  }
+}
+
+const SettingDef& Settings::def(Key k) {
+  SC_ASSERT(k < Key::Count);
+  const size_t i = static_cast<size_t>(k);
+  return kDefs[i < kKeyCount ? i : 0];
+}
+
+bool Settings::find(const char* name, Key& out) {
+  if (name == nullptr) {
+    return false;
+  }
+  for (size_t i = 0; i < kKeyCount; ++i) {
+    if (strcmp(name, kDefs[i].name) == 0) {
+      out = static_cast<Key>(i);
+      return true;
+    }
+  }
+  return false;
+}
+
+int32_t Settings::get(Key k) const {
+  const size_t i = static_cast<size_t>(k);
+  if (i >= kKeyCount || !set_[i]) {
+    return 0;
+  }
+  return value_[i];
+}
+
+Status Settings::set(Key k, int32_t value) {
+  const size_t i = static_cast<size_t>(k);
+  if (i >= kKeyCount) {
+    return Status::Invalid;
+  }
+  const SettingDef& d = kDefs[i];
+  if (value < d.min || value > d.max) {
+    return Status::Invalid;
+  }
+  // A sign is +1 or -1, never 0.
+  if ((k == Key::StepSign || k == Key::DialSign) && value == 0) {
+    return Status::Invalid;
+  }
+  value_[i] = value;
+  set_[i] = true;
+  return Status::Ok;
+}
+
+void Settings::unset(Key k) {
+  const size_t i = static_cast<size_t>(k);
+  if (i < kKeyCount) {
+    value_[i] = kDefs[i].def;
+    set_[i] = kDefs[i].hasDefault;
+  }
+}
+
+bool Settings::require(const Key* keys, size_t n, Key& missing) const {
+  if (keys == nullptr) {
+    return true;
+  }
+  for (size_t i = 0; i < n; ++i) {
+    if (!isSet(keys[i])) {
+      missing = keys[i];
+      return false;
+    }
+  }
+  return true;
+}
+
+void Settings::load(SettingsStore& store) {
+  for (size_t i = 0; i < kKeyCount; ++i) {
+    if (kDefs[i].layer != Layer::Robot) {
+      continue;
+    }
+    int32_t v = 0;
+    if (store.get(kDefs[i].name, v)) {
+      // A stored value outside the range is ignored: the key stays at its
+      // default or not set.
+      (void)set(static_cast<Key>(i), v);
+    }
+  }
+}
+
+Status Settings::save(Key k, SettingsStore& store) const {
+  const size_t i = static_cast<size_t>(k);
+  if (i >= kKeyCount || kDefs[i].layer != Layer::Robot) {
+    return Status::Invalid;
+  }
+  if (!set_[i]) {
+    return store.remove(kDefs[i].name);
+  }
+  return store.put(kDefs[i].name, value_[i]);
+}
+
+}  // namespace sc

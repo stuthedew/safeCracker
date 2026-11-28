@@ -1,0 +1,384 @@
+#include "sc/protocol.h"
+
+#include <ArduinoJson.h>
+#include <math.h>
+#include <string.h>
+
+#include "sc/assert.h"
+
+namespace sc {
+
+namespace {
+
+// Bump allocator over a fixed buffer, handed to ArduinoJson through its
+// documented Allocator interface (arduinojson.org/v7/api/jsondocument).
+// Each block is preceded by its size so that reallocate() can copy.
+class Arena : public ArduinoJson::Allocator {
+ public:
+  Arena(uint8_t* buf, size_t cap) : buf_(buf), cap_(cap) {}
+
+  void* allocate(size_t size) override {
+    const size_t need = kHeader + ((size + kAlign - 1) & ~(kAlign - 1));
+    if (used_ + need > cap_) {
+      return nullptr;
+    }
+    uint8_t* block = buf_ + used_;
+    used_ += need;
+    memcpy(block, &size, sizeof(size));
+    return block + kHeader;
+  }
+  void deallocate(void*) override {}
+  void* reallocate(void* ptr, size_t newSize) override {
+    if (ptr == nullptr) {
+      return allocate(newSize);
+    }
+    size_t oldSize = 0;
+    memcpy(&oldSize, static_cast<uint8_t*>(ptr) - kHeader, sizeof(oldSize));
+    if (newSize <= oldSize) {
+      return ptr;
+    }
+    void* fresh = allocate(newSize);
+    if (fresh != nullptr) {
+      memcpy(fresh, ptr, oldSize);
+    }
+    return fresh;
+  }
+
+ private:
+  static constexpr size_t kAlign = 8;
+  static constexpr size_t kHeader = 8;
+  uint8_t* buf_;
+  size_t cap_;
+  size_t used_ = 0;
+};
+
+int32_t toMilli(double v) { return static_cast<int32_t>(lround(v * 1000.0)); }
+
+bool readMilli(JsonObjectConst o, const char* name, int32_t& out) {
+  SC_ASSERT(name != nullptr);
+  JsonVariantConst v = o[name];
+  if (v.isNull()) {
+    return true;  // optional: the caller's default stays
+  }
+  if (!v.is<double>()) {
+    return false;
+  }
+  const double d = v.as<double>();
+  if (!(d > -2.0e6 && d < 2.0e6)) {
+    return false;
+  }
+  out = toMilli(d);
+  return true;
+}
+
+bool readInt(JsonObjectConst o, const char* name, int32_t& out, bool required) {
+  SC_ASSERT(name != nullptr);
+  JsonVariantConst v = o[name];
+  if (v.isNull()) {
+    return !required;
+  }
+  if (!v.is<int32_t>()) {
+    return false;
+  }
+  out = v.as<int32_t>();
+  return true;
+}
+
+bool parseCmd(JsonObjectConst o, Message& m) {
+  if (!o["id"].is<uint32_t>()) {
+    return false;
+  }
+  m.id = o["id"].as<uint32_t>();
+  m.hasId = true;
+  const char* op = o["op"] | "";
+  if (parseCommand(op, m.command)) {
+    m.op = Op::Packml;
+    return true;
+  }
+  if (strcmp(op, "mode") == 0) {
+    m.op = Op::Mode;
+    return parseMode(o["mode"] | "", m.mode);
+  }
+  if (strcmp(op, "jog") == 0) {
+    m.op = Op::Jog;
+    return readInt(o, "dir", m.dir, true) && (m.dir == 1 || m.dir == -1) &&
+           readMilli(o, "nps", m.mnps) && m.mnps >= 0;
+  }
+  if (strcmp(op, "dial") == 0) {
+    m.op = Op::Dial;
+    return o["n"].is<double>() && readMilli(o, "n", m.toMnum) && m.toMnum >= 0;
+  }
+  if (strcmp(op, "goto") == 0) {
+    m.op = Op::Goto;
+    return o["to"].is<double>() && readMilli(o, "to", m.toMnum) &&
+           m.toMnum >= 0 && readInt(o, "dir", m.dir, false) && m.dir >= -1 &&
+           m.dir <= 1 && readInt(o, "turns", m.turns, false) && m.turns >= 0 &&
+           m.turns <= 100;
+  }
+  if (strcmp(op, "read") == 0) {
+    m.op = Op::Read;
+    return o["to"].is<double>() && readMilli(o, "to", m.toMnum) &&
+           m.toMnum >= 0 && readInt(o, "dir", m.dir, true) &&
+           (m.dir == 1 || m.dir == -1) && readMilli(o, "nps", m.mnps) &&
+           m.mnps >= 0 && readMilli(o, "stop_mNm", m.stopUnm) && m.stopUnm >= 0;
+  }
+  const bool isSet = strcmp(op, "set") == 0;
+  if (isSet || strcmp(op, "unset") == 0) {
+    m.op = isSet ? Op::Set : Op::Unset;
+    const char* k = o["k"] | "";
+    const size_t n = strlen(k);
+    if (n == 0 || n >= sizeof(m.key)) {
+      return false;
+    }
+    memcpy(m.key, k, n + 1);
+    return !isSet || readInt(o, "v", m.value, true);
+  }
+  if (strcmp(op, "settings") == 0) {
+    m.op = Op::Settings;
+    return true;
+  }
+  return false;
+}
+
+}  // namespace
+
+ParseResult Parser::parse(const char* line, size_t len, Message& out) {
+  if (line == nullptr || len == 0) {
+    return ParseResult::BadJson;
+  }
+  if (len > kMaxLine) {
+    return ParseResult::TooLong;
+  }
+  Arena arena(arena_, sizeof(arena_));
+  JsonDocument doc(&arena);
+  if (deserializeJson(doc, line, len) != DeserializationError::Ok) {
+    return ParseResult::BadJson;
+  }
+  JsonObjectConst o = doc.as<JsonObjectConst>();
+  if (o.isNull()) {
+    return ParseResult::BadJson;
+  }
+  out = Message{};
+  const char* t = o["t"] | "";
+  if (strcmp(t, "hello") == 0) {
+    out.type = MsgType::Hello;
+    return readInt(o, "proto", out.proto, true) ? ParseResult::Ok
+                                                : ParseResult::BadField;
+  }
+  if (strcmp(t, "ping") == 0) {
+    out.type = MsgType::Ping;
+    if (!o["n"].is<uint32_t>()) {
+      return ParseResult::BadField;
+    }
+    out.n = o["n"].as<uint32_t>();
+    return ParseResult::Ok;
+  }
+  if (strcmp(t, "resend") == 0) {
+    out.type = MsgType::Resend;
+    if (!o["from"].is<uint32_t>()) {
+      return ParseResult::BadField;
+    }
+    out.from = o["from"].as<uint32_t>();
+    return ParseResult::Ok;
+  }
+  if (strcmp(t, "cmd") == 0) {
+    out.type = MsgType::Cmd;
+    return parseCmd(o, out) ? ParseResult::Ok : ParseResult::BadField;
+  }
+  return ParseResult::UnknownType;
+}
+
+// Gives the helper below access to the Reporter's buffers.
+struct ReporterAccess {
+  static void send(Reporter& r, JsonDocument& doc) {
+    const size_t need = measureJson(doc);
+    if (doc.overflowed() || need == 0 || need > kMaxLine) {
+      ++r.dropped_;
+      return;
+    }
+    const size_t n = serializeJson(doc, r.line_, sizeof(r.line_));
+    r.link_.writeLine(r.line_, n);
+  }
+  static uint8_t* arena(Reporter& r) { return r.arena_; }
+};
+
+namespace {
+double milli(int32_t v) { return static_cast<double>(v) / 1000.0; }
+}  // namespace
+
+#define SC_DOC(type)                                          \
+  Arena arena(ReporterAccess::arena(*this), kJsonArenaBytes); \
+  JsonDocument doc(&arena);                                   \
+  doc["t"] = type
+
+void Reporter::hello(const HelloInfo& h) {
+  SC_DOC("hello");
+  doc["proto"] = kProtocolVersion;
+  doc["fw"] = h.fw;
+  if (h.simulated) {
+    doc["sim"] = true;
+  }
+  JsonObject sensors = doc["sensors"].to<JsonObject>();
+  JsonObject a = sensors["angle"].to<JsonObject>();
+  a["name"] = h.angleName;
+  a["res"] = 360.0 / static_cast<double>(h.angleCountsPerRev);
+  a["lat_us"] = h.angleLatencyUs;
+  JsonObject l = sensors["load"].to<JsonObject>();
+  l["name"] = h.loadName;
+  l["res"] = 1;
+  l["lat_us"] = h.loadLatencyUs;
+  doc["log"] = h.logName;
+  doc["log_safe"] = h.logSurvivesPowerLoss;
+  doc["reset"] = h.resetReason;
+  ReporterAccess::send(*this, doc);
+}
+
+void Reporter::ack(uint32_t id, bool ok, const char* why) {
+  SC_DOC("ack");
+  doc["id"] = id;
+  doc["ok"] = ok;
+  if (why != nullptr) {
+    doc["why"] = why;
+  }
+  ReporterAccess::send(*this, doc);
+}
+
+void Reporter::done(uint32_t id, const char* why, uint32_t s0, uint32_t s1) {
+  SC_DOC("done");
+  doc["id"] = id;
+  doc["why"] = why;
+  doc["s0"] = s0;
+  doc["s1"] = s1;
+  ReporterAccess::send(*this, doc);
+}
+
+void Reporter::doneReading(uint32_t id, const char* why, uint32_t s0,
+                           uint32_t s1, const char* fit, bool hasCp,
+                           int32_t cpMnum) {
+  SC_DOC("done");
+  doc["id"] = id;
+  doc["why"] = why;
+  doc["s0"] = s0;
+  doc["s1"] = s1;
+  doc["fit"] = fit;
+  if (hasCp) {
+    doc["cp"] = milli(cpMnum);
+  }
+  ReporterAccess::send(*this, doc);
+}
+
+void Reporter::sample(const Sample& s) {
+  SC_DOC("d");
+  doc["s"] = s.seq;
+  doc["us"] = s.tUs;
+  doc["st"] = s.steps;
+  doc["a"] = milli(s.angleMdeg);
+  doc["raw"] = s.raw;
+  doc["f"] = s.flags;
+  ReporterAccess::send(*this, doc);
+}
+
+void Reporter::state(State st, UnitMode mode, uint32_t seq) {
+  SC_DOC("evt");
+  doc["code"] = "state";
+  doc["name"] = stateName(st);
+  doc["sv"] = static_cast<uint8_t>(st);
+  doc["mode"] = modeName(mode);
+  doc["s"] = seq;
+  ReporterAccess::send(*this, doc);
+}
+
+void Reporter::fault(Fault f, uint32_t bits, State st, uint32_t seq, int64_t us,
+                     int32_t angleMdeg, int32_t raw) {
+  SC_DOC("evt");
+  doc["code"] = "fault";
+  doc["fault"] = faultCode(f);
+  doc["bits"] = bits;
+  doc["state"] = stateName(st);
+  doc["s"] = seq;
+  doc["us"] = us;
+  doc["a"] = milli(angleMdeg);
+  doc["raw"] = raw;
+  ReporterAccess::send(*this, doc);
+}
+
+void Reporter::event(const char* code, uint32_t seq) {
+  SC_ASSERT(code != nullptr);
+  SC_DOC("evt");
+  doc["code"] = code;
+  doc["s"] = seq;
+  ReporterAccess::send(*this, doc);
+}
+
+void Reporter::eventValue(const char* code, uint32_t seq, const char* field,
+                          int32_t v) {
+  SC_ASSERT(code != nullptr && field != nullptr);
+  SC_DOC("evt");
+  doc["code"] = code;
+  doc["s"] = seq;
+  doc[field] = v;
+  ReporterAccess::send(*this, doc);
+}
+
+void Reporter::selfTest(bool driver, bool encoder, bool loadCell,
+                        int32_t noiseCounts, uint32_t seq) {
+  SC_DOC("evt");
+  doc["code"] = "self_test";
+  doc["s"] = seq;
+  doc["driver"] = driver;
+  doc["encoder"] = encoder;
+  doc["load_cell"] = loadCell;
+  doc["noise"] = noiseCounts;
+  ReporterAccess::send(*this, doc);
+}
+
+void Reporter::reading(int side, int index, const char* fit, bool hasCp,
+                       int32_t cpMnum, uint32_t seq) {
+  SC_ASSERT(side == 0 || side == 1);
+  SC_ASSERT(fit != nullptr);
+  SC_DOC("evt");
+  doc["code"] = "reading";
+  doc["s"] = seq;
+  doc["side"] = side == 0 ? "left" : "right";
+  doc["i"] = index;
+  doc["fit"] = fit;
+  if (hasCp) {
+    doc["cp"] = milli(cpMnum);
+  }
+  ReporterAccess::send(*this, doc);
+}
+
+void Reporter::position(int32_t midMnum, int32_t leftMnum, int32_t rightMnum,
+                        uint32_t seq) {
+  SC_DOC("evt");
+  doc["code"] = "position";
+  doc["s"] = seq;
+  doc["pos"] = milli(midMnum);
+  doc["left"] = milli(leftMnum);
+  doc["right"] = milli(rightMnum);
+  ReporterAccess::send(*this, doc);
+}
+
+void Reporter::pong(uint32_t n) {
+  SC_DOC("pong");
+  doc["n"] = n;
+  ReporterAccess::send(*this, doc);
+}
+
+void Reporter::setting(const SettingDef& d, bool isSet, int32_t value) {
+  SC_ASSERT(d.name != nullptr && d.unit != nullptr);
+  SC_DOC("set");
+  doc["k"] = d.name;
+  if (isSet) {
+    doc["v"] = value;
+  } else {
+    doc["v"] = nullptr;
+  }
+  doc["u"] = d.unit;
+  doc["layer"] = d.layer == Layer::Robot ? "robot" : "run";
+  ReporterAccess::send(*this, doc);
+}
+
+#undef SC_DOC
+
+}  // namespace sc

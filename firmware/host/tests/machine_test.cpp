@@ -1,0 +1,573 @@
+// The whole Core against the simulated lock: state activities, the fault
+// logic of every row of the Faults table, moves and one position's readings.
+#include <gtest/gtest.h>
+
+#include "helpers.h"
+
+namespace {
+
+using sc::Fault;
+using sc::State;
+using test::Rig;
+
+// After a fault: pulses stopped, driver disabled, latch set, state Aborted.
+void expectAborted(Rig& r, Fault f) {
+  ASSERT_TRUE(r.w().runUntil(State::Aborted, 200));
+  EXPECT_EQ(r.m().fault(), f) << sc::faultCode(r.m().fault());
+  EXPECT_FALSE(r.w().stepper.enabled());
+  EXPECT_FALSE(r.w().stepper.isRunning());
+  EXPECT_TRUE(r.w().stepper.latched());
+  EXPECT_EQ(r.w().stepper.enable(),
+            sc::Status::Latched);  // refused until Clear
+  JsonDocument d;
+  ASSERT_TRUE(r.last("evt", "fault", d));
+  EXPECT_STREQ(d["fault"], sc::faultCode(f));
+}
+
+TEST(PowerUp, GoesToIdleWithTheDriverDisabled) {
+  Rig r;
+  r.m().begin(sc::ResetReason::PowerOn);
+  EXPECT_EQ(r.m().state(), State::Stopped);
+  EXPECT_FALSE(r.w().stepper.enabled());  // F10
+  ASSERT_TRUE(r.w().runUntil(State::Idle, 2000));
+  EXPECT_FALSE(r.w().stepper.enabled());
+  JsonDocument d;
+  ASSERT_TRUE(r.last("evt", "self_test", d));
+  EXPECT_TRUE(d["driver"].as<bool>());
+  EXPECT_TRUE(d["encoder"].as<bool>());
+  EXPECT_TRUE(d["load_cell"].as<bool>());
+}
+
+TEST(PowerUp, WatchdogPanicAndBrownoutStartInAborted) {
+  for (sc::ResetReason reason :
+       {sc::ResetReason::Watchdog, sc::ResetReason::Panic,
+        sc::ResetReason::Brownout, sc::ResetReason::Other}) {
+    Rig r;
+    r.m().begin(reason);
+    r.w().runMs(500);
+    EXPECT_EQ(r.m().state(), State::Aborted);
+    EXPECT_EQ(r.m().fault(), Fault::ResetReason);
+    EXPECT_TRUE(r.cmd("\"op\":\"clear\""));
+    EXPECT_TRUE(r.w().runUntil(State::Stopped, 100));
+    EXPECT_FALSE(r.w().stepper.latched());
+  }
+}
+
+TEST(PowerUp, FailedSelfTestIsAFault) {
+  Rig r;
+  r.w().angle.magnetOk = false;
+  r.m().begin(sc::ResetReason::PowerOn);
+  r.w().runMs(300);
+  expectAborted(r, Fault::SelfTest);
+  // Clear is refused its way out while the magnet is still missing.
+  EXPECT_TRUE(r.cmd("\"op\":\"clear\""));
+  r.w().runMs(50);
+  EXPECT_EQ(r.m().state(), State::Aborted);
+  EXPECT_EQ(r.m().fault(), Fault::Encoder);
+  r.w().angle.magnetOk = true;
+  EXPECT_TRUE(r.cmd("\"op\":\"clear\""));
+  EXPECT_TRUE(r.w().runUntil(State::Stopped, 100));
+}
+
+TEST(Hello, ReportsVersionSensorsStateAndEverySetting) {
+  Rig r(sim::LockParams(), false);
+  r.toIdle();
+  r.w().capture.lines.clear();
+  r.w().send(R"({"t":"hello","proto":1})");
+  JsonDocument d;
+  ASSERT_EQ(deserializeJson(d, r.w().capture.lines[0]),
+            DeserializationError::Ok);
+  EXPECT_EQ(d["t"], "hello");
+  EXPECT_EQ(d["proto"], 1);
+  EXPECT_EQ(d["fw"], "sim");
+  EXPECT_TRUE(
+      d["sim"].as<bool>());  // lets the dashboard show "Simulated robot"
+  EXPECT_EQ(d["log"], "ram");
+  EXPECT_FALSE(d["log_safe"].as<bool>());
+  ASSERT_TRUE(r.last("evt", "state", d));
+  EXPECT_EQ(d["name"], "Idle");
+  EXPECT_EQ(d["sv"], 4);
+  EXPECT_EQ(d["mode"], "Production");
+  int settings = 0, unset = 0;
+  for (const std::string& line : r.w().capture.lines) {
+    if (deserializeJson(d, line) == DeserializationError::Ok &&
+        d["t"] == "set") {
+      ++settings;
+      unset += d["v"].isNull() ? 1 : 0;
+    }
+  }
+  EXPECT_EQ(settings, static_cast<int>(sc::kKeyCount));
+  EXPECT_GT(unset, 20);  // the unknown inputs are marked as not set
+}
+
+TEST(Settings, StartIsRefusedUntilEveryNeededSettingIsSet) {
+  Rig r(sim::LockParams(), false);
+  r.toIdle();
+  EXPECT_FALSE(r.cmd("\"op\":\"start\""));
+  EXPECT_EQ(r.lastWhy, "not_set:lc_cnt_per_mnm");
+  EXPECT_EQ(r.m().state(), State::Idle);
+  EXPECT_FALSE(r.w().stepper.enabled());
+}
+
+TEST(Settings, ChangeOnlyInIdleAndAreStored) {
+  Rig r;
+  r.toIdle();
+  EXPECT_TRUE(r.cmd("\"op\":\"set\",\"k\":\"torque_lim_unm\",\"v\":45000"));
+  EXPECT_EQ(r.w().store.values["torque_lim_unm"], 45000);
+  EXPECT_EQ(r.w().flash.depth, 0);  // the flash mutex was released
+  EXPECT_FALSE(r.cmd("\"op\":\"set\",\"k\":\"nonsense\",\"v\":1"));
+  EXPECT_EQ(r.lastWhy, "unknown_key");
+  EXPECT_FALSE(r.cmd("\"op\":\"set\",\"k\":\"chopper\",\"v\":7"));
+  EXPECT_EQ(r.lastWhy, "out_of_range");
+  r.w().store.failWrites = true;
+  EXPECT_FALSE(r.cmd("\"op\":\"set\",\"k\":\"torque_lim_unm\",\"v\":46000"));
+  EXPECT_EQ(r.lastWhy, "store_failed");
+  r.w().store.failWrites = false;
+  EXPECT_TRUE(r.cmd("\"op\":\"stop\""));
+  ASSERT_TRUE(r.w().runUntil(State::Stopped, 100));
+  EXPECT_FALSE(r.cmd("\"op\":\"set\",\"k\":\"torque_lim_unm\",\"v\":45000"));
+  EXPECT_EQ(r.lastWhy, "wrong_state");
+}
+
+TEST(Commands, RefusedWithAReasonInTheWrongState) {
+  Rig r;
+  r.toIdle();
+  EXPECT_FALSE(r.cmd("\"op\":\"hold\""));
+  EXPECT_EQ(r.lastWhy, "wrong_state");
+  EXPECT_FALSE(
+      r.cmd("\"op\":\"mode\",\"mode\":\"manual\""));  // only in Stopped
+  EXPECT_FALSE(r.cmd("\"op\":\"jog\",\"dir\":1"));    // only in Manual Execute
+  EXPECT_FALSE(r.cmd("\"op\":\"clear\""));
+  r.w().send("this is not json");
+  EXPECT_EQ(r.m().badLines(), 1u);
+  // A command that cannot be understood is refused by its id.
+  EXPECT_FALSE(r.cmd("\"op\":\"fly\""));
+  EXPECT_EQ(r.lastWhy, "bad_command");
+  EXPECT_EQ(r.m().badLines(), 2u);
+}
+
+TEST(Manual, JogStopsWhenTheButtonIsReleased) {
+  Rig r;
+  r.toManualExecute();
+  EXPECT_TRUE(r.w().stepper.enabled());
+  const double start = r.w().angle.dialDeg;
+  for (int i = 0; i < 10;
+       ++i) {  // the dashboard repeats the command while held
+    EXPECT_TRUE(r.cmd("\"op\":\"jog\",\"dir\":1,\"nps\":1.0"));
+    r.w().runMs(100);
+  }
+  EXPECT_TRUE(r.w().stepper.isRunning());
+  EXPECT_NEAR(r.w().angle.dialDeg - start, 3.6, 0.4);  // 1 number/s for 1 s
+  r.keepAlive(400);  // no repeat for longer than the 300 ms hold-to-run timeout
+  EXPECT_FALSE(r.w().stepper.isRunning());
+  JsonDocument d;
+  ASSERT_TRUE(r.last("done", nullptr, d));
+  EXPECT_EQ(d["why"], "released");
+  EXPECT_EQ(r.w().flash.depth, 0);
+  EXPECT_FALSE(r.cmd("\"op\":\"jog\",\"dir\":1,\"nps\":500"));
+  EXPECT_EQ(r.lastWhy, "too_fast");
+}
+
+TEST(Manual, HostHeartbeatTimeoutStopsHostCommandedMotion) {
+  Rig r;
+  r.toManualExecute();
+  EXPECT_TRUE(r.cmd("\"op\":\"goto\",\"to\":50,\"dir\":1,\"turns\":3"));
+  r.w().runMs(900);
+  EXPECT_TRUE(r.w().stepper.isRunning());
+  r.w().runMs(1000);  // more than 1 s without a message, then the deceleration
+  EXPECT_FALSE(r.w().stepper.isRunning());
+  JsonDocument d;
+  ASSERT_TRUE(r.last("done", nullptr, d));
+  EXPECT_EQ(d["why"], "heartbeat");
+  EXPECT_EQ(r.m().state(), State::Execute);  // not a fault
+}
+
+TEST(Manual, GoToNumberAndDialPosition) {
+  Rig r;
+  r.toManualExecute();
+  EXPECT_TRUE(r.cmd("\"op\":\"goto\",\"to\":25,\"dir\":1,\"turns\":1"));
+  r.keepAlive(4000);
+  EXPECT_FALSE(r.w().stepper.isRunning());
+  EXPECT_NEAR(r.w().angle.dialDeg, 360.0 + 90.0, 0.2);
+  EXPECT_NEAR(r.m().dialMnum(), 25000, 60);
+  EXPECT_TRUE(r.cmd("\"op\":\"goto\",\"to\":90,\"dir\":-1"));
+  r.keepAlive(3000);
+  EXPECT_NEAR(r.w().angle.dialDeg, 360.0 - 36.0, 0.2);
+  EXPECT_TRUE(r.cmd("\"op\":\"dial\",\"n\":0"));  // Set zero
+  EXPECT_NEAR(r.m().dialMnum(), 0, 30);
+  EXPECT_FALSE(r.cmd("\"op\":\"goto\",\"to\":100"));
+  EXPECT_EQ(r.lastWhy, "out_of_range");
+}
+
+TEST(Manual, ReadingFindsTheContactPoint) {
+  Rig r;
+  r.toManualExecute();
+  EXPECT_TRUE(r.cmd("\"op\":\"goto\",\"to\":15"));
+  r.keepAlive(1500);
+  EXPECT_TRUE(r.cmd("\"op\":\"read\",\"to\":22,\"dir\":1,\"stop_mNm\":2.0"));
+  r.keepAlive(9000);
+  JsonDocument d;
+  ASSERT_TRUE(r.last("done", nullptr, d));
+  EXPECT_EQ(d["why"], "torque_stop");
+  EXPECT_EQ(d["fit"], "ok");
+  // The design asks for a contact point within 0.45 degree (0.125 number).
+  EXPECT_NEAR(d["cp"].as<double>(), 20.0, 0.125);
+}
+
+// A reading ends on the rise above its own baseline, so the same stop setting
+// works whatever the free-running drag of the lock is.
+TEST(Manual, ReadingStopDoesNotDependOnDrag) {
+  for (const double drag : {2.0, 20.0, 45.0}) {
+    sim::LockParams p;
+    p.dragMnm = drag;
+    Rig r(p);
+    r.toManualExecute();
+    EXPECT_TRUE(r.cmd("\"op\":\"goto\",\"to\":15"));
+    r.keepAlive(1500);
+    EXPECT_TRUE(r.cmd("\"op\":\"read\",\"to\":25,\"dir\":1,\"stop_mNm\":2.0"));
+    r.keepAlive(9000);
+    JsonDocument d;
+    ASSERT_TRUE(r.last("done", nullptr, d)) << drag;
+    EXPECT_EQ(d["why"], "torque_stop") << drag;
+    EXPECT_EQ(d["fit"], "ok") << drag;
+    EXPECT_NEAR(d["cp"].as<double>(), 20.0, 0.125) << drag;
+  }
+}
+
+// With no contact point inside the travel, the reading ends at its target and
+// the fit reports that it found none.
+TEST(Manual, ReadingWithoutAContactPointEndsAtItsTarget) {
+  Rig r;
+  r.toManualExecute();
+  EXPECT_TRUE(r.cmd("\"op\":\"goto\",\"to\":12"));
+  r.keepAlive(1500);
+  EXPECT_TRUE(r.cmd("\"op\":\"read\",\"to\":18,\"dir\":1,\"stop_mNm\":2.0"));
+  r.keepAlive(9000);
+  JsonDocument d;
+  ASSERT_TRUE(r.last("done", nullptr, d));
+  EXPECT_EQ(d["why"], "target");
+  EXPECT_EQ(d["fit"], "no_contact");
+}
+
+TEST(Faults, TorqueLimitActsWithinOneSample) {
+  sim::LockParams p;
+  p.hardStopDeg = 100.0;  // 200 mN.m per degree past it; the limit is 60 mN.m
+  Rig r(p);
+  r.toManualExecute();
+  // A turn at the measurement feed rate that meets the hard stop.
+  EXPECT_TRUE(r.cmd("\"op\":\"read\",\"to\":40,\"dir\":1,\"stop_mNm\":1000"));
+  for (int i = 0; i < 60000 && r.m().state() == State::Execute; ++i) {
+    if (i % 250 == 0) r.w().send("{\"t\":\"ping\",\"n\":1}");
+    r.w().step();
+  }
+  expectAborted(r, Fault::TorqueLimit);
+  // (60 - 20 drag) / 200 = 0.2 degree to the limit, plus at most one sample
+  // period of travel (0.045 degree) and the pairing delay.
+  EXPECT_LT(r.w().angle.dialDeg, 100.0 + 0.2 + 0.045 + 0.01);
+  EXPECT_EQ(r.w().flash.depth, 0);
+}
+
+TEST(Faults, TorqueLimitIsTwoSided) {
+  Rig r;
+  r.toManualExecute();
+  // A load on the other side of the reference tare value.
+  r.w().lock.tareCounts -= 61 * 17000;
+  r.w().runMs(30);
+  expectAborted(r, Fault::TorqueLimit);
+}
+
+TEST(Faults, FollowingErrorWhenTheMotorStalls) {
+  sim::LockParams p;
+  p.hardStopDeg = 100.0;
+  p.stallMnm = 40.0;  // the motor stalls before the torque limit of 60 mN.m
+  Rig r(p);
+  r.toManualExecute();
+  EXPECT_TRUE(r.cmd("\"op\":\"goto\",\"to\":40,\"dir\":1"));
+  r.w().runMs(3000);
+  expectAborted(r, Fault::FollowingError);
+  EXPECT_LT(r.w().angle.dialDeg, 100.5);
+}
+
+TEST(Faults, LoadCellDataRepeatedBadSamples) {
+  Rig r;
+  r.toManualExecute();
+  r.w().loadCell.readResult = sc::Status::Invalid;
+  r.w().runMs(100);
+  expectAborted(r, Fault::LoadCellData);
+}
+
+TEST(Faults, LoadCellSilentIsCaughtByTheEncoderTask) {
+  Rig r;
+  r.toManualExecute();
+  r.w().loadCellRuns = false;
+  r.w().runMs(100);  // lc_age_ms is 50
+  expectAborted(r, Fault::LoadCellData);
+}
+
+TEST(Faults, EncoderReadErrorAndStuckEncoderTask) {
+  {
+    Rig r;
+    r.toManualExecute();
+    r.w().angle.readResult = sc::Status::Timeout;
+    r.w().runMs(5);
+    expectAborted(r, Fault::Encoder);
+  }
+  {
+    Rig r;
+    r.toManualExecute();
+    r.w().encoderRuns = false;  // caught by the Load cell task
+    r.w().runMs(40);
+    expectAborted(r, Fault::Encoder);
+  }
+}
+
+TEST(Faults, DriverFlagsAndCommunication) {
+  {
+    Rig r;
+    r.toManualExecute();
+    r.w().stepper.status.shortToGround = true;
+    r.w().runMs(1100);  // polled every 1 s
+    expectAborted(r, Fault::Driver);
+  }
+  {
+    Rig r;
+    r.toManualExecute();
+    r.w().stepper.statusResult = sc::Status::Timeout;
+    r.w().runMs(1100);
+    expectAborted(r, Fault::DriverComm);
+  }
+  {
+    Rig r;  // checked before every move as well
+    r.toManualExecute();
+    r.w().stepper.status.overtemp = true;
+    EXPECT_FALSE(r.cmd("\"op\":\"jog\",\"dir\":1"));
+    expectAborted(r, Fault::Driver);
+  }
+  {
+    Rig r;  // the overtemperature prewarning is a warning only
+    r.toManualExecute();
+    r.w().stepper.status.overtempWarning = true;
+    r.w().runMs(1100);
+    EXPECT_EQ(r.m().state(), State::Execute);
+    JsonDocument d;
+    EXPECT_TRUE(r.last("evt", "otpw", d));
+  }
+}
+
+TEST(Faults, DriverResetIsRewrittenInClearing) {
+  Rig r;
+  r.toManualExecute();
+  r.w().stepper.status.reset = true;  // GSTAT reset: registers at reset values
+  r.w().runMs(1100);
+  expectAborted(r, Fault::Driver);
+  const int before = r.w().stepper.configureCount;
+  EXPECT_TRUE(r.cmd("\"op\":\"clear\""));
+  ASSERT_TRUE(r.w().runUntil(State::Stopped, 100));
+  EXPECT_EQ(r.w().stepper.configureCount, before + 1);
+  EXPECT_EQ(r.w().stepper.lastConfig.runCurrentMa, 900);
+  EXPECT_FALSE(r.w().stepper.latched());
+  EXPECT_FALSE(r.w().stepper.enabled());
+}
+
+TEST(Faults, HardwareStopButtonLatchesUntilReleasedAndCleared) {
+  Rig r;
+  r.toManualExecute();
+  r.w().stepper.stopButton = true;
+  r.w().runMs(5);
+  expectAborted(r, Fault::StopButton);
+  EXPECT_TRUE(r.cmd("\"op\":\"clear\""));
+  r.w().runMs(50);
+  EXPECT_EQ(r.m().state(), State::Aborted);  // still pressed
+  r.w().stepper.stopButton = false;
+  EXPECT_TRUE(r.cmd("\"op\":\"clear\""));
+  EXPECT_TRUE(r.w().runUntil(State::Stopped, 100));
+}
+
+TEST(Faults, MotionTimeout) {
+  Rig r;
+  r.toManualExecute();
+  EXPECT_TRUE(r.cmd("\"op\":\"goto\",\"to\":50,\"dir\":1"));
+  r.keepAlive(200);
+  // The step generator keeps running past the end of the move.
+  for (int i = 0; i < 12 && r.m().state() == State::Execute; ++i) {
+    EXPECT_EQ(r.w().stepper.runForward(), sc::Status::Ok);
+    r.keepAlive(500);
+  }
+  expectAborted(r, Fault::MotionTimeout);
+}
+
+TEST(Faults, SampleLogWriteFailure) {
+  Rig r;
+  r.toManualExecute();
+  r.w().log.fail = true;
+  r.keepAlive(100);
+  expectAborted(r, Fault::SampleLog);
+}
+
+TEST(Faults, TareFarFromTheReferenceTareValue) {
+  Rig r;
+  r.toIdle();
+  r.runSettings();
+  r.w().lock.tareCounts += 55 * 17000;  // 55 mN.m off; the tolerance is 50
+  EXPECT_TRUE(r.cmd("\"op\":\"stop\""));
+  ASSERT_TRUE(r.w().runUntil(State::Stopped, 100));
+  EXPECT_TRUE(r.cmd("\"op\":\"mode\",\"mode\":\"manual\""));
+  EXPECT_TRUE(r.cmd("\"op\":\"reset\""));
+  ASSERT_TRUE(r.w().runUntil(State::Idle, 2000));
+  EXPECT_TRUE(r.cmd("\"op\":\"start\""));
+  r.w().runMs(1500);
+  expectAborted(r, Fault::Tare);
+}
+
+TEST(Faults, AbortCommandAndSecondStop) {
+  Rig r;
+  r.toManualExecute();
+  EXPECT_TRUE(r.cmd("\"op\":\"goto\",\"to\":50,\"dir\":1,\"turns\":5"));
+  r.w().runMs(600);
+  // Stop: controlled stop, then driver disabled. A second Stop disables at
+  // once.
+  EXPECT_TRUE(r.cmd("\"op\":\"stop\""));
+  r.w().runMs(2);
+  EXPECT_EQ(r.m().state(), State::Stopping);
+  EXPECT_TRUE(r.w().stepper.isRunning());
+  EXPECT_TRUE(r.cmd("\"op\":\"stop\""));
+  EXPECT_FALSE(r.w().stepper.enabled());
+  EXPECT_FALSE(r.w().stepper.isRunning());
+  ASSERT_TRUE(r.w().runUntil(State::Stopped, 100));
+  EXPECT_TRUE(r.cmd("\"op\":\"abort\""));
+  ASSERT_TRUE(r.w().runUntil(State::Aborted, 100));
+  EXPECT_TRUE(r.w().stepper.latched());
+  EXPECT_FALSE(r.cmd("\"op\":\"reset\""));  // only Clear leaves Aborted
+  EXPECT_TRUE(r.cmd("\"op\":\"clear\""));
+  EXPECT_TRUE(r.w().runUntil(State::Stopped, 100));
+}
+
+TEST(Sampling, EverySampleIsNumberedLoggedAndResendable) {
+  Rig r;
+  r.toIdle();
+  r.w().capture.lines.clear();
+  r.w().runMs(1000);
+  int n = 0;
+  int64_t prev = -1;
+  JsonDocument d;
+  for (const std::string& line : r.w().capture.lines) {
+    if (deserializeJson(d, line) != DeserializationError::Ok || d["t"] != "d")
+      continue;
+    const int64_t seq = d["s"].as<int64_t>();
+    if (prev >= 0) {
+      EXPECT_EQ(seq, prev + 1);  // no sample lost
+    }
+    prev = seq;
+    ++n;
+  }
+  EXPECT_EQ(n, 80);  // F3: 80 samples per second
+  sc::Sample s{};
+  EXPECT_EQ(r.w().log.read(static_cast<uint32_t>(prev), s), sc::Status::Ok);
+  r.w().capture.lines.clear();
+  r.w().send("{\"t\":\"resend\",\"from\":" + std::to_string(prev - 9) + "}");
+  EXPECT_EQ(r.w().capture.lines.size(), 10u);
+}
+
+TEST(Sampling, SamplesAfterAReversalAreMarkedNotForFitting) {
+  Rig r;
+  r.toManualExecute();
+  EXPECT_TRUE(r.cmd("\"op\":\"goto\",\"to\":10,\"dir\":1"));
+  r.keepAlive(3000);
+  r.w().capture.lines.clear();
+  EXPECT_TRUE(r.cmd("\"op\":\"goto\",\"to\":5,\"dir\":-1"));
+  r.keepAlive(3000);
+  JsonDocument d;
+  double first = NAN, lastMarked = NAN;
+  for (const std::string& line : r.w().capture.lines) {
+    if (deserializeJson(d, line) != DeserializationError::Ok || d["t"] != "d")
+      continue;
+    if (isnan(first)) first = d["a"].as<double>();
+    if ((d["f"].as<int>() & sc::kFlagNotForFit) != 0)
+      lastMarked = d["a"].as<double>();
+  }
+  // Marked until the encoder has moved 1 degree, and not much longer.
+  EXPECT_NEAR(first - lastMarked, 1.0, 0.2);
+}
+
+TEST(Production, OnePositionGivesBothContactPoints) {
+  Rig r;
+  r.toProductionIdle();
+  EXPECT_TRUE(r.cmd("\"op\":\"start\"")) << r.lastWhy;
+  ASSERT_TRUE(r.w().runUntil(State::Complete, 120000));  // no host needed (F8)
+  EXPECT_FALSE(r.w().stepper.enabled());
+  JsonDocument d;
+  ASSERT_TRUE(r.last("evt", "position", d));
+  EXPECT_NEAR(d["left"].as<double>(), 10.0, 0.125);
+  EXPECT_NEAR(d["right"].as<double>(), 20.0, 0.125);
+  // Every single reading, not only the median, is within the requirement.
+  int readings = 0;
+  for (const std::string& line : r.w().capture.lines) {
+    if (deserializeJson(d, line) != DeserializationError::Ok ||
+        d["code"] != "reading")
+      continue;
+    EXPECT_EQ(d["fit"], "ok");
+    EXPECT_NEAR(d["cp"].as<double>(), d["side"] == "left" ? 10.0 : 20.0, 0.125)
+        << line;
+    ++readings;
+  }
+  EXPECT_EQ(readings, 6);  // 3 readings per contact point, 2 contact points
+  EXPECT_EQ(r.w().flash.depth, 0);
+  EXPECT_GT(r.w().flash.locks, 10);  // the flash mutex was held for every move
+  EXPECT_TRUE(r.cmd("\"op\":\"reset\""));  // End run
+  EXPECT_TRUE(r.w().runUntil(State::Idle, 2000));
+}
+
+TEST(Production, StartNeedsTheDialPosition) {
+  Rig r;
+  r.toIdle();
+  r.runSettings();
+  EXPECT_FALSE(r.cmd("\"op\":\"start\""));
+  EXPECT_EQ(r.lastWhy, "dial_position_not_set");
+}
+
+TEST(Production, HoldKeepsTheDriverEnabledAndUnholdResumes) {
+  Rig r;
+  r.toProductionIdle();
+  EXPECT_TRUE(r.cmd("\"op\":\"start\""));
+  ASSERT_TRUE(r.w().runUntil(State::Execute, 3000));
+  r.w().runMs(4000);  // in the middle of a reading
+  EXPECT_TRUE(r.cmd("\"op\":\"hold\""));
+  ASSERT_TRUE(r.w().runUntil(State::Held, 500));
+  EXPECT_TRUE(r.w().stepper.enabled());  // stop category 2
+  EXPECT_FALSE(r.w().stepper.isRunning());
+  EXPECT_EQ(r.w().flash.depth, 0);
+  r.w().runMs(5000);
+  EXPECT_TRUE(r.cmd("\"op\":\"unhold\""));
+  ASSERT_TRUE(r.w().runUntil(State::Complete, 120000));
+  JsonDocument d;
+  ASSERT_TRUE(r.last("evt", "position", d));
+  EXPECT_NEAR(d["right"].as<double>(), 20.0, 0.125);
+}
+
+TEST(Production, DialMovedWhileHeldIsAFaultOnUnhold) {
+  Rig r;
+  r.toProductionIdle();
+  EXPECT_TRUE(r.cmd("\"op\":\"start\""));
+  ASSERT_TRUE(r.w().runUntil(State::Execute, 3000));
+  EXPECT_TRUE(r.cmd("\"op\":\"hold\""));
+  ASSERT_TRUE(r.w().runUntil(State::Held, 500));
+  // Held: the following error check is live, so a moved dial is caught there.
+  r.w().dialOffsetDeg += 5.0;
+  r.w().runMs(10);
+  expectAborted(r, Fault::FollowingError);
+}
+
+TEST(Production, StopDuringARunDisablesTheDriver) {
+  Rig r;
+  r.toProductionIdle();
+  EXPECT_TRUE(r.cmd("\"op\":\"start\""));
+  ASSERT_TRUE(r.w().runUntil(State::Execute, 3000));
+  r.w().runMs(3000);
+  EXPECT_TRUE(r.cmd("\"op\":\"stop\""));
+  ASSERT_TRUE(r.w().runUntil(State::Stopped, 500));
+  EXPECT_FALSE(r.w().stepper.enabled());  // stop category 1
+  EXPECT_FALSE(r.w().stepper.latched());
+  EXPECT_EQ(r.w().flash.depth, 0);
+}
+
+}  // namespace

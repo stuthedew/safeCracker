@@ -1,0 +1,94 @@
+// Settings: robot settings (kept in non-volatile storage) and run settings
+// (the copy of the lock profile and run defaults sent before Start).
+// Design: docs/firmware-architecture.md, "Settings storage".
+//
+// All values are 32-bit integers in the unit named in the table, so the
+// time-critical tasks never need floating point. A setting whose value the
+// design does not know has no default: it reads as not set, and the firmware
+// refuses the action that needs it (F20).
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+
+#include "sc/hal.h"
+
+namespace sc {
+
+enum class Key : uint8_t {
+  // Robot settings
+  LcCountsPerMnm,  // load cell calibration factor
+  LcRefTare,       // reference tare value
+  LcTareTol,       // largest allowed distance of the run tare from it
+  LcLatencyUs,
+  EncLatencyUs,
+  EncFilter,
+  StepSign,  // +1 or -1: encoder direction for a positive step
+  DialSign,  // +1 or -1: encoder direction for rising dial numbers
+  RunCurrentMa,
+  HoldCurrentMa,
+  Chopper,
+  ScToff,
+  ScTbl,
+  ScHstrt,
+  ScHend,
+  TorqueLimitUnm,
+  FerrLimitMdeg,  // following error limit
+  FeedMnps,       // measurement feed rate
+  ResetSpeedMrps,
+  AccelSps2,
+  LcBadMax,  // consecutive bad samples that make a fault
+  LcAgeMs,   // newest load cell sample older than this is a fault
+  EncAgeMs,
+  MoveMarginMs,   // motion timeout margin
+  ResumeTolMdeg,  // dial angle tolerance when a held run resumes
+  AutoResume,     // run layer: resume by itself after a power loss
+  // Run settings
+  Graduations,
+  ReadingsPerPoint,
+  CrMidMnum,    // middle of the contact region
+  CrSpanMnum,   // farthest travel from the middle in one reading
+  ReadStopUnm,  // torque rise above a reading's baseline that ends it
+  Count
+};
+constexpr size_t kKeyCount = static_cast<size_t>(Key::Count);
+
+enum class Layer : uint8_t { Robot, Run };
+
+struct SettingDef {
+  const char* name;  // at most 15 characters (NVS key limit)
+  const char* unit;
+  Layer layer;
+  bool hasDefault;
+  int32_t def;
+  int32_t min;
+  int32_t max;
+};
+
+class Settings {
+ public:
+  Settings();
+
+  static const SettingDef& def(Key k);
+  static bool find(const char* name, Key& out);
+
+  bool isSet(Key k) const { return set_[static_cast<size_t>(k)]; }
+  // Value of a set key. Calling it for a key that is not set is a logic
+  // error and returns 0; callers check isSet() or require() first.
+  int32_t get(Key k) const;
+  // Status::Invalid when the value is outside the key's range.
+  Status set(Key k, int32_t value);
+  void unset(Key k);
+  // Returns false and the first missing key when any key in `keys` is not set.
+  bool require(const Key* keys, size_t n, Key& missing) const;
+
+  // Reads every robot setting from the store (at initialization only).
+  void load(SettingsStore& store);
+  // Writes one robot setting. The caller holds the flash mutex.
+  Status save(Key k, SettingsStore& store) const;
+
+ private:
+  int32_t value_[kKeyCount];
+  bool set_[kKeyCount];
+};
+
+}  // namespace sc

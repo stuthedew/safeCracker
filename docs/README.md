@@ -11,3 +11,5 @@ The working documents live as Claude Docs. Each link opens the current version.
 | [Biology/engineering review](https://claude.ai/artifact/7V6zNvJhshKekn5JUribr6) | Ideas borrowed from biological touch sensing, checked against the physics |
 | [Reasoning pitfalls](https://claude.ai/artifact/ACBAZtmpjqrcg8ok8aGggh) | Known reasoning biases and the countermeasures used in this project |
 | [Price survey](https://claude.ai/artifact/QbSBPGkbgPH65UuH9Y2AaH) | Typical Adafruit/SparkFun prices per part type, used as the cost yardstick |
+
+The firmware that implements the firmware architecture is in [`firmware/`](../firmware/README.md).
