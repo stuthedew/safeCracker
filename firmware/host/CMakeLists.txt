@@ -94,7 +94,19 @@ target_include_directories(safecracker_tests PRIVATE sim tests)
 target_link_libraries(safecracker_tests PRIVATE safecracker_core safecracker_devices GTest::gtest GTest::gtest_main)
 target_compile_options(safecracker_tests PRIVATE ${SAFECRACKER_WARNINGS})
 include(GoogleTest)
-gtest_discover_tests(safecracker_tests)
+# Every line the firmware writes in a unit test goes to a wire log, which the
+# protocol schema test reads (sim::unitWireLog in sim/sim.h). The log is
+# emptied before the unit tests of a run.
+set(SAFECRACKER_WIRE_DIR ${CMAKE_BINARY_DIR}/wire)
+set(SAFECRACKER_UNIT_WIRE ${SAFECRACKER_WIRE_DIR}/unit.wire)
+file(MAKE_DIRECTORY ${SAFECRACKER_WIRE_DIR})
+add_test(NAME unit_wire_reset
+  COMMAND ${CMAKE_COMMAND} -E rm -f ${SAFECRACKER_UNIT_WIRE})
+set_tests_properties(unit_wire_reset PROPERTIES FIXTURES_SETUP unit_wire_reset)
+gtest_discover_tests(safecracker_tests PROPERTIES
+  ENVIRONMENT SAFECRACKER_WIRE_LOG_DIR=${SAFECRACKER_WIRE_DIR}
+  FIXTURES_REQUIRED unit_wire_reset
+  FIXTURES_SETUP unit_wire)
 
 # The simulator test speaks the real protocol to the simulator over TCP.
 find_package(Python3 COMPONENTS Interpreter)
@@ -102,6 +114,20 @@ if(Python3_FOUND)
   add_test(NAME sil_protocol
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/sil_test.py
             $<TARGET_FILE:safecracker_simulator>)
+  # The simulator test writes every line it sends and receives to a wire
+  # log, and the unit tests write every line the firmware sends to another.
+  # The schema test then checks each line against the protocol's JSON Schema
+  # (docs/firmware/protocol-schema.md). Exit code 77: jsonschema is not
+  # installed here.
+  set(SAFECRACKER_SIL_WIRE ${SAFECRACKER_WIRE_DIR}/sil.wire)
+  set_tests_properties(sil_protocol PROPERTIES
+    ENVIRONMENT SAFECRACKER_WIRE_LOG=${SAFECRACKER_SIL_WIRE}
+    FIXTURES_SETUP sil_wire)
+  add_test(NAME schema_protocol
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/schema_test.py
+            --wire ${SAFECRACKER_SIL_WIRE} --wire ${SAFECRACKER_UNIT_WIRE})
+  set_tests_properties(schema_protocol PROPERTIES
+    FIXTURES_REQUIRED "sil_wire;unit_wire" SKIP_RETURN_CODE 77)
   # The tool that signs update images. Exit code 77: the Python package it
   # needs is not installed here.
   add_test(NAME update_key
