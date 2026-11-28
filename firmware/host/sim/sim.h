@@ -11,11 +11,13 @@
 #include <stdlib.h>
 
 #include <map>
+#include <optional>
 #include <random>
 #include <string>
 #include <vector>
 
 #include "SafecrackerCore.h"
+#include "lock_model.h"
 #include "safecracker/devices/sample_ring.h"
 #include "safecracker/devices/tmc2209.h"
 
@@ -42,6 +44,10 @@ struct LockParams {
   double countsPerMnm = 17000.0;
   int32_t tareCounts = 123456;
   uint32_t seed = 1;
+  // Set: the wheel-pack model (lock_model.h) gives the torque instead of
+  // the contact region and hard stop above, and its noiseMnm replaces
+  // noiseMnm.
+  std::optional<LockModelParams> wheelPack;
 };
 
 class SimClock : public safecracker::Clock {
@@ -464,6 +470,7 @@ class World {
     (void)links.add(link != nullptr ? *link : capture);
     safecracker::RecoveryReport report{};
     (void)log.open(report);  // a blank store: the ring is formatted
+    if (p.wheelPack) wheelPack.emplace(*p.wheelPack);
   }
 
   // Torque the lock puts on the dial at `deg` while it turns in `dir`.
@@ -492,14 +499,17 @@ class World {
       // disabled motor holds no torque, so the drag left in the drive relaxes.
       if (!stepper.enabled()) {
         lastDir_ = 0;
+        if (wheelPack) wheelPack->relax();
       }
       const double motorDeg = stepper.position() * 360.0 / kStepsPerRev;
       const double want = motorDeg + dialOffsetDeg;
       const int dir =
           want > angle.dialDeg ? 1 : (want < angle.dialDeg ? -1 : lastDir_);
-      const double torque = torqueMnm(want, dir);
+      const double torque =
+          wheelPack ? wheelPack->peekTorque(want) : torqueMnm(want, dir);
       if (fabs(torque) <= lock.stallMnm) {
         angle.dialDeg = want;
+        if (wheelPack) (void)wheelPack->turnTo(want);
         torque_ = torque;
         lastDir_ = dir;
       } else {
@@ -508,7 +518,8 @@ class World {
         torque_ = copysign(lock.stallMnm, torque);
       }
       if (physicsUs_ % kLoadCellPeriodUs == 0 && loadCellRuns) {
-        std::normal_distribution<double> noise(0.0, lock.noiseMnm);
+        std::normal_distribution<double> noise(
+            0.0, wheelPack ? wheelPack->params().noiseMnm : lock.noiseMnm);
         loadCell.value =
             lock.tareCounts + static_cast<int32_t>(lround(
                                   (torque_ + noise(rng_)) * lock.countsPerMnm));
@@ -561,8 +572,9 @@ class World {
   SimStepper stepper;
   SimAngle angle;
   SimLoadCell loadCell;
-  bool encoderRuns = true;   // false: the Encoder task is stuck
-  bool loadCellRuns = true;  // false: the load cell gives no data
+  std::optional<LockModel> wheelPack;  // set from LockParams::wheelPack
+  bool encoderRuns = true;             // false: the Encoder task is stuck
+  bool loadCellRuns = true;            // false: the load cell gives no data
   double dialOffsetDeg = 0;
 
  private:
@@ -587,8 +599,11 @@ class World {
 
 // Settings for the simulated lock above, so a simulator session or a test can
 // start without typing them. They belong to the simulator and are not
-// defaults of the robot.
-inline void presetSettings(MemStore& store) {
+// defaults of the robot. With the wheel-pack model the torque limit is
+// 0.3 N.m: the model's running torque is 0.15 N.m with every wheel carried
+// (lock_model.h: 30 for the dial and 40 a wheel), and the design document's
+// R11 starts the limit "at 2x measured running torque".
+inline void presetSettings(MemStore& store, bool wheelPack = false) {
   store.values = {
       {"lc_cnt_per_mnm", 17000}, {"lc_ref_tare", 123456},
       {"lc_tare_tol", 50000},    {"step_sign", 1},
@@ -599,6 +614,9 @@ inline void presetSettings(MemStore& store) {
       {"enc_age_ms", 10},        {"move_margin_ms", 2000},
       {"resume_tol_mdeg", 500},
   };
+  if (wheelPack) {
+    store.values["torque_lim_unm"] = 300000;
+  }
 }
 
 }  // namespace sim
