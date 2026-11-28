@@ -12,8 +12,8 @@ Status, step by step:
 | 2 | Run file in flash and the save sequence (ring, file, checkpoint, ring mark) | Merged (PR #63) |
 | 3 | Resume decision with a named reason for every failure | Merged (PR #67). Dial moved during the cut: Set zero, then resume (Stuart, 28 Nov) |
 | 4 | Save rule at 75% of the ring; update refused while records are unsaved | Merged (PR #69) |
-| 2b | Compressed samples in the run file | This pull request |
-| 5 | Full flash: at Start, delete only runs the laptop has copied until a whole run fits, else refuse Start (Stuart, 28 Nov: "Delete copied runs"). The dashboard copies every uncopied run before it sends Start. If a run outgrows the room, the robot deletes copied runs at the next stop between positions, and holds only when none is left. "Copied" means the laptop has confirmed the whole run with a matching check value | Decided, not written |
+| 2b | Compressed samples in the run file | Merged (PR #73) |
+| 5 | Full flash: at Start, delete only runs the laptop has copied until a whole run fits, else refuse Start (Stuart, 28 Nov: "Delete copied runs"). The dashboard copies every uncopied run before it sends Start. If a run outgrows the room, the robot deletes copied runs at the next save, and holds only when none is left. "Copied" means the laptop has confirmed the whole run with a matching check value | This pull request |
 
 ## Summary
 
@@ -131,6 +131,25 @@ This is item 5 of the design's "Data logging". The threshold works as a write-ah
 
 Until the run store is connected, `machine.cpp` releases ring records without saving them once half the ring is unsaved. That stopgap goes when `commit()` and `saveDue()` are called.
 
+## Full flash
+
+Stuart decided this on 28 Nov: "Delete copied runs". The robot deletes only runs the laptop has copied, oldest first. It never deletes the run being written or the run the checkpoint names.
+
+**Copied.** The run's file is renamed from `run_XXXXXXXX.scr` to `run_XXXXXXXX.cpy` once the laptop has confirmed the whole file:
+1. The laptop reads the file and sends its size and CRC-32.
+2. `markCopied()` computes both from the file in flash and renames it only when they match. A mismatch is refused with `copy_mismatch`.
+3. The rename is a single step that a power cut cannot split: "All POSIX operations, such as remove and rename, are atomic, even in event of power-loss" ([littlefs README](https://github.com/littlefs-project/littlefs/blob/master/README.md)). The tests cut the power at each step and find each run under one name.
+
+The rule is the one rsync's `--remove-source-files` uses: it deletes a source file only once it has been "successfully duplicated on the receiving side" ([rsync manual](https://download.samba.org/pub/rsync/rsync.1.html)). An open run is refused until `closeRun()`, because the robot may still write to it.
+
+**At Start.** `makeRoom(need, keep)` deletes copied runs, oldest first, until `need` bytes plus a margin are free. PX4 cleans its logs in the same way when a log starts: "The oldest logs are deleted until the free space meets this threshold", and the threshold "reserves headroom so that a full new file always fits after cleanup" ([PX4, logging](https://docs.px4.io/main/en/dev_log/logging.html)). If no copied run is left and the room is still short, Start is refused with `flash_full`. Phase 1: a 150-position run is about 2.0 MB (above), so that is the room to ask for at Start until the bench logs give a figure.
+
+**During a run.** Each save checks the free space first. If it is short, the save deletes copied runs. If none is left, it returns `Status::Full` without writing, the ring keeps the records, and the state machine holds with `why` = `flash_full`. After the laptop has copied a run, the next save goes on. This only happens when the run outgrows the room asked for at Start.
+
+**Margin.** 64 KB is kept free beyond what is written, for littlefs's own copy-on-write blocks. This is an estimate (16 blocks of 4 KB) with no source. On-target check 7 measures it.
+
+**Run ids.** The robot has no clock, so runs are numbered: one above the highest run in flash and above the checkpoint's run. PX4 numbers its log sessions the same way when it has no time ("session directories (`sess001`) when it doesn't", [PX4, logging](https://docs.px4.io/main/en/dev_log/logging.html)). The laptop names a run by the host clock time in its Info chunk.
+
 ## Resume
 
 `planResume()` runs these checks in order after a restart, in Resetting with the driver disabled, and stops at the first failure. Its name goes to the host.
@@ -197,7 +216,14 @@ These go to the Integration thread, and to the dialing thread for the procedure 
 3. On a resume, in Resetting: `planResume(cp, report, now, procedure, runStore, settings)` instead of `openRun()`. It opens the file again itself. `now` holds the self-test result, the Sampler's angle, the encoder's own reading and counts per turn, `resume_tol_mdeg`, and whether Set zero was done since the restart (with its offset). On `ResumeWhy::Ok`, set the dial position offset to `plan.zeroMdeg`, restore the procedure from `cp.procedure`, and resume by itself only if `plan.autoResume` is set. Otherwise report `resumeWhyName(plan.why)` and offer End run.
 4. While the motor turns, optionally: `RunStore::stage()`, which reads FRAM only, to shorten the next save.
 5. At each save point (end of a position, Holding, Stopping, Completing): fill a `Checkpoint` (run settings with `captureRunSettings()`, dial position offset, dial angle, the encoder's own reading and counts per turn, procedure block from the procedure), then `RunStore::commit()`. It fills the ring id, last record and last sample and calls `Checkpoints::save()` itself. While the driver is enabled, set the Sampler's flash flag around the call (design, item 4 of the flash rule). `Status::Refused` means the motor still turns: a firmware error, since the save points are at standstill.
-6. When the run ends (Complete, or End run): commit with `RunStatus::Ended`.
+6. When the run ends (Complete, or End run): commit with `RunStatus::Ended`. Then `closeRun()`.
+7. Before Start, in Idle: `makeRoom(runBytes, cp.runId, deleted)`. On `Status::Full`, refuse Start with `flash_full`. Then `nextRunId(cp.runId)` for the new run.
+8. A save that returns `Status::Full`: hold with `why` = `flash_full`, and retry the save after each `run_copied`.
+9. Protocol for the laptop's copy. The names are proposals for the protocol owner:
+   - `runs` replies with each run's id, size and whether it is copied (`listRuns()`);
+   - `run_read` with `run`, `at` and `len` sends that part of the file;
+   - `run_copied` with `run`, `bytes` and `crc` calls `markCopied()`. Its refusals: `copy_mismatch` (Invalid), `run_open` (Refused), `not_found` (NotReady).
+   All of these run only at standstill, and they take the flash mutex themselves, so the caller must not hold it.
 
 The run store takes the ring id from `SampleLog::ringId()`. The Sampler does not yet expose the encoder's own reading; the lines it needs went to Integration.
 
@@ -213,6 +239,7 @@ The run store takes the ring id from `SampleLog::ringId()`. The Sampler does not
 | `SampleCodec.*` | The simulated signals take under 3 bytes a sample; every block length from 1 to 256 comes back exact; random values come back exact or are refused; values no predictor can reach are refused and constant extremes are coded; the angle in counts is smaller, and an angle not made from counts falls back; a block cut short anywhere is refused, never read past its end |
 | `RunStorePower.*` | Four positions of 20 samples and 2 protocol lines each, with the power cut before every write to flash or FRAM in turn. After each restart the robot reopens the run, carries on for 2 more positions and ends it. The file then holds every record the ring accepted, each once, in whole chunks, every sample's fields come back from the Samples chunks, and the checkpoint names its last record and last sample. Once with a large stage buffer and once with one chunk's worth |
 | `SaveRule.*` | Not due one slot below 75%, due at 75%; a commit clears it and `logSaved()` turns true; the two protocol names |
+| `FullFlash.*` | Only run files are listed; run ids go up past every file and the checkpoint; a copy is marked only when its size and CRC match, never for the open run or while the motor turns; copied runs go oldest first, never an uncopied run or the one named; a save deletes a copied run or holds with the records kept, then goes on once a run is copied; a cut during a mark or a delete leaves each run under one name |
 | `Resume.*` | A resume from the checkpoint keeps every dial number; a small move across the encoder's wrap is accepted; `auto_resume` follows the run setting; a formatted ring is reported and the run goes on; each of the 15 failures gives its name and leaves the settings unchanged; the tolerance is inclusive; names are distinct snake_case; Set zero after the restart replaces the angle check and keeps the rest |
 
 Deliberate faults caught: writing always to the same checkpoint copy, and no CRC check (`CheckpointPower`); resuming the copy from the ring's mark instead of the file (`RunStorePower`); moving the ring's mark before the file is written (`AFailedSaveKeepsTheRecordsInTheRing`).
@@ -227,3 +254,4 @@ Each needs a bare Nano ESP32 (the FRAM chip too for check 3); none needs the mot
 4. **Unreadable copy.** Delete one copy's file by hand: the robot reports `otherDamaged` false and loads the other. Overwrite it with zeros: `otherDamaged` true.
 5. **Copy before Start.** Time the copy of one whole run (about 1.6 MB in phase 1) to the laptop over Wi-Fi and over USB, and time the delete of one run file. Both hold up Start. Espressif's best lab figure for ESP32-S3 TCP is 20 Mbit/s ([ESP-IDF, Wi-Fi throughput](https://docs.espressif.com/projects/esp-idf/en/v6.0/esp32s3/api-guides/wifi-driver/wifi-performance-and-power-save.html)).
 6. **Resume across a cut.** Set zero, save a checkpoint, cut the power. With the dial untouched, the resume is `ok` and the dial number read back matches the one before the cut. Turned by hand past `resume_tol_mdeg` while off, it is `dial_moved`. Record the move the encoder shows with the dial untouched: it sets a floor for `resume_tol_mdeg`.
+7. **Full flash.** Fill the partition with run files until an append fails. Record what `freeBytes()` reported just before: that sets `kFlashMarginBytes`. Then mark one run copied and check that the next save deletes it and succeeds.

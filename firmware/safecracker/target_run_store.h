@@ -40,7 +40,11 @@ class LittleFsFileSystem : public safecracker::FileSystem {
   safecracker::Status read(const char* path, uint32_t offset, uint8_t* out,
                            size_t len, size_t& got) override;
   safecracker::Status remove(const char* path) override;
+  safecracker::Status rename(const char* from, const char* to) override;
   uint32_t freeBytes() override;
+  // The root directory. File::name() gives the name without its path in
+  // Arduino core 2 and later.
+  safecracker::Status list(Entry* out, size_t max, size_t& count) override;
 
  private:
   fs::File file_;
