@@ -7,6 +7,7 @@
 #include "safecracker/faults.h"
 #include "safecracker/fit.h"
 #include "safecracker/hal.h"
+#include "safecracker/host_name.h"
 #include "safecracker/improv_serial.h"
 #include "safecracker/links.h"
 #include "safecracker/machine.h"

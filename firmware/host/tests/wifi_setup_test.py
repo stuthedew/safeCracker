@@ -85,7 +85,7 @@ def main():
 
         code, out, err = run(port, "info")
         assert code == 0 and out.startswith("Firmware: safeCracker\n"), (out, err)
-        assert "Board: " in out and "Name: safecracker" in out, out
+        assert "Board: " in out and "Name: localhost" in out, out
 
         code, out, err = run(port, "state")
         assert code == 0 and out == "State: ready for Wi-Fi settings\n", (out, err)
@@ -109,6 +109,18 @@ def main():
         assert code == 0 and out == "State: has joined its network\n", (out, err)
         code, out, err = run(port, "network")
         assert code == 0 and out == "Online.\n", (out, err)
+
+        # The host name: read, set, and a name that is not a host name.
+        code, out, err = run(port, "hostname")
+        assert code == 0 and out == "Host name: localhost (address localhost.local)\n", (out, err)
+        code, out, err = run(port, "hostname", "vault-2")
+        assert code == 0 and out.startswith("Host name: vault-2 "), (out, err)
+        code, out, err = run(port, "info")
+        assert code == 0 and "Name: vault-2" in out, (out, err)
+        code, out, err = run(port, "hostname", "my vault")
+        assert code == 1 and "bad hostname" in err, (code, out, err)
+        code, out, err = run(port, "hostname")
+        assert code == 0 and out.startswith("Host name: vault-2 "), (out, err)
 
         code, out, err = run(port, "join", "x" * 33)
         assert code == 1 and "1 to 32 bytes" in err, (code, err)

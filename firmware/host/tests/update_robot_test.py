@@ -124,6 +124,80 @@ class OverWifi(unittest.TestCase):
         self.assertTrue(bench.said("dashboard shows the version"))
 
 
+class FindingTheRobot(unittest.TestCase):
+    """The robot's service instance name is its host name, which the user
+    can change, so the robot is found by service type."""
+
+    TYPE = update_robot.SERVICE_TYPE
+
+    def test_one_robot_is_taken_and_none_is_none(self):
+        self.assertEqual(update_robot.choose([f"vault.{self.TYPE}"], None),
+                         f"vault.{self.TYPE}")
+        self.assertIsNone(update_robot.choose([], None))
+
+    def test_a_named_robot_is_asked_for_directly(self):
+        self.assertEqual(update_robot.choose([], "vault-2"),
+                         f"vault-2.{self.TYPE}")
+
+    def test_several_robots_and_no_name_stop_with_their_names(self):
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said), \
+                self.assertRaises(SystemExit) as stopped:
+            update_robot.choose([f"safecracker.{self.TYPE}",
+                                 f"safecracker-2.{self.TYPE}"], None)
+        self.assertEqual(stopped.exception.code, update_robot.EXIT_SEVERAL)
+        self.assertIn("safecracker, safecracker-2", said.getvalue())
+        self.assertIn("--name", said.getvalue())
+
+    def test_a_browse_waits_one_second_after_the_first_answer(self):
+        now = [0.0]
+        answers = {0.3: f"vault-2.{self.TYPE}", 0.9: f"vault-1.{self.TYPE}",
+                   2.0: f"too-late.{self.TYPE}"}
+
+        class Browser:
+            def __init__(self, _responder, service_type, handlers):
+                self.handler = handlers[0]
+                self.type = service_type
+                self.cancelled = False
+                Browser.made = self
+
+            def cancel(self):
+                self.cancelled = True
+
+        package = mock.Mock()
+        package.ServiceBrowser = Browser
+        added = package.ServiceStateChange.Added
+
+        def sleep(seconds):
+            before = now[0]
+            now[0] += seconds
+            for at, name in answers.items():
+                if before < at <= now[0]:
+                    Browser.made.handler(zeroconf=None, service_type=self.TYPE,
+                                         name=name, state_change=added)
+
+        with mock.patch.dict("sys.modules", {"zeroconf": package}):
+            found = update_robot.browse(None, 6, clock=lambda: now[0],
+                                        sleep=sleep)
+        self.assertEqual(found, [f"vault-1.{self.TYPE}",
+                                 f"vault-2.{self.TYPE}"])
+        self.assertTrue(Browser.made.cancelled)
+        self.assertLess(now[0], 1.5)  # 0.3 s, then one second more
+
+    def test_a_browse_with_no_answer_takes_the_whole_time(self):
+        now = [0.0]
+        package = mock.Mock()
+
+        def sleep(seconds):
+            now[0] += seconds
+
+        with mock.patch.dict("sys.modules", {"zeroconf": package}):
+            found = update_robot.browse(None, 6, clock=lambda: now[0],
+                                        sleep=sleep)
+        self.assertEqual(found, [])
+        self.assertGreaterEqual(now[0], 6)
+
+
 class OverUsbByItself(unittest.TestCase):
     """main() with the build, the network and Arduino CLI replaced."""
 

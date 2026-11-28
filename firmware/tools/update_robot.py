@@ -7,7 +7,8 @@ and installs, as `esphome run`, `pio run -t upload`, `make flash` and
 (docs/firmware-architecture.md, "How an update is started").
 
 Over Wi-Fi (the default):
-  1. Finds the robot by its DNS-SD service, `_safecracker._tcp`. The TXT
+  1. Finds the robot by its DNS-SD service, `_safecracker._tcp`. With
+     several robots on the network, `--name <host name>` picks one. The TXT
      record carries the firmware version (`fw`), the fingerprint of the
      robot's update key (`key`) and the result of its last update (`update`).
   2. Stops with the reason if the robot has no key or another key than this
@@ -35,11 +36,13 @@ Exit codes:
   6  the robot did not take the update (not in Idle, Stopped or Aborted,
      or busy)
   7  the new firmware was not confirmed; the robot runs the previous one
+  8  several robots are on the network and none was named with --name
 
 Needs: pip install zeroconf, and Arduino CLI on the PATH.
 """
 
 import argparse
+import functools
 import importlib.util
 import json
 import pathlib
@@ -55,11 +58,15 @@ SIGNED_IMAGE = FIRMWARE / "build" / "safecracker.signed.bin"
 PROFILE = "nano_esp32"
 
 SERVICE_TYPE = "_safecracker._tcp.local."
-INSTANCE = "safeCracker." + SERVICE_TYPE
 UPDATE_PORT = 3232  # ArduinoOTA's default port on the ESP32
 NANO_ESP32_USB = ("0x2341", "0x0070")  # vid, pid (boards.txt, nano_nora)
 
 FIND_S = 6  # one DNS-SD lookup
+# After the first robot answers a browse, the time allowed for another one.
+# Every responder answers a query within "20-120 ms" (RFC 6762, section 6),
+# and a browser's second query comes "at least one second" after its first
+# (section 5.2), so one second covers a robot that missed the first query.
+SETTLE_S = 1.0
 # A new firmware confirms itself within 60 s or the previous one returns
 # (design, "Update sequence"). The restart and the second restart of a
 # rollback come on top.
@@ -73,6 +80,7 @@ EXIT_NOT_FOUND = 4
 EXIT_NEEDS_USB = 5
 EXIT_NOT_TAKEN = 6
 EXIT_NOT_CONFIRMED = 7
+EXIT_SEVERAL = 8
 
 USB_HINT = "With the USB cable connected: firmware/tools/update.sh --usb"
 
@@ -94,11 +102,51 @@ def built_firmware():
     return version, key
 
 
-def find_robot(timeout_s=FIND_S):
+def browse(responder, timeout_s, clock=time.monotonic, sleep=time.sleep):
+    """The instance names of the robots that answer a browse of the service
+    type. Stops SETTLE_S after the first answer."""
+    import zeroconf as zc  # pylint: disable=import-outside-toplevel
+    found = []
+
+    # The package calls a handler with these four keyword arguments.
+    def on_change(zeroconf, service_type, name, state_change):  # pylint: disable=unused-argument
+        if state_change is zc.ServiceStateChange.Added and name not in found:
+            found.append(name)
+
+    browser = zc.ServiceBrowser(responder, SERVICE_TYPE, handlers=[on_change])
+    end = clock() + timeout_s
+    first = None
+    while clock() < end:
+        if found and first is None:
+            first = clock()
+        if first is not None and clock() - first >= SETTLE_S:
+            break
+        sleep(0.05)
+    browser.cancel()
+    return sorted(found)
+
+
+def choose(instances, name):
+    """The instance to ask, None when there is none, or the exit that tells
+    the user to name one of several. A robot's service instance name is its
+    host name (firmware/README.md, "Links and Wi-Fi")."""
+    if name is not None:
+        return f"{name}.{SERVICE_TYPE}"
+    if len(instances) > 1:
+        names = ", ".join(i[:-len(SERVICE_TYPE) - 1] for i in instances)
+        print(f"Several robots are on the network: {names}. Name one with "
+              "--name <host name>.")
+        sys.exit(EXIT_SEVERAL)
+    return instances[0] if instances else None
+
+
+def find_robot(timeout_s=FIND_S, name=None):
     """The robot's DNS-SD record as a dict, or None.
 
-    A new Zeroconf instance each time, so that the answer comes from the
-    robot as it is now and not from a cache.
+    With `name`, the robot of that host name. Without it, the one robot that
+    answers a browse of the service type. A new Zeroconf instance each time,
+    so that the answer comes from the robot as it is now and not from a
+    cache.
     """
     try:
         import zeroconf  # pylint: disable=import-outside-toplevel
@@ -107,8 +155,11 @@ def find_robot(timeout_s=FIND_S):
                  "Install it with: pip install zeroconf")
     responder = zeroconf.Zeroconf()
     try:
-        info = responder.get_service_info(SERVICE_TYPE, INSTANCE,
-                                          timeout=int(timeout_s * 1000))
+        instance = choose([] if name else browse(responder, timeout_s), name)
+        info = None
+        if instance is not None:
+            info = responder.get_service_info(SERVICE_TYPE, instance,
+                                              timeout=int(timeout_s * 1000))
     finally:
         responder.close()
     if info is None or not info.parsed_addresses():
@@ -284,6 +335,8 @@ def main(argv=None):
     parser.add_argument("--usb", action="store_true",
                         help="install over the USB cable")
     parser.add_argument("--host", help="the robot's address, if it is known")
+    parser.add_argument("--name", help="the robot's host name, when several "
+                        "robots are on the network")
     parser.add_argument("--force", action="store_true",
                         help="send even if the robot runs this version")
     args = parser.parse_args(argv)
@@ -300,7 +353,9 @@ def main(argv=None):
               "Wi-Fi.")
         code = EXIT_NO_KEY
     else:
-        code = Update().run(version, key, SIGNED_IMAGE, args.host, args.force)
+        find = functools.partial(find_robot, name=args.name)
+        code = Update(find=find).run(version, key, SIGNED_IMAGE, args.host,
+                                     args.force)
     if code in (EXIT_NO_KEY, EXIT_NOT_FOUND, EXIT_NEEDS_USB):
         port = usb_port()
         if port is not None:

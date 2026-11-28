@@ -35,6 +35,7 @@ target::NoLock flashMutex;
 target::NoLock logLock;
 target::NvsStore store;
 target::NvsCredentials credentials;
+target::HostNames names;
 target::UsbPort usb;
 target::EspWifi wifi;
 target::TcpServer tcp;
@@ -53,11 +54,13 @@ safecracker::Machine machine(
     safecracker::MachineConfig{
         board::kStepsPerRev, SAFECRACKER_FW_VERSION, false, board::kMotor,
         safecracker::tmc2209::maxRunCurrentMa(board::kDriverSenseMilliohm)});
+safecracker::HostName hostName(safecracker::HostName::Deps{
+    names, names, stepper, flashMutex});
 safecracker::ImprovSerial wifiSetup(
     safecracker::ImprovSerial::Deps{espClock, wifi, credentials, usb, stepper,
-                                    flashMutex},
+                                    flashMutex, hostName},
     safecracker::DeviceInfo{"safeCracker", SAFECRACKER_FW_VERSION,
-                            "Arduino Nano ESP32", target::kHostName});
+                            "Arduino Nano ESP32", hostName.name()});
 safecracker::UpdateGuard updateGuard(espClock, store);
 target::OtaUpdate otaUpdate(machine, updateGuard, flashMutex);
 size_t usbLink = 0;
@@ -111,11 +114,16 @@ void setup() {
   otaUpdate.begin(settingsReadable);
   // A robot that cannot start Wi-Fi still answers over USB (F11: USB is the
   // backup link).
-  if (wifi.begin()) {
+  // The stored host name, or the default for a robot that was never named.
+  (void)names.begin();
+  hostName.begin();
+  if (wifi.begin(hostName.name())) {
     (void)credentials.begin();
-    (void)target::startDiscovery(SAFECRACKER_FW_VERSION,
-                                 target::OtaUpdate::keyId(),
-                                 otaUpdate.resultName());
+    if (target::startDiscovery(hostName.name(), SAFECRACKER_FW_VERSION,
+                               target::OtaUpdate::keyId(),
+                               otaUpdate.resultName())) {
+      names.watch();
+    }
     wifiSetup.begin();  // joins the stored network, if there is one
   }
 }
@@ -124,7 +132,8 @@ void loop() {
   usb.service(wifiSetup, machine, usbLink);
   tcp.service(machine, links);
   wifiSetup.tick();
-  network.service(wifi, tcp, machine);
+  (void)hostName.tick();
+  network.service(wifi, tcp, machine, hostName.name());
   otaUpdate.service(wifi.online());
   machine.tick();
   delay(1);

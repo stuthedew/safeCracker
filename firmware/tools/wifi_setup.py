@@ -11,6 +11,9 @@ program is for the on-target checks and for a robot with no dashboard yet.
   wifi_setup.py scan            the networks it can see, strongest first
   wifi_setup.py join <name>     give it a network; asks for the passphrase
   wifi_setup.py network         whether it is online
+  wifi_setup.py hostname        the robot's name on the network
+  wifi_setup.py hostname <name> give it another name: letters, digits and
+                                hyphens, at most 32 characters
 
 The passphrase is asked for without showing it (Python's getpass) and is
 never a command-line argument, so it stays out of the shell history. When
@@ -36,6 +39,7 @@ IMPROV = b"IMPROV"
 VERSION = 1
 TYPE_STATE, TYPE_ERROR, TYPE_RPC, TYPE_RESULT = 0x01, 0x02, 0x03, 0x04
 CMD_JOIN, CMD_STATE, CMD_INFO, CMD_SCAN, CMD_NETWORK = 0x01, 0x02, 0x03, 0x04, 0x07
+CMD_HOSTNAME = 0x05  # "Get/Set Hostname"
 STATES = {0x00: "stopped (the motor driver is enabled)",
           0x01: "awaiting authorization",
           0x02: "ready for Wi-Fi settings",
@@ -205,6 +209,14 @@ def network(robot, out):
     print("Online." if flags & NETWORK_ONLINE else "Not online.", file=out)
 
 
+def hostname(robot, out, name):
+    """Reads the host name, or sets it when `name` is given. The robot
+    answers both with the name it now has."""
+    robot.send(CMD_HOSTNAME, (name or "").encode())
+    got = robot.result(CMD_HOSTNAME, robot.clock() + RPC_TIMEOUT_S, "host name")
+    print(f"Host name: {got[0]} (address {got[0]}.local)", file=out)
+
+
 def ask_passphrase(stdin=sys.stdin):
     if stdin.isatty():
         return getpass.getpass("Passphrase (empty for an open network): ")
@@ -252,6 +264,8 @@ def run(args, out=sys.stdout, err=sys.stderr, opener=open_port, finder=find_port
             scan(robot, out)
         elif args.command == "network":
             network(robot, out)
+        elif args.command == "hostname":
+            hostname(robot, out, args.name)
         else:
             join(robot, out, args.name, ask())
     except Failed as error:
@@ -271,6 +285,8 @@ def parse(argv):
     for name in ("info", "state", "scan", "network"):
         commands.add_parser(name)
     commands.add_parser("join").add_argument("name", help="network name (SSID)")
+    commands.add_parser("hostname").add_argument(
+        "name", nargs="?", help="a new host name; leave out to read it")
     return parser.parse_args(argv)
 
 
