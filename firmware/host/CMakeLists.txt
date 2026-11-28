@@ -74,7 +74,7 @@ endif()
 
 add_executable(safecracker_simulator sim/sim_main.cpp)
 target_include_directories(safecracker_simulator PRIVATE sim)
-target_link_libraries(safecracker_simulator PRIVATE safecracker_core)
+target_link_libraries(safecracker_simulator PRIVATE safecracker_core safecracker_devices)
 target_compile_options(safecracker_simulator PRIVATE ${SAFECRACKER_WARNINGS})
 
 if(SAFECRACKER_CLANG_TIDY)

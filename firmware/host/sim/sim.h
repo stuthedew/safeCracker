@@ -16,7 +16,7 @@
 #include <vector>
 
 #include "SafecrackerCore.h"
-#include "safecracker/ramlog.h"
+#include "safecracker/devices/sample_ring.h"
 
 namespace sim {
 
@@ -274,16 +274,29 @@ class SimLoadCell : public safecracker::LoadCellAdc {
   safecracker::Status selfTestResult = safecracker::Status::Ok;
 };
 
-// Sample log in RAM. `fail` makes every write fail, as a FRAM write that
-// fails its check would.
-class SimLog : public safecracker::RamLog {
+// The sample ring in memory, as the robot keeps it when no FRAM chip
+// answers. `fail` makes every write fail, as a FRAM write that fails its
+// check would.
+class SimLogStore {
+ protected:
+  SimLogStore(uint8_t* buffer, uint32_t size) : memory_(buffer, size) {}
+  safecracker::MemoryStore memory_;
+};
+class SimLog : private SimLogStore, public safecracker::SampleRing {
  public:
-  using safecracker::RamLog::RamLog;
+  SimLog(uint8_t* buffer, uint32_t size, safecracker::Lockable& writeLock)
+      : SimLogStore(buffer, size),
+        safecracker::SampleRing(memory_, writeLock, "ram", false) {}
   safecracker::Status append(const safecracker::Sample& sample) override {
     return fail ? safecracker::Status::IoError
-                : safecracker::RamLog::append(sample);
+                : safecracker::SampleRing::append(sample);
+  }
+  safecracker::Status markSavedThrough(uint32_t lastSlot) override {
+    return failMark ? safecracker::Status::IoError
+                    : safecracker::SampleRing::markSavedThrough(lastSlot);
   }
   bool fail = false;
+  bool failMark = false;  // the write of the saved mark fails its check
 };
 
 // A Wi-Fi station that joins the networks in `networks` when the passphrase
@@ -389,7 +402,7 @@ class World {
                  safecracker::HostLink* link = nullptr)
       : lock(p),
         rng_(p.seed),
-        log(logBuf_, kLogSamples),
+        log(logBuf_, sizeof(logBuf_), logLock),
         sampler(stepper, angle, log, spin),
         machine(
             safecracker::Machine::Deps{clock, stepper, angle, loadCell, log,
@@ -397,6 +410,8 @@ class World {
             safecracker::MachineConfig{kStepsPerRev, "sim", true,
                                        safecracker::kMotor17Hs19OnTmc2209}) {
     (void)links.add(link != nullptr ? *link : capture);
+    safecracker::RecoveryReport report{};
+    (void)log.open(report);  // a blank store: the ring is formatted
   }
 
   // Torque the lock puts on the dial at `deg` while it turns in `dir`.
@@ -487,6 +502,7 @@ class World {
   SimClock clock;
   NoLock spin;
   NoLock flash;
+  NoLock logLock;
   MemStore store;
   CaptureLink capture;
   safecracker::LinkSwitch links;
@@ -498,9 +514,11 @@ class World {
   double dialOffsetDeg = 0;
 
  private:
-  static constexpr uint32_t kLogSamples = 8192;
+  // 8,190 slots, the ring of the robot's 256 KB FRAM chip
+  // (docs/firmware/sample-log.md, "Ring length").
+  static constexpr uint32_t kLogBytes = 262144;
   std::mt19937 rng_;
-  safecracker::Sample logBuf_[kLogSamples];
+  uint8_t logBuf_[kLogBytes] = {};
 
  public:
   SimLog log;

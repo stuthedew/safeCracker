@@ -215,6 +215,7 @@ class Machine : public FaultSink {
   Status procStartReading();
   void procFinishReading();
   void tickSupervision(int64_t now);
+  void releaseLog();
   void tickControlledStop(bool disable);
   void tickUnholding();
   void readingSample(const Sample& s);

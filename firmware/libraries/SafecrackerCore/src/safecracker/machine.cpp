@@ -76,6 +76,11 @@ Machine::Machine(const Deps& deps, const MachineConfig& config)
 
 void Machine::begin(ResetReason reason, const char* assertPlace) {
   settings_.load(d_.store);  // all settings are in memory from here on
+  // The ring may hold samples from before this start, and the sequence
+  // numbers go on from them (hal.h, SampleLog).
+  const uint32_t nextSeq = d_.log.nextSeq();
+  d_.sampler.continueFrom(nextSeq);
+  lastSeq_ = nextSeq > 0 ? nextSeq - 1 : 0;
   resetReason_ = reason;
   (void)snprintf(assertPlace_, sizeof(assertPlace_), "%s",
                  assertPlace == nullptr ? "" : assertPlace);
@@ -821,9 +826,28 @@ void Machine::tickUnholding() {
   }
 }
 
+// Run storage is not written yet, so nothing copies the ring to flash. The
+// ring stops when it is full of records that are not saved (hal.h), so the
+// records are released here without being saved once half the ring is
+// unsaved. The ring then still holds its newest records, at least half its
+// length, as fault data. Run storage replaces this with the copy to flash
+// and the 75% rule of the design ("Data logging").
+void Machine::releaseLog() {
+  const uint32_t capacity = d_.log.capacity();
+  if (capacity == 0 || d_.log.unsavedCount() < capacity / 2) {
+    return;
+  }
+  const uint32_t head = d_.log.headNumber();
+  SAFECRACKER_ASSERT(head > 1);  // unsaved records exist
+  if (d_.log.markSavedThrough(head - 1) != Status::Ok && d_.stepper.enabled()) {
+    fail(Fault::SampleLog);  // the mark's write failed its check
+  }
+}
+
 void Machine::tick() {
   const int64_t now = d_.clock.nowUs();
   tickSupervision(now);
+  releaseLog();
   switch (state_) {
     case State::Resetting:
       tickResetting(now);
