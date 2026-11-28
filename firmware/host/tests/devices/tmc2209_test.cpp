@@ -210,6 +210,37 @@ TEST(Tmc2209Configure, RefusedWhileLatched) {
 
 // ------------------------------------------------------------- failures
 
+// The host's register read takes the registers the datasheet marks R or RW
+// (section 5, "Register Map") and no others.
+TEST(Tmc2209HostRead, ReadsTheDatasheetsReadableRegistersOnly) {
+  Rig r;
+  uint32_t v = 0;
+  ASSERT_EQ(Status::Ok,
+            r.drv.readDriverRegister(safecracker::tmc2209::kChopconf, v));
+  EXPECT_EQ(v, 0x10000053u);  // the chip's reset value
+  int readable = 0;
+  for (int reg = 0; reg <= 127; ++reg) {
+    readable +=
+        safecracker::Tmc2209::readable(static_cast<uint8_t>(reg)) ? 1 : 0;
+  }
+  EXPECT_EQ(readable, 15);
+  // Write-only: IHOLD_IRUN, TCOOLTHRS, SGTHRS. Not a register: 0x7F.
+  for (const uint8_t reg :
+       {uint8_t{0x10}, uint8_t{0x14}, uint8_t{0x40}, uint8_t{0x7F}}) {
+    v = 77;
+    EXPECT_EQ(Status::Invalid, r.drv.readDriverRegister(reg, v)) << int{reg};
+    EXPECT_EQ(v, 77u);
+  }
+}
+
+TEST(Tmc2209HostRead, NoSupplyIsTimeout) {
+  Rig r;
+  r.chip.powerOff();
+  uint32_t v = 0;
+  EXPECT_EQ(Status::Timeout,
+            r.drv.readDriverRegister(safecracker::tmc2209::kIoin, v));
+}
+
 TEST(Tmc2209Failure, NoSupplyIsTimeout) {
   Rig r;
   r.chip.powerOff();

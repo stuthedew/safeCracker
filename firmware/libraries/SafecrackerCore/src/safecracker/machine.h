@@ -208,6 +208,7 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   void cmdManual(const Message& m);
   void cmdTrial(const Message& m);
   void cmdUnholdWheels(const Message& m);
+  void cmdDriverReg(const Message& m);
   const char* cmdDial(const Message& m);
   const char* cmdJog(const Message& m, int64_t now, Status& s);
   const char* cmdGotoOrRead(const Message& m, Status& s);

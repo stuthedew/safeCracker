@@ -36,6 +36,7 @@ enum class Op : uint8_t {
   Settings,     // report every setting
   Trial,        // add a trial combination to the run's list
   TrialsClear,  // empty that list
+  DriverReg,    // read one register of the motor driver
 };
 
 // One parsed line from the host. Numbers arrive as JSON numbers in the units
@@ -61,6 +62,7 @@ struct Message {
   int32_t value;    // set
   int32_t numbers[kMaxCombination];  // trial: the combination
   int32_t numberCount;               // trial
+  int32_t reg;                       // driver_reg: register address, 0 to 127
 };
 
 enum class ParseResult : uint8_t {
@@ -149,6 +151,7 @@ class Reporter {
   void wheelCount(int used, int measured, int32_t parkedMnum,
                   const int32_t* levelUnm, int turns, const int32_t* pickMnum,
                   const bool* pickFound, uint32_t seq);
+  void driverReg(uint32_t seq, uint8_t reg, uint32_t value);
   void pong(uint32_t n);
   void network(bool online, const char* ip, const char* host, uint16_t port,
                uint32_t seq);

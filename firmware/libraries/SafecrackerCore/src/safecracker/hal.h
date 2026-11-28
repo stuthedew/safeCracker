@@ -157,6 +157,16 @@ class StepperDriver {
   // Steps that have left the step pin, from the pulse counter.
   int32_t pulsePosition() const { return doPulsePosition(); }
   Status readStatus(DriverStatus& out) { return doReadStatus(out); }
+  // Reads one of the driver's own registers for the checks on a new board
+  // (host command driver_reg). Reads only: RepRapFirmware warns that writing
+  // driver registers by hand "may result in damage to the stepper drivers"
+  // (M569.2). Invalid: the driver has no readable register at that address.
+  // Timeout: the driver did not answer.
+  virtual Status readDriverRegister(uint8_t reg, uint32_t& value) {
+    (void)reg;
+    (void)value;
+    return Status::Timeout;
+  }
   // True while the hardware Stop button is pressed. The button opens the
   // enable line and the driver's motor supply, so the driver neither moves
   // nor answers until the button is released. Valid in every state, and

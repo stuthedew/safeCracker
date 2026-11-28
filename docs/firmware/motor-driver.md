@@ -127,6 +127,18 @@ The on-target check that the circuit board thread asked for: `setStallOutputTest
 
 Run in this order on the first board. Each says what passes.
 
+Where a check reads a register, send the host command `{"t":"cmd","id":1,"op":"driver_reg","reg":6}` with the register's address; the robot answers with the event `driver_reg` and the 32 bits (`firmware/README.md`, "Host protocol"). The command reads only, and only the 15 registers the datasheet marks R or RW (section 5, "Register Map"). The sources weighed for it:
+
+| Source | What it does | What was taken |
+| --- | --- | --- |
+| Klipper, [`DUMP_TMC`](https://www.klipper3d.org/G-Codes.html#dump_tmc) | "will read all TMC driver registers and report their values. If a REGISTER is provided, only the specified register will be dumped." It queries only its `ReadRegisters` list ([tmc2208.py](https://github.com/Klipper3d/klipper/blob/master/klippy/extras/tmc2208.py), [tmc2209.py](https://github.com/Klipper3d/klipper/blob/master/klippy/extras/tmc2209.py)) | One register per command, and the same list of 15, which matches the datasheet's R and RW marks |
+| RepRapFirmware, [`M569.2`](https://docs.duet3d.com/User_manual/Reference/Gcodes#m5692-read-or-write-stepper-driver-register) | Reads a register by number, 0 to 127, and writes one when a value is given. "WARNING! Use of M569.2 to write stepper driver registers may result in damage to the stepper drivers, for example from excessive motor current or insufficient blanking time." | The register is named by its address. No write: the settings write the registers within their limits, and `configure()` writes every register again before each enable |
+| Marlin, [`M122`](https://marlinfw.org/docs/gcode/M122.html) | Reports the drivers' state; one option gives "raw register data. Refer to the datasheet to decipher the report" | The value is sent raw, 32 bits, and the laptop decodes the fields |
+
+None of the three pages names a state that refuses the command, and this one is accepted in every state. One read takes about 1.1 ms on the Procedure task (my arithmetic: `readStatus()` is two reads and about 2.2 ms), half of the driver status poll that already runs once a second while the driver is enabled. A driver that does not answer holds that task for 5 tries of 5 ms, as the status poll does.
+
+Check 2 needs the registers as they are after power-up. `configure()` runs first at the first Start and in Clearing, so read OTP_READ and CHOPCONF before either. Check 10 has no host command yet: it needs `setStallOutputTest()` and a reading of pin A2.
+
 1. **The chip answers.** With 12 V on, `readRegister(0x06)` (IOIN): bits 31 to 24 read 0x21, "first version of the IC" (DS p. 25). Then 1,000 reads of GSTAT while Wi-Fi is connected: none fails. A failure points to the echo or to stray bytes on the line.
 2. **The datasheet's TBL disagreement.** Straight after power-up, before `configure()`, read OTP_READ and CHOPCONF. Pass: CHOPCONF's TOFF, TBL, HSTRT and HEND equal `defaultsFromOtp()` of OTP_READ. If TBL differs, the register table (0x10000053) is right and `defaultsFromOtp()` must follow the chip.
 3. **Configuration.** After `configure()`, read GCONF and CHOPCONF back: they equal the values written. IFCNT went up by one for each write.

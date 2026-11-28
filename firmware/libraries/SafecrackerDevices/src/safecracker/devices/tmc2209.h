@@ -174,6 +174,11 @@ class Tmc2209 : public StepperDriver {
   // Timeout: the driver did not answer at all.
   Status readRegister(uint8_t reg, uint32_t& value);
   Status writeRegister(uint8_t reg, uint32_t value);
+  // The host's register read: only the registers the datasheet marks R or
+  // RW (DS section 5, "Register Map"; the same 15 as Klipper's ReadRegisters
+  // in tmc2208.py and tmc2209.py). Procedure task only.
+  Status readDriverRegister(uint8_t reg, uint32_t& value) override;
+  static bool readable(uint8_t reg);
 
   // On-target check of the DIAG wire only: makes StallGuard report a stall
   // on every full step while the motor turns in StealthChop, so DIAG goes

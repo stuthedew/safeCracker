@@ -265,6 +265,24 @@ Status Tmc2209::readRegister(uint8_t reg, uint32_t& value) {
   return answered ? Status::IoError : Status::Timeout;
 }
 
+bool Tmc2209::readable(uint8_t reg) {
+  // GCONF, GSTAT, IFCNT, OTP_READ, IOIN, FACTORY_CONF, TSTEP, SG_RESULT,
+  // MSCNT, MSCURACT, CHOPCONF, DRV_STATUS, PWMCONF, PWM_SCALE, PWM_AUTO.
+  static constexpr uint8_t kReadable[] = {0x00, 0x01, 0x02, 0x05, 0x06,
+                                          0x07, 0x12, 0x41, 0x6A, 0x6B,
+                                          0x6C, 0x6F, 0x70, 0x71, 0x72};
+  for (const uint8_t r : kReadable) {
+    if (r == reg) {
+      return true;
+    }
+  }
+  return false;
+}
+
+Status Tmc2209::readDriverRegister(uint8_t reg, uint32_t& value) {
+  return readable(reg) ? readRegister(reg, value) : Status::Invalid;
+}
+
 // Klipper's write (tmc_uart.py, MCU_TMC_uart.set_register): write, read
 // IFCNT, and accept the write when IFCNT went up by one, up to 5 times.
 // "Each accepted write datagram becomes acknowledged by the receiver by

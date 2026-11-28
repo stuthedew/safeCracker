@@ -1319,4 +1319,40 @@ TEST(Production, StopDuringARunDisablesTheDriver) {
   EXPECT_EQ(r.w().flash.depth, 0);
 }
 
+// The checks on a new board read the driver's registers through the host
+// (docs/firmware/motor-driver.md, "On-target checks").
+TEST(DriverRegister, IsReadInEveryStateAndAnsweredWithAnEvent) {
+  Rig r;
+  r.toManualExecute();
+  ASSERT_TRUE(r.cmd("\"op\":\"driver_reg\",\"reg\":6"));
+  JsonDocument doc;
+  ASSERT_TRUE(r.last("evt", "driver_reg", doc));
+  EXPECT_EQ(doc["reg"], 6);
+  EXPECT_EQ(doc["v"].as<uint32_t>() >> 24, 0x21u);  // IOIN: the chip's version
+  // While the dial turns: DRV_STATUS without the standstill bit.
+  ASSERT_TRUE(r.cmd("\"op\":\"goto\",\"to\":50,\"dir\":1,\"turns\":0"));
+  r.w().runMs(200);
+  ASSERT_TRUE(r.w().stepper.isRunning());
+  ASSERT_TRUE(r.cmd("\"op\":\"driver_reg\",\"reg\":111"));
+  ASSERT_TRUE(r.last("evt", "driver_reg", doc));
+  EXPECT_EQ(doc["reg"], 111);
+  EXPECT_EQ(doc["v"].as<uint32_t>() >> 31, 0u);
+  EXPECT_EQ(r.count("evt", "driver_reg"), 2);
+}
+
+TEST(DriverRegister, AWriteOnlyRegisterAndASilentDriverAreRefused) {
+  Rig r;
+  r.toIdle();
+  EXPECT_TRUE(r.cmd("\"op\":\"driver_reg\",\"reg\":1"));    // GSTAT, in Idle
+  EXPECT_FALSE(r.cmd("\"op\":\"driver_reg\",\"reg\":16"));  // IHOLD_IRUN
+  EXPECT_EQ(r.lastWhy, "not_readable");
+  // The Stop button opens the driver's supply: the driver does not answer.
+  r.w().stepper.pressStopButton();
+  r.w().runMs(5);
+  EXPECT_EQ(r.m().state(), safecracker::State::Aborted);
+  EXPECT_FALSE(r.cmd("\"op\":\"driver_reg\",\"reg\":6"));
+  EXPECT_EQ(r.lastWhy, "no_answer");
+  EXPECT_EQ(r.count("evt", "driver_reg"), 1);
+}
+
 }  // namespace

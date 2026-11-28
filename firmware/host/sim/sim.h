@@ -213,6 +213,23 @@ class SimStepper : public safecracker::StepperDriver {
   int configureCount = 0;
   safecracker::DriverConfig lastConfig{};
 
+  // The host's register read (command driver_reg). The simulated driver
+  // knows its version in IOIN, bits 31 to 24 (0x21, TMC2209 datasheet), and
+  // whether the motor stands still (DRV_STATUS bit 31, stst). A test can
+  // give any other readable register a value; the rest read 0.
+  std::map<uint8_t, uint32_t> registers{{0x06, 0x21000000u}};
+  safecracker::Status readDriverRegister(uint8_t reg,
+                                         uint32_t& value) override {
+    if (stopButton_) return safecracker::Status::Timeout;
+    if (!safecracker::Tmc2209::readable(reg)) {
+      return safecracker::Status::Invalid;
+    }
+    const auto it = registers.find(reg);
+    value = it == registers.end() ? 0 : it->second;
+    if (reg == 0x6F && !running_) value |= 0x80000000u;
+    return safecracker::Status::Ok;
+  }
+
   // The TMC2209's values with nothing programmed into its OTP memory
   // (docs/firmware/motor-driver.md). Not Ok: the chip has not been read.
   safecracker::Status defaultsResult = safecracker::Status::Ok;
