@@ -31,11 +31,12 @@ constexpr uint16_t kCheckpointVersion = 1;
 
 // The procedure's own part of the record. The thread that writes the
 // dialing phases defines its layout and version; storage keeps it unchanged.
-// 1,024 bytes holds that thread's estimate of about 545 bytes for a
-// 100-graduation dial: Mapping 40 positions and Narrowing 11, two contact
-// points each, the deferred list, phase state and found numbers
-// (docs/firmware/run-storage.md, "Procedure block").
-constexpr size_t kProcedureBlockMax = 1024;
+// 1,536 bytes holds that thread's list of about 1,040 bytes: phase state,
+// wheel count, found numbers, the trial list (about 273) and the widths of
+// the positions already read (204), so a resume carries on from the next
+// position (docs/firmware/run-storage.md, "Procedure block"). A copy stays
+// inside one 4 KB flash block, as the flash margin assumes.
+constexpr size_t kProcedureBlockMax = 1536;
 
 struct ProcedureBlock {
   uint16_t version;  // the procedure's layout version; 0 = empty block
