@@ -49,6 +49,8 @@ The test prints which messages the README and the logs exercised. Against a log 
 - Only in the README: `jog`, `settings` and `resend` commands, and the `assert` and `reading_rejected` events.
 - In neither: the `otpw` event and the update progress events (`start`, `receiving`, `written`, `failed`). The unit tests write both; see "Open" below.
 
+The test did its job before it was even in CTest: between writing the schema and the next merge of `main`, PR #24 added the events `rapid_limit`, `rapid_slowed` and `torque_margin`, and the test refused them until the schema had them.
+
 ### Differences found between the README and the code
 
 | Where | README | Code | Schema follows |
@@ -72,7 +74,7 @@ The Integration thread owns the README and has these.
 
 | Decision | Source and why it fits |
 | --- | --- |
-| Asked Stuart before the first run | The brief, because a private repository's Actions use counts toward his account. GitHub Free includes $12 a month and Pro $18, and a Linux 2-core runner costs $0.006 a minute ([GitHub billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions)). Standard runners are free in public repositories (same page) |
+| Runs on pull requests and pushes to `main` that change `firmware/` or the workflow file; doc-only changes skip it | Stuart's choice, 28 Nov 2026, asked before the first run because a private repository's Actions use counts toward his account. GitHub Free includes $12 a month and Pro $18, and a Linux 2-core runner costs $0.006 a minute ([GitHub billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions)). Standard runners are free in public repositories (same page) |
 | Runner `ubuntu-24.04` | The image has clang-format and clang-tidy 18.1.3 ([runner image](https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2404-Readme.md)), the version `check.sh` is checked with (`firmware/README.md`, "Tools: … checked with LLVM 18"). The image also has 16 and 17, so the workflow puts the 18 tools first on the path. Formatting can differ between clang-format versions, so a different version could fail a file that passes on a laptop |
 | Every action pinned to a full commit SHA, with the version in a comment | GitHub's security guide: "Pin references to actions to a commit SHA in your workflow files" ([Secure use](https://docs.github.com/en/actions/reference/security/secure-use)) |
 | No secret, `contents: read` permission only | The brief: the update signing key never goes to GitHub. `build.sh` builds without a key when `update_key.py` exits with 3 (checked in this cloud session: "No update key on this computer", exit 3, then a complete build) |
