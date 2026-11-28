@@ -232,6 +232,10 @@ The motor driver has 11 on-target checks in `docs/firmware/motor-driver.md`, "On
 
 The sample log has 8 on-target checks in `docs/firmware/sample-log.md`, "On-target checks": the chip's device ID, the times to open the ring and to append a sample, the clock line shared with the built-in LED on D13, 20 power cuts and 20 resets during appends, the power-off sequence on a scope, and the fall-back to the ring in memory with no chip.
 
+The dialing procedure has 7 on-target checks in `docs/firmware/dialing-procedure.md`, "On-target checks". They need the robot on the vault: the wheel count as torque steps, the pickup numbers in both directions, a known combination ending at a hard stop inside the watch zone and below the torque limit, a wrong combination passing the contact region without ending, the spread of the stopping position over 10 approaches, Mapping beside a parked wheel, and an opening noticed during phase 7.
+
+Run storage lists its on-target checks in `docs/firmware/run-storage.md`, "On-target checks". They need a bare Nano ESP32 and no motor. The lock simulator has none: it runs only on the laptop.
+
 Failed assertions have not run on a board either. With the same bare Nano ESP32:
 
 1. Build once with `SAFECRACKER_ASSERT(false);` as the first line of `loop()` and upload it. Expect the board to restart, `hello` to report `"reset":"panic"`, and an `evt` `assert` line that names `safecracker.ino` and the line. This shows that the record survives the restart.
@@ -249,7 +253,7 @@ Several threads write the firmware at the same time. Each has a work package wit
 | Sensors | `as5600.*` and `hx711.*` in the devices folder and in `host/tests/devices/`, `safecracker/target_as5600.*`, `safecracker/target_hx711.*` | `docs/firmware/sensors.md` |
 | Motor driver | `tmc2209*` in the devices folder and in `host/tests/devices/`, `safecracker/target_tmc2209.*` | `docs/firmware/motor-driver.md` |
 | Sample log | `fram*` and `sample_ring*` in the devices folder and in `host/tests/devices/`, `safecracker/target_fram.*` | `docs/firmware/sample-log.md` |
-| Dialing procedure | In the Core: `procedure.*` (what the run does next) and `reading.*` (one reading). `host/tests/procedure_test.cpp`, `host/tests/reading_test.cpp` | `docs/firmware/dialing-procedure.md` |
+| Dialing procedure | In the Core: `procedure.*` (what the run does next), `reading.*` (one reading) and `moves.*` (the dialing sequence and the Final turn). `host/tests/procedure_test.cpp`, `host/tests/reading_test.cpp`, `host/tests/moves_test.cpp` | `docs/firmware/dialing-procedure.md` |
 | Lock simulator | `host/sim/lock_model.*`, `host/tests/lock_model_test.cpp` | `docs/firmware/lock-simulator.md` |
 | Run storage | In the Core: `checkpoint.*`, `run_store.*`, `crc32.*`. `host/tests/run_store_test.cpp`, `safecracker/target_run_store.*` | `docs/firmware/run-storage.md` |
 | Design document evidence | The passages of `docs/firmware-architecture.md` it is rewriting (its brief lists them) | The design document |
