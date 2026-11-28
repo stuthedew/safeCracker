@@ -91,6 +91,24 @@ bool readInt(JsonObjectConst o, const char* name, int32_t& out, bool required) {
   return true;
 }
 
+// 64 hex digits, or nothing at all (which removes the stored hash).
+bool parseSha256(const char* text, char (&out)[65]) {
+  const size_t n = strlen(text);
+  if (n != 0 && n != 64) {
+    return false;
+  }
+  for (size_t i = 0; i < n; ++i) {
+    const char c = text[i];
+    const bool hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') ||
+                     (c >= 'A' && c <= 'F');
+    if (!hex) {
+      return false;
+    }
+  }
+  memcpy(out, text, n + 1);
+  return true;
+}
+
 bool parseCmd(JsonObjectConst o, Message& m) {
   if (!o["id"].is<uint32_t>()) {
     return false;
@@ -143,6 +161,11 @@ bool parseCmd(JsonObjectConst o, Message& m) {
   if (strcmp(op, "settings") == 0) {
     m.op = Op::Settings;
     return true;
+  }
+  if (strcmp(op, "update_password") == 0) {
+    m.op = Op::UpdatePassword;
+    return o["sha256"].is<const char*>() &&
+           parseSha256(o["sha256"] | "", m.sha256);
   }
   return false;
 }
@@ -356,6 +379,33 @@ void Reporter::eventText(const char* code, uint32_t seq, const char* field,
   doc["code"] = code;
   doc["s"] = seq;
   doc[field] = text;
+  ReporterAccess::send(*this, doc);
+}
+
+void Reporter::update(uint32_t seq, const char* phase, int32_t pct,
+                      const char* why) {
+  SAFECRACKER_ASSERT(phase != nullptr && pct <= 100);
+  SAFECRACKER_DOC("evt");
+  doc["code"] = "update";
+  doc["s"] = seq;
+  doc["phase"] = phase;
+  if (pct >= 0) {
+    doc["pct"] = pct;
+  }
+  if (why != nullptr) {
+    doc["why"] = why;
+  }
+  ReporterAccess::send(*this, doc);
+}
+
+void Reporter::updateStatus(uint32_t seq, const char* last, bool password) {
+  SAFECRACKER_ASSERT(last != nullptr);
+  SAFECRACKER_DOC("evt");
+  doc["code"] = "update";
+  doc["s"] = seq;
+  doc["phase"] = "status";
+  doc["last"] = last;
+  doc["password"] = password;
   ReporterAccess::send(*this, doc);
 }
 

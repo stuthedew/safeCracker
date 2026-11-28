@@ -11,8 +11,9 @@ Done (steps 1 and 2 of the design's "Next steps"):
 - Host tests of the Core, and a test that drives the simulator over TCP.
 - A sketch that builds for the Nano ESP32, starts with the motor driver disabled, reports its version, and answers the protocol on the USB serial port. It has no device drivers yet, so its self-test fails and it stays in Aborted.
 - Wi-Fi: first-time setup over USB (Improv Wi-Fi), the protocol on a TCP server, and service discovery (mDNS and DNS-SD). The logic is in the Core and is tested on the host. The robot's side of it compiles but **has not run on a board yet**; "On-target checks" below lists what to check on the first board.
+- Firmware update over Wi-Fi (OTA), with confirmation of a new image and rollback. The decisions are in the Core and are tested on the host. The robot's side compiles but **has not run on a board yet**.
 
-Not done yet, in the design's bring-up order: the AS5600, HX711, TMC2209 and FRAM drivers; the FreeRTOS tasks; run storage, checkpoints and resume; procedure phases 1 and 3 to 8 (the Core does phase 2, the readings at one position); OTA update and its rollback test (step 7 of "Next steps"); the check of every message against the dashboard's JSON Schema.
+Not done yet, in the design's bring-up order: the AS5600, HX711, TMC2209 and FRAM drivers; the FreeRTOS tasks; run storage, checkpoints and resume; procedure phases 1 and 3 to 8 (the Core does phase 2, the readings at one position); the check of every message against the dashboard's JSON Schema.
 
 ## Layout
 
@@ -35,11 +36,12 @@ Run from the repository root.
 | Run one group of tests | `firmware/host/build/safecracker_tests --gtest_filter='Faults.*'` |
 | Run the simulator test only | `firmware/tools/check.sh -R sil_protocol` |
 | Build the robot firmware | `firmware/tools/build.sh` |
+| Build an image for an update over Wi-Fi | `firmware/tools/build.sh --output-dir <folder>`; the image is `<folder>/safecracker.ino.bin` |
 | Build and upload over USB | `firmware/tools/build.sh --upload -p <port>` (`arduino-cli board list` shows the port) |
 | Start the simulator | `firmware/host/build/safecracker_simulator --preset` |
 | Format the code | `clang-format -i <files>` |
 
-`check.sh` runs three things and stops at the first failure: formatting (clang-format), the build with warnings as errors followed by the tests, and static analysis (clang-tidy, findings as errors). It takes about a minute.
+`check.sh` runs three things and stops at the first failure: formatting (clang-format), the build with warnings as errors followed by the tests, and static analysis (clang-tidy, findings as errors). It then prints the assertion report, which never fails the check. It takes about a minute.
 
 Tools: [Arduino CLI](https://docs.arduino.cc/arduino-cli/installation/) 1.3.0 or later (built with 1.6.0), CMake 3.20 or later, a C++20 compiler, clang-format and clang-tidy (checked with LLVM 18), Python 3. The first robot build downloads the board package and the libraries pinned in `safecracker/sketch.yaml`. The first host build downloads ArduinoJson, and GoogleTest when it is not installed. The simulator test compares the robot's fit with the dashboard's package when `piecewise-regression` is installed (`pip install piecewise-regression`) and skips that comparison otherwise.
 
@@ -99,6 +101,7 @@ Robot to host:
 | `{"t":"set","k":"grad","v":null,"u":"graduations","layer":"run"}` | One setting. `null` means not set |
 | `{"t":"pong","n":7}` | Answer to `ping` |
 | `{"t":"evt","code":"assert","at":"machine.cpp:811",…}` | The restart that `hello` reports as `"reset":"panic"` followed a failed assertion at this file and line. Sent after each `hello` until the next restart |
+| `{"t":"evt","code":"update","phase":"status","last":"none","password":false,…}` | Firmware update. `status` follows each `hello`: `last` is `none`, `pending` (a new image is not confirmed yet), `confirmed` or `rolled_back`, and `password` says whether an update password is stored. During an update: `start`, `receiving` with `pct` every 10%, `written` (the restart follows) or `failed` with `why` (`begin`, `connect`, `receive`, `end`) |
 | `{"t":"evt","code":"wifi","online":true,"ip":"192.168.1.23","host":"safecracker","port":50505,…}` | Where the robot is on the network. Sent on a change and after each `hello`. `ip` is absent while the robot is not online |
 
 Start is refused with `not_set:<key>` while a setting it needs has no value (F20), and a run is refused with `dial_position_not_set` until the dial position is set.
@@ -126,6 +129,13 @@ Design: "Host communication". The sources of each choice are in the design docum
 
 Wi-Fi settings and scans are refused while the motor driver is enabled, because saving the passphrase writes flash ("No flash access while the motor turns"). The passphrase is kept in the robot's non-volatile storage, in plain text as ESPHome keeps it, and never in this repository.
 
+**Firmware update over Wi-Fi.** Design: "Firmware update".
+
+- The host first stores an update password over USB: `{"t":"cmd","id":1,"op":"update_password","sha256":"<64 hex digits>"}`, where the value is the SHA-256 of the password. An empty value removes it. The command is refused with `usb_only` on a TCP link and with `wrong_state` outside Idle and Stopped. The password itself stays on the host and never goes into the repository (F19).
+- The robot listens for an update (ArduinoOTA, UDP port 3232) only in Idle and Stopped, with Wi-Fi online and a password stored.
+- The upload tool is `espota.py` in the Arduino core's `tools` folder: `python3 espota.py -i <robot IP address> -a <password> -f <folder>/safecracker.ino.bin -r`. The robot connects back to the host for the image, so the host's firewall must allow that connection.
+- Start is refused with `updating` while an image is written and with `update_pending` until a new image has confirmed itself. A new image confirms itself once its settings store opens and, if it arrived over Wi-Fi, it is back on Wi-Fi. After 60 s without that, the previous firmware returns and reports `rolled_back`.
+
 ### On-target checks
 
 None of the robot's network code has run on a board. On the first Nano ESP32 (no carrier board or motor needed), check in this order:
@@ -138,6 +148,17 @@ None of the robot's network code has run on a board. On the first Nano ESP32 (no
 6. TCP: `nc safecracker.local 50505`, send `{"t":"hello","proto":1}`, and the reply arrives there and no longer on USB.
 7. Router off and on again: the robot comes back and a new TCP connection works.
 8. A scan and new Wi-Fi settings while the stored network is out of reach. The firmware stops the driver's own connection attempts first, because the driver refuses both while it is connecting.
+
+The firmware update has not run on a board either. With the same bare Nano ESP32, on Wi-Fi:
+
+1. Before any update: `evt` `update` shows `"phase":"status","last":"none","password":false`, and `espota.py` gets no answer.
+2. Store a password with `update_password` over USB. The same command over TCP is refused with `usb_only`.
+3. Upload a build with `espota.py`. Expect `start`, `receiving` from 0 to 100, `written`, a restart, the new version in `hello`, `"last":"pending"` and then `"last":"confirmed"` within a few seconds. This also shows that the bootloader on the board supports rollback (design, "What the board already provides").
+4. A wrong password is refused by the robot and nothing is written.
+5. Rollback: upload a build whose `OtaUpdate::service()` never confirms (comment out the `Confirm` branch). Expect the previous version back after 60 s with `"last":"rolled_back"`.
+6. Rollback after a crash: upload a build with `SAFECRACKER_ASSERT(false);` in `setup()`. Expect the previous version back at once.
+7. Upload over USB (`build.sh --upload`): expect `"last":"pending"`, then `"last":"confirmed"` with Wi-Fi switched off.
+8. In Manual mode with the driver enabled (needs the driver, later): `espota.py` gets no answer.
 
 Failed assertions have not run on a board either. With the same bare Nano ESP32:
 
@@ -154,7 +175,7 @@ The design's "Coding rules" section applies: the [Power of Ten](https://spinroot
 | --- | --- |
 | 3. No dynamic memory after initialization | ArduinoJson takes its memory from a fixed arena (`protocol.cpp`); the Core has no `new` or `malloc`. Libraries are outside the rules (design, "Coding rules"): the Improv SDK builds two strings while it reads a Wi-Fi settings packet, and the Wi-Fi and network libraries allocate as they run |
 | 4. Functions of at most about 60 lines | clang-tidy `readability-function-size`, limit 60 |
-| 5. Assertions | `SAFECRACKER_ASSERT` (`safecracker/assert.h`); a failed one disables the motor driver, stores its file and line, and is a panic, so the firmware restarts in Aborted and sends the place in an `assert` event. The rules for what to assert are in the design ("Assertions"). `tools/assert_density.py` reports the count at every check and never fails one: 106 assertions in 210 functions on 28 Nov, and 26 of the 88 functions of more than 10 lines have none, each for a reason the design lists |
+| 5. Assertions | `SAFECRACKER_ASSERT` (`safecracker/assert.h`); a failed one disables the motor driver, stores its file and line, and is a panic, so the firmware restarts in Aborted and sends the place in an `assert` event. The rules for what to assert are in the design ("Assertions"). `tools/assert_density.py` reports the count at every check and never fails one. The design lists the reasons a function has none |
 | 7. Return values checked | clang-tidy `cert-*` and `bugprone-*`; every HAL call returns a `Status` |
 | 10. All warnings, static analysis | `-Wall -Wextra -Wpedantic -Wshadow -Werror` on the host, `--warnings all` on the robot build, clang-tidy with findings as errors |
 

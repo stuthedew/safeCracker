@@ -13,6 +13,7 @@
 
 #include "target_bringup.h"
 #include "target_net.h"
+#include "target_ota.h"
 
 #if __has_include("fw_version.h")
 #include "fw_version.h"  // written by tools/build.sh from `git describe`
@@ -50,6 +51,8 @@ safecracker::ImprovSerial wifiSetup(
                                     flashMutex},
     safecracker::DeviceInfo{"safeCracker", SAFECRACKER_FW_VERSION,
                             "Arduino Nano ESP32", target::kHostName});
+safecracker::UpdateGuard updateGuard(espClock, store);
+target::OtaUpdate otaUpdate(machine, updateGuard, flashMutex);
 size_t usbLink = 0;
 
 }  // namespace
@@ -74,10 +77,16 @@ void assertFailed(const char* file, int line) {
 }
 }  // namespace safecracker
 
+// The Arduino core confirms a new image by itself at start-up unless this
+// returns true: "delay verification and handle it manually later"
+// (esp32-hal-misc.c). The firmware confirms it in OtaUpdate::service().
+extern "C" bool verifyRollbackLater() { return true; }
+
 void setup() {
   stepper.begin();  // F10: the driver is disabled before anything else
   Serial.begin(115200);
-  (void)store.begin();       // without it every setting reads as not set
+  // Without the store every setting reads as not set.
+  const bool settingsReadable = store.begin();
   usbLink = links.add(usb);  // the first link is the active one until a hello
   tcp.addTo(links);
   // A failed assertion is reported once, after the restart it caused.
@@ -88,6 +97,7 @@ void setup() {
       safecracker::assertPlace(assertRecord, place, sizeof(place));
   safecracker::clearAssert(assertRecord);
   machine.begin(reason, asserted ? place : nullptr);
+  otaUpdate.begin(settingsReadable);
   // A robot that cannot start Wi-Fi still answers over USB (F11: USB is the
   // backup link).
   if (wifi.begin()) {
@@ -102,6 +112,7 @@ void loop() {
   tcp.service(machine, links);
   wifiSetup.tick();
   network.service(wifi, tcp, machine);
+  otaUpdate.service(wifi.online());
   machine.tick();
   delay(1);
 }

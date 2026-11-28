@@ -18,6 +18,7 @@
 #include "safecracker/protocol.h"
 #include "safecracker/sampler.h"
 #include "safecracker/settings.h"
+#include "safecracker/update_guard.h"
 
 namespace safecracker {
 
@@ -96,6 +97,32 @@ class Machine : public FaultSink {
   // The network state, whenever it may have changed. Reported on a change
   // and after each `hello`.
   void onNetwork(const NetworkInfo& n);
+  // Firmware update (design, "Firmware update"). The Target layer receives
+  // the image; these calls keep the state machine and the host informed.
+  //
+  // While `why` is not nullptr, Start is refused with it and no update may
+  // begin. Set to "update_pending" until a new image is confirmed, because
+  // confirming writes flash.
+  void holdStart(const char* why);
+  // An update may begin: Idle or Stopped, driver disabled, nothing held.
+  bool updateAllowed() const;
+  // The image's flash writes begin. Takes the flash mutex and refuses Start.
+  // False, with nothing changed, if an update is not allowed.
+  bool updateBegin();
+  void updateProgress(uint32_t done, uint32_t total);
+  // `ok`: the image is written and a restart follows. Otherwise `why` names
+  // what failed and the robot carries on as before.
+  void updateEnd(bool ok, const char* why);
+  // The result of the last update. Reported now and after each `hello`.
+  void onUpdateResult(UpdateResult r);
+  // The update password's SHA-256 as 64 hex digits and a terminator. False
+  // if none is stored; an update over Wi-Fi is then not offered. It reads
+  // the settings store, so call it only while updateAllowed().
+  bool updatePasswordHash(char* out, size_t size);
+  // Counts every stored or removed password, so the Target layer sees a
+  // change.
+  uint32_t updatePasswordChanges() const { return passwordChanges_; }
+
   // Every sample the Sampler finishes, in order.
   void onSample(const Sample& s);
   // Called at least every 10 ms: timeouts, state activities, move progress.
@@ -149,6 +176,8 @@ class Machine : public FaultSink {
   void resend(uint32_t from);
   void cmdMode(const Message& m);
   void cmdSetting(const Message& m);
+  const char* cmdUpdatePassword(const Message& m);
+  void reportUpdateStatus();
   void cmdManual(const Message& m);
   const char* cmdDial(const Message& m);
   const char* cmdJog(const Message& m, int64_t now, Status& s);
@@ -219,6 +248,14 @@ class Machine : public FaultSink {
   uint32_t badLines_ = 0;
   uint32_t ignoredLines_ = 0;
   NetworkInfo net_{false, "", "", 0};
+
+  // Firmware update
+  const char* startHold_ = nullptr;
+  bool updating_ = false;
+  int32_t updatePct_ = -1;
+  UpdateResult updateResult_ = UpdateResult::None;
+  uint32_t passwordChanges_ = 0;
+  bool passwordSet_ = false;  // kept in RAM: `hello` must not read flash
 
   // Dial position
   bool zeroSet_ = false;

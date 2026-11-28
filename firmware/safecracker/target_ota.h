@@ -1,0 +1,158 @@
+// Target layer: firmware update over Wi-Fi, and the confirmation of a new
+// image (docs/firmware-architecture.md, "Firmware update").
+//
+// The image is received by the ArduinoOTA library of the Arduino core. The
+// decisions are in the Core, where they are tested on the host: UpdateGuard
+// decides whether a new image is kept, and the Machine decides when an
+// update may begin. Nothing in this file has run on a board;
+// firmware/README.md lists the on-target checks.
+#pragma once
+
+#include <Arduino.h>
+#include <ArduinoOTA.h>
+#include <SafecrackerCore.h>
+#include <esp_ota_ops.h>
+
+namespace target {
+
+// A new image starts as pending verification: the bootloader goes back to
+// the previous firmware unless this one confirms itself (ESP-IDF, "App
+// rollback").
+inline bool imagePendingVerify() {
+  esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
+  return esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) ==
+             ESP_OK &&
+         state == ESP_OTA_IMG_PENDING_VERIFY;
+}
+
+inline const char* otaErrorName(ota_error_t e) {
+  switch (e) {
+    case OTA_AUTH_ERROR:
+      return "auth";
+    case OTA_BEGIN_ERROR:
+      return "begin";
+    case OTA_CONNECT_ERROR:
+      return "connect";
+    case OTA_RECEIVE_ERROR:
+      return "receive";
+    case OTA_END_ERROR:
+      return "end";
+  }
+  return "unknown";
+}
+
+class OtaUpdate {
+ public:
+  OtaUpdate(safecracker::Machine& machine, safecracker::UpdateGuard& guard,
+            safecracker::Lockable& flashMutex)
+      : machine_(machine), guard_(guard), flashMutex_(flashMutex) {}
+
+  // At start-up, after Machine::begin(). `settingsReadable`: the settings
+  // store opened.
+  void begin(bool settingsReadable) {
+    settingsReadable_ = settingsReadable;
+    guard_.begin(imagePendingVerify());
+    if (guard_.pending()) {
+      // Confirming writes flash, so the driver stays disabled until then.
+      machine_.holdStart("update_pending");
+    }
+    machine_.onUpdateResult(guard_.result());
+    // Only the firmware's own code announces the robot on the network.
+    ArduinoOTA.setMdnsEnabled(false);
+    // onPrepare runs "before the updater begins receiving data ... after
+    // authentication" (ArduinoOTA.h), so before the first flash write.
+    ArduinoOTA.onPrepare([this]() { (void)machine_.updateBegin(); });
+    ArduinoOTA.onProgress([this](unsigned int done, unsigned int total) {
+      machine_.updateProgress(done, total);
+    });
+    ArduinoOTA.onEnd([this]() {
+      // Step 4. The flash mutex is still held from updateBegin(). Without
+      // the mark the new image is confirmed without the Wi-Fi check.
+      if (guard_.imageWrittenOverWifi() != safecracker::Status::Ok) {
+        log_e("update: the Wi-Fi mark was not stored");
+      }
+      machine_.updateEnd(true, nullptr);  // ArduinoOTA restarts the chip next
+    });
+    ArduinoOTA.onError(
+        [this](ota_error_t e) { machine_.updateEnd(false, otaErrorName(e)); });
+  }
+
+  // On every pass of the main loop. While an image is received this call
+  // does not return, which is acceptable because the driver is disabled.
+  void service(bool wifiOnline) {
+    confirmOrRollBack(wifiOnline);
+    // The update service exists only while an update may begin. Outside
+    // Idle and Stopped its port is closed, so an invitation is not kept for
+    // later.
+    if (!wifiOnline || !machine_.updateAllowed()) {
+      stop();
+      return;
+    }
+    if (!passwordRead_ ||
+        passwordChanges_ != machine_.updatePasswordChanges()) {
+      stop();  // setPasswordHash is taken only while the service is idle
+      char hash[65];
+      havePassword_ = machine_.updatePasswordHash(hash, sizeof(hash));
+      if (havePassword_) {
+        ArduinoOTA.setPasswordHash(hash);
+      }
+      passwordChanges_ = machine_.updatePasswordChanges();
+      passwordRead_ = true;
+    }
+    if (!havePassword_) {
+      return;  // no update over Wi-Fi without a password
+    }
+    if (!running_) {
+      ArduinoOTA.begin();
+      running_ = true;
+    }
+    ArduinoOTA.handle();
+  }
+
+ private:
+  void stop() {
+    if (running_) {
+      ArduinoOTA.end();
+      running_ = false;
+    }
+  }
+
+  void confirmOrRollBack(bool wifiOnline) {
+    // This build has one task, the loop that calls this function, so
+    // "every task has run" is true here. Each FreeRTOS task will report in
+    // when the tasks exist.
+    const safecracker::UpdateChecks checks{settingsReadable_, true, wifiOnline};
+    const safecracker::UpdateVerdict verdict = guard_.tick(checks);
+    if (verdict == safecracker::UpdateVerdict::Confirm) {
+      flashMutex_.lock();
+      const esp_err_t err = esp_ota_mark_app_valid_cancel_rollback();
+      if (err == ESP_OK) {
+        guard_.confirmed();
+      }
+      flashMutex_.unlock();
+      if (err == ESP_OK) {
+        machine_.holdStart(nullptr);
+        machine_.onUpdateResult(guard_.result());
+      }
+    } else if (verdict == safecracker::UpdateVerdict::RollBack &&
+               !rollBackFailed_) {
+      log_e("update: not confirmed in time, back to the previous firmware");
+      // Returns only if it failed, for example with no other valid image.
+      // The firmware then carries on, still not confirmed.
+      (void)esp_ota_mark_app_invalid_rollback_and_reboot();
+      rollBackFailed_ = true;
+    }
+  }
+
+  safecracker::Machine& machine_;
+  safecracker::UpdateGuard& guard_;
+  safecracker::Lockable& flashMutex_;
+  bool settingsReadable_ = false;
+  bool running_ = false;
+  bool passwordRead_ = false;
+  bool havePassword_ = false;
+  uint32_t passwordChanges_ = 0;
+  bool rollBackFailed_ = false;
+};
+
+}  // namespace target
