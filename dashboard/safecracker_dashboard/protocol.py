@@ -64,6 +64,18 @@ FAULT_TEXT = {
     "lc_noise": "The load cell noise is over its limit.",
 }
 
+# Fit results of a reading (`fit` of `done` and of the `reading` event).
+FIT_TEXT = {
+    "ok": "fit",
+    "no_contact": "no contact: the turn reached its end without the stop rise",
+    "too_few_points": "too few samples to fit",
+    "no_breakpoint": "no breakpoint found",
+    "out_of_range": "breakpoint outside the samples",
+    "too_long": "too many samples to fit",
+    "line_check": "rejected by the line check",
+    "slope_check": "rejected by the slope check",
+}
+
 # Refusal reasons of `ack` (firmware/README.md and the schema).
 WHY_TEXT = {
     "wrong_state": "not accepted in this state",
