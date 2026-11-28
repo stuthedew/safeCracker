@@ -17,10 +17,13 @@
 
 #include "SafecrackerCore.h"
 #include "safecracker/devices/sample_ring.h"
+#include "safecracker/devices/tmc2209.h"
 
 namespace sim {
 
 constexpr int32_t kStepsPerRev = 3200;  // 200 full steps x 16 microsteps
+// The BTT module's sense resistors (safecracker/board_nano_carrier.h).
+constexpr int32_t kDriverSenseMilliohm = 110;
 constexpr uint32_t kEncoderCounts = 4096;
 constexpr int64_t kPhysicsUs = 250;
 constexpr int64_t kEncoderPeriodUs = 1000;    // F4
@@ -407,8 +410,9 @@ class World {
         machine(
             safecracker::Machine::Deps{clock, stepper, angle, loadCell, log,
                                        store, links, sampler, flash},
-            safecracker::MachineConfig{kStepsPerRev, "sim", true,
-                                       safecracker::kMotor17Hs19OnTmc2209}) {
+            safecracker::MachineConfig{
+                kStepsPerRev, "sim", true, safecracker::kMotor17Hs19OnTmc2209,
+                safecracker::tmc2209::maxRunCurrentMa(kDriverSenseMilliohm)}) {
     (void)links.add(link != nullptr ? *link : capture);
     safecracker::RecoveryReport report{};
     (void)log.open(report);  // a blank store: the ring is formatted

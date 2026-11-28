@@ -54,6 +54,27 @@ TEST(Settings, RangeIsChecked) {
   EXPECT_FALSE(s.isSet(Key::TorqueLimitUnm));
 }
 
+// A value that goes into a TMC2209 register field is refused when it is
+// set if the field cannot hold it (docs/firmware/motor-driver.md).
+TEST(Settings, DriverRegisterFieldsHaveTheChipsRanges) {
+  using safecracker::Status;
+  safecracker::Settings s;
+  const struct {
+    Key key;
+    int32_t top;
+  } fields[] = {
+      {Key::ScToff, 15}, {Key::ScTbl, 3}, {Key::ScHstrt, 7}, {Key::ScHend, 15}};
+  for (const auto& f : fields) {
+    EXPECT_EQ(s.set(f.key, f.top + 1), Status::Invalid);
+    EXPECT_EQ(s.set(f.key, -2), Status::Invalid);
+    EXPECT_EQ(s.set(f.key, f.top), Status::Ok);
+    EXPECT_EQ(s.set(f.key, -1), Status::Ok);  // keep the chip's own value
+  }
+  EXPECT_EQ(s.set(Key::ScToff, 0), Status::Invalid);  // driver off
+  EXPECT_EQ(s.set(Key::ScTbl, 0), Status::Ok);
+  EXPECT_EQ(s.get(Key::ScToff), -1);
+}
+
 TEST(Settings, PersistAcrossRestartAndUnsetRemoves) {
   sim::MemStore store;
   safecracker::Settings a;

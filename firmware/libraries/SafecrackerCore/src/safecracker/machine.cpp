@@ -509,6 +509,14 @@ Fault Machine::silentDriverFault() {
   return d_.stepper.stopButtonPressed() ? Fault::StopButton : Fault::DriverComm;
 }
 
+// The fault for a configuration that failed with `s`. Invalid means the
+// driver refused a setting before it wrote any register, which is neither a
+// pressed button nor a broken wire.
+Fault Machine::configureFault(Status s) {
+  SAFECRACKER_ASSERT(s != Status::Ok);
+  return s == Status::Invalid ? Fault::DriverSettings : silentDriverFault();
+}
+
 bool Machine::checkDriver() {
   DriverStatus ds{};
   if (d_.stepper.readStatus(ds) != Status::Ok) {
@@ -557,8 +565,11 @@ Fault Machine::enableDriver() {
   }
   // The registers are written before every enable, as Klipper does
   // (tmc.py, _do_enable): the driver may have lost its supply since.
-  if (d_.stepper.configure(dc) != Status::Ok ||
-      d_.stepper.enable() != Status::Ok) {
+  const Status configured = d_.stepper.configure(dc);
+  if (configured != Status::Ok) {
+    return configureFault(configured);
+  }
+  if (d_.stepper.enable() != Status::Ok) {
     return silentDriverFault();
   }
   d_.sampler.syncFollowing();
@@ -730,7 +741,12 @@ void Machine::tickClearing() {
   }
   d_.stepper.resetLatch();
   DriverStatus ds{};
-  if (!rewriteDriver() || d_.stepper.readStatus(ds) != Status::Ok) {
+  const Status rewritten = rewriteDriver();
+  if (rewritten != Status::Ok) {
+    fail(configureFault(rewritten));
+    return;
+  }
+  if (d_.stepper.readStatus(ds) != Status::Ok) {
     fail(silentDriverFault());
     return;
   }
@@ -748,13 +764,13 @@ void Machine::tickClearing() {
 }
 
 // Writes the whole driver configuration again: a driver that lost its supply
-// or reset itself is back at its reset values. False if a write failed.
-// Without the robot settings there is nothing to write yet.
-bool Machine::rewriteDriver() {
+// or reset itself is back at its reset values. Without the robot settings
+// there is nothing to write yet.
+Status Machine::rewriteDriver() {
   Key missing = Key::Count;
   if (!settings_.require(
           kDriverKeys, sizeof(kDriverKeys) / sizeof(kDriverKeys[0]), missing)) {
-    return true;
+    return Status::Ok;
   }
   DriverConfig dc{};
   dc.runCurrentMa = settings_.get(Key::RunCurrentMa);
@@ -764,7 +780,7 @@ bool Machine::rewriteDriver() {
   dc.tbl = settings_.get(Key::ScTbl);
   dc.hstrt = settings_.get(Key::ScHstrt);
   dc.hend = settings_.get(Key::ScHend);
-  return d_.stepper.configure(dc) == Status::Ok;
+  return d_.stepper.configure(dc);
 }
 
 // Checks that run on every tick, whatever the state.
@@ -1158,9 +1174,16 @@ void Machine::cmdSetting(const Message& m) {
     out_.ack(m.id, false, "wrong_state");
     return;
   }
+  // The driver's full-scale current is fixed by the board, so the table of
+  // settings cannot hold it. A larger value is refused and not lowered to
+  // full scale without a word, as Klipper does (tmc2130.py,
+  // _calc_current_bits): the rapid speed is worked out from this setting,
+  // so it must be the current the motor gets.
+  const bool overCurrent = k == Key::RunCurrentMa && cfg_.maxRunCurrentMa > 0 &&
+                           m.value > cfg_.maxRunCurrentMa;
   if (m.op == Op::Unset) {
     settings_.unset(k);
-  } else if (settings_.set(k, m.value) != Status::Ok) {
+  } else if (overCurrent || settings_.set(k, m.value) != Status::Ok) {
     out_.ack(m.id, false, "out_of_range");
     return;
   }

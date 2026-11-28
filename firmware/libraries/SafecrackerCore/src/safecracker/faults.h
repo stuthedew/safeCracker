@@ -1,6 +1,7 @@
 // Fault codes. One per row of the Faults table in
 // docs/firmware-architecture.md, "Faults and stop", plus three that the
-// state descriptions need (self-test, tare check, Clearing check).
+// state descriptions need (self-test, tare check, Clearing check). A new
+// fault goes at the end, so the bits of the others stay as they are.
 #pragma once
 #include <stdint.h>
 
@@ -23,6 +24,7 @@ enum class Fault : uint8_t {
   ResetReason,     // watchdog reset, panic, brownout or unexplained restart
   SelfTest,        // self-test in Resetting or Unholding failed
   Tare,            // tare in Starting too far from the reference tare value
+  DriverSettings,  // the driver refused its settings and wrote no register
   Count
 };
 

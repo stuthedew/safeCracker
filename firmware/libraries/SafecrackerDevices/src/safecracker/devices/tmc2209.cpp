@@ -142,6 +142,15 @@ bool currentBits(int32_t runMa, int32_t holdMa, int32_t senseMilliohm,
   return true;
 }
 
+// scaleFor() rounds to 31 or less while
+// 32 * (R + 20) * mA * sqrt(2) < 32.5 * V_FS, with vsense=0.
+int32_t maxRunCurrentMa(int32_t senseMilliohm) {
+  SAFECRACKER_ASSERT(senseMilliohm > 0);
+  const int64_t perMa = int64_t{32} * (senseMilliohm + 20) * 1414214;
+  const int64_t den = int64_t{fullScaleMv(false)} * 1000 * 1000000;
+  return static_cast<int32_t>((den * 65 / 2 - 1) / perMa);
+}
+
 }  // namespace tmc2209
 
 using tmc2209::ChipDefaults;

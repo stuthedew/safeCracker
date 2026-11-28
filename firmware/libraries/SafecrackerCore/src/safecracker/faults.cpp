@@ -33,6 +33,8 @@ const char* faultCode(Fault f) {
       return "self_test";
     case Fault::Tare:
       return "tare";
+    case Fault::DriverSettings:
+      return "driver_settings";
     case Fault::Count:
       break;
   }
