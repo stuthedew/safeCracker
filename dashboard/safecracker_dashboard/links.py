@@ -6,6 +6,7 @@ lines. A link that closes returns None from readline().
 from __future__ import annotations
 
 import asyncio
+import atexit
 import contextlib
 import os
 import socket
@@ -155,6 +156,17 @@ def find_simulator() -> Path | None:
     return None
 
 
+_SIM_PROCS: set[subprocess.Popen] = set()
+
+
+@atexit.register
+def _kill_simulators() -> None:
+    """A simulator outlives a dashboard or test that ends without closing its
+    link (a crash, a failed assert); end any left at exit."""
+    for proc in list(_SIM_PROCS):
+        proc.kill()
+
+
 class SimLink(TcpLink):
     """Starts the firmware simulator and connects to it over TCP.
 
@@ -175,6 +187,7 @@ class SimLink(TcpLink):
     async def open(self) -> None:
         cmd = [str(self.sim), "--port", str(self.port), "--preset", "--speed", str(self.speed), *self.args]
         self._proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        _SIM_PROCS.add(self._proc)
         deadline = asyncio.get_running_loop().time() + 5
         while True:
             try:
@@ -190,6 +203,7 @@ class SimLink(TcpLink):
         if self._proc is not None:
             self._proc.kill()
             await asyncio.to_thread(self._proc.wait)
+            _SIM_PROCS.discard(self._proc)
             self._proc = None
 
 
