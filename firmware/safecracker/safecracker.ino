@@ -102,7 +102,9 @@ void setup() {
   // backup link).
   if (wifi.begin()) {
     (void)credentials.begin();
-    (void)target::startDiscovery(SAFECRACKER_FW_VERSION);
+    (void)target::startDiscovery(SAFECRACKER_FW_VERSION,
+                                 target::OtaUpdate::keyId(),
+                                 otaUpdate.resultName());
     wifiSetup.begin();  // joins the stored network, if there is one
   }
 }

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds the robot firmware with Arduino CLI and signs the image for updates
-# over Wi-Fi. Extra arguments go to `arduino-cli compile`, for example:
-#   tools/build.sh --upload -p /dev/ttyACM0
+# over Wi-Fi. tools/update.sh builds and installs in one step. Extra
+# arguments go to `arduino-cli compile`.
 # The files land in firmware/build:
 #   safecracker.ino.bin     for the first install and any install over USB
 #   safecracker.signed.bin  for an update over Wi-Fi (needs the update key)
@@ -12,10 +12,12 @@ version=$(git describe --always --dirty)
 printf '// Written by tools/build.sh. Not in version control.\n#define SAFECRACKER_FW_VERSION "%s"\n' \
   "$version" > safecracker/fw_version.h
 
-# The public half of the update key goes into the firmware. Without a key on
-# this computer the firmware is built to take no update over Wi-Fi.
+# The public half of the update key goes into the firmware. The first build
+# on a computer makes the key. On a computer without a credential store
+# there is no key, and the firmware is built to take no update over Wi-Fi.
 # Exit code 3 means "no key"; anything else that is not 0 stops the build.
 have_key=1
+python3 tools/update_key.py ensure || [ $? -eq 3 ] || exit 1
 python3 tools/update_key.py header safecracker/update_public_key.h || {
   [ $? -eq 3 ] || exit 1
   have_key=0

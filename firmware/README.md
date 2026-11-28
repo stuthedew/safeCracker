@@ -11,7 +11,7 @@ Done (steps 1 and 2 of the design's "Next steps"):
 - Host tests of the Core, and a test that drives the simulator over TCP.
 - A sketch that builds for the Nano ESP32, starts with the motor driver disabled, reports its version, and answers the protocol on the USB serial port. It has no device drivers yet, so its self-test fails and it stays in Aborted.
 - Wi-Fi: first-time setup over USB (Improv Wi-Fi), the protocol on a TCP server, and service discovery (mDNS and DNS-SD). The logic is in the Core and is tested on the host. The robot's side of it compiles but **has not run on a board yet**; "On-target checks" below lists what to check on the first board.
-- Firmware update over Wi-Fi (OTA), with a signature check on every image, confirmation of a new image and rollback. The decisions are in the Core and are tested on the host. The robot's side compiles but **has not run on a board yet**.
+- Firmware update over Wi-Fi (OTA), with a signature check on every image, confirmation of a new image and rollback, and one command that builds and installs (`tools/update.sh`). The decisions are in the Core and in `tools/update_robot.py`, and are tested on the host. The robot's side compiles but **has not run on a board yet**.
 
 Not done yet, in the design's bring-up order: the AS5600, HX711, TMC2209 and FRAM drivers; the FreeRTOS tasks; run storage, checkpoints and resume; procedure phases 1 and 3 to 8 (the Core does phase 2, the readings at one position); the check of every message against the dashboard's JSON Schema.
 
@@ -24,7 +24,7 @@ Not done yet, in the design's bring-up order: the AS5600, HX711, TMC2209 and FRA
 | `safecracker/` | Target layer: the Arduino sketch, the board header, the build profile (`sketch.yaml`), `target_net.h` (Wi-Fi, USB port, TCP server, service discovery), `target_ota.h` (firmware update over Wi-Fi) and `update_sign.h` (switches on the signature check for the build) |
 | `host/sim/` | Simulation layer: simulated lock, motor and sensors, and the simulator program |
 | `host/tests/` | Host tests |
-| `tools/` | `check.sh` (every host check), `build.sh` (robot build, signs the update image), `update_key.py` (the key that signs update images), `assert_density.py` (the assertion report that `check.sh` prints) and `reading_stop_check.py` (the calculation behind the stop rise of a reading) |
+| `tools/` | `update.sh` (builds and installs on the robot), `build.sh` (robot build, signs the update image), `update_robot.py` (finds the robot and sends the image), `update_key.py` (the key that signs update images), `check.sh` (every host check), `assert_density.py` (the assertion report that `check.sh` prints) and `reading_stop_check.py` (the calculation behind the stop rise of a reading) |
 
 ## Commands
 
@@ -35,16 +35,16 @@ Run from the repository root.
 | Run every host check | `firmware/tools/check.sh` |
 | Run one group of tests | `firmware/host/build/safecracker_tests --gtest_filter='Faults.*'` |
 | Run the simulator test only | `firmware/tools/check.sh -R sil_protocol` |
-| Build the robot firmware | `firmware/tools/build.sh` |
-| Make the key that signs update images, once | `firmware/tools/update_key.py new` on your own laptop (see "Firmware update over Wi-Fi") |
+| Build the firmware and install it on the robot | `firmware/tools/update.sh` (over Wi-Fi; `--usb` for the cable and for the first install) |
+| Build the robot firmware only | `firmware/tools/build.sh` |
+| See the key that signs update images | `firmware/tools/update_key.py status`. The first build makes the key |
 | Find the images after a build | `firmware/build/safecracker.ino.bin` for USB, `firmware/build/safecracker.signed.bin` for an update over Wi-Fi |
-| Build and upload over USB | `firmware/tools/build.sh --upload -p <port>` (`arduino-cli board list` shows the port) |
 | Start the simulator | `firmware/host/build/safecracker_simulator --preset` |
 | Format the code | `clang-format -i <files>` |
 
 `check.sh` runs three things and stops at the first failure: formatting (clang-format), the build with warnings as errors followed by the tests, and static analysis (clang-tidy, findings as errors). It then prints the assertion report, which never fails the check. It takes about a minute.
 
-Tools: [Arduino CLI](https://docs.arduino.cc/arduino-cli/installation/) 1.3.0 or later (built with 1.6.0), CMake 3.20 or later, a C++20 compiler, clang-format and clang-tidy (checked with LLVM 18), Python 3 with the packages `cryptography` and `keyring` (`pip install cryptography keyring`; the build needs both to handle the update key). The first robot build downloads the board package and the libraries pinned in `safecracker/sketch.yaml`. The first host build downloads ArduinoJson, and GoogleTest when it is not installed. The simulator test compares the robot's fit with the dashboard's package when `piecewise-regression` is installed (`pip install piecewise-regression`) and skips that comparison otherwise.
+Tools: [Arduino CLI](https://docs.arduino.cc/arduino-cli/installation/) 1.3.0 or later (built with 1.6.0), CMake 3.20 or later, a C++20 compiler, clang-format and clang-tidy (checked with LLVM 18), Python 3 with the packages in `tools/requirements.txt` (`pip install -r firmware/tools/requirements.txt`: `cryptography` and `keyring` for the update key, `zeroconf` to find the robot). The first robot build downloads the board package and the libraries pinned in `safecracker/sketch.yaml`. The first host build downloads ArduinoJson, and GoogleTest when it is not installed. The simulator test compares the robot's fit with the dashboard's package when `piecewise-regression` is installed (`pip install piecewise-regression`) and skips that comparison otherwise.
 
 ## Simulator
 
@@ -102,7 +102,7 @@ Robot to host:
 | `{"t":"set","k":"grad","v":null,"u":"graduations","layer":"run"}` | One setting. `null` means not set |
 | `{"t":"pong","n":7}` | Answer to `ping` |
 | `{"t":"evt","code":"assert","at":"machine.cpp:811",…}` | The restart that `hello` reports as `"reset":"panic"` followed a failed assertion at this file and line. Sent after each `hello` until the next restart |
-| `{"t":"evt","code":"update","phase":"status","last":"none","password":false,…}` | Firmware update. `status` follows each `hello`: `last` is `none`, `pending` (a new image is not confirmed yet), `confirmed` or `rolled_back`, `password` says whether an update password is stored, `key` whether this firmware was built with an update key, and `key_id` gives that key's fingerprint (16 hex digits, the value `update_key.py status` prints). With `"key":false` the robot takes no update over Wi-Fi. During an update: `start`, `receiving` with `pct` every 10%, `written` (the restart follows) or `failed` with `why` (`auth` for a wrong password, `signature` for an image that is unsigned or signed with another key, `begin`, `connect`, `receive`, `end`, or `unknown`). A wrong password gives `failed` alone, with no `start` before it. The signature is checked after the last byte, so `receiving` reaches 100 before `signature` |
+| `{"t":"evt","code":"update","phase":"status","last":"none","key":true,"key_id":"…",…}` | Firmware update. `status` follows each `hello`: `last` is `none`, `pending` (a new image is not confirmed yet), `confirmed` or `rolled_back`, `key` says whether this firmware was built with an update key, and `key_id` gives that key's fingerprint (16 hex digits, the value `update_key.py status` prints). With `"key":false` the robot takes no update over Wi-Fi. During an update: `start`, `receiving` with `pct` every 10%, `written` (the restart follows) or `failed` with `why` (`signature` for an image that is unsigned or signed with another key, `begin`, `connect`, `receive`, `end`, or `unknown`). The signature is checked after the last byte, so `receiving` reaches 100 before `signature` |
 | `{"t":"evt","code":"wifi","online":true,"ip":"192.168.1.23","host":"safecracker","port":50505,…}` | Where the robot is on the network. Sent on a change and after each `hello`. `ip` is absent while the robot is not online |
 
 Start is refused with `not_set:<key>` while a setting it needs has no value (F20), and a run is refused with `dial_position_not_set` until the dial position is set.
@@ -115,7 +115,7 @@ Design: "Host communication". The sources of each choice are in the design docum
 
 **TCP.** The robot listens on port 50505 and serves two clients at once, so a new connection is never refused while an old one is still open. The simulator uses the same port.
 
-**Service discovery.** Host name `safecracker.local`. Service type `_safecracker._tcp`, instance name `safeCracker`, TXT record `txtvers=1`, `fw=<version>`, `proto=1`.
+**Service discovery.** Host name `safecracker.local`. Service type `_safecracker._tcp`, instance name `safeCracker`, TXT record `txtvers=1`, `fw=<version>`, `proto=1`, `key=<fingerprint of the update key>` (absent when the firmware has none) and `update=<result of the last update>` (`none`, `pending`, `confirmed` or `rolled_back`). `tools/update_robot.py` reads the record, so an update needs no `hello` and leaves the active link alone.
 
 **First-time Wi-Fi setup.** [Improv Wi-Fi over serial](https://www.improv-wifi.com/serial/) on the USB port, which it shares with the JSON lines. A packet can start only at the start of a line.
 
@@ -130,16 +130,16 @@ Design: "Host communication". The sources of each choice are in the design docum
 
 Wi-Fi settings and scans are refused while the motor driver is enabled, because saving the passphrase writes flash ("No flash access while the motor turns"). The passphrase is kept in the robot's non-volatile storage, in plain text as ESPHome keeps it, and never in this repository.
 
-**Firmware update over Wi-Fi.** Design: "Firmware update".
+**Firmware update.** Design: "Firmware update" and "How an update is started".
 
-- The host first stores an update password over USB: `{"t":"cmd","id":1,"op":"update_password","sha256":"<64 hex digits>"}`, where the value is the SHA-256 of the password. An empty value removes it. The command is refused with `usb_only` on a TCP link and with `wrong_state` outside Idle and Stopped. The password itself stays on the host and never goes into the repository (F19).
-- Every update image is signed, and the robot installs only an image whose signature matches the public key built into its firmware (design, "Update signature"). The key is ECDSA P-256.
-  - `firmware/tools/update_key.py new` makes the key, once, on the laptop that builds the firmware. The private half goes into the operating system's credential store (Keychain, Credential Locker or Secret Service, through the `keyring` package) and is never written to a file. It never goes into the repository or a cloud session.
-  - `build.sh` writes the public half into `safecracker/update_public_key.h` (not in version control) and signs the image. On a computer without the key it builds a firmware that takes no update over Wi-Fi and says so.
-  - After making or replacing a key, install the firmware once over USB. `update_key.py status` shows the key's fingerprint and age; `new --replace` destroys the key and makes another, which is due after three years or at once if the laptop is lost.
+- `firmware/tools/update.sh` builds the firmware and installs it. Over Wi-Fi it finds the robot by its DNS-SD service, sends the signed image, waits until the robot is back with the new version and has confirmed it, and prints the version. `--usb` installs over the cable; the command also does that by itself when the robot is not on the network, or needs this computer's key, and a Nano ESP32 is on the cable. `--host <address>` names the robot when discovery does not work, and `--force` sends a version the robot already runs.
+- Exit codes: 0 installed and confirmed, or already current; 1 the upload failed or a tool is missing; 3 no update key on this computer; 4 robot not found; 5 the robot needs one install over USB (no key, or another key); 6 the robot did not take the update (not in Idle or Stopped, or still confirming the last one); 7 the new firmware was not confirmed and the robot runs the previous one.
+- Every update image is signed, and the robot installs only an image whose signature matches the public key built into its firmware (design, "Update signature"). The key is ECDSA P-256. There is no update password (design, "One key, not two").
+  - The first build on a computer makes the key. The private half goes into the operating system's credential store (Keychain, Credential Locker or Secret Service, through the `keyring` package) and is never written to a file. It never goes into the repository or a cloud session: a computer with no credential store gets no key, and its builds take no update over Wi-Fi.
+  - `build.sh` writes the public half into `safecracker/update_public_key.h` (not in version control) and signs the image: `firmware/build/safecracker.ino.bin` is for USB, `firmware/build/safecracker.signed.bin` for Wi-Fi.
+  - A new key reaches the robot with one install over USB. `update_key.py status` shows the key's fingerprint and age; `new --replace` destroys the key and makes another, which is due after three years or at once if the laptop is lost.
   - `build.sh` passes `safecracker/update_sign.h` to the compiler to switch on the Arduino core's signature check. That file explains why the core's documented switch (`build_opt.h` with `-DUPDATE_SIGN`) does not build for the Nano ESP32. The build stops if the check is not inside the image.
-- The robot listens for an update (ArduinoOTA, UDP port 3232) only in Idle and Stopped, with Wi-Fi online, a password stored and a key built in.
-- The upload tool is `espota.py` in the Arduino core's `tools` folder: `python3 espota.py -i <robot IP address> -a <password> -f firmware/build/safecracker.signed.bin -r`. The robot connects back to the host for the image, so the host's firewall must allow that connection.
+- The robot listens for an update (ArduinoOTA, UDP port 3232) only in Idle and Stopped, with Wi-Fi online and a key built in. It connects back to the host for the image, so the host's firewall must allow that connection.
 - Start is refused with `updating` while an image is written and with `update_pending` until a new image has confirmed itself. A new image confirms itself once its settings store opens and, if it arrived over Wi-Fi, it is back on Wi-Fi. After 60 s without that, the previous firmware returns and reports `rolled_back`.
 
 ### On-target checks
@@ -155,18 +155,18 @@ None of the robot's network code has run on a board. On the first Nano ESP32 (no
 7. Router off and on again: the robot comes back and a new TCP connection works.
 8. A scan and new Wi-Fi settings while the stored network is out of reach. The firmware stops the driver's own connection attempts first, because the driver refuses both while it is connecting.
 
-The firmware update has not run on a board either. With the same bare Nano ESP32, on Wi-Fi:
+The firmware update has not run on a board either. With the same bare Nano ESP32:
 
-1. Before any update: `evt` `update` shows `"phase":"status","last":"none","password":false`, with `"key":true` and the `key_id` that `update_key.py status` prints, and `espota.py` gets no answer.
-2. Store a password with `update_password` over USB. The same command over TCP is refused with `usb_only`.
-3. Upload `build/safecracker.signed.bin` with `espota.py`. Expect `start`, `receiving` from 0 to 100, `written`, a restart, the new version in `hello`, `"last":"pending"` and then `"last":"confirmed"` within a few seconds. This also shows that the bootloader on the board supports rollback (design, "What the board already provides").
-4. A wrong password is refused by the robot, nothing is written, and the host gets `failed` with `"why":"auth"`.
-5. Signature: upload the unsigned `build/safecracker.ino.bin`, then an image signed with another key (`SAFECRACKER_TEST_KEY_FILE=/tmp/k update_key.py new`, then `sign`). Expect `failed` with `"why":"signature"` both times, the same version in `hello` after a restart by hand, and `"last":"none"`. This is also the first run of the signature check on a board.
-6. A firmware built on a computer without the key shows `"key":false`, and `espota.py` gets no answer.
-7. Rollback: upload a build whose `OtaUpdate::service()` never confirms (comment out the `Confirm` branch). Expect the previous version back after 60 s with `"last":"rolled_back"`.
-8. Rollback after a crash: upload a build with `SAFECRACKER_ASSERT(false);` in `setup()`. Expect the previous version back at once.
-9. Upload over USB (`build.sh --upload`): expect `"last":"pending"`, then `"last":"confirmed"` with Wi-Fi switched off.
-10. In Manual mode with the driver enabled (needs the driver, later): `espota.py` gets no answer.
+1. First install: `update.sh --usb`. This is the first run of `arduino-cli upload` from the command, and of its search for the board on USB. Expect `"last":"pending"`, then `"last":"confirmed"`, also with Wi-Fi switched off.
+2. On Wi-Fi, before any update: `evt` `update` shows `"phase":"status","last":"none"`, with `"key":true` and the `key_id` that `update_key.py status` prints. `dns-sd -L safeCracker _safecracker._tcp` shows `fw`, `key` and `update=none` in the TXT record.
+3. Change a comment, then `update.sh`. Expect "Robot at ... runs ...", the upload bar, `start`, `receiving` from 0 to 100 and `written` on the dashboard's link, a restart, and then "The robot runs <version>." The TXT record then shows `update=confirmed`. This also shows that the bootloader on the board supports rollback (design, "What the board already provides"). With the dashboard connected, check that it keeps its link until the restart: the command's lookups must not take it.
+4. With a clean checkout that the robot already runs, `update.sh` says "The robot already runs <version>." and sends nothing. A checkout with uncommitted changes is always sent.
+5. Signature: send the unsigned `build/safecracker.ino.bin`, then an image signed with another key, with `espota.py -i <address> -f <file> -r` from the Arduino core's `tools` folder. Expect `failed` with `"why":"signature"` both times, the same version in `hello` after a restart by hand, and `"last":"none"`. This is the first run of the signature check on a board.
+6. A firmware built with a test key (`SAFECRACKER_TEST_KEY_FILE`) and installed over USB: `update.sh` with the real key stops with "The robot trusts another update key", exit code 5, and installs over USB when the cable is in.
+7. Rollback: send a build whose `OtaUpdate::service()` never confirms (comment out the `Confirm` branch). Expect "The new firmware did not confirm itself. The robot went back to <version>.", exit code 7, after about 60 s, and `"last":"rolled_back"`.
+8. Rollback after a crash: send a build with `SAFECRACKER_ASSERT(false);` in `setup()`. Expect the previous version back at once, and the same report from the command.
+9. A firmware built on a computer without the key shows `"key":false` and no `key` in the TXT record, and `update.sh` stops with exit code 5.
+10. In Manual mode with the driver enabled (needs the driver, later): `update.sh` reports after 10 s that the robot did not take the update, exit code 6.
 
 Failed assertions have not run on a board either. With the same bare Nano ESP32:
 

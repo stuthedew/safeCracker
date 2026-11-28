@@ -77,8 +77,6 @@ Machine::Machine(const Deps& deps, const MachineConfig& config)
 void Machine::begin(ResetReason reason, const char* assertPlace) {
   settings_.load(d_.store);  // all settings are in memory from here on
   resetReason_ = reason;
-  char hash[65];
-  passwordSet_ = updatePasswordHash(hash, sizeof(hash));
   (void)snprintf(assertPlace_, sizeof(assertPlace_), "%s",
                  assertPlace == nullptr ? "" : assertPlace);
   d_.stepper.disable();  // F10: safe state at power-up
@@ -1020,26 +1018,6 @@ void Machine::cmdSetting(const Message& m) {
   out_.setting(Settings::def(k), settings_.isSet(k), settings_.get(k));
 }
 
-namespace {
-
-// The hash is kept as eight 32-bit words, because the settings store holds
-// 32-bit numbers.
-constexpr int kHashWords = 8;
-constexpr const char* kHashKeys[kHashWords] = {"upd_k0", "upd_k1", "upd_k2",
-                                               "upd_k3", "upd_k4", "upd_k5",
-                                               "upd_k6", "upd_k7"};
-
-uint32_t hexDigit(char c) {
-  if (c >= '0' && c <= '9') {
-    return static_cast<uint32_t>(c - '0');
-  }
-  const char lower = static_cast<char>(c | 0x20);
-  SAFECRACKER_ASSERT(lower >= 'a' && lower <= 'f');  // the parser checked it
-  return static_cast<uint32_t>(lower - 'a') + 10;
-}
-
-}  // namespace
-
 void Machine::holdStart(const char* why) {
   SAFECRACKER_ASSERT(!updating_);  // an update in course keeps its own hold
   startHold_ = why;
@@ -1078,9 +1056,8 @@ void Machine::updateProgress(uint32_t done, uint32_t total) {
 
 void Machine::updateEnd(bool ok, const char* why) {
   if (!updating_) {
-    // Refused before the first write: a wrong password. The failure is
-    // still reported, as authentication failures always are (OWASP Logging
-    // Cheat Sheet).
+    // The attempt ended before updateBegin(): nothing is locked and
+    // nothing was written. The host still hears of it.
     if (!ok) {
       out_.update(lastSeq_, "failed", -1, why != nullptr ? why : "unknown");
     }
@@ -1104,53 +1081,7 @@ void Machine::onUpdateResult(UpdateResult r) {
 }
 
 void Machine::reportUpdateStatus() {
-  out_.updateStatus(lastSeq_, updateResultName(updateResult_), passwordSet_,
-                    updateKeyId_);
-}
-
-bool Machine::updatePasswordHash(char* out, size_t size) {
-  SAFECRACKER_ASSERT(out != nullptr && size >= 65);
-  for (int i = 0; i < kHashWords; ++i) {
-    int32_t word = 0;
-    if (!d_.store.get(kHashKeys[i], word)) {
-      out[0] = '\0';
-      return false;
-    }
-    (void)snprintf(out + static_cast<size_t>(i) * 8, 9, "%08x",
-                   static_cast<unsigned>(word));
-  }
-  return true;
-}
-
-// The password protects the firmware itself, so its hash is accepted only
-// on the USB link (link 0): a device on the network cannot replace it and
-// then send its own firmware. Returns the reason for a refusal.
-const char* Machine::cmdUpdatePassword(const Message& m) {
-  SAFECRACKER_ASSERT(m.op == Op::UpdatePassword);
-  if (d_.links.active() != 0) {
-    return "usb_only";
-  }
-  if (!updateAllowed()) {
-    return startHold_ != nullptr ? startHold_ : "wrong_state";
-  }
-  Status s = Status::Ok;
-  d_.flashMutex.lock();  // flash is written only under the flash mutex
-  for (int i = 0; i < kHashWords && s == Status::Ok; ++i) {
-    if (m.sha256[0] == '\0') {
-      s = d_.store.remove(kHashKeys[i]);
-      continue;
-    }
-    uint32_t word = 0;
-    for (int j = 0; j < 8; ++j) {
-      word = (word << 4) | hexDigit(m.sha256[i * 8 + j]);
-    }
-    s = d_.store.put(kHashKeys[i], static_cast<int32_t>(word));
-  }
-  d_.flashMutex.unlock();
-  ++passwordChanges_;
-  char hash[65];
-  passwordSet_ = updatePasswordHash(hash, sizeof(hash));
-  return s == Status::Ok ? nullptr : "store_failed";
+  out_.updateStatus(lastSeq_, updateResultName(updateResult_), updateKeyId_);
 }
 
 uint32_t Machine::resetMHz() const {
@@ -1281,14 +1212,6 @@ void Machine::handleCommand(const Message& m) {
     case Op::Unset:
       cmdSetting(m);
       break;
-    case Op::UpdatePassword: {
-      const char* why = cmdUpdatePassword(m);
-      out_.ack(m.id, why == nullptr, why);
-      if (why == nullptr) {
-        reportUpdateStatus();
-      }
-      break;
-    }
     default:
       cmdManual(m);
       break;

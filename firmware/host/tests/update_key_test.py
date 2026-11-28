@@ -80,6 +80,14 @@ class NoKey(WithTestKeyFile):
             self.assertIn("no update key", text.lower())
         self.assertFalse((self.path / "signed.bin").exists())
 
+    def test_ensure_makes_the_key_once(self):
+        code, text = run("ensure")
+        self.assertEqual(code, 0)
+        self.assertIn("New update key", text)
+        before = (self.path / "test_key").read_text()
+        self.assertEqual(run("ensure"), (0, ""))  # quiet when there is one
+        self.assertEqual((self.path / "test_key").read_text(), before)
+
     def test_the_header_switches_updates_off(self):
         code, _ = run("header", self.file("key.h"))
         self.assertEqual(code, update_key.EXIT_NO_KEY)
@@ -194,9 +202,18 @@ class WithCredentialStore(unittest.TestCase):
         keyring.set_keyring(self.memory)
         self.addCleanup(keyring.set_keyring, before)
 
+    def test_without_a_credential_store_there_is_no_key(self):
+        import keyring.backends.fail  # pylint: disable=import-outside-toplevel
+        import keyring  # pylint: disable=import-outside-toplevel
+        keyring.set_keyring(keyring.backends.fail.Keyring())
+        code, text = run("ensure")
+        self.assertEqual(code, update_key.EXIT_NO_KEY)
+        self.assertIn("No credential store", text)
+        self.assertNotEqual(run("new")[0], 0)
+
     def test_the_key_lives_in_the_store_and_signs(self):
         self.assertEqual(run("status")[0], update_key.EXIT_NO_KEY)
-        self.assertEqual(run("new")[0], 0)
+        self.assertEqual(run("ensure")[0], 0)
         self.assertEqual(
             sorted(entry for _, entry in self.memory.entries),
             sorted([update_key.CREATED_ENTRY, update_key.KEY_ENTRY]))

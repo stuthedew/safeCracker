@@ -47,13 +47,14 @@ A second reviewer read the first version and found 23 points, 3 of them serious.
 
 ### Changes of 28 Nov from the other design documents
 
-Two other threads revised values this document inherits. The firmware follows them.
+Two other threads revised values this document inherits, and Stuart asked for the update process to fit a developer who owns the robot. The firmware follows.
 
 - Step timing jitter (F2): under 25 µs, was 31 µs. The figure is Klipper's.
 - Measurement feed rate (R4): the fastest speed that meets the contact-point target, chosen from the contact slope that test T4 measures. It stays a setting.
 - Contact-point target (R6, test T3): a standard deviation of 0.13° or less, was 0.15°.
 - Load cell sample rate (R7): no target of its own. The R6 calculation counts the samples.
 - Reversal log (test T9): a fixed boundary now tells a mechanical ramp from an electronic one. See Pairing samples.
+- Firmware update: one command builds and installs, the first build makes the update key, and the update password is removed. See How an update is started.
 - Host heartbeat timeout: 0.5 s, was 1 s. Hold-to-run timeout: 0.5 s, was 300 ms. The dashboard sends a line at least every 125 ms. See Watchdog timers and timeouts.
 
 ### What is not decided here
@@ -730,7 +731,7 @@ Samples are not enough. Every recorder below also saves what the machine was tol
 | Completeness | Sequence numbers show a gap | A "complete" flag in the run's result, and an event wherever samples are missing |
 | Lifetime counts: power cycles, runs, positions, rejected readings, motor running time | No | Kept in settings memory. Lowest priority |
 
-Not saved: debug text while the motor turns (F Prime calls this severity DIAGNOSTIC, "Usually not sent to the ground"), and the Wi-Fi passphrase or update password in any log (F19).
+Not saved: debug text while the motor turns (F Prime calls this severity DIAGNOSTIC, "Usually not sent to the ground"), and the Wi-Fi passphrase in any log (F19).
 
 #### Where the events go
 
@@ -774,7 +775,7 @@ You asked for the experience of Bambu Studio finding and monitoring a printer ov
 | Provisioning (first Wi-Fi credentials) | Improv Wi-Fi over the USB serial port | "Improv Wi-Fi is an open standard for connecting devices to Wi-Fi using Bluetooth LE or Serial" ([Improv](https://www.improv-wifi.com/)). The serial form needs only the USB cable the robot already has ([Improv via Serial](https://www.improv-wifi.com/serial/)) |
 | Service discovery | mDNS host name plus a DNS-SD service, type `_safecracker._tcp` | [RFC 6762](https://www.rfc-editor.org/rfc/rfc6762.txt) and [RFC 6763](https://www.rfc-editor.org/rfc/rfc6763.txt). "Both Home Assistant and the ESPHome dashboard use mDNS to identify the IP address of all ESPHome nodes on the network" ([ESPHome mDNS](https://esphome.io/components/mdns/)) |
 | Service name length | 11 characters | Service names "may be no more than fifteen characters long" (RFC 6763) |
-| TXT record | `txtvers=1` first, then firmware version and protocol version | "It is recommended that authors defining DNS-SD profiles include an attribute of the form 'txtvers=x' ... and require it to be the first key/value pair in the TXT record" (RFC 6763, 6.7) |
+| TXT record | `txtvers=1` first, then firmware version (`fw`), protocol version (`proto`), the fingerprint of the update key (`key`, absent without one) and the result of the last update (`update`). The update command reads them without connecting | "It is recommended that authors defining DNS-SD profiles include an attribute of the form 'txtvers=x' ... and require it to be the first key/value pair in the TXT record" (RFC 6763, 6.7) |
 | Fallback when discovery fails | Typed host name or IP address | ESPHome: wait for discovery "or add the device manually" ([ESPHome native API](https://esphome.io/components/api/)) |
 | Transport | The robot is a TCP server. The host is the client | "In the ESPHome native API each ESP is its own server. With MQTT, when the broker shuts off nothing can communicate anymore" (ESPHome native API) |
 | Protocol | JSON Lines, the messages defined in the dashboard document, the same on TCP and USB | F11, F13; [dashboard document](https://claude.ai/artifact/VrA8VVpLCVSadChkMRLEP4) |
@@ -844,9 +845,72 @@ The firmware can be updated over Wi-Fi (OTA). A new firmware must confirm itself
 | OTA upload tool | `esp_ota`, defined for this board | Platform and build |
 | USB upload and recovery | DFU upload, written by the running firmware through the same `Update` library and followed by a restart. The factory app partition is reached by a double tap on reset | Platform and build; [dfu\_callbacks.cpp](https://github.com/espressif/arduino-esp32/blob/master/variants/arduino_nano_nora/dfu_callbacks.cpp) |
 
+### How an update is started (28 Nov)
+
+One command builds the firmware and installs it: `firmware/tools/update.sh`. The dashboard's Update control runs the same command and shows its output. Stuart asked on 28 Nov whether the first design had copied a company's process. It had: a build in a terminal, then a dialog that took a file.
+
+**Requirement.** Stuart writes the firmware and is its only user. An update is one action from where he already is, with nothing to choose and nothing to type.
+
+**What tools do when the developer owns the device.**
+
+| Tool | Why it is close | How an update is started |
+| --- | --- | --- |
+| ESPHome | ESP32 firmware, built on the owner's computer and sent over Wi-Fi, with a dashboard | "`esphome run` validates the configuration, reports any problems, then compiles and uploads the firmware." The dashboard's button: "Compiles the configuration and installs it onto the device." And: "The very first install has to happen over a USB cable; every update after that can happen wirelessly" ([ESPHome, getting started](https://esphome.io/guides/getting_started_command_line/)) |
+| PlatformIO | A build tool for the same chip, with the same uploader | Wi-Fi is a setting of the build command: "set upload\_protocol to espota", with "upload\_port = IP\_ADDRESS\_HERE or mDNS\_NAME.local" ([PlatformIO](https://docs.platformio.org/en/latest/platforms/espressif32.html)) |
+| Arduino CLI | This project's build tool | `compile` has "-u, --upload: Upload the binary after the compilation" (its help text, version 1.6.0). Its network upload sends the unsigned file (`{build.project_name}.bin` in the core's `platform.txt`), so it cannot be used as it is |
+| Klipper | Motion-control firmware built by its user | `make flash FLASH_DEVICE=...` ([Klipper installation](https://www.klipper3d.org/Installation.html)) |
+| FluidNC | ESP32 motion-control firmware that ships builds to users | "The program is precompiled and released in binary form, so you do not need to compile it yourself" ([FluidNC](http://wiki.fluidnc.com/en/installation)). Its users install a build they downloaded. The first design followed this pattern |
+
+**Options.**
+
+| Option | Result |
+| --- | --- |
+| A. Build, then a dialog takes the file (the first design) | Two tools and a file to choose. Fits a project that ships builds to users |
+| B. One command builds and installs (ESPHome, PlatformIO, Klipper) | One action. Chosen |
+| C. A dashboard control that runs B (ESPHome's dashboard) | The same code as B, so both behave alike. Chosen; the control is in the dashboard document |
+
+**What the command does.**
+
+1. Builds: `build.sh` writes the version, makes the update key if this computer has none, compiles and signs.
+2. Finds the robot by its DNS-SD service. The TXT record carries the firmware version, the fingerprint of the robot's update key and the result of its last update.
+3. Stops with the reason if the robot's firmware has no key or another key than this computer's. Says so and stops if the robot already runs this version.
+4. Sends the signed image with the Arduino core's own uploader, `espota.py`.
+5. Waits until the robot is back with the new version and has confirmed it. A rollback is reported with the version that runs.
+
+- It never sends `hello`. The robot obeys the link that sent the latest `hello`, so a `hello` from the command would take the robot away from the dashboard.
+- The robot listens for an update only in Idle and Stopped. In any other state the uploader gets no answer, and the command says so after 10 s.
+- USB: `update.sh --usb` installs over the cable with `arduino-cli upload`. The command also does this by itself when the robot is not on the network, or needs this computer's key, and a Nano ESP32 is on the cable. The first install goes this way.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Installed and confirmed, or the robot already runs this version |
+| 1 | The upload failed, or a tool is missing |
+| 3 | This computer has no update key, so only `--usb` can install |
+| 4 | The robot was not found on the network |
+| 5 | The robot needs one install over USB: no key, or another key |
+| 6 | The robot did not take the update: not in Idle or Stopped, or still confirming the last one |
+| 7 | The new firmware was not confirmed; the robot runs the previous one |
+
+The program is `firmware/tools/update_robot.py`. Its decisions are tested on the laptop with the network replaced. The lookup, the upload and the USB install have not run against a board.
+
+#### One key, not two
+
+The update password is removed. Stuart chose this on 28 Nov. The signature stays as the one protection.
+
+- Developer tools use one key that the build tool makes and holds. ESPHome: "there is one key per device and nothing else to manage" ([ESPHome OTA](https://esphome.io/components/ota/esphome/)), and "A password and encryption cannot be combined; the key already authenticates the uploader" ([ESPHome security guide](https://esphome.io/guides/security_best_practices/)).
+- The ESP8266 Arduino core signs at build time with "a private key (held by the developer)". It says of the other scheme: "The MD5 verification and password protection schemes are already known to supply a very weak level of security" ([ESP8266 Arduino core, OTA updates](https://arduino-esp8266.readthedocs.io/en/latest/ota_updates/readme.html)).
+- The password rules of the first design came from ETSI EN 303 645, a baseline for makers of consumer devices, and from NIST's guidelines for sign-in services (SP 800-63B).
+- The signature covers the image. The password never did: its answer to the robot's challenge is computed from two random numbers and the key only, and the image's MD5 sum arrives in the first, unauthenticated message (ArduinoOTA.cpp).
+
+What the robot gives up without the password, accepted with the decision:
+
+- Another device on the home Wi-Fi can start an upload while the robot is in Idle or Stopped. The robot receives it, the signature check fails and nothing is installed. The robot is busy for that time.
+- Such a device could send again an older build of Stuart's, if it had captured one from the network. Builds are not published.
+- Such a device can already command the robot, because the protocol link has no sign-in (U22). ESPHome states the same assumption: it "is designed for deployment on trusted networks such as home or business networks" (security guide).
+
 ### Update sequence
 
-1. The host starts the update with the ArduinoOTA library's protocol, which ships with the Arduino core ([ArduinoOTA](https://github.com/espressif/arduino-esp32/blob/master/libraries/ArduinoOTA/src/ArduinoOTA.h)). The host sends an invitation over UDP. The robot then opens a TCP connection back to the host and fetches the image (`client.connect(_ota_ip, _ota_port)` in [ArduinoOTA.cpp](https://github.com/espressif/arduino-esp32/blob/master/libraries/ArduinoOTA/src/ArduinoOTA.cpp)). The laptop's firewall must allow that incoming connection.
+1. The host, `firmware/tools/update.sh`, starts the update with the ArduinoOTA library's protocol, which ships with the Arduino core ([ArduinoOTA](https://github.com/espressif/arduino-esp32/blob/master/libraries/ArduinoOTA/src/ArduinoOTA.h)). The host sends an invitation over UDP. The robot then opens a TCP connection back to the host and fetches the image (`client.connect(_ota_ip, _ota_port)` in [ArduinoOTA.cpp](https://github.com/espressif/arduino-esp32/blob/master/libraries/ArduinoOTA/src/ArduinoOTA.cpp)). The laptop's firewall must allow that incoming connection.
 2. The firmware accepts an update only in Idle and Stopped, where the motor driver is disabled. An update writes flash, so it takes the flash mutex.
 3. The image goes into the OTA app partition that is not running. Its MD5 checksum is checked before it is accepted ([Update library](https://github.com/espressif/arduino-esp32/blob/master/libraries/Update/src/Update.h)).
 4. Before the restart, the firmware records in NVS that the image arrived over Wi-Fi.
@@ -872,7 +936,7 @@ The update code is written and tested on the laptop. The robot's side compiles a
 
 | Detail | Choice | Source |
 | --- | --- | --- |
-| When the robot listens for an update | Only in Idle and Stopped, with Wi-Fi online and an update password stored. In every other state the firmware closes the update service, so an invitation is not kept for later | `end()` stops the service's UDP socket (ArduinoOTA.cpp). My design |
+| When the robot listens for an update | Only in Idle and Stopped, with Wi-Fi online and an update key built into the firmware. In every other state the firmware closes the update service, so an invitation is not kept for later | `end()` stops the service's UDP socket (ArduinoOTA.cpp). My design |
 | Start during an update | Refused with `updating` while an image is written | Step 2 |
 | Start before a new image is confirmed | Refused with `update_pending`. The motor driver stays disabled until the image is confirmed, usually a few seconds after start-up | Confirming writes flash (see No flash access while the motor turns). My design |
 | A second update before the first is confirmed | Not offered | ESP-IDF refuses it: "If the running app has not confirmed state. Before performing an update, the application must be valid" (esp\_ota\_ops.h) |
@@ -880,57 +944,19 @@ The update code is written and tested on the laptop. The robot's side compiles a
 | The record of step 4 | The key `upd_wifi` in NVS, written in the `onEnd` callback. The library calls it and then restarts the chip. The new firmware removes the key when it confirms itself | ArduinoOTA.cpp |
 | How a rollback is reported | The previous firmware finds `upd_wifi` at start-up while it is not itself a new image. It reports `rolled_back` and removes the key | My design |
 | Rollback is not possible | `esp_ota_mark_app_invalid_rollback_and_reboot()` returns when "flash does not have valid firmware in passive partition". The firmware then carries on unconfirmed and does not try again | esp\_ota\_ops.h |
-| Update password | The host sends the SHA-256 of the password as 64 hex digits in the command `update_password`. An empty value removes it. Without a password the robot does not listen for updates | `setPasswordHash`: "Sets the password as above but in the form SHA256(password)" (ArduinoOTA.h) |
-| Who may set the password | Only the USB link, in Idle or Stopped | NIST SP 800-193 allows a change of update keys through an authenticated mechanism or with physical presence (see Update password). The network has no sign-in (U22), so only physical presence is available |
-| What the host is told | An `update` event. Phases: `start`, `receiving` with a percentage every 10%, `written`, `failed` with the reason. After each `hello`: `status`, with the last result (`none`, `pending`, `confirmed`, `rolled_back`) and whether a password is set | My design |
+| What the host is told | An `update` event. Phases: `start`, `receiving` with a percentage every 10%, `written`, `failed` with the reason. After each `hello`: `status`, with the last result (`none`, `pending`, `confirmed`, `rolled_back`), whether the firmware has an update key (`key`) and that key's fingerprint (`key_id`) | The phases follow the library's callbacks: `onPrepare`, `onProgress`, `onEnd` and `onError` (ArduinoOTA.h). The `status` fields are my design |
+| The library's own mDNS announcement | Turned off with `setMdnsEnabled(false)`, so that only the firmware's own code sets the robot's host name and service | `ArduinoOTA.begin()` starts an announcement by default (ArduinoOTA.cpp) |
 | The check "all its tasks run" | True for now, because this build has one task. Each FreeRTOS task will report in when the tasks exist | Step 6 |
 
 While an image is received, the library does not return to the firmware's main loop (`_runUpdate()` in ArduinoOTA.cpp), so nothing else runs for that time. That is acceptable because the motor driver is disabled in Idle and Stopped.
 
-### Update password
-
-- ArduinoOTA takes a password: "Sets the password that will be required for OTA" (ArduinoOTA.h). ESPHome does the same: "a password authenticates the uploader" ([ESPHome OTA](https://esphome.io/components/ota/esphome/)). Current versions of the library store it as a SHA-256 hash and warn that "MD5 is deprecated and insecure" (ArduinoOTA.cpp), so the build profile pins the core version.
-- `ArduinoOTA.begin()` starts its own mDNS announcement by default (ArduinoOTA.cpp). The firmware turns that off with `setMdnsEnabled(false)`, so that only the Communication task sets the robot's host name and service (my reasoning).
-- The dashboard generates the password during USB provisioning and keeps it on the host. It is 32 bytes from the operating system's random generator, through Python's `secrets` module: "the most secure source of randomness that your operating system provides", and "32 bytes (256 bits) of randomness is sufficient for the typical use-case" ([Python documentation](https://docs.python.org/3/library/secrets.html)).
-- The robot stores the SHA-256 hash of the password in NVS. The upload protocol uses that hash as its key: the uploader computes `hashlib.sha256(password.encode())` and derives the answer to the robot's challenge from it (espota.py; "Use the stored password hash for PBKDF2 derivation", ArduinoOTA.cpp). The hash is therefore as secret as the password. The firmware never sends it and never logs it (F19).
-- Nothing goes into the repository (F19).
-- You never type it. It is not a sign-in for the dashboard.
-
-#### The password checked against published practice (28 Nov)
-
-The password rules are met. The password does not check the image itself; the signature added on 28 Nov does (see Update signature).
-
-| Rule | Source | This design |
-| --- | --- | --- |
-| No shared or default password | "all consumer IoT device passwords shall be unique per device or defined by the user" ([ETSI EN 303 645](https://www.etsi.org/deliver/etsi_en/303600_303699/303645/03.01.03_60/en_303645v030103p.pdf) V3.1.3, provision 5.1-1) | Met. Generated for each robot. With no password stored the robot does not listen for updates |
-| A machine's secret is a key, not a memorable word | "Using human-memorable passwords for machine-to-machine authentication is generally not appropriate, but pre-shared keys can be appropriate when their use follows best practice" (provision 5.1-2A) | Met. Random and never typed |
-| Strength | The key "SHALL provide at least the minimum security strength ... (i.e., 112 bits as of the date of this publication)" ([NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html)) | Met with 256 bits, set on 28 Nov. The challenge and its answer cross the network unencrypted (ArduinoOTA.cpp), so a listener can test guesses on its own computer. Only length stops that (my reasoning) |
-| Guessing over the network | "a mechanism available which makes successful brute-force attacks on authentication mechanisms via network interfaces impracticable" (provision 5.1-5) | Met by the length. The library does not count failed attempts (`_onRx` in ArduinoOTA.cpp) |
-| Changing it | "a simple mechanism to change the authentication value used" (provision 5.1-4) | Met. One command, `update_password`, over USB |
-| Who may replace it | A store of update keys "shall be updated using an authenticated update mechanism, absent unambiguous physical presence through a secure local update". "Remote mechanisms, such as interacting with a device or system via a remote console, do not satisfy this requirement for physical presence" ([NIST SP 800-193](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-193.pdf), written for computer firmware and the keys that guard its updates). Devices use both routes. ESPHome replaces the password with an update that is sent under the old one ([ESPHome OTA](https://esphome.io/components/ota/esphome/)). A Bambu Lab printer shows its access code on its own screen: "the printer access core shown on the screen of your printer" ([Bambu Lab wiki](https://wiki.bambulab.com/en/knowledge-sharing/enable-lan-mode)). Improv "can optionally require physical authorization to allow pairing, like pressing a button" ([Improv Wi-Fi](https://www.improv-wifi.com/ble/)) | Met by the physical route: the command is obeyed on the USB cable only. The other route is not offered, because commands over Wi-Fi have no sign-in (U22) |
-| When to change it | "SHALL NOT require subscribers to change passwords periodically. However, verifiers SHALL force a change if there is evidence that the authenticator has been compromised" (NIST SP 800-63B-4) | No schedule. The dashboard sets a new one when its copy is lost or the laptop is replaced or lost (my reading) |
-| The update itself is checked | "The firmware image is authenticated and integrity protected" ([RFC 9019](https://www.rfc-editor.org/rfc/rfc9019.txt)). "The ability to verify and authenticate any update before installing it" ([NIST IR 8259A](https://nvlpubs.nist.gov/nistpubs/ir/2020/NIST.IR.8259A.pdf)). "The consumer IoT device should verify the authenticity and integrity of software updates" (provision 5.3-9) | Met by the signature (see Update signature). The password alone does not cover it; see below |
-
-What the password does not cover:
-
-- The password proves who starts an update. The answer to the challenge is computed from the two random numbers and the key only (ArduinoOTA.cpp), so it does not cover the image. The image is checked against an MD5 sum that arrives in the first, unauthenticated message. A device on the home network that can alter traffic between the laptop and the robot could swap the image (my reading of the code).
-- ETSI's minimum is still met. Provision 5.3-10 asks that the device "verify the authenticity and integrity of each update via a trust relationship", and its note lists as valid "presence on a network that requires the consumer IoT device to possess a critical security parameter or password to join" and "digital signature based verification of the update".
-- The closest analog has moved off the password. ESPHome's documentation now says of it: "Not recommended for new devices, use encryption instead", where encryption uses a pre-shared key that "also authenticates the uploader" ([ESPHome OTA](https://esphome.io/components/ota/esphome/)). Its reason is secrecy: "The image contains your Wi-Fi credentials". This firmware's image holds no credentials, because they live in NVS (F19), so secrecy of the image is not needed here (my reasoning).
-- The Arduino core can check a signature. With the build flag `UPDATE_SIGN`, `ArduinoOTA.setSignature()` makes the robot accept only an image signed with a private key, RSA or ECDSA, whose public half is compiled into the firmware (ArduinoOTA.cpp; [Signed\_OTA\_Update example](https://github.com/espressif/arduino-esp32/tree/master/libraries/Update/examples/Signed_OTA_Update)). "Code signing ensures that only firmware signed with your private key will be accepted by your devices" (the example's README).
-- Decided by Stuart on 28 Nov: the signature check is added. See Update signature below.
-
 ### Update signature (28 Nov)
 
-The robot installs an image received over Wi-Fi only if it carries a signature made with a key on Stuart's laptop. Stuart agreed to this on 28 Nov. The update password stays. The code is written and tested on the laptop, and the robot's side compiles; none of it has run on a board.
+The robot installs an image received over Wi-Fi only if it carries a signature made with a key on Stuart's laptop. Stuart agreed to this on 28 Nov, and later that day chose it as the only protection (see One key, not two). The code is written and tested on the laptop, and the robot's side compiles; none of it has run on a board.
 
-#### Why a signature and a password
+#### Why a signature
 
-| Protection | What it checks | Source |
-| --- | --- | --- |
-| Signature | What is installed: only an image built and signed on the laptop | "The firmware image is authenticated and integrity protected" ([RFC 9019](https://www.rfc-editor.org/rfc/rfc9019.txt)). "The ability to verify and authenticate any update before installing it" ([NIST IR 8259A](https://nvlpubs.nist.gov/nistpubs/ir/2020/NIST.IR.8259A.pdf)) |
-| Password | Who may start an update. This also stops a device on the network from sending an older image that was signed earlier | A device "presented with an old but valid manifest and firmware must not be tricked into installing such firmware" (RFC 9019). Going back a version on purpose stays possible, as NIST IR 8259A asks: "The ability for authorized entities to roll back updated software to a previous version" |
-
-Espressif's own signed-update example pairs the two: "Optional Password Protection: Add password authentication in addition to signature verification" ([SignedOTA example](https://github.com/espressif/arduino-esp32/tree/master/libraries/ArduinoOTA/examples/SignedOTA)).
+"Signed updates are updates whose compiled binaries are signed with a private key (held by the developer) and verified with a public key (stored in the application and available for all to see)." "If the code is modified or replaced in any way by anyone except the holder of the developer's private key, the signature will not match" ([ESP8266 Arduino core, OTA updates](https://arduino-esp8266.readthedocs.io/en/latest/ota_updates/readme.html)). The ESP32 core has the same check ([Signed\_OTA\_Update example](https://github.com/espressif/arduino-esp32/tree/master/libraries/Update/examples/Signed_OTA_Update)), and this firmware uses it.
 
 #### How it works
 
@@ -950,10 +976,10 @@ Two things the signature does not cover, both by design:
 | Rule | Source | This design |
 | --- | --- | --- |
 | Strength | 128 bits of strength corresponds to an elliptic-curve key of 256 to 383 bits or an RSA key of 3,072 bits; RSA-2,048 gives 112 bits ([NIST SP 800-57 Part 1](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-57pt1r5.pdf), Table 2) | ECDSA P-256 with SHA-256. Espressif's example uses RSA-2,048 "for maximum compatibility" |
-| Where it is made | The private key "is kept at a secret place and is never accessed by the device". A generated key "will use the best random number source available to the OS" (ESP-IDF, Secure Boot v2) | `firmware/tools/update_key.py new`, run on the laptop. Never in the repository and never in a cloud session |
+| Where it is made | The private key "is kept at a secret place and is never accessed by the device". A generated key "will use the best random number source available to the OS" (ESP-IDF, Secure Boot v2) | The first build on the laptop makes it (`update_key.py ensure`, called by `build.sh`), as ESPHome's set-up makes its key. Never in the repository and never in a cloud session: a computer with no credential store gets no key |
 | Where it is kept | "Keys should never be stored in plaintext format." Keys "should never be committed to source code repositories" and "should be stored in a dedicated secrets-management solution or key vault" ([OWASP Key Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Key_Management_Cheat_Sheet.html)) | The operating system's credential store, through the Python [keyring](https://keyring.readthedocs.io/en/latest/) package: Keychain on macOS, Credential Locker on Windows, Secret Service on Linux. Never a file. The core's `bin_signing.py` writes an unencrypted file, which is why the project has its own tool |
 | One use | "a single key shall be used for only one purpose" (NIST SP 800-57 Part 1, 5.2) | It signs this robot's update images only |
-| Backup | Private signature key: "No (in general)" (NIST SP 800-57 Part 1, Table 7) | None. A lost key is replaced: `update_key.py new`, then one install over USB |
+| Backup | Private signature key: "No (in general)" (NIST SP 800-57 Part 1, Table 7) | None. A lost key is replaced: the next build makes another, then one install over USB puts it on the robot |
 | Lifetime | "a maximum cryptoperiod of about one to three years is recommended", and "A private signature key shall be destroyed at the end of its cryptoperiod" (NIST SP 800-57 Part 1, 5.3.6) | The build warns when the key is three years old. `update_key.py new --replace` destroys it and makes another. The same at once if the laptop is lost or stolen |
 | Test keys | "Consider using separate keys for development and production" (Espressif, [Signed\_OTA\_Update example](https://github.com/espressif/arduino-esp32/tree/master/libraries/Update/examples/Signed_OTA_Update)) | Tests use a throwaway key in a file named by `SAFECRACKER_TEST_KEY_FILE`. A firmware built with one is marked and the build prints a warning |
 | The public half | "stored public security parameters only need adequate measures to prevent modification" ([ETSI EN 303 645](https://www.etsi.org/deliver/etsi_en/303600_303699/303645/03.01.03_60/en_303645v030103p.pdf), 5.4-1, note 1) | Written into the firmware at each build from the stored key. On the robot it changes only with the firmware |

@@ -87,4 +87,7 @@ if(Python3_FOUND)
   add_test(NAME update_key
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/update_key_test.py)
   set_tests_properties(update_key PROPERTIES SKIP_RETURN_CODE 77)
+  # The program that installs a build on the robot, without a robot.
+  add_test(NAME update_robot
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/update_robot_test.py)
 endif()
