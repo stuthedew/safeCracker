@@ -12,6 +12,6 @@ The working documents live as Claude Docs. Each link opens the current version.
 | [Reasoning pitfalls](https://claude.ai/artifact/ACBAZtmpjqrcg8ok8aGggh) | Known reasoning biases and the countermeasures used in this project |
 | [Price survey](https://claude.ai/artifact/QbSBPGkbgPH65UuH9Y2AaH) | Typical Adafruit/SparkFun prices per part type, used as the cost yardstick |
 
-The firmware that implements the firmware architecture is in [`firmware/`](../firmware/README.md).
+The firmware that implements the firmware architecture is in [`firmware/`](../firmware/README.md). Wiring a breadboard for the first vault trial, before the carrier board exists: [breadboard-wiring.md](breadboard-wiring.md).
 
 Repository security settings (branch rules, required checks, vulnerability reporting, Dependabot) and the reason for each are in [repository-security.md](repository-security.md).
