@@ -693,6 +693,20 @@ TEST(Faults, EncoderReadErrorAndStuckEncoderTask) {
   }
 }
 
+TEST(Sampling, TheEncodersOwnReadingIsKeptFromTheLastGoodRead) {
+  Rig r;
+  r.toIdle();
+  // A quarter turn by hand, with the driver disabled.
+  r.w().dialOffsetDeg = 90.0;
+  r.w().runMs(2);
+  EXPECT_EQ(r.w().sampler.encCounts(), sim::kEncoderCounts / 4);
+  // A failed read leaves the last good reading in place.
+  r.w().angle.readResult = safecracker::Status::Timeout;
+  r.w().dialOffsetDeg = 180.0;
+  r.w().runMs(2);
+  EXPECT_EQ(r.w().sampler.encCounts(), sim::kEncoderCounts / 4);
+}
+
 TEST(Faults, DriverFlagsAndCommunication) {
   {
     Rig r;

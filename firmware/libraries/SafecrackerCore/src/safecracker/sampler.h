@@ -58,6 +58,10 @@ class Sampler {
   bool service(Sample& out);
 
   int32_t angleMdeg() const { return angleMdeg_.load(); }
+  // The encoder's own reading at its last good read, 0 to countsPerRev() - 1.
+  // A checkpoint stores it, because the cumulative angle starts again at
+  // every start-up and this reading does not (docs/firmware/run-storage.md).
+  uint16_t encCounts() const { return encCounts_.load(); }
   int32_t lastRaw() const { return lastRaw_.load(); }
   int32_t followingErrorMdeg() const { return ferrMdeg_.load(); }
   uint32_t nextSeq() const { return seq_; }
@@ -98,6 +102,7 @@ class Sampler {
   int32_t reversalMdeg_ = 0;
   std::atomic<bool> reversal_{false};
   std::atomic<int32_t> angleMdeg_{0};
+  std::atomic<uint16_t> encCounts_{0};
   std::atomic<int32_t> ferrMdeg_{0};
 
   // Load cell side
