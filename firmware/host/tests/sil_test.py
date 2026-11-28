@@ -216,7 +216,7 @@ def main():
         else:
             host_cp = bp_deg / 3.6  # dial numbers: 100 graduations, dial at 0 = 0 deg
             print(f"contact point: robot {done['cp']:.3f}, host {host_cp:.3f}")
-            # The two fits must agree well inside the 0.15 degree (0.042 number)
+            # The two fits must agree well inside the 0.13 degree (0.036 number)
             # the design allows the fit.
             assert abs(host_cp - done["cp"]) < 0.02, (host_cp, done["cp"])
 

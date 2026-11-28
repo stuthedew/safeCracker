@@ -151,14 +151,15 @@ TEST(Manual, JogStopsWhenTheButtonIsReleased) {
   r.toManualExecute();
   EXPECT_TRUE(r.w().stepper.enabled());
   const double start = r.w().angle.dialDeg;
-  for (int i = 0; i < 10;
-       ++i) {  // the dashboard repeats the command while held
+  for (int i = 0; i < 8; ++i) {  // the dashboard repeats it every 125 ms
     EXPECT_TRUE(r.cmd("\"op\":\"jog\",\"dir\":1,\"nps\":1.0"));
-    r.w().runMs(100);
+    r.w().runMs(125);
   }
   EXPECT_TRUE(r.w().stepper.isRunning());
   EXPECT_NEAR(r.w().angle.dialDeg - start, 3.6, 0.4);  // 1 number/s for 1 s
-  r.keepAlive(400);  // no repeat for longer than the 300 ms hold-to-run timeout
+  r.keepAlive(300);  // inside the 0.5 s hold-to-run timeout
+  EXPECT_TRUE(r.w().stepper.isRunning());
+  r.keepAlive(300);  // 0.7 s without a repeat, the host still alive
   EXPECT_FALSE(r.w().stepper.isRunning());
   JsonDocument d;
   ASSERT_TRUE(r.last("done", nullptr, d));
@@ -172,9 +173,9 @@ TEST(Manual, HostHeartbeatTimeoutStopsHostCommandedMotion) {
   Rig r;
   r.toManualExecute();
   EXPECT_TRUE(r.cmd("\"op\":\"goto\",\"to\":50,\"dir\":1,\"turns\":3"));
-  r.w().runMs(900);
+  r.w().runMs(400);
   EXPECT_TRUE(r.w().stepper.isRunning());
-  r.w().runMs(1000);  // more than 1 s without a message, then the deceleration
+  r.w().runMs(1000);  // more than 0.5 s without a message, then the stop
   EXPECT_FALSE(r.w().stepper.isRunning());
   JsonDocument d;
   ASSERT_TRUE(r.last("done", nullptr, d));
@@ -283,7 +284,7 @@ TEST(Faults, FollowingErrorWhenTheMotorStalls) {
   Rig r(p);
   r.toManualExecute();
   EXPECT_TRUE(r.cmd("\"op\":\"goto\",\"to\":40,\"dir\":1"));
-  r.w().runMs(3000);
+  r.keepAlive(3000);
   expectAborted(r, Fault::FollowingError);
   EXPECT_LT(r.w().angle.dialDeg, 100.5);
 }

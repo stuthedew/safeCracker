@@ -45,6 +45,17 @@ A second reviewer read the first version and found 23 points, 3 of them serious.
 - Jog and Set zero moved from Idle to PackML's Manual mode.
 - Corrected facts: the board's default partition table, the priorities of two library tasks, and the load cell amplifier's settling time.
 
+### Changes of 28 Nov from the other design documents
+
+Two other threads revised values this document inherits. The firmware follows them.
+
+- Step timing jitter (F2): under 25 µs, was 31 µs. The figure is Klipper's.
+- Measurement feed rate (R4): the fastest speed that meets the contact-point target, chosen from the contact slope that test T4 measures. It stays a setting.
+- Contact-point target (R6, test T3): a standard deviation of 0.13° or less, was 0.15°.
+- Load cell sample rate (R7): no target of its own. The R6 calculation counts the samples.
+- Reversal log (test T9): a fixed boundary now tells a mechanical ramp from an electronic one. See Pairing samples.
+- Host heartbeat timeout: 0.5 s, was 1 s. Hold-to-run timeout: 0.5 s, was 300 ms. The dashboard sends a line at least every 125 ms. See Watchdog timers and timeouts.
+
 ### What is not decided here
 
 Pin map, load cell calibration, motor current, torque limit, following error limit and the contact-detection thresholds stay settings with no default. The list, with the source of each value, is in Unknown inputs, premortem and next steps.
@@ -55,8 +66,8 @@ The firmware inherits these from the earlier design documents and from your mess
 
 | ID | Requirement | Value | Source |
 | --- | --- | --- | --- |
-| F1 | Step rate | Up to 3,200 steps/s (1 rev/s). 16 to 32 steps/s at the measurement feed rate (0.5 to 1 dial number per second) | [Controller document](https://claude.ai/artifact/XL92GzR8sSubD2mMXdHnvf); R4 in the [design document](https://claude.ai/artifact/9Q9X86SykJi6WSMuqWM3oy) |
-| F2 | Step timing jitter | Under 31 µs | [Controller document](https://claude.ai/artifact/XL92GzR8sSubD2mMXdHnvf) |
+| F1 | Step rate | Up to 3,200 steps/s (1 rev/s). 16 to 32 steps/s at the measurement feed rate, which is 0.5 to 1 dial number per second: the fastest speed that meets the contact-point target at the contact slope test T4 measures (R4, revised 28 Nov) | [Controller document](https://claude.ai/artifact/XL92GzR8sSubD2mMXdHnvf); R4 in the [design document](https://claude.ai/artifact/9Q9X86SykJi6WSMuqWM3oy) |
+| F2 | Step timing jitter | Under 25 µs | Klipper, the closest published stepper controller: "Each stepper event is scheduled with a precision of 25 micro-seconds or better" ([Klipper features](https://www.klipper3d.org/Features.html)). Revised 28 Nov, was 31 µs in the [controller document](https://claude.ai/artifact/XL92GzR8sSubD2mMXdHnvf) |
 | F3 | Load cell sample rate | 80 samples/s, every sample kept | [Controller document](https://claude.ai/artifact/XL92GzR8sSubD2mMXdHnvf) |
 | F4 | Dial angle sample rate | About 1,000 samples/s | [Controller document](https://claude.ai/artifact/XL92GzR8sSubD2mMXdHnvf) |
 | F5 | Timestamp accuracy | Dial angle and load on the same clock, error under 1 ms. The timestamp is taken when the load cell amplifier signals data ready | [Controller document](https://claude.ai/artifact/XL92GzR8sSubD2mMXdHnvf) |
@@ -204,7 +215,7 @@ The load cell amplifier (HX711) sets the pace at 80 samples/s. Each sample gets 
 | Steps per dial number | 32 | 3,200 ÷ 100 graduations (my arithmetic; the graduation count is a lock-profile setting) |
 | Step rate at the measurement feed rate | 16 to 32 steps/s | 0.5 to 1 dial number per second (my arithmetic from R4) |
 | Dial travel per load cell sample, measurement feed rate | 0.0225° to 0.045° | 1.8 to 3.6°/s ÷ 80 samples/s (my arithmetic) |
-| Load cell samples per 1/8 dial number | 10 at 1 number per second | 0.45° ÷ 0.045°. R7 asks for 8 or more (my arithmetic) |
+| Load cell samples per 1/8 dial number | 10 at 1 number per second | 0.45° ÷ 0.045° (my arithmetic). R7 sets no count of its own since 28 Nov: the R6 calculation counts the samples at each speed |
 | Dial travel per load cell sample, 1 rev/s | 4.5° | 360°/s ÷ 80 samples/s (my arithmetic) |
 | Encoder resolution | 0.088° | 360° ÷ 4,096; the AS5600 is a 12-bit sensor ([datasheet](https://www.infineon.com/assets/row/public/documents/24/49/infineon-as5600-datasheet-en.pdf)) |
 | Encoder sampling period | 150 µs | Sampling rate in the timing table of the same datasheet |
@@ -231,7 +242,7 @@ The load cell amplifier (HX711) sets the pace at 80 samples/s. Each sample gets 
 - For a load cell sample taken at time t, the firmware interpolates linearly between the encoder samples before and after t. The samples are 1 ms apart, which meets F5.
 - The later of those two samples does not exist yet when the load cell read ends. Pairing therefore happens up to 1 ms after the read. The torque limit check does not wait for it (my reasoning).
 - At the measurement feed rate the dial moves at most 0.0036° between encoder samples (3.6°/s × 1 ms, my arithmetic). That is 1/24 of the encoder resolution, so interpolation adds no visible error.
-- Load cell latency is a setting, in milliseconds, default 0. The firmware subtracts it from t before pairing. It corrects for the load cell amplifier's step response time: the "duration between the instant when an input quantity value ... is subjected to an abrupt change ... and the instant when a corresponding indication settles within specified limits around its final steady value" ([VIM 4.23](https://jcgm.bipm.org/vim/en/4.23.html)). The HX711 datasheet gives an output settling time of 50 ms at 80 samples/s, defined as "the time from power up, reset, input channel change and gain change to valid stable output data" ([datasheet](https://cdn.sparkfun.com/datasheets/Sensors/ForceFlex/hx711_english.pdf), Table 2). It gives no figure for a change of the input signal, so 50 ms is only the expected size (my reasoning). The reversal log, test T9, gives the value. At 1 dial number per second, every 10 ms of latency moves a contact point by 0.036° (my arithmetic).
+- Load cell latency is a setting, in milliseconds, default 0. The firmware subtracts it from t before pairing. It corrects for the load cell amplifier's step response time: the "duration between the instant when an input quantity value ... is subjected to an abrupt change ... and the instant when a corresponding indication settles within specified limits around its final steady value" ([VIM 4.23](https://jcgm.bipm.org/vim/en/4.23.html)). The HX711 datasheet gives an output settling time of 50 ms at 80 samples/s, defined as "the time from power up, reset, input channel change and gain change to valid stable output data" ([datasheet](https://cdn.sparkfun.com/datasheets/Sensors/ForceFlex/hx711_english.pdf), Table 2). It gives no figure for a change of the input signal, so 50 ms is only the expected size (my reasoning). The reversal log, test T9, gives the value. T9 compares the torque ramp after a reversal at two speeds, one twice the other. A mechanical ramp covers the same motor angle at both speeds. A delay in the electronics lasts the same time, so its angle doubles. The boundary, fixed before the data, is a ratio of 1.41 between the two ramp angles, halfway between 1 and 2 on a log scale: below it the ramp is mechanical, and at or above it the ramp is latency ([design document](https://claude.ai/artifact/9Q9X86SykJi6WSMuqWM3oy), T9, revised 28 Nov). At 1 dial number per second, every 10 ms of latency moves a contact point by 0.036° (my arithmetic).
 - Encoder latency is a second setting, subtracted the same way. The AS5600's output filter has a settling time of 2.2 ms at its default setting and 0.286 ms at its fastest ([datasheet](https://www.infineon.com/assets/row/public/documents/24/49/infineon-as5600-datasheet-en.pdf), timing table). The filter setting is a robot setting that starts at the chip's default, and the encoder latency starts at the settling time of that setting. In 2.2 ms the dial turns 0.008° at the measurement feed rate and 0.79° at 1 rev/s (my arithmetic).
 
 ### Torque limit
@@ -474,12 +485,12 @@ A reading ends when the load has risen a set amount above that reading's own fre
 
 | Option | Result |
 | --- | --- |
-| A. A fixed level above the run tare (the first code) | Fails. The level has to sit above the drag, and the drag is not known to better than 40 mN·m. At the gentlest contact slope the design accepts, 0.55 mN·m/° (T4), that is 40 ÷ 0.55 = 73° of dial travel |
+| A. A fixed level above the run tare (the first code) | Fails. The level has to sit above the drag, and the drag is not known to better than 40 mN·m. At a contact slope of 0.55 mN·m/°, the gentlest the design accepts at 0.75 number/s (T4), that is 40 ÷ 0.55 = 73° of dial travel |
 | B. A rise above the reading's own baseline (Klipper, Atlas Copco, the microscope's relative trigger) | Works. Calculation below |
 | C. A continuous tare, which is a high-pass filter (Klipper's optional drift filter) | Fails here. The rise is slow: 0.55 mN·m/° × 3.6°/s = 2 mN·m/s. Behind a 0.5 Hz filter, Klipper's suggested starting value, a ramp settles at rate ÷ (2π × 0.5 Hz) = 0.63 mN·m, 6 times the noise, and stays there, so there is no long rising line to fit. Klipper warns that the filter can "filter out a probe event" |
 | D. A fixed travel from a known start (Kaba-Mas) | Needs the contact point before the reading. In phase 2 it is not known. The torque at the end of the turn is not set by anything |
 
-**Calculation for B.** Inputs from the design document: noise 0.11 mN·m RMS per sample, one sample every 0.045° at 1 number/s, slope 0.55 mN·m/°, and the pass mark of test T3, a standard deviation of 0.15° or less. I simulated 2,000 readings for each stop rise and fitted them with the firmware's fit.
+**Calculation for B.** Inputs from the design document: noise 0.11 mN·m RMS per sample, one sample every 0.045° at 1 number/s, slope 0.55 mN·m/°, and the pass mark of test T3, a standard deviation of 0.13° or less (R6, revised 28 Nov). The slope is on the safe side: at 1 number/s the design asks for 0.6 mN·m/°. I simulated 2,000 readings for each stop rise and fitted them with the firmware's fit.
 
 | Stop rise | Standard deviation of the contact point | Dial travel past the contact point |
 | --- | --- | --- |
@@ -489,7 +500,7 @@ A reading ends when the load has risen a set amount above that reading's own fre
 | 2.0 mN·m | 0.067° | 3.5° |
 | 3.0 mN·m | 0.059° | 5.3° |
 
-At 2 mN·m the result is 2.2 times inside the pass mark, the rise is 18 times the noise, and the dial goes about 1 number past the contact point. A larger rise gains little. At a steeper slope of 2 mN·m/° the same setting gives 0.030° and 1° of travel. The simulation assumes white noise and 5° of free-running travel before the contact point (my assumptions). It leaves out drag ripple, which test T5 measures. Test T3 on the real lock sets the final value. The script is `firmware/tools/reading_stop_check.py`.
+At 2 mN·m the result is 1.9 times inside the pass mark, the rise is 18 times the noise, and the dial goes about 1 number past the contact point. A larger rise gains little. At a steeper slope of 2 mN·m/° the same setting gives 0.030° and 1° of travel. The simulation assumes white noise and 5° of free-running travel before the contact point (my assumptions). The design document's own R6 figure, 0.129° at 0.6 mN·m/°, comes from shorter lines: 1° of free running and 1.5° past the contact point. With this section's lines the same slope gives 0.063°. It leaves out drag ripple, which test T5 measures. Test T3 on the real lock sets the final value. The script is `firmware/tools/reading_stop_check.py`.
 
 **Rules.**
 
@@ -595,8 +606,8 @@ Two conditions look like faults and are not:
 | Task watchdog timer (TWDT) | The Encoder, Load cell and Procedure tasks | 5 s by default (`CONFIG_ESP_TASK_WDT_TIMEOUT_S`, [ESP-IDF Kconfig](https://github.com/espressif/esp-idf/blob/v5.5/components/esp_system/Kconfig)). Lowered at initialization to a value set at implementation from measured task times | Panic, core dump, reset (`CONFIG_ESP_TASK_WDT_PANIC=y`) |
 | Sensor sample age | Each sensor task, checked by the other | A setting | Fault reaction, then Abort |
 | I²C timeout | Each encoder read | 50 ms by default ([Wire.h](https://github.com/espressif/arduino-esp32/blob/master/libraries/Wire/src/Wire.h)). Lowered with `Wire.setTimeOut()` to a value set at implementation from the measured read time | Encoder fault |
-| Host heartbeat timeout | Messages from the host | 1 s | Stops motion the host commands directly, such as jog. A run carries on (F8) |
-| Hold-to-run timeout | Repeats of the jog command while the button is held | 300 ms | Stops the jog ([dashboard document](https://claude.ai/artifact/VrA8VVpLCVSadChkMRLEP4)) |
+| Host heartbeat timeout | Messages from the host | 0.5 s | Stops motion the host commands directly, such as jog. A run carries on (F8) |
+| Hold-to-run timeout | Repeats of the jog command while the button is held | 0.5 s | Stops the jog ([dashboard document](https://claude.ai/artifact/VrA8VVpLCVSadChkMRLEP4)) |
 | Motion timeout | Each move | Expected time plus a margin | Abort |
 
 - "By default the TWDT watches the Idle Tasks of each CPU, however any task can subscribe to be watched by the TWDT." A task subscribes with `esp_task_wdt_add()` and feeds the watchdog with `esp_task_wdt_reset()` ([ESP-IDF watchdogs](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/system/wdts.html)).
@@ -604,6 +615,9 @@ Two conditions look like faults and are not:
 - The I²C default is too long for stall detection: at 1 rev/s the dial turns 18° in 50 ms (my arithmetic).
 - A reset leaves the driver disabled without any firmware. With the Nano in reset, the 4.7 kΩ pull-up on the EN line "turns the driver off whatever the firmware is doing" ([circuit board document](https://claude.ai/artifact/TYr7gVWuGocac9M3DFAktv)).
 - Klipper works the same way. Its microcontroller "goes into a 'shutdown' state which is designed to turn off all heaters and stepper motors" when the host stops confirming ([Klipper FAQ](https://www.klipper3d.org/FAQ.html)). Here the host heartbeat timeout stops only host-commanded motion, because the run lives on the robot.
+- The two 0.5 s values come from the dashboard document (D3, revised 28 Nov), which took them from devices that move on a host's command. ROS 2's wheeled-robot controller drops a command after `cmd_vel_timeout`, "Timeout in seconds after which a command received on the cmd\_vel topic is considered stale", default 0.5 ([ros2\_controllers](https://control.ros.org/jazzy/doc/ros2_controllers/diff_drive_controller/doc/userdoc.html)). PX4's manual control loss timeout, `COM_RC_LOSS_T`, defaults to 0.5 s: "This must be kept short as the vehicle will use the last supplied setpoint until the timeout triggers" ([PX4 parameter reference](https://docs.px4.io/main/en/advanced_config/parameter_reference.html)).
+- The host sends every 125 ms, so four messages in a row must be lost before a timeout. MAVLink systems commonly "consider another system to have disconnected if four or five messages are not received" ([MAVLink heartbeat](https://mavlink.io/en/services/heartbeat.html)).
+- With both timeouts equal, a jog that loses its host ends with the reason `heartbeat`, and a jog whose button is released ends with `released`.
 
 ### What is kept after a fault
 
@@ -765,7 +779,7 @@ You asked for the experience of Bambu Studio finding and monitoring a printer ov
 | Transport | The robot is a TCP server. The host is the client | "In the ESPHome native API each ESP is its own server. With MQTT, when the broker shuts off nothing can communicate anymore" (ESPHome native API) |
 | Protocol | JSON Lines, the messages defined in the dashboard document, the same on TCP and USB | F11, F13; [dashboard document](https://claude.ai/artifact/VrA8VVpLCVSadChkMRLEP4) |
 | Which link commands | The link that sent the latest `hello` message | Dashboard document |
-| Heartbeat | The host sends a message at least every 250 ms. The firmware's host heartbeat timeout is 1 s | D3 in the dashboard document |
+| Heartbeat | The host sends a message at least every 125 ms and repeats a held jog every 125 ms. The firmware's host heartbeat timeout and hold-to-run timeout are both 0.5 s | D3 in the dashboard document, revised 28 Nov |
 | Host-side discovery library | python-zeroconf | [python-zeroconf](https://github.com/python-zeroconf/python-zeroconf). Moonraker, Klipper's network server, uses the same library for its `[zeroconf]` option ([Moonraker configuration](https://github.com/Arksine/moonraker/blob/master/docs/configuration.md)) |
 
 ### Provisioning options considered
