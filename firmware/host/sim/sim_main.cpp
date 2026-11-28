@@ -10,6 +10,7 @@
 //
 //   safecracker_simulator [--port N] [--seed N] [--preset] [--speed N]
 //                [--left DEG] [--right DEG] [--hard-stop DEG] [--wheel-pack]
+//                [--angle-src N]
 //
 // --preset loads the simulator's own settings, so that Start is accepted
 // without sending every robot setting first. --speed N runs the simulated
@@ -21,6 +22,12 @@
 // combination 35-80-53, lost motion, gates and a bolt that retracts. --left,
 // --right and --hard-stop then have no effect, and --preset sets the torque
 // limit to 0.3 N.m.
+//
+// --angle-src 1 starts the robot with the setting angle_src at 1: the dial
+// angle is the step count, as on a robot without an angle sensor
+// (docs/firmware-architecture.md, "Dial angle from the step count"). The
+// simulator keeps no settings from one start to the next, so this stands
+// for the setting and the restart that applies it.
 //
 // One line is for the simulator alone and never reaches the firmware. It
 // stands for a hand on the robot's Stop button:
@@ -105,6 +112,7 @@ void setNonBlocking(int fd) {
 struct Options {
   int port = safecracker::kDefaultTcpPort;
   bool preset = false;
+  int angleSrc = 0;
   int speed = 1;
   sim::LockParams params;
 };
@@ -127,6 +135,8 @@ bool parseArgs(int argc, char** argv, Options& o) {
       o.params.rightContactDeg = number(argv[++i]);
     } else if (a == "--hard-stop" && more) {
       o.params.hardStopDeg = number(argv[++i]);
+    } else if (a == "--angle-src" && more) {
+      o.angleSrc = static_cast<int>(number(argv[++i]));
     } else if (a == "--wheel-pack") {
       o.params.wheelPack = sim::LockModelParams();
     } else {
@@ -244,6 +254,9 @@ int main(int argc, char** argv) {
   auto world = std::make_unique<sim::World>(o.params, &link);
   if (o.preset) {
     sim::presetSettings(world->store, o.params.wheelPack.has_value());
+  }
+  if (o.angleSrc != 0) {
+    world->store.values["angle_src"] = o.angleSrc;
   }
   world->machine.begin(safecracker::ResetReason::PowerOn);
   (void)printf("safeCracker simulator on 127.0.0.1:%d, seed %u\n", o.port,

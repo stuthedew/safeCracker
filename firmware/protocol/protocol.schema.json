@@ -31,6 +31,7 @@
         { "$ref": "#/$defs/evt_driver_reg" },
         { "$ref": "#/$defs/evt_dial_zero" },
         { "$ref": "#/$defs/evt_assert" },
+        { "$ref": "#/$defs/evt_restart_needed" },
         { "$ref": "#/$defs/evt_update_status" },
         { "$ref": "#/$defs/evt_update" },
         { "$ref": "#/$defs/evt_wifi" },
@@ -96,7 +97,8 @@
     "setting_key": {
       "description": "Every setting the firmware knows (settings.cpp kDefs)",
       "enum": ["lc_cnt_per_mnm", "lc_ref_tare", "lc_tare_tol", "lc_noise_lim", "lc_latency_us",
-               "enc_latency_us", "enc_filter", "step_sign", "dial_sign",
+               "enc_latency_us", "enc_filter", "angle_src", "rev_play_mdeg",
+               "step_sign", "dial_sign",
                "run_cur_ma", "hold_cur_ma", "chopper", "sc_toff", "sc_tbl",
                "sc_hstrt", "sc_hend", "torque_lim_unm", "ferr_lim_mdeg",
                "max_speed_mrps", "max_accel_mrps2", "lc_bad_max", "lc_age_ms",
@@ -125,11 +127,12 @@
           "required": ["angle", "load"],
           "additionalProperties": false
         },
+        "ferr_check": { "type": "boolean", "description": "Whether the following error check (stall detection) runs. False while the dial angle is the step count (sensors.angle.name is steps)" },
         "log": { "type": "string", "minLength": 1 },
         "log_safe": { "type": "boolean" },
         "reset": { "enum": ["power_on", "software", "watchdog", "panic", "brownout", "other"] }
       },
-      "required": ["t", "proto", "fw", "sensors", "log", "log_safe", "reset"],
+      "required": ["t", "proto", "fw", "sensors", "ferr_check", "log", "log_safe", "reset"],
       "additionalProperties": false
     },
     "sensor": {
@@ -463,6 +466,18 @@
         "at": { "type": "string", "pattern": "^[^:]+:[0-9]+$" }
       },
       "required": ["t", "code", "s", "at"],
+      "additionalProperties": false
+    },
+    "evt_restart_needed": {
+      "description": "A setting that is read only when the robot starts was changed: the robot goes on with the old value until it restarts",
+      "type": "object",
+      "properties": {
+        "t": { "const": "evt" },
+        "code": { "const": "restart_needed" },
+        "s": { "$ref": "#/$defs/seq" },
+        "key": { "enum": ["angle_src"] }
+      },
+      "required": ["t", "code", "s", "key"],
       "additionalProperties": false
     },
     "evt_update_status": {

@@ -18,11 +18,15 @@ const Key kDriverKeys[] = {Key::RunCurrentMa, Key::HoldCurrentMa, Key::Chopper};
 // Settings every enable of the driver needs: the protections and the motion
 // values. None has a default (F20).
 const Key kEnableKeys[] = {
-    Key::LcCountsPerMnm, Key::LcRefTare,     Key::LcTareTol,     Key::StepSign,
-    Key::DialSign,       Key::RunCurrentMa,  Key::HoldCurrentMa, Key::Chopper,
-    Key::TorqueLimitUnm, Key::FerrLimitMdeg, Key::LcBadMax,      Key::LcAgeMs,
-    Key::EncAgeMs,       Key::MoveMarginMs,  Key::Graduations,   Key::FeedMnps,
+    Key::LcCountsPerMnm, Key::LcRefTare,      Key::LcTareTol,
+    Key::DialSign,       Key::RunCurrentMa,   Key::HoldCurrentMa,
+    Key::Chopper,        Key::TorqueLimitUnm, Key::LcBadMax,
+    Key::LcAgeMs,        Key::EncAgeMs,       Key::MoveMarginMs,
+    Key::Graduations,    Key::FeedMnps,
 };
+// Added when the angle comes from the angle sensor: they compare the sensor
+// with the step count, and the stand-in is the step count.
+const Key kSensorKeys[] = {Key::StepSign, Key::FerrLimitMdeg};
 // Added for a run (Production mode).
 const Key kRunKeys[] = {
     Key::ResumeTolMdeg, Key::ReadingsPerPoint, Key::CrMidMnum,
@@ -60,6 +64,11 @@ Machine::Machine(const Deps& deps, const MachineConfig& config)
 
 void Machine::begin(ResetReason reason, const char* assertPlace) {
   settings_.load(d_.store);  // all settings are in memory from here on
+  // The source of the dial angle is chosen here, once, before a task reads
+  // it. A later change of the setting waits for the next restart, as a
+  // sensor choice does in ArduPilot ("Reboot required") and in Klipper
+  // (the configuration file is read at start).
+  d_.angle.useSteps(settings_.get(Key::AngleSrc) == 1);
   // The ring may hold samples from before this start, and the sequence
   // numbers go on from them (hal.h, SampleLog).
   const uint32_t nextSeq = d_.log.nextSeq();
@@ -242,6 +251,11 @@ bool Machine::startAllowed(StartRefusal& r) const {
                          sizeof(kEnableKeys) / sizeof(kEnableKeys[0]), r.key)) {
     return false;
   }
+  if (!d_.angle.fromSteps() &&
+      !settings_.require(kSensorKeys,
+                         sizeof(kSensorKeys) / sizeof(kSensorKeys[0]), r.key)) {
+    return false;
+  }
   if (mode_ == UnitMode::Production &&
       !settings_.require(kRunKeys, sizeof(kRunKeys) / sizeof(kRunKeys[0]),
                          r.key)) {
@@ -335,9 +349,8 @@ Status Machine::commandMotion(int32_t steps, uint32_t feed, uint32_t accel) {
     return s;
   }
   if (move_.kind == MoveKind::Jog) {
-    return move_.dir * settings_.get(Key::StepSign) > 0
-               ? d_.stepper.runForward()
-               : d_.stepper.runBackward();
+    return move_.dir * stepSign() > 0 ? d_.stepper.runForward()
+                                      : d_.stepper.runBackward();
   }
   return d_.stepper.move(steps);
 }
@@ -352,7 +365,8 @@ int64_t Machine::moveDeadline(int64_t now, int32_t steps, uint32_t feed,
   int64_t expected = iabs(steps) * 1000000000LL / move_.speedMHz;
   if (move_.slowStart) {
     const int64_t slowSteps =
-        static_cast<int64_t>(kReversalMdeg) * 2 * cfg_.stepsPerRev / 360000 + 1;
+        static_cast<int64_t>(reversalMdeg()) * 2 * cfg_.stepsPerRev / 360000 +
+        1;
     expected += slowSteps * 1000000000LL / feed;
   }
   expected +=
@@ -374,8 +388,8 @@ Status Machine::beginMove(MoveKind kind, uint32_t id, int32_t deltaMdeg,
     return Status::Invalid;
   }
   const int64_t now = d_.clock.nowUs();
-  const int64_t num = static_cast<int64_t>(deltaMdeg) * cfg_.stepsPerRev *
-                      settings_.get(Key::StepSign);
+  const int64_t num =
+      static_cast<int64_t>(deltaMdeg) * cfg_.stepsPerRev * stepSign();
   const int32_t steps =
       static_cast<int32_t>((num + (num >= 0 ? 180000 : -180000)) / 360000);
   const int32_t dir = deltaMdeg > 0 ? 1 : (deltaMdeg < 0 ? -1 : 0);
@@ -419,7 +433,7 @@ bool Machine::moveFinished(int64_t now) {
   }
   SAFECRACKER_ASSERT(move_.speedMHz > 0);  // beginMove refuses a speed of 0
   if (move_.slowStart && iabs(static_cast<int64_t>(d_.sampler.angleMdeg()) -
-                              move_.startMdeg) >= kReversalMdeg) {
+                              move_.startMdeg) >= reversalMdeg()) {
     move_.slowStart = false;
     const Status s = d_.stepper.setSpeedInMilliHz(move_.speedMHz);
     if (s != Status::Ok && s != Status::Latched) {
@@ -485,6 +499,27 @@ void Machine::endMove(const char* why) {
   move_.kind = MoveKind::None;
 }
 
+// ------------------------------------------------- source of the angle
+
+// +1 or -1: the direction of the angle for a forward step. The stand-in
+// counts forward steps up.
+int32_t Machine::stepSign() const {
+  return d_.angle.fromSteps() ? 1 : settings_.get(Key::StepSign);
+}
+
+// Angle travel after a reversal before samples count again. The angle
+// sensor sees the dial move. The step count moves at once, while the dial
+// waits until the windup and the play are taken up, so that travel is added.
+int32_t Machine::reversalMdeg() const {
+  return d_.angle.fromSteps() ? kReversalMdeg + settings_.get(Key::RevPlayMdeg)
+                              : kReversalMdeg;
+}
+
+// The pulse counter is read at the moment of the sample and has no filter.
+int32_t Machine::angleLatencyUs() const {
+  return d_.angle.fromSteps() ? 0 : settings_.get(Key::EncLatencyUs);
+}
+
 // ------------------------------------------------------ state activities
 
 bool Machine::selfTestNow(bool& drv, bool& enc, bool& lc) {
@@ -536,13 +571,14 @@ Fault Machine::enableDriver() {
   lim.refTare = settings_.get(Key::LcRefTare);
   lim.torqueLimitCounts = unmToCounts(settings_.get(Key::TorqueLimitUnm));
   lim.ferrLimitMdeg = settings_.get(Key::FerrLimitMdeg);
-  lim.stepSign = settings_.get(Key::StepSign);
+  lim.stepSign = stepSign();
   lim.stepsPerRev = cfg_.stepsPerRev;
+  lim.reversalMdeg = reversalMdeg();
   lim.lcBadMax = settings_.get(Key::LcBadMax);
   lim.lcAgeUs = static_cast<int64_t>(settings_.get(Key::LcAgeMs)) * 1000;
   lim.encAgeUs = static_cast<int64_t>(settings_.get(Key::EncAgeMs)) * 1000;
   lim.lcLatencyUs = settings_.get(Key::LcLatencyUs);
-  lim.encLatencyUs = settings_.get(Key::EncLatencyUs);
+  lim.encLatencyUs = angleLatencyUs();
   d_.sampler.configure(lim);
 
   DriverConfig dc{};
@@ -1042,7 +1078,8 @@ void Machine::sendHello() {
   h.simulated = cfg_.simulated;
   h.angleName = d_.angle.name();
   h.angleCountsPerRev = d_.angle.countsPerRev();
-  h.angleLatencyUs = settings_.get(Key::EncLatencyUs);
+  h.angleLatencyUs = angleLatencyUs();
+  h.followingErrorCheck = !d_.angle.fromSteps();
   h.loadName = d_.loadCell.name();
   h.loadLatencyUs = settings_.get(Key::LcLatencyUs);
   h.logName = d_.log.name();
@@ -1288,6 +1325,10 @@ void Machine::cmdSetting(const Message& m) {
   }
   out_.ack(m.id, true, nullptr);
   out_.setting(Settings::def(k), settings_.isSet(k), settings_.get(k));
+  if (k == Key::AngleSrc && (settings_.get(k) == 1) != d_.angle.fromSteps()) {
+    // The robot goes on with the source it started with.
+    out_.eventText("restart_needed", lastSeq_, "key", Settings::def(k).name);
+  }
 }
 
 void Machine::holdStart(const char* why) {

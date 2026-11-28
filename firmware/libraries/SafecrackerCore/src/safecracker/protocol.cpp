@@ -295,6 +295,7 @@ void Reporter::hello(const HelloInfo& h) {
   l["name"] = h.loadName;
   l["res"] = 1;
   l["lat_us"] = h.loadLatencyUs;
+  doc["ferr_check"] = h.followingErrorCheck;
   doc["log"] = h.logName;
   doc["log_safe"] = h.logSurvivesPowerLoss;
   doc["reset"] = h.resetReason;

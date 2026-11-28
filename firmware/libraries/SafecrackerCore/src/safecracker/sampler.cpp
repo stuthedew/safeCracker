@@ -15,6 +15,7 @@ Sampler::Sampler(StepperDriver& stepper, AngleSensor& angle, SampleLog& log,
 void Sampler::configure(const SamplerLimits& limits) {
   SAFECRACKER_ASSERT(limits.stepsPerRev > 0);
   SAFECRACKER_ASSERT(limits.stepSign == 1 || limits.stepSign == -1);
+  SAFECRACKER_ASSERT(limits.reversalMdeg >= kReversalMdeg);
   lock_.lock();
   lim_ = limits;
   lock_.unlock();
@@ -106,14 +107,22 @@ void Sampler::onEncoder(int64_t tUs, Status st, uint16_t counts) {
   encCounts_.store(counts);
 
   if (reversal_.load() &&
-      absDiff(mdeg, reversalMdeg_.load()) >= kReversalMdeg) {
+      absDiff(mdeg, reversalMdeg_.load()) >= lim_.reversalMdeg) {
     reversal_.store(false);
   }
   if (!active) {
     return;
   }
   // Following error: commanded position from the pulse counter on the step
-  // pin, minus the encoder position.
+  // pin, minus the encoder position. An angle that is itself the step count
+  // would always agree, so the check is off and is reported as off.
+  if (angle_.fromSteps()) {
+    ferrMdeg_.store(0);
+    if (haveLc && tUs - lastLcUs > lim_.lcAgeUs) {
+      raise(Fault::LoadCellData);
+    }
+    return;
+  }
   const int64_t pulses =
       static_cast<int64_t>(stepper_.pulsePosition()) - syncPulse;
   const int64_t commanded = pulses * lim_.stepSign * 360000 / lim_.stepsPerRev;

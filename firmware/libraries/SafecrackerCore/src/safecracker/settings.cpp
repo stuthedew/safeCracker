@@ -47,6 +47,11 @@ const SettingDef kDefs[kKeyCount] = {
     {"lc_latency_us", "us", R, true, 0, 0, kMax},
     {"enc_latency_us", "us", R, true, 2200, 0, kMax},
     {"enc_filter", "", R, true, -1, -1, 31},
+    // Read when the robot starts; a change waits for the next restart.
+    {"angle_src", "", R, true, 0, 0, 1},
+    // Drive windup and gripper play, about 1.2 degrees (design document,
+    // "Following error"). Used only with the step count as the angle.
+    {"rev_play_mdeg", "mdeg", R, true, 1200, 0, 20000},
     {"step_sign", "", R, false, 0, -1, 1},
     {"dial_sign", "", R, false, 0, -1, 1},
     {"run_cur_ma", "mA", R, false, 0, 1, kMax},

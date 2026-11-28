@@ -186,7 +186,8 @@ class SimStepper : public safecracker::StepperDriver {
     pos_ = next;
   }
   double position() const { return pos_; }
-  double speedSps() const { return speed_; }  // commanded, steps/s
+  void setPosition(double steps) { pos_ = steps; }  // for a test
+  double speedSps() const { return speed_; }        // commanded, steps/s
   double accelSps2() const { return accel_; }
 
   // The hardware Stop button: a latching button that opens the enable line
@@ -500,10 +501,10 @@ class World {
       : lock(p),
         rng_(p.seed),
         log(logBuf_, sizeof(logBuf_), logLock),
-        sampler(stepper, angle, log, spin),
+        sampler(stepper, angleSource, log, spin),
         machine(
-            safecracker::Machine::Deps{clock, stepper, angle, loadCell, log,
-                                       store, links, sampler, flash},
+            safecracker::Machine::Deps{clock, stepper, angleSource, loadCell,
+                                       log, store, links, sampler, flash},
             safecracker::MachineConfig{
                 kStepsPerRev, "sim", true, safecracker::kMotor17Hs19OnTmc2209,
                 safecracker::tmc2209::maxRunCurrentMa(kDriverSenseMilliohm)}) {
@@ -570,7 +571,7 @@ class World {
     clock.now = physicsUs_;
     if (encoderRuns) {
       uint16_t counts = 0;
-      const safecracker::Status st = angle.read(counts);
+      const safecracker::Status st = angleSource.read(counts);
       sampler.onEncoder(clock.now, st, counts);
     }
     if (lcPending_) {
@@ -611,6 +612,10 @@ class World {
   safecracker::LinkSwitch links;
   SimStepper stepper;
   SimAngle angle;
+  // What the firmware reads: `angle`, or the step count when the setting
+  // angle_src is 1 at begin().
+  safecracker::StepAngle stepAngle{stepper, kStepsPerRev};
+  safecracker::AngleSource angleSource{angle, stepAngle};
   SimLoadCell loadCell;
   std::optional<LockModel> wheelPack;  // set from LockParams::wheelPack
   bool encoderRuns = true;             // false: the Encoder task is stuck
