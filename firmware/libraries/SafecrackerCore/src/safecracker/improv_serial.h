@@ -39,13 +39,13 @@ constexpr int64_t kJoinTimeoutUs = 30000000;
 // (sdk-serial-js, SCAN_TIMEOUT). No source gives a value between them
 // (judgment). The Arduino core's own limit, 60 s (WiFiScan.cpp), is longer
 // than the client waits.
-// At most 32 networks are read from a scan, strongest first: the driver's
-// list "is sorted in descending order based on RSSI" (esp_wifi.h). Espressif's
-// provisioning manager keeps 16 by default, in a range of 1 to 255
-// (WIFI_PROV_SCAN_MAX_ENTRIES). Which of the two to use is an open choice
-// (firmware/README.md).
+// At most 16 entries are read from a scan, strongest first: the driver's
+// list "is sorted in descending order based on RSSI" (esp_wifi.h). 16 is the
+// default of Espressif's provisioning manager, "the maximum number of entries
+// of Wi-Fi scan results that will be kept" (WIFI_PROV_SCAN_MAX_ENTRIES,
+// range 1 to 255). Stuart chose it on 28 Nov over the 32 that was here.
 constexpr int64_t kScanTimeoutUs = 10000000;
-constexpr int kScanMax = 32;
+constexpr int kScanMax = 16;
 
 constexpr size_t kImprovHeader = 9;  // "IMPROV", version, type, length
 constexpr size_t kImprovDataMax = 255;
