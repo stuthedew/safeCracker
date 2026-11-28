@@ -95,6 +95,7 @@ int32_t Settings::get(Key k) const {
 }
 
 Status Settings::set(Key k, int32_t value) {
+  SAFECRACKER_ASSERT(k < Key::Count);
   const size_t i = static_cast<size_t>(k);
   if (i >= kKeyCount) {
     return Status::Invalid;
@@ -121,6 +122,7 @@ void Settings::unset(Key k) {
 }
 
 bool Settings::require(const Key* keys, size_t n, Key& missing) const {
+  SAFECRACKER_ASSERT(keys != nullptr && n > 0);
   if (keys == nullptr) {
     return true;
   }
@@ -148,6 +150,7 @@ void Settings::load(SettingsStore& store) {
 }
 
 Status Settings::save(Key k, SettingsStore& store) const {
+  SAFECRACKER_ASSERT(k < Key::Count);
   const size_t i = static_cast<size_t>(k);
   if (i >= kKeyCount || kDefs[i].layer != Layer::Robot) {
     return Status::Invalid;

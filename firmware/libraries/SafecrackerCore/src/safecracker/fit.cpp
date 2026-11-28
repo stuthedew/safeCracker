@@ -123,6 +123,7 @@ FitResult fitContactPoint(const FitPoint* points, size_t n) {
 }
 
 const char* fitStatusName(FitStatus s) {
+  SAFECRACKER_ASSERT(s <= FitStatus::OutOfRange);
   switch (s) {
     case FitStatus::Ok:
       return "ok";

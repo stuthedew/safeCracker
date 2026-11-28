@@ -71,6 +71,7 @@ class Sampler {
 
   void raise(Fault f);
   bool interpolate(int64_t tUs, int32_t& mdeg) const;
+  int32_t unwrap(uint16_t counts);
 
   StepperDriver& stepper_;
   AngleSensor& angle_;

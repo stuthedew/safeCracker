@@ -54,11 +54,21 @@ size_t usbLink = 0;
 
 }  // namespace
 
-// Target layer: a failed assertion is a panic (safecracker/assert.h). abort()
-// runs the ESP-IDF panic handler, which restarts the chip; the firmware then
-// starts in Aborted because the reset reason is a panic.
+// The place of a failed assertion. __NOINIT_ATTR memory is "not ... initialized
+// at startup and should keep its value after software restart" (ESP-IDF,
+// memory types). After a power-on it holds anything, so it is read only
+// through assertPlace(), which checks it.
+__NOINIT_ATTR safecracker::AssertRecord assertRecord;
+
+// Target layer: what a failed assertion does (docs/firmware-architecture.md,
+// "Assertions"). In order: the driver's enable line goes to disabled, the
+// place is stored for the next start, and abort() runs the ESP-IDF panic
+// handler, which prints, saves a core dump and restarts the chip. The
+// firmware then starts in Aborted because the reset reason is a panic.
 namespace safecracker {
 void assertFailed(const char* file, int line) {
+  target::disableDriverNow();
+  recordAssert(assertRecord, file, line);
   log_e("assertion failed: %s:%d", file, line);
   abort();
 }
@@ -70,7 +80,14 @@ void setup() {
   (void)store.begin();       // without it every setting reads as not set
   usbLink = links.add(usb);  // the first link is the active one until a hello
   tcp.addTo(links);
-  machine.begin(target::resetReason());
+  // A failed assertion is reported once, after the restart it caused.
+  char place[safecracker::kAssertPlaceMax];
+  const safecracker::ResetReason reason = target::resetReason();
+  const bool asserted =
+      reason == safecracker::ResetReason::Panic &&
+      safecracker::assertPlace(assertRecord, place, sizeof(place));
+  safecracker::clearAssert(assertRecord);
+  machine.begin(reason, asserted ? place : nullptr);
   // A robot that cannot start Wi-Fi still answers over USB (F11: USB is the
   // backup link).
   if (wifi.begin()) {

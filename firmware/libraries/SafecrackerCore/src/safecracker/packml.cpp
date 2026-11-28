@@ -146,6 +146,7 @@ bool onStateComplete(State s, UnitMode m, State& next) {
 bool modeChangeAllowed(State s) { return s == State::Stopped; }
 
 const char* stateName(State s) {
+  SAFECRACKER_ASSERT(valid(s));
   switch (s) {
     case State::Clearing:
       return "Clearing";

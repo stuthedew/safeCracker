@@ -15,7 +15,9 @@ namespace {
 // Each block is preceded by its size so that reallocate() can copy.
 class Arena : public ArduinoJson::Allocator {
  public:
-  Arena(uint8_t* buf, size_t cap) : buf_(buf), cap_(cap) {}
+  Arena(uint8_t* buf, size_t cap) : buf_(buf), cap_(cap) {
+    SAFECRACKER_ASSERT(buf != nullptr && cap > 0);
+  }
 
   void* allocate(size_t size) override {
     const size_t need = kHeader + ((size + kAlign - 1) & ~(kAlign - 1));
@@ -32,6 +34,11 @@ class Arena : public ArduinoJson::Allocator {
     if (ptr == nullptr) {
       return allocate(newSize);
     }
+    // The size is read from the bytes in front of the block, so the block
+    // must be one this arena gave out.
+    const uintptr_t block = reinterpret_cast<uintptr_t>(ptr);
+    const uintptr_t base = reinterpret_cast<uintptr_t>(buf_);
+    SAFECRACKER_ASSERT(block >= base + kHeader && block <= base + used_);
     size_t oldSize = 0;
     memcpy(&oldSize, static_cast<uint8_t*>(ptr) - kHeader, sizeof(oldSize));
     if (newSize <= oldSize) {
@@ -212,6 +219,10 @@ double milli(int32_t v) { return static_cast<double>(v) / 1000.0; }
   doc["t"] = type
 
 void Reporter::hello(const HelloInfo& h) {
+  SAFECRACKER_ASSERT(h.fw != nullptr && h.resetReason != nullptr);
+  SAFECRACKER_ASSERT(h.angleName != nullptr && h.loadName != nullptr);
+  SAFECRACKER_ASSERT(h.logName != nullptr);
+  SAFECRACKER_ASSERT(h.angleCountsPerRev > 0);  // divisor below
   SAFECRACKER_DOC("hello");
   doc["proto"] = kProtocolVersion;
   doc["fw"] = h.fw;
@@ -244,6 +255,7 @@ void Reporter::ack(uint32_t id, bool ok, const char* why) {
 }
 
 void Reporter::done(uint32_t id, const char* why, uint32_t s0, uint32_t s1) {
+  SAFECRACKER_ASSERT(why != nullptr);
   SAFECRACKER_DOC("done");
   doc["id"] = id;
   doc["why"] = why;
@@ -255,6 +267,7 @@ void Reporter::done(uint32_t id, const char* why, uint32_t s0, uint32_t s1) {
 void Reporter::doneReading(uint32_t id, const char* why, uint32_t s0,
                            uint32_t s1, const char* fit, bool hasCp,
                            int32_t cpMnum) {
+  SAFECRACKER_ASSERT(why != nullptr && fit != nullptr);
   SAFECRACKER_DOC("done");
   doc["id"] = id;
   doc["why"] = why;
@@ -290,6 +303,7 @@ void Reporter::state(State st, UnitMode mode, uint32_t seq) {
 
 void Reporter::fault(Fault f, uint32_t bits, State st, uint32_t seq, int64_t us,
                      int32_t angleMdeg, int32_t raw) {
+  SAFECRACKER_ASSERT(f < Fault::Count);  // faultCode has a name for each
   SAFECRACKER_DOC("evt");
   doc["code"] = "fault";
   doc["fault"] = faultCode(f);
@@ -332,6 +346,16 @@ void Reporter::eventValue(const char* code, uint32_t seq, const char* field,
   doc["code"] = code;
   doc["s"] = seq;
   doc[field] = v;
+  ReporterAccess::send(*this, doc);
+}
+
+void Reporter::eventText(const char* code, uint32_t seq, const char* field,
+                         const char* text) {
+  SAFECRACKER_ASSERT(code != nullptr && field != nullptr && text != nullptr);
+  SAFECRACKER_DOC("evt");
+  doc["code"] = code;
+  doc["s"] = seq;
+  doc[field] = text;
   ReporterAccess::send(*this, doc);
 }
 

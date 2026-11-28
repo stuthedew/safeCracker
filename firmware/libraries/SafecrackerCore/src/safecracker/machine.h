@@ -9,6 +9,7 @@
 
 #include <atomic>
 
+#include "safecracker/assert_record.h"
 #include "safecracker/faults.h"
 #include "safecracker/fit.h"
 #include "safecracker/hal.h"
@@ -85,7 +86,9 @@ class Machine : public FaultSink {
   Machine(const Deps& deps, const MachineConfig& config);
 
   // Loads the settings and picks the initial state from the reset reason.
-  void begin(ResetReason reason);
+  // `assertPlace` is the "file:line" of the failed assertion that caused
+  // this restart, or nullptr. The Machine keeps its own copy.
+  void begin(ResetReason reason, const char* assertPlace = nullptr);
   // One line from the host, without its newline. `link` is the number the
   // LinkSwitch gave the link it arrived on. Only the active link is obeyed;
   // a `hello` makes its link the active one.
@@ -143,6 +146,7 @@ class Machine : public FaultSink {
   void abortWith(uint32_t bits);
   void fail(Fault f);
   void handleCommand(const Message& m);
+  void resend(uint32_t from);
   void cmdMode(const Message& m);
   void cmdSetting(const Message& m);
   void cmdManual(const Message& m);
@@ -201,6 +205,7 @@ class Machine : public FaultSink {
   int step_ = 0;  // sub-step inside the present state
   int64_t stateT0_ = 0;
   ResetReason resetReason_ = ResetReason::PowerOn;
+  char assertPlace_[kAssertPlaceMax] = {};
   bool autoReset_ = false;
 
   std::atomic<uint32_t> pendingFaults_{0};

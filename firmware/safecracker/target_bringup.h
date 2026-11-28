@@ -123,6 +123,11 @@ class NoStepper : public safecracker::StepperDriver {
   bool doStopButtonPressed() override { return false; }
 };
 
+// Drives the driver's enable line to its disabled level with nothing in
+// between. For the failed-assertion handler, which must not rely on any
+// object's state.
+inline void disableDriverNow() { digitalWrite(board::kPinEnableCommand, HIGH); }
+
 inline safecracker::ResetReason resetReason() {
   switch (esp_reset_reason()) {
     case ESP_RST_POWERON:

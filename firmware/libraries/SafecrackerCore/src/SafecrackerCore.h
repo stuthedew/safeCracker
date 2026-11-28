@@ -3,6 +3,7 @@
 // header, so it compiles unchanged for the robot and for the host.
 #pragma once
 #include "safecracker/assert.h"
+#include "safecracker/assert_record.h"
 #include "safecracker/faults.h"
 #include "safecracker/fit.h"
 #include "safecracker/hal.h"

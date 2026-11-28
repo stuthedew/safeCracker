@@ -101,6 +101,8 @@ class Reporter {
              int32_t angleMdeg, int32_t raw);
   void event(const char* code, uint32_t seq);
   void eventValue(const char* code, uint32_t seq, const char* field, int32_t v);
+  void eventText(const char* code, uint32_t seq, const char* field,
+                 const char* text);
   void selfTest(bool driver, bool encoder, bool loadCell, int32_t noiseCounts,
                 uint32_t seq);
   void reading(int side, int index, const char* fit, bool hasCp, int32_t cpMnum,

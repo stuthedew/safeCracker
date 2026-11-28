@@ -50,6 +50,7 @@ int32_t median(const int32_t* v, int n) {
 }  // namespace
 
 const char* resetReasonName(ResetReason r) {
+  SAFECRACKER_ASSERT(r <= ResetReason::Other);
   switch (r) {
     case ResetReason::PowerOn:
       return "power_on";
@@ -73,9 +74,11 @@ Machine::Machine(const Deps& deps, const MachineConfig& config)
   memset(cp_, 0, sizeof(cp_));
 }
 
-void Machine::begin(ResetReason reason) {
+void Machine::begin(ResetReason reason, const char* assertPlace) {
   settings_.load(d_.store);  // all settings are in memory from here on
   resetReason_ = reason;
+  (void)snprintf(assertPlace_, sizeof(assertPlace_), "%s",
+                 assertPlace == nullptr ? "" : assertPlace);
   d_.stepper.disable();  // F10: safe state at power-up
   if (reason == ResetReason::PowerOn || reason == ResetReason::Software) {
     state_ = State::Stopped;
@@ -149,6 +152,7 @@ uint32_t Machine::feedMHz(int32_t mnps) const {
 }
 
 int32_t Machine::unmToCounts(int64_t unm) const {
+  SAFECRACKER_ASSERT(unm >= 0);
   const int64_t c = unm * settings_.get(Key::LcCountsPerMnm) / 1000;
   return c > INT32_MAX ? INT32_MAX : static_cast<int32_t>(c);
 }
@@ -209,11 +213,18 @@ bool Machine::startAllowed(Key& missing, const char*& why) const {
       why = "dial_position_not_set";
       return false;
     }
+    // A stop rise below one load cell count could never be reached.
+    if (unmToCounts(settings_.get(Key::ReadStopUnm)) < 1) {
+      why = "stop_too_small";
+      return false;
+    }
   }
   return true;
 }
 
 void Machine::command(Command c, uint32_t id, bool fromHost) {
+  // The firmware's own commands carry no id, so they get no reply.
+  SAFECRACKER_ASSERT(fromHost || id == 0);
   // Stop pressed again in Stopping: the driver is disabled at once.
   if (c == Command::Stop && state_ == State::Stopping) {
     d_.stepper.forceStop();
@@ -353,6 +364,7 @@ bool Machine::moveFinished(int64_t now) {
   if (move_.kind == MoveKind::None) {
     return true;
   }
+  SAFECRACKER_ASSERT(move_.speedMHz > 0);  // beginMove refuses a speed of 0
   if (move_.slowStart && iabs(static_cast<int64_t>(d_.sampler.angleMdeg()) -
                               move_.startMdeg) >= kReversalMdeg) {
     move_.slowStart = false;
@@ -390,6 +402,8 @@ bool Machine::moveFinished(int64_t now) {
 // tripped before the destination is reached G38.2 and G38.4 will signal an
 // error" (LinuxCNC G-code reference, G38.n).
 const char* Machine::readingResult(FitResult& r, bool& ok) const {
+  SAFECRACKER_ASSERT(move_.kind == MoveKind::Read);
+  SAFECRACKER_ASSERT(nPoints_ <= kFitMaxPoints);
   ok = false;
   if (!move_.triggered) {
     return "no_contact";
@@ -403,6 +417,8 @@ const char* Machine::readingResult(FitResult& r, bool& ok) const {
 }
 
 void Machine::reportMoveDone(const char* why) {
+  SAFECRACKER_ASSERT(why != nullptr);
+  SAFECRACKER_ASSERT(move_.kind != MoveKind::None && move_.id != 0);
   const bool measured =
       strcmp(why, "target") == 0 || strcmp(why, "torque_stop") == 0;
   if (move_.kind == MoveKind::Read && measured) {
@@ -420,10 +436,10 @@ void Machine::endMove(const char* why) {
   if (move_.kind == MoveKind::None) {
     return;
   }
-  if (flashHeld_) {
-    d_.flashMutex.unlock();
-    flashHeld_ = false;
-  }
+  // beginMove took the flash mutex, and it is held for the whole move.
+  SAFECRACKER_ASSERT(flashHeld_);
+  d_.flashMutex.unlock();
+  flashHeld_ = false;
   if (move_.id != 0) {
     reportMoveDone(why);
   }
@@ -458,6 +474,8 @@ bool Machine::checkDriver() {
 }
 
 Status Machine::enableDriver() {
+  // Start was accepted, so every setting read here has a value.
+  SAFECRACKER_ASSERT(state_ == State::Starting);
   SamplerLimits lim{};
   lim.refTare = settings_.get(Key::LcRefTare);
   lim.torqueLimitCounts = unmToCounts(settings_.get(Key::TorqueLimitUnm));
@@ -496,6 +514,7 @@ Status Machine::enableDriver() {
 }
 
 void Machine::tickResetting(int64_t now) {
+  SAFECRACKER_ASSERT(step_ == 0 || step_ == 1);
   if (step_ == 0) {
     d_.stepper.disable();  // no hazardous motion in this state
     stCount_ = 0;
@@ -517,6 +536,8 @@ void Machine::tickResetting(int64_t now) {
 }
 
 void Machine::tickStarting() {
+  static_assert(kTareSamples > 0, "the tare is a mean over these samples");
+  SAFECRACKER_ASSERT(step_ == 0 || step_ == 1);
   if (step_ == 0) {
     if (enableDriver() != Status::Ok) {
       fail(Fault::DriverComm);
@@ -607,6 +628,7 @@ void Machine::procFinishReading() {
 }
 
 void Machine::tickProcedure(int64_t now) {
+  SAFECRACKER_ASSERT(procStep_ >= 0 && procStep_ <= 3);
   Status s = Status::Ok;
   switch (procStep_) {
     case 0:  // go to the middle of the contact region
@@ -694,6 +716,12 @@ void Machine::tickSupervision(int64_t now) {
     autoReset_ = false;
     command(Command::Reset, 0, false);
   }
+  // The driver is enabled only in the states whose row in the design's
+  // state table allows it. Anywhere else, an enabled driver is a defect.
+  SAFECRACKER_ASSERT(!d_.stepper.enabled() || state_ == State::Starting ||
+                     state_ == State::Execute || state_ == State::Holding ||
+                     state_ == State::Held || state_ == State::Unholding ||
+                     state_ == State::Completing || state_ == State::Stopping);
 }
 
 // Holding: controlled stop with the driver left enabled (stop category 2).
@@ -838,6 +866,7 @@ void Machine::readingSample(const Sample& s) {
 // ------------------------------------------------------------- host link
 
 void Machine::sendHello() {
+  SAFECRACKER_ASSERT(cfg_.fwVersion != nullptr);
   HelloInfo h{};
   h.fw = cfg_.fwVersion;
   h.simulated = cfg_.simulated;
@@ -850,6 +879,10 @@ void Machine::sendHello() {
   h.logSurvivesPowerLoss = d_.log.survivesPowerLoss();
   h.resetReason = resetReasonName(resetReason_);
   out_.hello(h);
+  if (assertPlace_[0] != '\0') {
+    // The restart that `reset` names followed a failed assertion.
+    out_.eventText("assert", lastSeq_, "at", assertPlace_);
+  }
 }
 
 void Machine::reportSettings() {
@@ -869,7 +902,29 @@ void Machine::onNetwork(const NetworkInfo& n) {
   }
 }
 
+// Sends again the samples from `from` on that are still in RAM.
+void Machine::resend(uint32_t from) {
+  if (recentCount_ == 0) {
+    return;
+  }
+  SAFECRACKER_ASSERT(recentCount_ <= kResendSamples);
+  const uint32_t oldest =
+      lastSeq_ >= recentCount_ - 1
+          ? lastSeq_ - static_cast<uint32_t>(recentCount_ - 1)
+          : 0;
+  uint32_t seq = from > oldest ? from : oldest;
+  for (size_t i = 0; i < kResendSamples && seq <= lastSeq_; ++i, ++seq) {
+    const Sample& s = recent_[seq % kResendSamples];
+    if (s.seq == seq) {
+      out_.sample(s);
+    }
+  }
+}
+
 void Machine::handleLine(const char* line, size_t len, size_t link) {
+  // `link` is the number LinkSwitch::add gave the caller. The line itself
+  // comes from outside and is checked by the parser.
+  SAFECRACKER_ASSERT(link < d_.links.count());
   Message m{};
   const ParseResult parsed = parser_.parse(line, len, m);
   if (link != d_.links.active()) {
@@ -908,23 +963,9 @@ void Machine::handleLine(const char* line, size_t len, size_t link) {
     case MsgType::Ping:
       out_.pong(m.n);
       break;
-    case MsgType::Resend: {
-      if (recentCount_ == 0) {
-        break;
-      }
-      const uint32_t oldest =
-          lastSeq_ >= recentCount_ - 1
-              ? lastSeq_ - static_cast<uint32_t>(recentCount_ - 1)
-              : 0;
-      uint32_t seq = m.from > oldest ? m.from : oldest;
-      for (size_t i = 0; i < kResendSamples && seq <= lastSeq_; ++i, ++seq) {
-        const Sample& s = recent_[seq % kResendSamples];
-        if (s.seq == seq) {
-          out_.sample(s);
-        }
-      }
+    case MsgType::Resend:
+      resend(m.from);
       break;
-    }
     case MsgType::Cmd:
       handleCommand(m);
       break;
@@ -1027,11 +1068,15 @@ const char* Machine::cmdGotoOrRead(const Message& m, Status& s) {
   if (speed > resetMHz()) {
     return "too_fast";
   }
+  const int32_t stopCounts =
+      unmToCounts(m.stopUnm > 0 ? m.stopUnm : settings_.get(Key::ReadStopUnm));
+  if (stopCounts < 1) {
+    return "stop_too_small";  // below one load cell count: never reached
+  }
   nPoints_ = 0;
   s = beginMove(MoveKind::Read, m.id, deltaToNumber(m.toMnum, m.dir, 0), speed);
   move_.collecting = true;
-  move_.stopCounts =
-      unmToCounts(m.stopUnm > 0 ? m.stopUnm : settings_.get(Key::ReadStopUnm));
+  move_.stopCounts = stopCounts;
   return nullptr;
 }
 
