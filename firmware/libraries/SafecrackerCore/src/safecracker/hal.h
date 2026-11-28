@@ -8,7 +8,7 @@
 
 #include <atomic>
 
-namespace sc {
+namespace safecracker {
 
 enum class Status : uint8_t {
   Ok = 0,
@@ -273,4 +273,4 @@ class CredentialStore {
   virtual Status save(const char* ssid, const char* passphrase) = 0;
 };
 
-}  // namespace sc
+}  // namespace safecracker

@@ -7,12 +7,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "sc/faults.h"
-#include "sc/hal.h"
-#include "sc/packml.h"
-#include "sc/settings.h"
+#include "safecracker/faults.h"
+#include "safecracker/hal.h"
+#include "safecracker/packml.h"
+#include "safecracker/settings.h"
 
-namespace sc {
+namespace safecracker {
 
 constexpr int kProtocolVersion = 1;
 constexpr size_t kMaxLine = 256;
@@ -123,4 +123,4 @@ class Reporter {
   char line_[kMaxLine + 1];
 };
 
-}  // namespace sc
+}  // namespace safecracker

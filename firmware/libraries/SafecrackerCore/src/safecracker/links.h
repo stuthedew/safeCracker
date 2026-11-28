@@ -6,10 +6,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "sc/hal.h"
-#include "sc/protocol.h"
+#include "safecracker/hal.h"
+#include "safecracker/protocol.h"
 
-namespace sc {
+namespace safecracker {
 
 // Collects bytes into lines of at most kMaxLine bytes. A longer line is
 // dropped up to its newline. Empty lines and carriage returns are skipped.
@@ -63,4 +63,4 @@ class LinkSwitch : public HostLink {
   size_t active_ = 0;
 };
 
-}  // namespace sc
+}  // namespace safecracker

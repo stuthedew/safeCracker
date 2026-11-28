@@ -17,19 +17,19 @@
 
 namespace target {
 
-class EspClock : public sc::Clock {
+class EspClock : public safecracker::Clock {
  public:
   int64_t nowUs() const override { return esp_timer_get_time(); }
 };
 
-class NoLock : public sc::Lockable {
+class NoLock : public safecracker::Lockable {
  public:
   void lock() override {}
   void unlock() override {}
 };
 
 // Robot settings in non-volatile storage, through the Preferences library.
-class NvsStore : public sc::SettingsStore {
+class NvsStore : public safecracker::SettingsStore {
  public:
   bool begin() { return prefs_.begin("robot", false); }
   bool get(const char* key, int32_t& value) override {
@@ -39,37 +39,49 @@ class NvsStore : public sc::SettingsStore {
     value = prefs_.getInt(key, 0);
     return true;
   }
-  sc::Status put(const char* key, int32_t value) override {
-    return prefs_.putInt(key, value) == sizeof(int32_t) ? sc::Status::Ok
-                                                        : sc::Status::IoError;
+  safecracker::Status put(const char* key, int32_t value) override {
+    return prefs_.putInt(key, value) == sizeof(int32_t)
+               ? safecracker::Status::Ok
+               : safecracker::Status::IoError;
   }
-  sc::Status remove(const char* key) override {
-    return (!prefs_.isKey(key) || prefs_.remove(key)) ? sc::Status::Ok
-                                                      : sc::Status::IoError;
+  safecracker::Status remove(const char* key) override {
+    return (!prefs_.isKey(key) || prefs_.remove(key))
+               ? safecracker::Status::Ok
+               : safecracker::Status::IoError;
   }
 
  private:
   Preferences prefs_;
 };
 
-class NoAngleSensor : public sc::AngleSensor {
+class NoAngleSensor : public safecracker::AngleSensor {
  public:
   const char* name() const override { return "none"; }
   uint32_t countsPerRev() const override { return 4096; }
-  sc::Status configure(int32_t) override { return sc::Status::IoError; }
-  sc::Status read(uint16_t&) override { return sc::Status::IoError; }
-  sc::Status selfTest() override { return sc::Status::IoError; }
+  safecracker::Status configure(int32_t) override {
+    return safecracker::Status::IoError;
+  }
+  safecracker::Status read(uint16_t&) override {
+    return safecracker::Status::IoError;
+  }
+  safecracker::Status selfTest() override {
+    return safecracker::Status::IoError;
+  }
 };
 
-class NoLoadCell : public sc::LoadCellAdc {
+class NoLoadCell : public safecracker::LoadCellAdc {
  public:
   const char* name() const override { return "none"; }
-  sc::Status read(int32_t&) override { return sc::Status::IoError; }
-  sc::Status selfTest() override { return sc::Status::IoError; }
+  safecracker::Status read(int32_t&) override {
+    return safecracker::Status::IoError;
+  }
+  safecracker::Status selfTest() override {
+    return safecracker::Status::IoError;
+  }
 };
 
 // Holds the driver disabled. It refuses every enable and every move.
-class NoStepper : public sc::StepperDriver {
+class NoStepper : public safecracker::StepperDriver {
  public:
   // Until this runs the pin is an input, and the board's 4.7 kOhm pull-up
   // holds the EN line at the disabled level. The Espressif core ignores a
@@ -82,43 +94,51 @@ class NoStepper : public sc::StepperDriver {
   }
 
  protected:
-  sc::Status doConfigure(const sc::DriverConfig&) override {
-    return sc::Status::IoError;
+  safecracker::Status doConfigure(const safecracker::DriverConfig&) override {
+    return safecracker::Status::IoError;
   }
-  sc::Status doEnable() override { return sc::Status::Refused; }
+  safecracker::Status doEnable() override {
+    return safecracker::Status::Refused;
+  }
   void doDisable() override { digitalWrite(board::kPinEnableCommand, HIGH); }
-  sc::Status doSetSpeed(uint32_t) override { return sc::Status::Refused; }
-  sc::Status doSetAcceleration(uint32_t) override {
-    return sc::Status::Refused;
+  safecracker::Status doSetSpeed(uint32_t) override {
+    return safecracker::Status::Refused;
   }
-  sc::Status doMove(int32_t) override { return sc::Status::Refused; }
-  sc::Status doRun(bool) override { return sc::Status::Refused; }
+  safecracker::Status doSetAcceleration(uint32_t) override {
+    return safecracker::Status::Refused;
+  }
+  safecracker::Status doMove(int32_t) override {
+    return safecracker::Status::Refused;
+  }
+  safecracker::Status doRun(bool) override {
+    return safecracker::Status::Refused;
+  }
   void doStopMove() override {}
   void doForceStop() override {}
   bool doIsRunning() const override { return false; }
   int32_t doPulsePosition() const override { return 0; }
-  sc::Status doReadStatus(sc::DriverStatus&) override {
-    return sc::Status::IoError;
+  safecracker::Status doReadStatus(safecracker::DriverStatus&) override {
+    return safecracker::Status::IoError;
   }
   bool doStopButtonPressed() override { return false; }
 };
 
-inline sc::ResetReason resetReason() {
+inline safecracker::ResetReason resetReason() {
   switch (esp_reset_reason()) {
     case ESP_RST_POWERON:
-      return sc::ResetReason::PowerOn;
+      return safecracker::ResetReason::PowerOn;
     case ESP_RST_SW:
-      return sc::ResetReason::Software;
+      return safecracker::ResetReason::Software;
     case ESP_RST_INT_WDT:
     case ESP_RST_TASK_WDT:
     case ESP_RST_WDT:
-      return sc::ResetReason::Watchdog;
+      return safecracker::ResetReason::Watchdog;
     case ESP_RST_PANIC:
-      return sc::ResetReason::Panic;
+      return safecracker::ResetReason::Panic;
     case ESP_RST_BROWNOUT:
-      return sc::ResetReason::Brownout;
+      return safecracker::ResetReason::Brownout;
     default:
-      return sc::ResetReason::Other;
+      return safecracker::ResetReason::Other;
   }
 }
 

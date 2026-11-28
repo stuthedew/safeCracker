@@ -8,7 +8,7 @@
 // knows the network "SimNet" with the passphrase "simulator" and the open
 // network "OpenNet".
 //
-//   sc_simulator [--port N] [--seed N] [--preset] [--speed N]
+//   safecracker_simulator [--port N] [--seed N] [--preset] [--speed N]
 //                [--left DEG] [--right DEG] [--hard-stop DEG]
 //
 // --preset loads the simulator's own settings, so that Start is accepted
@@ -35,7 +35,7 @@
 
 namespace {
 
-class TcpLink : public sc::HostLink, public sc::ByteSink {
+class TcpLink : public safecracker::HostLink, public safecracker::ByteSink {
  public:
   void writeLine(const char* line, size_t len) override {
     if (fd < 0) {
@@ -89,7 +89,7 @@ void setNonBlocking(int fd) {
 }
 
 struct Options {
-  int port = sc::kDefaultTcpPort;
+  int port = safecracker::kDefaultTcpPort;
   bool preset = false;
   int speed = 1;
   sim::LockParams params;
@@ -146,9 +146,9 @@ int listenOn(int port) {
 // The host's side of the simulated USB port: the line reader and the Wi-Fi
 // setup service that share its bytes.
 struct Port {
-  sc::LineReader reader;
-  sc::ImprovSerial& improv;
-  sc::Machine& machine;
+  safecracker::LineReader reader;
+  safecracker::ImprovSerial& improv;
+  safecracker::Machine& machine;
 };
 
 // Accepts a host, or reads what the connected host sent. Each byte goes to
@@ -183,8 +183,10 @@ void serviceHost(int server, TcpLink& link, Port& port) {
 
 // Tells the firmware where the simulator can be reached, as the robot does
 // once it has joined a network.
-void reportNetwork(sim::SimWifi& wifi, int tcpPort, sc::Machine& machine) {
-  sc::NetworkInfo info{false, "", "localhost", static_cast<uint16_t>(tcpPort)};
+void reportNetwork(sim::SimWifi& wifi, int tcpPort,
+                   safecracker::Machine& machine) {
+  safecracker::NetworkInfo info{false, "", "localhost",
+                                static_cast<uint16_t>(tcpPort)};
   info.online = wifi.address(info.ip, sizeof(info.ip));
   machine.onNetwork(info);
 }
@@ -206,19 +208,20 @@ int main(int argc, char** argv) {
   if (o.preset) {
     sim::presetSettings(world->store);
   }
-  world->machine.begin(sc::ResetReason::PowerOn);
+  world->machine.begin(safecracker::ResetReason::PowerOn);
   (void)printf("safeCracker simulator on 127.0.0.1:%d, seed %u\n", o.port,
                o.params.seed);
   (void)fflush(stdout);
 
   sim::SimWifi wifi(world->clock);
   sim::MemCredentials credentials;
-  sc::ImprovSerial improv(
-      sc::ImprovSerial::Deps{world->clock, wifi, credentials, link,
-                             world->stepper, world->flash},
-      sc::DeviceInfo{"safeCracker", "sim", "simulator", "safecracker"});
+  safecracker::ImprovSerial improv(
+      safecracker::ImprovSerial::Deps{world->clock, wifi, credentials, link,
+                                      world->stepper, world->flash},
+      safecracker::DeviceInfo{"safeCracker", "sim", "simulator",
+                              "safecracker"});
   improv.begin();
-  Port port{sc::LineReader(), improv, world->machine};
+  Port port{safecracker::LineReader(), improv, world->machine};
   const int64_t wall0 = wallUs();
   for (;;) {
     serviceHost(server, link, port);

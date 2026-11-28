@@ -1,12 +1,12 @@
-#include "sc/machine.h"
+#include "safecracker/machine.h"
 
 #include <limits.h>
 #include <stdio.h>
 #include <string.h>
 
-#include "sc/assert.h"
+#include "safecracker/assert.h"
 
-namespace sc {
+namespace safecracker {
 
 namespace {
 
@@ -29,8 +29,8 @@ const Key kRunKeys[] = {
 };
 
 int32_t median(const int32_t* v, int n) {
-  SC_ASSERT(v != nullptr);
-  SC_ASSERT(n >= 1 && n <= kMaxReadings);
+  SAFECRACKER_ASSERT(v != nullptr);
+  SAFECRACKER_ASSERT(n >= 1 && n <= kMaxReadings);
   int32_t sorted[kMaxReadings];
   for (int i = 0; i < n; ++i) {
     int j = i;
@@ -93,19 +93,19 @@ void Machine::begin(ResetReason reason) {
 }
 
 void Machine::faultRaised(Fault f) {
-  SC_ASSERT(f != Fault::None && f < Fault::Count);
+  SAFECRACKER_ASSERT(f != Fault::None && f < Fault::Count);
   pendingFaults_.fetch_or(faultBit(f));
 }
 
 // ---------------------------------------------------------------- units
 
 int32_t Machine::mnumToMdeg(int64_t mnum) const {
-  SC_ASSERT(grad() > 0);
+  SAFECRACKER_ASSERT(grad() > 0);
   return static_cast<int32_t>(mnum * 360 / grad());
 }
 
 int32_t Machine::mdegToMnum(int32_t mdeg) const {
-  SC_ASSERT(grad() > 0);
+  SAFECRACKER_ASSERT(grad() > 0);
   const int64_t rel =
       (static_cast<int64_t>(mdeg) - zeroMdeg_) * settings_.get(Key::DialSign);
   const int64_t inTurn = ((rel % 360000) + 360000) % 360000;
@@ -124,7 +124,7 @@ int32_t Machine::dialMnum() const {
 // numbers, -1 through falling numbers, 0 the shorter way.
 int32_t Machine::deltaToNumber(int32_t toMnum, int32_t dir,
                                int32_t turns) const {
-  SC_ASSERT(grad() > 0);
+  SAFECRACKER_ASSERT(grad() > 0);
   const int64_t full = static_cast<int64_t>(grad()) * 1000;
   const int64_t cur = mdegToMnum(d_.sampler.angleMdeg());
   int64_t d = ((toMnum - cur) % full + full) % full;
@@ -143,7 +143,7 @@ int32_t Machine::deltaToNumber(int32_t toMnum, int32_t dir,
 }
 
 uint32_t Machine::feedMHz(int32_t mnps) const {
-  SC_ASSERT(grad() > 0);
+  SAFECRACKER_ASSERT(grad() > 0);
   const int64_t mHz = static_cast<int64_t>(mnps) * cfg_.stepsPerRev / grad();
   return mHz > UINT32_MAX ? UINT32_MAX : static_cast<uint32_t>(mHz);
 }
@@ -170,7 +170,7 @@ void Machine::complete() {
 }
 
 void Machine::abortWith(uint32_t bits) {
-  SC_ASSERT(bits != 0);
+  SAFECRACKER_ASSERT(bits != 0);
   faultBits_ |= bits;
   if (!inCleared(state_)) {
     return;  // already Aborting or Aborted: the first fault stays on record
@@ -189,7 +189,7 @@ void Machine::abortWith(uint32_t bits) {
 
 // A fault detected in the Procedure task: fault reaction here, then Abort.
 void Machine::fail(Fault f) {
-  SC_ASSERT(f != Fault::None && f < Fault::Count);
+  SAFECRACKER_ASSERT(f != Fault::None && f < Fault::Count);
   d_.stepper.faultReaction();
   abortWith(faultBit(f));
 }
@@ -262,8 +262,8 @@ void Machine::command(Command c, uint32_t id, bool fromHost) {
 // Sets the speed and the acceleration, then commands the motion of the move
 // in move_.
 Status Machine::commandMotion(int32_t steps, uint32_t feed, uint32_t accel) {
-  SC_ASSERT(move_.kind != MoveKind::None);
-  SC_ASSERT(accel > 0);
+  SAFECRACKER_ASSERT(move_.kind != MoveKind::None);
+  SAFECRACKER_ASSERT(accel > 0);
   Status s = d_.stepper.setAcceleration(accel);
   if (s == Status::Ok) {
     s = d_.stepper.setSpeedInMilliHz(move_.slowStart ? feed : move_.speedMHz);
@@ -282,7 +282,7 @@ Status Machine::commandMotion(int32_t steps, uint32_t feed, uint32_t accel) {
 // Motion timeout: the expected time of the move plus the margin.
 int64_t Machine::moveDeadline(int64_t now, int32_t steps, uint32_t feed,
                               uint32_t accel) const {
-  SC_ASSERT(move_.speedMHz > 0 && feed > 0 && accel > 0);
+  SAFECRACKER_ASSERT(move_.speedMHz > 0 && feed > 0 && accel > 0);
   if (move_.kind == MoveKind::Jog) {
     return INT64_MAX;
   }
@@ -300,7 +300,7 @@ int64_t Machine::moveDeadline(int64_t now, int32_t steps, uint32_t feed,
 
 Status Machine::beginMove(MoveKind kind, uint32_t id, int32_t deltaMdeg,
                           uint32_t speedMHz) {
-  SC_ASSERT(kind != MoveKind::None);
+  SAFECRACKER_ASSERT(kind != MoveKind::None);
   if (move_.kind != MoveKind::None) {
     return Status::Refused;
   }
@@ -558,7 +558,7 @@ void Machine::tickManual(int64_t now) {
 // reset move and the other phases of the procedure are not written yet.
 // Turns toward one side of the contact region at the measurement feed rate.
 Status Machine::procStartReading() {
-  SC_ASSERT(side_ == 0 || side_ == 1);
+  SAFECRACKER_ASSERT(side_ == 0 || side_ == 1);
   nPoints_ = 0;
   const int32_t span = mnumToMdeg(settings_.get(Key::CrSpanMnum)) *
                        settings_.get(Key::DialSign) * (side_ == 0 ? -1 : 1);
@@ -574,9 +574,9 @@ Status Machine::procStartReading() {
 void Machine::procFinishReading() {
   const int32_t mid = settings_.get(Key::CrMidMnum);
   const int n = settings_.get(Key::ReadingsPerPoint);
-  SC_ASSERT(side_ == 0 || side_ == 1);
-  SC_ASSERT(index_ >= 0 && index_ < kMaxReadings);
-  SC_ASSERT(n >= 1 && n <= kMaxReadings);
+  SAFECRACKER_ASSERT(side_ == 0 || side_ == 1);
+  SAFECRACKER_ASSERT(index_ >= 0 && index_ < kMaxReadings);
+  SAFECRACKER_ASSERT(n >= 1 && n <= kMaxReadings);
   FitResult r{};
   bool ok = false;
   const char* fit = readingResult(r, ok);
@@ -699,7 +699,7 @@ void Machine::tickSupervision(int64_t now) {
 // Holding: controlled stop with the driver left enabled (stop category 2).
 // Stopping: controlled stop, then the driver is disabled (stop category 1).
 void Machine::tickControlledStop(bool disable) {
-  SC_ASSERT(state_ == State::Holding || state_ == State::Stopping);
+  SAFECRACKER_ASSERT(state_ == State::Holding || state_ == State::Stopping);
   if (step_ == 0) {
     d_.stepper.stopMove();
     step_ = 1;
@@ -715,7 +715,7 @@ void Machine::tickControlledStop(bool disable) {
 }
 
 void Machine::tickUnholding() {
-  SC_ASSERT(state_ == State::Unholding);
+  SAFECRACKER_ASSERT(state_ == State::Unholding);
   bool drv = false, enc = false, lc = false;
   const bool moved = iabs(static_cast<int64_t>(d_.sampler.angleMdeg()) -
                           holdMdeg_) > settings_.get(Key::ResumeTolMdeg);
@@ -805,8 +805,8 @@ void Machine::onSample(const Sample& s) {
 // ends when the load is the stop setting away from the baseline. Until the
 // baseline is known, and always, the torque limit protects the lock.
 void Machine::readingSample(const Sample& s) {
-  SC_ASSERT(move_.kind == MoveKind::Read && move_.collecting);
-  SC_ASSERT(move_.stopCounts > 0);
+  SAFECRACKER_ASSERT(move_.kind == MoveKind::Read && move_.collecting);
+  SAFECRACKER_ASSERT(move_.stopCounts > 0);
   if (nPoints_ < kFitMaxPoints) {
     points_[nPoints_++] = {s.angleMdeg, s.raw};
   } else {
@@ -860,7 +860,7 @@ void Machine::reportSettings() {
 }
 
 void Machine::onNetwork(const NetworkInfo& n) {
-  SC_ASSERT(n.host != nullptr);
+  SAFECRACKER_ASSERT(n.host != nullptr);
   const bool changed = n.online != net_.online || n.port != net_.port ||
                        strcmp(n.ip, net_.ip) != 0;
   net_ = n;
@@ -932,7 +932,7 @@ void Machine::handleLine(const char* line, size_t len, size_t link) {
 }
 
 void Machine::cmdMode(const Message& m) {
-  SC_ASSERT(m.op == Op::Mode);
+  SAFECRACKER_ASSERT(m.op == Op::Mode);
   if (!modeChangeAllowed(state_)) {
     out_.ack(m.id, false, "wrong_state");
     return;
@@ -943,7 +943,7 @@ void Machine::cmdMode(const Message& m) {
 }
 
 void Machine::cmdSetting(const Message& m) {
-  SC_ASSERT(m.op == Op::Set || m.op == Op::Unset);
+  SAFECRACKER_ASSERT(m.op == Op::Set || m.op == Op::Unset);
   // Settings change only in Idle.
   if (state_ != State::Idle) {
     out_.ack(m.id, false, "wrong_state");
@@ -982,7 +982,7 @@ uint32_t Machine::resetMHz() const {
 // cmdDial, cmdJog and cmdGotoOrRead return the reason the command is
 // refused, or nullptr when it is accepted.
 const char* Machine::cmdDial(const Message& m) {
-  SC_ASSERT(m.op == Op::Dial);
+  SAFECRACKER_ASSERT(m.op == Op::Dial);
   if (m.toMnum >= static_cast<int64_t>(grad()) * 1000) {
     return "out_of_range";
   }
@@ -993,8 +993,8 @@ const char* Machine::cmdDial(const Message& m) {
 }
 
 const char* Machine::cmdJog(const Message& m, int64_t now, Status& s) {
-  SC_ASSERT(m.op == Op::Jog);
-  SC_ASSERT(m.dir == 1 || m.dir == -1);
+  SAFECRACKER_ASSERT(m.op == Op::Jog);
+  SAFECRACKER_ASSERT(m.dir == 1 || m.dir == -1);
   const uint32_t speed =
       m.mnps > 0 ? feedMHz(m.mnps) : feedMHz(settings_.get(Key::FeedMnps));
   if (speed > resetMHz()) {
@@ -1007,7 +1007,7 @@ const char* Machine::cmdJog(const Message& m, int64_t now, Status& s) {
 }
 
 const char* Machine::cmdGotoOrRead(const Message& m, Status& s) {
-  SC_ASSERT(m.op == Op::Goto || m.op == Op::Read);
+  SAFECRACKER_ASSERT(m.op == Op::Goto || m.op == Op::Read);
   if (!zeroSet_) {
     return "dial_position_not_set";
   }
@@ -1103,4 +1103,4 @@ void Machine::handleCommand(const Message& m) {
   }
 }
 
-}  // namespace sc
+}  // namespace safecracker

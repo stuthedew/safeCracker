@@ -18,7 +18,7 @@ Not done yet, in the design's bring-up order: the AS5600, HX711, TMC2209 and FRA
 
 | Path | What it is |
 | --- | --- |
-| `libraries/SafecrackerCore/src/sc/` | Core. Plain C++20 with no Arduino, ESP-IDF or FreeRTOS headers, so it builds for the robot and for the host. `hal.h` holds the HAL interfaces. `sc` is short for safeCracker and is also the code's namespace |
+| `libraries/SafecrackerCore/src/safecracker/` | Core. Plain C++20 with no Arduino, ESP-IDF or FreeRTOS headers, so it builds for the robot and for the host. `hal.h` holds the HAL interfaces. The folder has the name of the code's namespace, `safecracker`: headers in `src/` itself are a library's public face, and the Arduino library specification says to "place internal header files in a subfolder of the src/ folder" |
 | `libraries/Improv/` | The Improv Wi-Fi C++ SDK 1.2.7, an unchanged copy (Apache 2.0). Its `README.md` says where it came from |
 | `safecracker/` | Target layer: the Arduino sketch, the board header, the build profile (`sketch.yaml`), and `target_net.h` (Wi-Fi, USB port, TCP server, service discovery) |
 | `host/sim/` | Simulation layer: simulated lock, motor and sensors, and the simulator program |
@@ -32,11 +32,11 @@ Run from the repository root.
 | To | Command |
 | --- | --- |
 | Run every host check | `firmware/tools/check.sh` |
-| Run one group of tests | `firmware/host/build/sc_tests --gtest_filter='Faults.*'` |
+| Run one group of tests | `firmware/host/build/safecracker_tests --gtest_filter='Faults.*'` |
 | Run the simulator test only | `firmware/tools/check.sh -R sil_protocol` |
 | Build the robot firmware | `firmware/tools/build.sh` |
 | Build and upload over USB | `firmware/tools/build.sh --upload -p <port>` (`arduino-cli board list` shows the port) |
-| Start the simulator | `firmware/host/build/sc_simulator --preset` |
+| Start the simulator | `firmware/host/build/safecracker_simulator --preset` |
 | Format the code | `clang-format -i <files>` |
 
 `check.sh` runs three things and stops at the first failure: formatting (clang-format), the build with warnings as errors followed by the tests, and static analysis (clang-tidy, findings as errors). It takes about a minute.
@@ -45,7 +45,7 @@ Tools: [Arduino CLI](https://docs.arduino.cc/arduino-cli/installation/) 1.3.0 or
 
 ## Simulator
 
-`sc_simulator` is the Core with a simulated lock. It serves the protocol on TCP port 50505 of this computer only. Its `hello` message carries `"sim":true`.
+`safecracker_simulator` is the Core with a simulated lock. It serves the protocol on TCP port 50505 of this computer only. Its `hello` message carries `"sim":true`.
 
 The TCP stream stands for the robot's USB serial port, so it also answers Improv Wi-Fi packets. pySerial opens it as `socket://127.0.0.1:50505`. The simulated station knows the network `SimNet` with the passphrase `simulator` and the open network `OpenNet`, and joins 2 s after it gets the right credentials.
 
@@ -148,7 +148,7 @@ The design's "Coding rules" section applies: the [Power of Ten](https://spinroot
 | --- | --- |
 | 3. No dynamic memory after initialization | ArduinoJson takes its memory from a fixed arena (`protocol.cpp`); the Core has no `new` or `malloc`. Libraries are outside the rules (design, "Coding rules"): the Improv SDK builds two strings while it reads a Wi-Fi settings packet, and the Wi-Fi and network libraries allocate as they run |
 | 4. Functions of at most about 60 lines | clang-tidy `readability-function-size`, limit 60 |
-| 5. Assertions | `SC_ASSERT` (`sc/assert.h`); a failed one is a panic and the firmware restarts in Aborted. 66 assertions in about 140 functions, under the rule's average of two per function |
+| 5. Assertions | `SAFECRACKER_ASSERT` (`safecracker/assert.h`); a failed one is a panic and the firmware restarts in Aborted. 66 assertions in about 140 functions, under the rule's average of two per function |
 | 7. Return values checked | clang-tidy `cert-*` and `bugprone-*`; every HAL call returns a `Status` |
 | 10. All warnings, static analysis | `-Wall -Wextra -Wpedantic -Wshadow -Werror` on the host, `--warnings all` on the robot build, clang-tidy with findings as errors |
 

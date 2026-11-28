@@ -1,13 +1,13 @@
-#include "sc/improv_serial.h"
+#include "safecracker/improv_serial.h"
 
 #include <stdio.h>
 #include <string.h>
 
 #include <array>
 
-#include "sc/assert.h"
+#include "safecracker/assert.h"
 
-namespace sc {
+namespace safecracker {
 
 namespace {
 
@@ -56,7 +56,7 @@ bool ImprovSerial::feed(uint8_t byte, bool atLineStart) {
   if (at == 0 && (!atLineStart || byte != 'I')) {
     return false;
   }
-  SC_ASSERT(at < kImprovFrameMax);
+  SAFECRACKER_ASSERT(at < kImprovFrameMax);
   rx_[at] = byte;
   rxLen_ = at + 1;
   lastByteUs_ = now;
@@ -207,8 +207,8 @@ void ImprovSerial::reportState() {
 }
 
 void ImprovSerial::sendDeviceInfo() {
-  SC_ASSERT(info_.firmware != nullptr && info_.version != nullptr);
-  SC_ASSERT(info_.hardware != nullptr && info_.name != nullptr);
+  SAFECRACKER_ASSERT(info_.firmware != nullptr && info_.version != nullptr);
+  SAFECRACKER_ASSERT(info_.hardware != nullptr && info_.name != nullptr);
   Buffer buf;
   improv::RpcResponseBuilder b(buf, improv::GET_DEVICE_INFO);
   const bool fits = b.add_string(info_.firmware) &&
@@ -311,4 +311,4 @@ void ImprovSerial::sendError(improv::Error e) {
   sendByte(improv::TYPE_ERROR_STATE, e);
 }
 
-}  // namespace sc
+}  // namespace safecracker

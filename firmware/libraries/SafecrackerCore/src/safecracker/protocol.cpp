@@ -1,12 +1,12 @@
-#include "sc/protocol.h"
+#include "safecracker/protocol.h"
 
 #include <ArduinoJson.h>
 #include <math.h>
 #include <string.h>
 
-#include "sc/assert.h"
+#include "safecracker/assert.h"
 
-namespace sc {
+namespace safecracker {
 
 namespace {
 
@@ -55,7 +55,7 @@ class Arena : public ArduinoJson::Allocator {
 int32_t toMilli(double v) { return static_cast<int32_t>(lround(v * 1000.0)); }
 
 bool readMilli(JsonObjectConst o, const char* name, int32_t& out) {
-  SC_ASSERT(name != nullptr);
+  SAFECRACKER_ASSERT(name != nullptr);
   JsonVariantConst v = o[name];
   if (v.isNull()) {
     return true;  // optional: the caller's default stays
@@ -72,7 +72,7 @@ bool readMilli(JsonObjectConst o, const char* name, int32_t& out) {
 }
 
 bool readInt(JsonObjectConst o, const char* name, int32_t& out, bool required) {
-  SC_ASSERT(name != nullptr);
+  SAFECRACKER_ASSERT(name != nullptr);
   JsonVariantConst v = o[name];
   if (v.isNull()) {
     return !required;
@@ -206,13 +206,13 @@ namespace {
 double milli(int32_t v) { return static_cast<double>(v) / 1000.0; }
 }  // namespace
 
-#define SC_DOC(type)                                          \
+#define SAFECRACKER_DOC(type)                                 \
   Arena arena(ReporterAccess::arena(*this), kJsonArenaBytes); \
   JsonDocument doc(&arena);                                   \
   doc["t"] = type
 
 void Reporter::hello(const HelloInfo& h) {
-  SC_DOC("hello");
+  SAFECRACKER_DOC("hello");
   doc["proto"] = kProtocolVersion;
   doc["fw"] = h.fw;
   if (h.simulated) {
@@ -234,7 +234,7 @@ void Reporter::hello(const HelloInfo& h) {
 }
 
 void Reporter::ack(uint32_t id, bool ok, const char* why) {
-  SC_DOC("ack");
+  SAFECRACKER_DOC("ack");
   doc["id"] = id;
   doc["ok"] = ok;
   if (why != nullptr) {
@@ -244,7 +244,7 @@ void Reporter::ack(uint32_t id, bool ok, const char* why) {
 }
 
 void Reporter::done(uint32_t id, const char* why, uint32_t s0, uint32_t s1) {
-  SC_DOC("done");
+  SAFECRACKER_DOC("done");
   doc["id"] = id;
   doc["why"] = why;
   doc["s0"] = s0;
@@ -255,7 +255,7 @@ void Reporter::done(uint32_t id, const char* why, uint32_t s0, uint32_t s1) {
 void Reporter::doneReading(uint32_t id, const char* why, uint32_t s0,
                            uint32_t s1, const char* fit, bool hasCp,
                            int32_t cpMnum) {
-  SC_DOC("done");
+  SAFECRACKER_DOC("done");
   doc["id"] = id;
   doc["why"] = why;
   doc["s0"] = s0;
@@ -268,7 +268,7 @@ void Reporter::doneReading(uint32_t id, const char* why, uint32_t s0,
 }
 
 void Reporter::sample(const Sample& s) {
-  SC_DOC("d");
+  SAFECRACKER_DOC("d");
   doc["s"] = s.seq;
   doc["us"] = s.tUs;
   doc["st"] = s.steps;
@@ -279,7 +279,7 @@ void Reporter::sample(const Sample& s) {
 }
 
 void Reporter::state(State st, UnitMode mode, uint32_t seq) {
-  SC_DOC("evt");
+  SAFECRACKER_DOC("evt");
   doc["code"] = "state";
   doc["name"] = stateName(st);
   doc["sv"] = static_cast<uint8_t>(st);
@@ -290,7 +290,7 @@ void Reporter::state(State st, UnitMode mode, uint32_t seq) {
 
 void Reporter::fault(Fault f, uint32_t bits, State st, uint32_t seq, int64_t us,
                      int32_t angleMdeg, int32_t raw) {
-  SC_DOC("evt");
+  SAFECRACKER_DOC("evt");
   doc["code"] = "fault";
   doc["fault"] = faultCode(f);
   doc["bits"] = bits;
@@ -303,8 +303,8 @@ void Reporter::fault(Fault f, uint32_t bits, State st, uint32_t seq, int64_t us,
 }
 
 void Reporter::event(const char* code, uint32_t seq) {
-  SC_ASSERT(code != nullptr);
-  SC_DOC("evt");
+  SAFECRACKER_ASSERT(code != nullptr);
+  SAFECRACKER_DOC("evt");
   doc["code"] = code;
   doc["s"] = seq;
   ReporterAccess::send(*this, doc);
@@ -312,8 +312,8 @@ void Reporter::event(const char* code, uint32_t seq) {
 
 void Reporter::network(bool online, const char* ip, const char* host,
                        uint16_t port, uint32_t seq) {
-  SC_ASSERT(ip != nullptr && host != nullptr);
-  SC_DOC("evt");
+  SAFECRACKER_ASSERT(ip != nullptr && host != nullptr);
+  SAFECRACKER_DOC("evt");
   doc["code"] = "wifi";
   doc["s"] = seq;
   doc["online"] = online;
@@ -327,8 +327,8 @@ void Reporter::network(bool online, const char* ip, const char* host,
 
 void Reporter::eventValue(const char* code, uint32_t seq, const char* field,
                           int32_t v) {
-  SC_ASSERT(code != nullptr && field != nullptr);
-  SC_DOC("evt");
+  SAFECRACKER_ASSERT(code != nullptr && field != nullptr);
+  SAFECRACKER_DOC("evt");
   doc["code"] = code;
   doc["s"] = seq;
   doc[field] = v;
@@ -337,7 +337,7 @@ void Reporter::eventValue(const char* code, uint32_t seq, const char* field,
 
 void Reporter::selfTest(bool driver, bool encoder, bool loadCell,
                         int32_t noiseCounts, uint32_t seq) {
-  SC_DOC("evt");
+  SAFECRACKER_DOC("evt");
   doc["code"] = "self_test";
   doc["s"] = seq;
   doc["driver"] = driver;
@@ -349,9 +349,9 @@ void Reporter::selfTest(bool driver, bool encoder, bool loadCell,
 
 void Reporter::reading(int side, int index, const char* fit, bool hasCp,
                        int32_t cpMnum, uint32_t seq) {
-  SC_ASSERT(side == 0 || side == 1);
-  SC_ASSERT(fit != nullptr);
-  SC_DOC("evt");
+  SAFECRACKER_ASSERT(side == 0 || side == 1);
+  SAFECRACKER_ASSERT(fit != nullptr);
+  SAFECRACKER_DOC("evt");
   doc["code"] = "reading";
   doc["s"] = seq;
   doc["side"] = side == 0 ? "left" : "right";
@@ -365,7 +365,7 @@ void Reporter::reading(int side, int index, const char* fit, bool hasCp,
 
 void Reporter::position(int32_t midMnum, int32_t leftMnum, int32_t rightMnum,
                         uint32_t seq) {
-  SC_DOC("evt");
+  SAFECRACKER_DOC("evt");
   doc["code"] = "position";
   doc["s"] = seq;
   doc["pos"] = milli(midMnum);
@@ -375,14 +375,14 @@ void Reporter::position(int32_t midMnum, int32_t leftMnum, int32_t rightMnum,
 }
 
 void Reporter::pong(uint32_t n) {
-  SC_DOC("pong");
+  SAFECRACKER_DOC("pong");
   doc["n"] = n;
   ReporterAccess::send(*this, doc);
 }
 
 void Reporter::setting(const SettingDef& d, bool isSet, int32_t value) {
-  SC_ASSERT(d.name != nullptr && d.unit != nullptr);
-  SC_DOC("set");
+  SAFECRACKER_ASSERT(d.name != nullptr && d.unit != nullptr);
+  SAFECRACKER_DOC("set");
   doc["k"] = d.name;
   if (isSet) {
     doc["v"] = value;
@@ -394,6 +394,6 @@ void Reporter::setting(const SettingDef& d, bool isSet, int32_t value) {
   ReporterAccess::send(*this, doc);
 }
 
-#undef SC_DOC
+#undef SAFECRACKER_DOC
 
-}  // namespace sc
+}  // namespace safecracker

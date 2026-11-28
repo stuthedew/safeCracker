@@ -15,9 +15,9 @@
 
 #include <span>
 
-#include "sc/hal.h"
+#include "safecracker/hal.h"
 
-namespace sc {
+namespace safecracker {
 
 // The four strings of Improv's device information reply.
 struct DeviceInfo {
@@ -102,4 +102,4 @@ class ImprovSerial {
   char passphrase_[kPassphraseMax + 1] = {};
 };
 
-}  // namespace sc
+}  // namespace safecracker

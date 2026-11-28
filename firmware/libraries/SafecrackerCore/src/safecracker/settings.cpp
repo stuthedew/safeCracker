@@ -1,11 +1,11 @@
-#include "sc/settings.h"
+#include "safecracker/settings.h"
 
 #include <limits.h>
 #include <string.h>
 
-#include "sc/assert.h"
+#include "safecracker/assert.h"
 
-namespace sc {
+namespace safecracker {
 
 namespace {
 
@@ -68,7 +68,7 @@ Settings::Settings() {
 }
 
 const SettingDef& Settings::def(Key k) {
-  SC_ASSERT(k < Key::Count);
+  SAFECRACKER_ASSERT(k < Key::Count);
   const size_t i = static_cast<size_t>(k);
   return kDefs[i < kKeyCount ? i : 0];
 }
@@ -158,4 +158,4 @@ Status Settings::save(Key k, SettingsStore& store) const {
   return store.put(kDefs[i].name, value_[i]);
 }
 
-}  // namespace sc
+}  // namespace safecracker

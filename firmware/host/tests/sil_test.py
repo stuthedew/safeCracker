@@ -8,7 +8,7 @@ Starts the simulator, connects over TCP like the dashboard, and checks:
      (piecewise-regression, the package the dashboard uses), and
   4. a Production run to Complete.
 
-Usage: sil_test.py <path to sc_simulator>
+Usage: sil_test.py <path to safecracker_simulator>
 """
 import json
 import socket

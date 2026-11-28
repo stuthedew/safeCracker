@@ -1,10 +1,10 @@
-#include "sc/packml.h"
+#include "safecracker/packml.h"
 
 #include <string.h>
 
-#include "sc/assert.h"
+#include "safecracker/assert.h"
 
-namespace sc {
+namespace safecracker {
 
 namespace {
 
@@ -16,7 +16,7 @@ bool valid(State s) {
 }  // namespace
 
 bool inRunning(State s) {
-  SC_ASSERT(valid(s));
+  SAFECRACKER_ASSERT(valid(s));
   switch (s) {
     case State::Resetting:
     case State::Idle:
@@ -34,13 +34,13 @@ bool inRunning(State s) {
 }
 
 bool inCleared(State s) {
-  SC_ASSERT(valid(s));
+  SAFECRACKER_ASSERT(valid(s));
   return inRunning(s) || s == State::Stopping || s == State::Stopped ||
          s == State::Clearing;
 }
 
 bool isActing(State s) {
-  SC_ASSERT(valid(s));
+  SAFECRACKER_ASSERT(valid(s));
   switch (s) {
     case State::Clearing:
     case State::Starting:
@@ -57,7 +57,7 @@ bool isActing(State s) {
 }
 
 bool usedInMode(State s, UnitMode m) {
-  SC_ASSERT(valid(s));
+  SAFECRACKER_ASSERT(valid(s));
   if (s == State::Suspended || s == State::Suspending ||
       s == State::Unsuspending) {
     return false;
@@ -72,8 +72,8 @@ bool usedInMode(State s, UnitMode m) {
 // Abort and Stop are each written once, at the nesting level where PackML
 // defines them (hierarchical state machine, Barr Group).
 Transition onCommand(State s, UnitMode m, Command c) {
-  SC_ASSERT(valid(s));
-  SC_ASSERT(static_cast<uint8_t>(c) < kCommandCount);
+  SAFECRACKER_ASSERT(valid(s));
+  SAFECRACKER_ASSERT(static_cast<uint8_t>(c) < kCommandCount);
   const Transition refused = {false, s};
   if (!usedInMode(s, m)) {
     return refused;
@@ -102,7 +102,7 @@ Transition onCommand(State s, UnitMode m, Command c) {
 }
 
 bool onStateComplete(State s, UnitMode m, State& next) {
-  SC_ASSERT(valid(s));
+  SAFECRACKER_ASSERT(valid(s));
   if (!usedInMode(s, m)) {
     return false;
   }
@@ -189,7 +189,7 @@ static const char* const kCommandNames[kCommandCount] = {
     "reset", "start", "stop", "hold", "unhold", "abort", "clear"};
 
 const char* commandName(Command c) {
-  SC_ASSERT(static_cast<uint8_t>(c) < kCommandCount);
+  SAFECRACKER_ASSERT(static_cast<uint8_t>(c) < kCommandCount);
   const uint8_t i = static_cast<uint8_t>(c);
   return i < kCommandCount ? kCommandNames[i] : "?";
 }
@@ -226,4 +226,4 @@ bool parseMode(const char* text, UnitMode& out) {
   return false;
 }
 
-}  // namespace sc
+}  // namespace safecracker

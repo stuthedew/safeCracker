@@ -17,7 +17,8 @@ using Bytes = std::vector<uint8_t>;
 
 // ---------------------------------------------------------------- lines
 
-std::vector<std::string> readLines(sc::LineReader& r, const std::string& in) {
+std::vector<std::string> readLines(safecracker::LineReader& r,
+                                   const std::string& in) {
   std::vector<std::string> out;
   for (const char c : in) {
     if (r.feed(static_cast<uint8_t>(c))) {
@@ -28,7 +29,7 @@ std::vector<std::string> readLines(sc::LineReader& r, const std::string& in) {
 }
 
 TEST(LineReader, SplitsLinesAndSkipsEmptyOnesAndCarriageReturns) {
-  sc::LineReader r;
+  safecracker::LineReader r;
   EXPECT_TRUE(r.atLineStart());
   const auto lines = readLines(r, "{\"a\":1}\r\n\n\n{\"b\":2}\n{\"c\"");
   ASSERT_EQ(lines.size(), 2u);
@@ -38,9 +39,9 @@ TEST(LineReader, SplitsLinesAndSkipsEmptyOnesAndCarriageReturns) {
 }
 
 TEST(LineReader, DropsALineLongerThanTheLimitAndRecovers) {
-  sc::LineReader r;
-  const std::string longLine(sc::kMaxLine + 1, 'x');
-  const std::string full(sc::kMaxLine, 'y');
+  safecracker::LineReader r;
+  const std::string longLine(safecracker::kMaxLine + 1, 'x');
+  const std::string full(safecracker::kMaxLine, 'y');
   const auto lines = readLines(r, longLine + "\n" + full + "\n");
   ASSERT_EQ(lines.size(), 1u);
   EXPECT_EQ(lines[0], full);
@@ -70,7 +71,7 @@ TEST(Links, OnlyTheActiveLinkIsObeyed) {
   rig.w().send("{\"t\":\"cmd\",\"id\":900,\"op\":\"stop\"}", tcpLink);
   EXPECT_TRUE(tcp.lines.empty());
   EXPECT_EQ(rig.m().ignoredLines(), 2u);
-  EXPECT_EQ(rig.m().state(), sc::State::Idle);
+  EXPECT_EQ(rig.m().state(), safecracker::State::Idle);
   EXPECT_EQ(countType(rig.w().capture.lines, "pong"), 0);
 }
 
@@ -127,7 +128,8 @@ TEST(Links, AJogStopsWhenAnotherLinkTakesOver) {
 TEST(Links, WifiStatusIsReportedOnAChangeAndAfterHello) {
   test::Rig rig;
   rig.toIdle();
-  sc::NetworkInfo info{false, "", "safecracker", sc::kDefaultTcpPort};
+  safecracker::NetworkInfo info{false, "", "safecracker",
+                                safecracker::kDefaultTcpPort};
   rig.m().onNetwork(info);
   JsonDocument doc;
   ASSERT_TRUE(rig.last("evt", "wifi", doc));
@@ -150,7 +152,7 @@ TEST(Links, WifiStatusIsReportedOnAChangeAndAfterHello) {
   EXPECT_TRUE(doc["online"].as<bool>());
   EXPECT_STREQ(doc["ip"], "192.168.1.23");
   EXPECT_STREQ(doc["host"], "safecracker");
-  EXPECT_EQ(doc["port"], sc::kDefaultTcpPort);
+  EXPECT_EQ(doc["port"], safecracker::kDefaultTcpPort);
 
   rig.w().capture.lines.clear();
   rig.w().send("{\"t\":\"hello\",\"proto\":1}");
@@ -212,10 +214,10 @@ struct Reply {
 struct ImprovRig {
   ImprovRig()
       : wifi(clock),
-        improv(sc::ImprovSerial::Deps{clock, wifi, credentials, out, stepper,
-                                      flash},
-               sc::DeviceInfo{"safeCracker", "v1.2-3", "ESP32-S3",
-                              "safecracker"}) {}
+        improv(safecracker::ImprovSerial::Deps{clock, wifi, credentials, out,
+                                               stepper, flash},
+               safecracker::DeviceInfo{"safeCracker", "v1.2-3", "ESP32-S3",
+                                       "safecracker"}) {}
 
   void send(const Bytes& bytes) {
     for (const uint8_t b : bytes) {
@@ -264,8 +266,8 @@ struct ImprovRig {
   sim::ByteCapture out;
   sim::SimStepper stepper;
   sim::NoLock flash;
-  sc::ImprovSerial improv;
-  sc::LineReader reader;
+  safecracker::ImprovSerial improv;
+  safecracker::LineReader reader;
   std::vector<std::string> lines;
 };
 
@@ -382,7 +384,7 @@ TEST(Improv, AStoredNetworkIsJoinedAtStartAndReportedAsProvisioned) {
 TEST(Improv, NoCredentialsAreTakenWhileTheDriverIsEnabled) {
   ImprovRig rig;
   rig.improv.begin();
-  ASSERT_EQ(rig.stepper.enable(), sc::Status::Ok);
+  ASSERT_EQ(rig.stepper.enable(), safecracker::Status::Ok);
   rig.send(rpc(0x02));
   auto r = rig.replies();
   ASSERT_EQ(r.size(), 1u);
@@ -400,7 +402,7 @@ TEST(Improv, NothingIsSavedIfTheDriverIsEnabledWhileJoining) {
   rig.improv.begin();
   rig.send(wifiSettings("SimNet", "simulator"));
   (void)rig.replies();
-  ASSERT_EQ(rig.stepper.enable(), sc::Status::Ok);
+  ASSERT_EQ(rig.stepper.enable(), safecracker::Status::Ok);
   rig.runMs(2500);
   const auto r = rig.replies();
   ASSERT_EQ(r.size(), 2u);
@@ -430,13 +432,13 @@ TEST(Improv, AScanListsEachNetworkNameOnceThenAnEmptyReply) {
 TEST(Improv, AScanThatCannotStartOrNeverEndsStillGetsItsEmptyReply) {
   ImprovRig rig;
   rig.improv.begin();
-  rig.wifi.scanResultStatus = sc::Status::IoError;
+  rig.wifi.scanResultStatus = safecracker::Status::IoError;
   rig.send(rpc(0x04));
   auto r = rig.replies();
   ASSERT_EQ(r.size(), 1u);
   EXPECT_TRUE(r[0].strings().empty());
 
-  rig.wifi.scanResultStatus = sc::Status::Ok;
+  rig.wifi.scanResultStatus = safecracker::Status::Ok;
   rig.wifi.scanDelayUs = 3600000000LL;
   rig.send(rpc(0x04));
   rig.runMs(10500);
@@ -569,7 +571,7 @@ TEST(Improv, NamesThatAreTooLongAreRefused) {
 TEST(Improv, AFailedSaveIsReported) {
   ImprovRig rig;
   rig.improv.begin();
-  rig.credentials.saveResult = sc::Status::IoError;
+  rig.credentials.saveResult = safecracker::Status::IoError;
   rig.send(wifiSettings("SimNet", "simulator"));
   rig.runMs(2500);
   const auto r = rig.replies();

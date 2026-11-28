@@ -10,9 +10,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "sc/hal.h"
+#include "safecracker/hal.h"
 
-namespace sc {
+namespace safecracker {
 
 enum class Key : uint8_t {
   // Robot settings
@@ -91,4 +91,4 @@ class Settings {
   bool set_[kKeyCount];
 };
 
-}  // namespace sc
+}  // namespace safecracker

@@ -1,11 +1,11 @@
-#include "sc/links.h"
+#include "safecracker/links.h"
 
-#include "sc/assert.h"
+#include "safecracker/assert.h"
 
-namespace sc {
+namespace safecracker {
 
 bool LineReader::feed(uint8_t byte) {
-  SC_ASSERT(used_ <= kMaxLine);
+  SAFECRACKER_ASSERT(used_ <= kMaxLine);
   if (byte == '\r') {
     return false;
   }
@@ -37,21 +37,21 @@ void LineReader::reset() {
 }
 
 size_t LinkSwitch::add(HostLink& link) {
-  SC_ASSERT(count_ < kMaxLinks);
+  SAFECRACKER_ASSERT(count_ < kMaxLinks);
   links_[count_] = &link;
   return count_++;
 }
 
 void LinkSwitch::select(size_t link) {
-  SC_ASSERT(link < count_);
+  SAFECRACKER_ASSERT(link < count_);
   active_ = link;
 }
 
 void LinkSwitch::writeLine(const char* line, size_t len) {
-  SC_ASSERT(line != nullptr);
+  SAFECRACKER_ASSERT(line != nullptr);
   if (active_ < count_) {
     links_[active_]->writeLine(line, len);
   }
 }
 
-}  // namespace sc
+}  // namespace safecracker

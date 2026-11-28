@@ -9,7 +9,7 @@
 // (NetworkClient::write retries), which is acceptable only because no motor
 // driver is fitted to this build.
 #include <SafecrackerCore.h>
-#include <sc/ramlog.h>
+#include <safecracker/ramlog.h>
 
 #include "target_bringup.h"
 #include "target_net.h"
@@ -17,7 +17,7 @@
 #if __has_include("fw_version.h")
 #include "fw_version.h"  // written by tools/build.sh from `git describe`
 #else
-#define SC_FW_VERSION "unversioned"
+#define SAFECRACKER_FW_VERSION "unversioned"
 #endif
 
 namespace {
@@ -36,33 +36,33 @@ target::NetworkWatch network;
 target::NoAngleSensor angleSensor;
 target::NoLoadCell loadCell;
 target::NoStepper stepper;
-sc::LinkSwitch links;
-sc::Sample logBuffer[kLogSamples];
-sc::RamLog sampleLog(logBuffer, kLogSamples);
-sc::Sampler sampler(stepper, angleSensor, sampleLog, spinlock);
-sc::Machine machine(sc::Machine::Deps{espClock, stepper, angleSensor, loadCell,
-                                      sampleLog, store, links, sampler,
-                                      flashMutex},
-                    sc::MachineConfig{board::kStepsPerRev, SC_FW_VERSION,
-                                      false});
-sc::ImprovSerial wifiSetup(sc::ImprovSerial::Deps{espClock, wifi, credentials,
-                                                  usb, stepper, flashMutex},
-                           sc::DeviceInfo{"safeCracker", SC_FW_VERSION,
-                                          "Arduino Nano ESP32",
-                                          target::kHostName});
+safecracker::LinkSwitch links;
+safecracker::Sample logBuffer[kLogSamples];
+safecracker::RamLog sampleLog(logBuffer, kLogSamples);
+safecracker::Sampler sampler(stepper, angleSensor, sampleLog, spinlock);
+safecracker::Machine machine(
+    safecracker::Machine::Deps{espClock, stepper, angleSensor, loadCell,
+                               sampleLog, store, links, sampler, flashMutex},
+    safecracker::MachineConfig{board::kStepsPerRev, SAFECRACKER_FW_VERSION,
+                               false});
+safecracker::ImprovSerial wifiSetup(
+    safecracker::ImprovSerial::Deps{espClock, wifi, credentials, usb, stepper,
+                                    flashMutex},
+    safecracker::DeviceInfo{"safeCracker", SAFECRACKER_FW_VERSION,
+                            "Arduino Nano ESP32", target::kHostName});
 size_t usbLink = 0;
 
 }  // namespace
 
-// Target layer: a failed assertion is a panic (sc/assert.h). abort() runs the
-// ESP-IDF panic handler, which restarts the chip; the firmware then starts in
-// Aborted because the reset reason is a panic.
-namespace sc {
+// Target layer: a failed assertion is a panic (safecracker/assert.h). abort()
+// runs the ESP-IDF panic handler, which restarts the chip; the firmware then
+// starts in Aborted because the reset reason is a panic.
+namespace safecracker {
 void assertFailed(const char* file, int line) {
   log_e("assertion failed: %s:%d", file, line);
   abort();
 }
-}  // namespace sc
+}  // namespace safecracker
 
 void setup() {
   stepper.begin();  // F10: the driver is disabled before anything else
@@ -75,7 +75,7 @@ void setup() {
   // backup link).
   if (wifi.begin()) {
     (void)credentials.begin();
-    (void)target::startDiscovery(SC_FW_VERSION);
+    (void)target::startDiscovery(SAFECRACKER_FW_VERSION);
     wifiSetup.begin();  // joins the stored network, if there is one
   }
 }

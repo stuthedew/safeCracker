@@ -1,8 +1,8 @@
-#include "sc/fit.h"
+#include "safecracker/fit.h"
 
-#include "sc/assert.h"
+#include "safecracker/assert.h"
 
-namespace sc {
+namespace safecracker {
 
 namespace {
 
@@ -13,7 +13,7 @@ struct Sums {
 // Least-squares line through the points summarised in `s`.
 // Returns false when all x are equal.
 bool solveLine(const Sums& s, double& slope, double& intercept, double& rss) {
-  SC_ASSERT(s.n >= static_cast<int64_t>(kFitMinPerLine));
+  SAFECRACKER_ASSERT(s.n >= static_cast<int64_t>(kFitMinPerLine));
   const double n = static_cast<double>(s.n);
   const double sxx = static_cast<double>(s.xx) -
                      static_cast<double>(s.x) * static_cast<double>(s.x) / n;
@@ -34,7 +34,7 @@ bool solveLine(const Sums& s, double& slope, double& intercept, double& rss) {
 }
 
 void add(Sums& s, int64_t x, int64_t y) {
-  SC_ASSERT(s.n >= 0);
+  SAFECRACKER_ASSERT(s.n >= 0);
   s.n += 1;
   s.x += x;
   s.y += y;
@@ -53,8 +53,8 @@ struct Split {
 // Tries every split and keeps the one with the smallest residual sum of
 // squares. Values are relative to (x0, y0) to keep the sums small.
 Split bestSplit(const FitPoint* points, size_t n, int32_t x0, int32_t y0) {
-  SC_ASSERT(points != nullptr);
-  SC_ASSERT(n >= 2 * kFitMinPerLine && n <= kFitMaxPoints);
+  SAFECRACKER_ASSERT(points != nullptr);
+  SAFECRACKER_ASSERT(n >= 2 * kFitMinPerLine && n <= kFitMaxPoints);
   Sums total = {0, 0, 0, 0, 0, 0};
   for (size_t i = 0; i < n; ++i) {
     add(total, static_cast<int64_t>(points[i].x) - x0,
@@ -94,7 +94,7 @@ FitResult fitContactPoint(const FitPoint* points, size_t n) {
   if (!best.found) {
     return r;
   }
-  SC_ASSERT(best.k >= kFitMinPerLine && best.k <= n - kFitMinPerLine);
+  SAFECRACKER_ASSERT(best.k >= kFitMinPerLine && best.k <= n - kFitMinPerLine);
   r.slopeFree = best.slope1;
   r.slopeRise = best.slope2;
   r.rss = best.rss;
@@ -136,4 +136,4 @@ const char* fitStatusName(FitStatus s) {
   return "?";
 }
 
-}  // namespace sc
+}  // namespace safecracker

@@ -20,11 +20,11 @@ constexpr char kHostName[] = "safecracker";
 // DNS-SD service type "_safecracker._tcp": 11 characters, inside RFC 6763's
 // limit of 15.
 constexpr char kServiceName[] = "safecracker";
-// The TCP clients served at once (sc/links.h explains the number).
-constexpr size_t kTcpClients = sc::kMaxLinks - 1;
+// The TCP clients served at once (safecracker/links.h explains the number).
+constexpr size_t kTcpClients = safecracker::kMaxLinks - 1;
 
 // Wi-Fi station through the Arduino core's WiFi library.
-class EspWifi : public sc::WifiStation {
+class EspWifi : public safecracker::WifiStation {
  public:
   // Station mode only (F11). The driver keeps its configuration in memory
   // only, so it never writes flash by itself: persistent(false) selects
@@ -47,11 +47,12 @@ class EspWifi : public sc::WifiStation {
   // connecting (esp_wifi.h, esp_wifi_set_config: "ESP_ERR_WIFI_STATE: WiFi
   // still connecting"). This can wait up to 1 s, so it is called only with
   // the driver disabled.
-  sc::Status join(const char* ssid, const char* passphrase) override {
+  safecracker::Status join(const char* ssid, const char* passphrase) override {
     (void)WiFi.disconnect(false, false, 1000);
     const bool open = passphrase == nullptr || passphrase[0] == '\0';
     const wl_status_t s = WiFi.begin(ssid, open ? nullptr : passphrase);
-    return s == WL_CONNECT_FAILED ? sc::Status::IoError : sc::Status::Ok;
+    return s == WL_CONNECT_FAILED ? safecracker::Status::IoError
+                                  : safecracker::Status::Ok;
   }
   // The core sets WL_CONNECTED when the station has an IP address (STA.cpp,
   // ARDUINO_EVENT_WIFI_STA_GOT_IP).
@@ -66,12 +67,13 @@ class EspWifi : public sc::WifiStation {
   }
   // The driver also refuses a scan while it is connecting (esp_wifi.h,
   // esp_wifi_scan_start), so an attempt under way is stopped first.
-  sc::Status startScan() override {
+  safecracker::Status startScan() override {
     if (!online()) {
       (void)WiFi.disconnect(false, false, 0);
     }
-    return WiFi.scanNetworks(true) == WIFI_SCAN_FAILED ? sc::Status::IoError
-                                                       : sc::Status::Ok;
+    return WiFi.scanNetworks(true) == WIFI_SCAN_FAILED
+               ? safecracker::Status::IoError
+               : safecracker::Status::Ok;
   }
   int scanCount() override {
     const int16_t n = WiFi.scanComplete();
@@ -80,7 +82,7 @@ class EspWifi : public sc::WifiStation {
     }
     return n < 0 ? 0 : n;
   }
-  bool scanResult(int index, sc::WifiNetwork& out) override {
+  bool scanResult(int index, safecracker::WifiNetwork& out) override {
     if (index < 0 || index >= WiFi.scanComplete()) {
       return false;
     }
@@ -95,7 +97,7 @@ class EspWifi : public sc::WifiStation {
 // The network name and passphrase in non-volatile storage, in their own
 // namespace. ESPHome keeps them in its preferences the same way
 // (save_wifi_sta). They never enter the repository (F19).
-class NvsCredentials : public sc::CredentialStore {
+class NvsCredentials : public safecracker::CredentialStore {
  public:
   bool begin() { return prefs_.begin("wifi", false); }
   bool load(char* ssid, char* passphrase) override {
@@ -104,16 +106,17 @@ class NvsCredentials : public sc::CredentialStore {
     if (!prefs_.isKey("ssid")) {
       return false;
     }
-    (void)prefs_.getString("ssid", ssid, sc::kSsidMax + 1);
+    (void)prefs_.getString("ssid", ssid, safecracker::kSsidMax + 1);
     if (prefs_.isKey("pass")) {
-      (void)prefs_.getString("pass", passphrase, sc::kPassphraseMax + 1);
+      (void)prefs_.getString("pass", passphrase,
+                             safecracker::kPassphraseMax + 1);
     }
     return ssid[0] != '\0';
   }
-  sc::Status save(const char* ssid, const char* passphrase) override {
+  safecracker::Status save(const char* ssid, const char* passphrase) override {
     const bool ok = prefs_.putString("ssid", ssid) == strlen(ssid) &&
                     prefs_.putString("pass", passphrase) == strlen(passphrase);
-    return ok ? sc::Status::Ok : sc::Status::IoError;
+    return ok ? safecracker::Status::Ok : safecracker::Status::IoError;
   }
 
  private:
@@ -121,7 +124,7 @@ class NvsCredentials : public sc::CredentialStore {
 };
 
 // The USB serial port: JSON Lines and Improv packets, both ways.
-class UsbPort : public sc::HostLink, public sc::ByteSink {
+class UsbPort : public safecracker::HostLink, public safecracker::ByteSink {
  public:
   void writeLine(const char* line, size_t len) override {
     Serial.write(reinterpret_cast<const uint8_t*>(line), len);
@@ -132,7 +135,8 @@ class UsbPort : public sc::HostLink, public sc::ByteSink {
   }
   // Passes what has arrived to the Wi-Fi setup service or the line reader,
   // at most kBytesPerCall bytes a call.
-  void service(sc::ImprovSerial& improv, sc::Machine& machine, size_t link) {
+  void service(safecracker::ImprovSerial& improv, safecracker::Machine& machine,
+               size_t link) {
     for (int i = 0; i < kBytesPerCall && Serial.available() > 0; ++i) {
       const uint8_t byte = static_cast<uint8_t>(Serial.read());
       if (improv.feed(byte, reader_.atLineStart())) {
@@ -146,18 +150,18 @@ class UsbPort : public sc::HostLink, public sc::ByteSink {
 
  private:
   static constexpr int kBytesPerCall = 512;
-  sc::LineReader reader_;
+  safecracker::LineReader reader_;
 };
 
 // One TCP client. A line and its newline go out in one write, because the
 // socket has TCP_NODELAY set and would send them as two packets.
-class TcpClientLink : public sc::HostLink {
+class TcpClientLink : public safecracker::HostLink {
  public:
   void writeLine(const char* line, size_t len) override {
-    if (!client.connected() || len > sc::kMaxLine) {
+    if (!client.connected() || len > safecracker::kMaxLine) {
       return;  // no host: live lines are dropped
     }
-    uint8_t out[sc::kMaxLine + 1];
+    uint8_t out[safecracker::kMaxLine + 1];
     memcpy(out, line, len);
     out[len] = '\n';
     if (client.write(out, len + 1) != len + 1) {
@@ -165,7 +169,7 @@ class TcpClientLink : public sc::HostLink {
     }
   }
   NetworkClient client;
-  sc::LineReader reader;
+  safecracker::LineReader reader;
   size_t link = 0;
 };
 
@@ -175,9 +179,9 @@ class TcpClientLink : public sc::HostLink {
 // one.
 class TcpServer {
  public:
-  TcpServer() : server_(sc::kDefaultTcpPort, kTcpClients) {}
+  TcpServer() : server_(safecracker::kDefaultTcpPort, kTcpClients) {}
 
-  void addTo(sc::LinkSwitch& links) {
+  void addTo(safecracker::LinkSwitch& links) {
     for (TcpClientLink& c : clients_) {
       c.link = links.add(c);
     }
@@ -194,7 +198,8 @@ class TcpServer {
     server_.begin();
     server_.setNoDelay(true);
   }
-  void service(sc::Machine& machine, const sc::LinkSwitch& links) {
+  void service(safecracker::Machine& machine,
+               const safecracker::LinkSwitch& links) {
     if (!server_) {
       return;  // not listening yet: Wi-Fi has not come up
     }
@@ -218,7 +223,7 @@ class TcpServer {
 
  private:
   // A slot with no client, or else one that is not the active link.
-  TcpClientLink& freeSlot(const sc::LinkSwitch& links) {
+  TcpClientLink& freeSlot(const safecracker::LinkSwitch& links) {
     for (TcpClientLink& c : clients_) {
       if (!c.client.connected()) {
         return c;
@@ -244,12 +249,12 @@ class TcpServer {
 // ones (mdns_responder.c: "new_txt->next = srv->txt"), so it is added last.
 inline bool startDiscovery(const char* fwVersion) {
   static char proto[8];
-  (void)snprintf(proto, sizeof(proto), "%d", sc::kProtocolVersion);
+  (void)snprintf(proto, sizeof(proto), "%d", safecracker::kProtocolVersion);
   if (!MDNS.begin(kHostName)) {
     return false;
   }
   MDNS.setInstanceName("safeCracker");
-  if (!MDNS.addService(kServiceName, "tcp", sc::kDefaultTcpPort)) {
+  if (!MDNS.addService(kServiceName, "tcp", safecracker::kDefaultTcpPort)) {
     return false;
   }
   MDNS.addServiceTxt(kServiceName, "tcp", "proto", proto);
@@ -262,8 +267,9 @@ inline bool startDiscovery(const char* fwVersion) {
 // server socket each time the connection comes back.
 class NetworkWatch {
  public:
-  void service(EspWifi& wifi, TcpServer& tcp, sc::Machine& machine) {
-    sc::NetworkInfo info{false, "", kHostName, sc::kDefaultTcpPort};
+  void service(EspWifi& wifi, TcpServer& tcp, safecracker::Machine& machine) {
+    safecracker::NetworkInfo info{false, "", kHostName,
+                                  safecracker::kDefaultTcpPort};
     info.online = wifi.address(info.ip, sizeof(info.ip));
     if (info.online && !wasOnline_) {
       tcp.restart();

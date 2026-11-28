@@ -4,7 +4,7 @@
 #pragma once
 #include <stdint.h>
 
-namespace sc {
+namespace safecracker {
 
 enum class Fault : uint8_t {
   None = 0,
@@ -37,4 +37,4 @@ class FaultSink {
   virtual void faultRaised(Fault f) = 0;
 };
 
-}  // namespace sc
+}  // namespace safecracker

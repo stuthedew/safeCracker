@@ -11,7 +11,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-namespace sc {
+namespace safecracker {
 
 struct FitPoint {
   int32_t x;  // dial angle, 0.001 degree
@@ -46,4 +46,4 @@ constexpr size_t kFitMaxPoints = 1024;
 FitResult fitContactPoint(const FitPoint* points, size_t n);
 const char* fitStatusName(FitStatus s);
 
-}  // namespace sc
+}  // namespace safecracker

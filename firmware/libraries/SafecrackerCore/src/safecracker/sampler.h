@@ -8,10 +8,10 @@
 
 #include <atomic>
 
-#include "sc/faults.h"
-#include "sc/hal.h"
+#include "safecracker/faults.h"
+#include "safecracker/hal.h"
 
-namespace sc {
+namespace safecracker {
 
 // Limits in the units the checks use. Written only at standstill.
 struct SamplerLimits {
@@ -107,4 +107,4 @@ class Sampler {
   std::atomic<bool> gap_{false};
 };
 
-}  // namespace sc
+}  // namespace safecracker

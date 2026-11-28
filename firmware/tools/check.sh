@@ -19,7 +19,7 @@ cmake --build host/build --parallel
 ctest --test-dir host/build --output-on-failure "$@"
 
 echo "== 3/3 static analysis"
-cmake -S host -B host/build-tidy -DSC_CLANG_TIDY=ON > /dev/null
+cmake -S host -B host/build-tidy -DSAFECRACKER_CLANG_TIDY=ON > /dev/null
 cmake --build host/build-tidy --parallel
 
 echo "All checks passed"

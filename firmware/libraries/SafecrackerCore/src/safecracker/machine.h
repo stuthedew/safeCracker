@@ -9,16 +9,16 @@
 
 #include <atomic>
 
-#include "sc/faults.h"
-#include "sc/fit.h"
-#include "sc/hal.h"
-#include "sc/links.h"
-#include "sc/packml.h"
-#include "sc/protocol.h"
-#include "sc/sampler.h"
-#include "sc/settings.h"
+#include "safecracker/faults.h"
+#include "safecracker/fit.h"
+#include "safecracker/hal.h"
+#include "safecracker/links.h"
+#include "safecracker/packml.h"
+#include "safecracker/protocol.h"
+#include "safecracker/sampler.h"
+#include "safecracker/settings.h"
 
-namespace sc {
+namespace safecracker {
 
 struct MachineConfig {
   int32_t stepsPerRev;    // motor full steps x microsteps
@@ -246,4 +246,4 @@ class Machine : public FaultSink {
   uint32_t lastSeq_ = 0;
 };
 
-}  // namespace sc
+}  // namespace safecracker

@@ -4,7 +4,7 @@
 # code has no new or delete.
 # readability-function-size enforces rule 4: "no more than about 60 lines of
 # code per function" (https://spinroot.com/gerard/pdf/P10.pdf).
-# Run by the host build: cmake -DSC_CLANG_TIDY=ON (see README.md).
+# Run by the host build: cmake -DSAFECRACKER_CLANG_TIDY=ON (see README.md).
 Checks: >
   clang-analyzer-*,
   bugprone-*,
@@ -14,6 +14,6 @@ Checks: >
   -bugprone-easily-swappable-parameters,
   -clang-analyzer-cplusplus.NewDeleteLeaks
 WarningsAsErrors: '*'
-HeaderFilterRegex: '(sc/|sim/).*'
+HeaderFilterRegex: '(SafecrackerCore/src/|host/sim/).*'
 CheckOptions:
   readability-function-size.LineThreshold: 60

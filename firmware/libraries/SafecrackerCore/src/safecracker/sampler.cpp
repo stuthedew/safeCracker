@@ -1,8 +1,8 @@
-#include "sc/sampler.h"
+#include "safecracker/sampler.h"
 
-#include "sc/assert.h"
+#include "safecracker/assert.h"
 
-namespace sc {
+namespace safecracker {
 
 namespace {
 int64_t absDiff(int64_t a, int64_t b) { return a > b ? a - b : b - a; }
@@ -13,8 +13,8 @@ Sampler::Sampler(StepperDriver& stepper, AngleSensor& angle, SampleLog& log,
     : stepper_(stepper), angle_(angle), log_(log), lock_(lock) {}
 
 void Sampler::configure(const SamplerLimits& limits) {
-  SC_ASSERT(limits.stepsPerRev > 0);
-  SC_ASSERT(limits.stepSign == 1 || limits.stepSign == -1);
+  SAFECRACKER_ASSERT(limits.stepsPerRev > 0);
+  SAFECRACKER_ASSERT(limits.stepSign == 1 || limits.stepSign == -1);
   lock_.lock();
   lim_ = limits;
   configured_ = true;
@@ -47,7 +47,7 @@ void Sampler::setFlashBusy(bool busy) {
 // Fault reaction, steps 1 to 4: this task stops the pulses, disables the
 // driver and sets the latch itself, then tells the Procedure task.
 void Sampler::raise(Fault f) {
-  SC_ASSERT(f != Fault::None && f < Fault::Count);
+  SAFECRACKER_ASSERT(f != Fault::None && f < Fault::Count);
   stepper_.faultReaction();
   if (sink_ != nullptr) {
     sink_->faultRaised(f);
@@ -55,8 +55,8 @@ void Sampler::raise(Fault f) {
 }
 
 void Sampler::onEncoder(int64_t tUs, Status st, uint16_t counts) {
-  SC_ASSERT(ringHead_ >= 0 && ringHead_ < kRing);
-  SC_ASSERT(ringCount_ >= 0 && ringCount_ <= kRing);
+  SAFECRACKER_ASSERT(ringHead_ >= 0 && ringHead_ < kRing);
+  SAFECRACKER_ASSERT(ringCount_ >= 0 && ringCount_ <= kRing);
   const bool active = stepper_.enabled() && configured_ && !flashBusy_.load();
   if (st != Status::Ok) {
     if (active) {
@@ -117,7 +117,7 @@ void Sampler::onEncoder(int64_t tUs, Status st, uint16_t counts) {
 }
 
 void Sampler::onLoadCell(int64_t tUs, Status st, int32_t raw, bool late) {
-  SC_ASSERT(badRun_ >= 0);
+  SAFECRACKER_ASSERT(badRun_ >= 0);
   const bool active = stepper_.enabled() && configured_ && !flashBusy_.load();
   uint16_t flags = late ? kFlagLate : 0;
   if (st != Status::Ok) {
@@ -161,7 +161,7 @@ void Sampler::onLoadCell(int64_t tUs, Status st, int32_t raw, bool late) {
 // Linear interpolation between the encoder samples before and after tUs.
 // Encoder timestamps are moved back by the encoder latency.
 bool Sampler::interpolate(int64_t tUs, int32_t& mdeg) const {
-  SC_ASSERT(ringCount_ >= 0 && ringCount_ <= kRing);
+  SAFECRACKER_ASSERT(ringCount_ >= 0 && ringCount_ <= kRing);
   if (ringCount_ == 0) {
     return false;
   }
@@ -210,4 +210,4 @@ bool Sampler::service(Sample& out) {
   return true;
 }
 
-}  // namespace sc
+}  // namespace safecracker
