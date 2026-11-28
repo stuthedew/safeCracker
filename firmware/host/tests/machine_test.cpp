@@ -513,6 +513,79 @@ TEST(Speeds, AManualMoveAboveTheMaximumDialSpeedIsRefused) {
   EXPECT_EQ(r.lastWhy, "too_fast");
 }
 
+// Hold-to-run means the motion lasts "as long as it is pressed" (design,
+// Glossary). The 0.5 s timeout is for a host that goes quiet; a host that
+// sees the release says so, as Grbl's Jog Cancel and LinuxCNC's JOG_STOP do.
+TEST(Manual, JogStopEndsAJogAtOnce) {
+  Rig r;
+  r.toManualExecute();
+  EXPECT_TRUE(r.cmd("\"op\":\"jog_stop\""));  // no jog under way: accepted
+  for (int i = 0; i < 4; ++i) {
+    EXPECT_TRUE(r.cmd("\"op\":\"jog\",\"dir\":1,\"nps\":1.0"));
+    r.w().runMs(125);
+  }
+  ASSERT_TRUE(r.w().stepper.isRunning());
+  EXPECT_TRUE(r.cmd("\"op\":\"jog_stop\""));
+  r.keepAlive(100);  // far inside the 0.5 s hold-to-run timeout
+  EXPECT_FALSE(r.w().stepper.isRunning());
+  JsonDocument d;
+  ASSERT_TRUE(r.last("done", nullptr, d));
+  EXPECT_EQ(d["why"], "released");
+  // A goto is not a jog: jog_stop leaves it alone.
+  EXPECT_TRUE(r.cmd("\"op\":\"goto\",\"to\":50,\"dir\":1,\"turns\":0"));
+  r.keepAlive(100);
+  EXPECT_TRUE(r.cmd("\"op\":\"jog_stop\""));
+  r.keepAlive(100);
+  EXPECT_TRUE(r.w().stepper.isRunning());
+}
+
+TEST(Manual, JogStopIsRefusedOutsideManualExecute) {
+  Rig r;
+  r.toIdle();
+  EXPECT_FALSE(r.cmd("\"op\":\"jog_stop\""));
+  EXPECT_EQ(r.lastWhy, "wrong_state");
+}
+
+// A host that connects after the dial position was set learns it from the
+// answer to hello, as a Grbl host learns the work coordinate offset from
+// the status report.
+TEST(Manual, DialZeroIsReportedAfterHelloAndAfterEachDialCommand) {
+  Rig r;
+  r.toIdle();
+  r.w().send(R"({"t":"hello","proto":1})");
+  r.w().runMs(5);
+  JsonDocument d;
+  ASSERT_TRUE(r.last("evt", "dial_zero", d));
+  EXPECT_TRUE(d["a"].isNull());
+  r.runSettings();
+  ASSERT_TRUE(r.cmd("\"op\":\"stop\""));
+  ASSERT_TRUE(r.w().runUntil(safecracker::State::Stopped, 1000));
+  ASSERT_TRUE(r.cmd("\"op\":\"mode\",\"mode\":\"manual\""));
+  ASSERT_TRUE(r.cmd("\"op\":\"reset\""));
+  ASSERT_TRUE(r.w().runUntil(safecracker::State::Idle, 2000));
+  ASSERT_TRUE(r.cmd("\"op\":\"start\"")) << r.lastWhy;
+  ASSERT_TRUE(r.w().runUntil(safecracker::State::Execute, 3000));
+  ASSERT_TRUE(r.cmd("\"op\":\"dial\",\"n\":0"));
+  EXPECT_TRUE(r.cmd("\"op\":\"goto\",\"to\":25,\"dir\":1,\"turns\":0"));
+  r.keepAlive(3000);
+  ASSERT_FALSE(r.w().stepper.isRunning());
+  const int before = r.count("evt", "dial_zero");
+  EXPECT_TRUE(r.cmd("\"op\":\"dial\",\"n\":10"));
+  EXPECT_EQ(r.count("evt", "dial_zero"), before + 1);
+  ASSERT_TRUE(r.last("evt", "dial_zero", d));
+  // The dial shows 10 of 100 at the present angle: zero is 36 degrees back.
+  const double zero = d["a"].as<double>();
+  JsonDocument sample;
+  ASSERT_TRUE(r.last("d", nullptr, sample));
+  EXPECT_NEAR(sample["a"].as<double>() - zero, 36.0, 0.1);
+  EXPECT_FALSE(r.cmd("\"op\":\"dial\",\"n\":100"));  // refused: no event
+  EXPECT_EQ(r.count("evt", "dial_zero"), before + 1);
+  r.w().send(R"({"t":"hello","proto":1})");
+  r.w().runMs(5);
+  ASSERT_TRUE(r.last("evt", "dial_zero", d));
+  EXPECT_NEAR(d["a"].as<double>(), zero, 0.0005);
+}
+
 TEST(Manual, HostHeartbeatTimeoutStopsHostCommandedMotion) {
   Rig r;
   r.toManualExecute();

@@ -135,6 +135,15 @@ bool parseDriverRegCmd(const char* op, JsonObjectConst o, Message& m) {
   return readInt(o, "reg", m.reg, true) && m.reg >= 0 && m.reg <= 127;
 }
 
+// The commands parseCmd does not read itself.
+bool parseOtherCmd(const char* op, JsonObjectConst o, Message& m) {
+  if (strcmp(op, "jog_stop") == 0) {
+    m.op = Op::JogStop;
+    return true;
+  }
+  return parseDriverRegCmd(op, o, m) || parseTrialCmd(op, o, m);
+}
+
 bool parseCmd(JsonObjectConst o, Message& m) {
   if (!o["id"].is<uint32_t>()) {
     return false;
@@ -192,7 +201,7 @@ bool parseCmd(JsonObjectConst o, Message& m) {
     m.op = Op::Settings;
     return true;
   }
-  return parseDriverRegCmd(op, o, m) || parseTrialCmd(op, o, m);
+  return parseOtherCmd(op, o, m);
 }
 
 }  // namespace
@@ -381,6 +390,22 @@ void Reporter::driverReg(uint32_t seq, uint8_t reg, uint32_t value) {
   doc["s"] = seq;
   doc["reg"] = reg;
   doc["v"] = value;
+  ReporterAccess::send(*this, doc);
+}
+
+// The angle sensor reading at which the dial shows 0, in the unit of the
+// sample message's angle. Grbl reports its work coordinate offset the same
+// way, so that a host "can easily compute the other position vector"
+// (interface.md, WCO).
+void Reporter::dialZero(uint32_t seq, bool set, int32_t zeroMdeg) {
+  SAFECRACKER_DOC("evt");
+  doc["code"] = "dial_zero";
+  doc["s"] = seq;
+  if (set) {
+    doc["a"] = milli(zeroMdeg);
+  } else {
+    doc["a"] = nullptr;
+  }
   ReporterAccess::send(*this, doc);
 }
 
