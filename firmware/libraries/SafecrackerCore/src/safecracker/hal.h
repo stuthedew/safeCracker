@@ -73,6 +73,15 @@ struct DriverConfig {
   int32_t hend;
 };
 
+// The driver chip's own power-up values of the SpreadCycle settings, which
+// apply where a setting is left at -1.
+struct ChopperDefaults {
+  int32_t toff;
+  int32_t tbl;
+  int32_t hstrt;
+  int32_t hend;
+};
+
 // TMC2209 DRV_STATUS and GSTAT flags (datasheet rev 1.09, pp. 25, 38).
 struct DriverStatus {
   bool overtempWarning;  // otpw: reported as a warning only
@@ -106,6 +115,13 @@ class StepperDriver {
   // register.
   Status configure(const DriverConfig& c) {
     return latch_.load() ? Status::Latched : doConfigure(c);
+  }
+  // Reads the chip's own SpreadCycle values. When the chip does not answer
+  // (its supply is off), gives the values of the last read since start-up.
+  // Not Ok: they have never been read.
+  virtual Status chopperDefaults(ChopperDefaults& out) {
+    (void)out;
+    return Status::Timeout;
   }
   Status enable() {
     if (latch_.load()) {

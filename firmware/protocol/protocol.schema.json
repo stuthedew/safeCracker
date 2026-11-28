@@ -143,7 +143,9 @@
                        "too_fast", "dial_position_not_set", "stop_too_small",
                        "updating", "update_pending"] },
             { "type": "string", "pattern": "^(not_set|over_limit)(:[a-z0-9_]+)?$",
-              "description": "Start refused: a setting it needs has no value, or is above its machine limit" }
+              "description": "Start refused: a setting it needs has no value, or is above its machine limit" },
+            { "type": "string", "pattern": "^conflict:[a-z0-9_]+=-?[0-9]+$",
+              "description": "set or unset refused: the value would leave two driver settings that the TMC2209 rules out as a pair. Names the other setting and the value it has now (the chip's own value where that setting is unset)" }
           ]
         }
       },

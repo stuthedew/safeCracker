@@ -341,12 +341,11 @@ Status Tmc2209::doConfigure(const DriverConfig& c) {
       !currentBits(c.runCurrentMa, c.holdCurrentMa, board_.senseMilliohm, cb)) {
     return Status::Invalid;
   }
-  uint32_t otp = 0;
-  Status s = readRegister(kOtpRead, otp);
+  ChipDefaults d{};
+  Status s = readDefaults(d);
   if (s != Status::Ok) {
     return s;
   }
-  const ChipDefaults d = defaultsFromOtp(otp);
   DriverConfig full = c;
   full.toff = orDefault(c.toff, d.toff);
   full.tbl = orDefault(c.tbl, d.tbl);
@@ -357,6 +356,28 @@ Status Tmc2209::doConfigure(const DriverConfig& c) {
   }
   s = clearGstat();
   return s == Status::Ok ? writeConfig(full, d, cb) : s;
+}
+
+// The chip's power-up values, from OTP_READ, kept for chopperDefaults().
+Status Tmc2209::readDefaults(ChipDefaults& d) {
+  uint32_t otp = 0;
+  const Status s = readRegister(kOtpRead, otp);
+  if (s == Status::Ok) {
+    defaults_ = defaultsFromOtp(otp);
+    defaultsKnown_ = true;
+    d = defaults_;
+  }
+  return s;
+}
+
+Status Tmc2209::chopperDefaults(ChopperDefaults& out) {
+  ChipDefaults d{};
+  const Status s = readDefaults(d);
+  if (s != Status::Ok && !defaultsKnown_) {
+    return s;
+  }
+  out = {defaults_.toff, defaults_.tbl, defaults_.hstrt, defaults_.hend};
+  return Status::Ok;
 }
 
 // SGTHRS=255: "A stall is signaled with SG_RESULT <= SGTHRS*2", and

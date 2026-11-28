@@ -109,6 +109,66 @@ TEST(Settings, StartIsRefusedUntilEveryNeededSettingIsSet) {
   EXPECT_FALSE(r.w().stepper.enabled());
 }
 
+namespace {
+std::string setKey(const char* key, int value) {
+  return std::string("\"op\":\"set\",\"k\":\"") + key +
+         "\",\"v\":" + std::to_string(value);
+}
+}  // namespace
+
+// TMC2209 datasheet, CHOPCONF: TOFF 1 "use only with TBL >= 2", and
+// "Effective HEND+HSTRT <= 16" (HEND - 3 and HSTRT + 1).
+TEST(Settings, ADriverSettingThatBreaksAPairRuleIsRefusedWhenSet) {
+  Rig r;
+  r.toIdle();
+  // From TOFF 3, TBL 0 to TOFF 1, TBL 2: TBL has to change first.
+  EXPECT_TRUE(r.cmd(setKey("sc_toff", 3)));
+  EXPECT_TRUE(r.cmd(setKey("sc_tbl", 0)));
+  EXPECT_FALSE(r.cmd(setKey("sc_toff", 1)));
+  EXPECT_EQ(r.lastWhy, "conflict:sc_tbl=0");
+  EXPECT_EQ(r.w().store.values["sc_toff"], 3);  // nothing was stored
+  EXPECT_TRUE(r.cmd(setKey("sc_tbl", 2)));
+  EXPECT_TRUE(r.cmd(setKey("sc_toff", 1)));
+  EXPECT_FALSE(r.cmd(setKey("sc_tbl", 1)));
+  EXPECT_EQ(r.lastWhy, "conflict:sc_toff=1");
+  // The chip's own HSTRT is 5, so HEND may go to 13: (13 - 3) + (5 + 1) = 16.
+  EXPECT_TRUE(r.cmd(setKey("sc_hend", 13)));
+  EXPECT_FALSE(r.cmd(setKey("sc_hend", 14)));
+  EXPECT_EQ(r.lastWhy, "conflict:sc_hstrt=5");
+  EXPECT_FALSE(r.cmd(setKey("sc_hstrt", 6)));
+  EXPECT_EQ(r.lastWhy, "conflict:sc_hend=13");
+  // A value outside its field is still reported as that.
+  EXPECT_FALSE(r.cmd(setKey("sc_hstrt", 8)));
+  EXPECT_EQ(r.lastWhy, "out_of_range");
+}
+
+TEST(Settings, AnUnsetDriverSettingIsCheckedWithTheChipsOwnValue) {
+  Rig r;
+  r.toIdle();
+  r.w().stepper.defaults.tbl = 1;  // OTP bit 7 set: the chip starts with TBL 1
+  EXPECT_FALSE(r.cmd(setKey("sc_toff", 1)));
+  EXPECT_EQ(r.lastWhy, "conflict:sc_tbl=1");
+  EXPECT_TRUE(r.cmd(setKey("sc_tbl", 2)));
+  EXPECT_TRUE(r.cmd(setKey("sc_toff", 1)));
+  // Unset puts the chip's value back, so it is checked as well.
+  EXPECT_FALSE(r.cmd("\"op\":\"unset\",\"k\":\"sc_tbl\""));
+  EXPECT_EQ(r.lastWhy, "conflict:sc_toff=1");
+  EXPECT_EQ(r.w().store.values["sc_tbl"], 2);
+}
+
+TEST(Settings, AChipThatWasNeverReadLeavesItsRulesToStart) {
+  Rig r;
+  r.toIdle();
+  r.w().stepper.defaults.tbl = 1;
+  r.w().stepper.defaultsResult = safecracker::Status::Timeout;
+  // TBL is unset and the chip's value is not known: accepted now, and the
+  // driver checks it at Start (fault driver_settings).
+  EXPECT_TRUE(r.cmd(setKey("sc_toff", 1)));
+  // Two typed values are checked without the chip.
+  EXPECT_FALSE(r.cmd(setKey("sc_tbl", 0)));
+  EXPECT_EQ(r.lastWhy, "conflict:sc_toff=1");
+}
+
 TEST(Settings, AreStoredAndRefusedInStopped) {
   Rig r;
   r.toIdle();

@@ -184,6 +184,16 @@ class SimStepper : public safecracker::StepperDriver {
   int configureCount = 0;
   safecracker::DriverConfig lastConfig{};
 
+  // The TMC2209's values with nothing programmed into its OTP memory
+  // (docs/firmware/motor-driver.md). Not Ok: the chip has not been read.
+  safecracker::Status defaultsResult = safecracker::Status::Ok;
+  safecracker::ChopperDefaults defaults{3, 2, 5, 0};
+  safecracker::Status chopperDefaults(
+      safecracker::ChopperDefaults& out) override {
+    if (defaultsResult == safecracker::Status::Ok) out = defaults;
+    return defaultsResult;
+  }
+
  protected:
   safecracker::Status doConfigure(const safecracker::DriverConfig& c) override {
     if (stopButton_) return safecracker::Status::Timeout;
