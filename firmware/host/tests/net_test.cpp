@@ -159,6 +159,26 @@ TEST(Links, WifiStatusIsReportedOnAChangeAndAfterHello) {
   EXPECT_TRUE(rig.last("evt", "wifi", doc));
 }
 
+// On the robot the state machine's lines wait in a queue for the task that
+// sends them. The answer to one message must fit it, or part of the answer
+// is dropped. The longest answers are those to `hello` and to `settings`,
+// which list every setting.
+TEST(Links, TheLongestAnswerFitsTheQueueToTheSendingTask) {
+  test::Rig rig;
+  rig.toProductionIdle();
+  for (const char* line : {R"({"t":"hello","proto":1})",
+                           R"({"t":"cmd","id":900,"op":"settings"})"}) {
+    rig.w().capture.lines.clear();
+    rig.w().send(line);
+    size_t bytes = 0;
+    for (const std::string& answer : rig.w().capture.lines) {
+      bytes += answer.size() + safecracker::kQueuedLineOverhead;
+    }
+    EXPECT_GT(bytes, 1000u) << line;  // it did list the settings
+    EXPECT_LE(bytes, safecracker::kOutboundQueueBytes) << line;
+  }
+}
+
 TEST(Links, ANewHostNameIsReportedLikeANewAddress) {
   test::Rig rig;
   rig.toIdle();
