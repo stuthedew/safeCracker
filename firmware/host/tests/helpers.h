@@ -81,6 +81,18 @@ struct Rig {
     }
     return false;
   }
+  // How many lines of type `t` and event code `code` were sent.
+  int count(const char* t, const char* code) {
+    int n = 0;
+    JsonDocument doc;
+    for (const auto& line : w().capture.lines) {
+      if (deserializeJson(doc, line) == DeserializationError::Ok &&
+          doc["t"] == t && doc["code"] == code) {
+        ++n;
+      }
+    }
+    return n;
+  }
   void keepAlive(int ms) {  // runs while the host heartbeat keeps arriving
     for (int i = 0; i < ms; ++i) {
       if (i % 125 == 0) w().send("{\"t\":\"ping\",\"n\":1}");

@@ -138,10 +138,10 @@ class StepperDriver {
   Status readStatus(DriverStatus& out) { return doReadStatus(out); }
   // True while the hardware Stop button is pressed. The button opens the
   // enable line and the driver's motor supply, so the driver neither moves
-  // nor answers until the button is released. Valid in every state. On the
-  // robot the line is read back behind the button's contact, which shows the
-  // button only while the firmware drives the line on; with the driver
-  // disabled the module drives it on for the reading only.
+  // nor answers until the button is released. Valid in every state, and
+  // read on every pass. On the robot the module measures the motor supply
+  // behind the button's contact, and while the driver is enabled it also
+  // reads the enable line back. A 12 V supply that is off reads as pressed.
   bool stopButtonPressed() { return doStopButtonPressed(); }
 
   // Fault reaction, steps 1 to 3: stop the pulses, disable the driver, set

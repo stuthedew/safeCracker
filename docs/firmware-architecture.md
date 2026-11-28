@@ -56,7 +56,7 @@ Two other threads revised values this document inherits, and Stuart asked for th
 - Reversal log (test T9): a fixed boundary now tells a mechanical ramp from an electronic one. See Pairing samples.
 - Firmware update: one command builds and installs, the first build makes the update key, and the update password is removed. See How an update is started.
 - Host heartbeat timeout: 0.5 s, was 1 s. Hold-to-run timeout: 0.5 s, was 300 ms. The dashboard sends a line at least every 125 ms. See Watchdog timers and timeouts.
-- Hardware Stop button: it now also cuts the motor driver's 12 V supply. The driver then stops answering and loses its settings, so the firmware names the button as the cause and writes the settings again. See Hardware Stop button.
+- Hardware Stop button: it now also cuts the motor driver's 12 V supply. The driver then stops answering and loses its settings, so the firmware names the button as the cause and writes the settings again. The circuit board gained a reading of the motor supply, so the firmware sees the button in every state. See Hardware Stop button.
 
 ### What is not decided here
 
@@ -579,7 +579,7 @@ The latch is the firmware's own because the library's does not hold. After a for
 | Driver communication fault | Procedure task | A register write that does not increase IFCNT, the driver's count of successful UART writes (datasheet pp. 19, 26), or a read with no answer | Retry, then Abort. If the Stop button is pressed, the fault is the Stop button instead (see Hardware Stop button) |
 | FRAM fault | Load cell task | A write that fails its check | Abort, because F9 no longer holds |
 | Motion timeout | Procedure task | A move that runs longer than its expected time plus a margin | Abort |
-| Hardware Stop button | Procedure task | Pin D8 reads the driver's EN line high while the firmware drives it low ([circuit board document](https://claude.ai/artifact/TYr7gVWuGocac9M3DFAktv)). Also read at Reset, Start and Clear, and whenever the driver does not answer | The button has already opened the enable line and the motor supply in hardware. It is a latching button, so both stay open until you release it (circuit board document). Abort, so that the state is latched and shown |
+| Hardware Stop button | Procedure task, on every pass and in every state | The motor supply behind the button's contact, measured on pin A0, is below its threshold. While the driver is enabled, also: pin D8 reads the driver's EN line high while the firmware drives it low ([circuit board document](https://claude.ai/artifact/TYr7gVWuGocac9M3DFAktv)) | The button has already opened the enable line and the motor supply in hardware. It is a latching button, so both stay open until you release it (circuit board document). Abort, so that the state is latched and shown |
 | Watchdog reset, panic or brownout | Next power-up | `esp_reset_reason()` | Initial state is Aborted (see State machine) |
 
 Notes on the table:
@@ -595,7 +595,7 @@ Notes on the table:
 
 ### Hardware Stop button (28 Nov)
 
-The Stop button now removes the motor's power as well as the enable signal. Stuart chose this on 28 Nov. The firmware names the button as the cause, and after the release it writes the driver's settings again before it accepts a move. The code is tested on the laptop against a simulated button. Nothing has run on a board.
+The Stop button now removes the motor's power as well as the enable signal. Stuart chose this on 28 Nov. The firmware reads the button in every state and names it as the cause. After the release it writes the driver's settings again before it accepts a move. The code is tested on the laptop against a simulated button. Nothing has run on a board.
 
 **What the button does** ([circuit board document](https://claude.ai/artifact/TYr7gVWuGocac9M3DFAktv), section 6). It is a latching button with two normally closed contacts.
 
@@ -611,25 +611,28 @@ The Stop button now removes the motor's power as well as the enable signal. Stua
 
 | Moment | Firmware |
 | --- | --- |
-| Pressed while the driver is enabled, in a run or a jog | D8 reads the enable line high while the firmware drives it low. Fault reaction and Abort on the next pass of the Procedure task. The fault is `stop_button` |
+| Pressed, in any state | The Procedure task reads the button on every pass. Fault reaction and Abort on the pass that sees it. The fault is `stop_button`, and the fault record names the state the robot was in |
 | The driver does not answer | The firmware reads the button before it names the fault: `stop_button` if it is pressed, `driver_comm` if not |
-| Reset, Start and Clear | Each reads the button first. If it is pressed: Abort with `stop_button`, so the dashboard shows the button and not a failed self-test |
+| Clear while it is still pressed | The same fault again. The state stays Aborted |
 | Clear after the release | Writes every driver register again and confirms each write, reads the driver's flags, then goes to Stopped |
 | Every Start | Writes every driver register before the driver is enabled |
 
 - Writing the registers before every enable is Klipper's method. Its enable handler calls `_init_registers()` and then starts the driver checks (`_do_enable` in [tmc.py](https://github.com/Klipper3d/klipper/blob/master/klippy/extras/tmc.py)).
 - Clear accepts a reset flag that is still set when a new robot has no settings to write yet. Starting writes them before the driver is enabled, so a Stop on a new robot can still be cleared (my reasoning).
-- On the board as drawn the button cannot be seen while the driver is disabled. D8 sits behind the button's contact, and the firmware itself holds that line high when the driver is disabled, so pressed and released read the same. A press in Idle or Stopped is therefore reported at the next Reset, Start or Clear, and not at once.
+- Reading the button in every state is grblHAL's method for its emergency stop input. Its handler for the control inputs resets the machine on that signal in every state but its own E-stop state (`control_interrupt_handler` in [system.c](https://github.com/grblHAL/core/blob/master/system.c)). The alarm text is "EStop asserted. Clear and reset" ([alarms.c](https://github.com/grblHAL/core/blob/master/alarms.c)). While the input is still on, the unlock command is refused with "Emergency stop active." ([errors.c](https://github.com/grblHAL/core/blob/master/errors.c)). grblHAL fits because it is open-source firmware for a hobby CNC controller with a latching stop button on an input pin.
+- A fault before the first Reset cancels the automatic Reset at power-up. After Clear the robot waits in Stopped for your Reset (my reasoning: after a fault, the next motion-enabling step is the operator's).
 
-**Reading the button while the driver is disabled.** The Core asks the motor driver's HAL module whether the button is pressed, and the module answers as the board allows. Three ways:
+**How the firmware sees the button.** The Core asks the motor driver's HAL module, and the module has two readings ([circuit board document](https://claude.ai/artifact/TYr7gVWuGocac9M3DFAktv), section 6).
 
-| Option | Board | Result |
+| Reading | Works | Delay |
 | --- | --- | --- |
-| A. Read D8 only while the driver is enabled | As drawn | A press while the driver is disabled shows as a driver that does not answer. The dashboard text would repeat Klipper's hint |
-| B. Drive the enable line low for the length of one reading, at Reset, Start and Clear | As drawn | Names the button at those three moments. A driver that has power is switched on for that reading, some microseconds. My design; I found no source for it |
-| C. Measure the driver's supply on a spare analog pin | Two more resistors | The firmware knows in every state and can show the button within a second of the press. RepRapFirmware does this on Duet boards: it sets the "minimum voltage at which we initialise the drivers" and "voltages below this flag the drivers as unusable" ([Platform.cpp](https://github.com/Duet3D/RepRapFirmware/blob/3.5-dev/src/Platform/Platform.cpp)) |
+| Pin D8 reads the enable line behind the first contact. It is high while the firmware drives it low | Only while the driver is enabled. When it is disabled the firmware itself holds that line high | None |
+| Pin A0 measures the motor supply behind the second contact, through a divider of 11 (R9 100 kΩ over R10 10 kΩ) | In every state | About 30 ms: the time the supply takes to fall from 11.5 V to 9.5 V with the driver disabled (circuit board document) |
 
-C is the established method and the one I recommend. It changes the circuit board, which is not ordered yet, so it is with the circuit board thread. The Core is the same for all three. The choice is made in the motor driver module, which is a later step.
+- The supply reading is RepRapFirmware's method on Duet boards. It sets a "minimum voltage at which we initialise the drivers" of 10.0 V, and "voltages below this flag the drivers as unusable" of 9.5 V ([Platform.cpp](https://github.com/Duet3D/RepRapFirmware/blob/3.5-dev/src/Platform/Platform.cpp), lines 141 to 142). The driver module will use the same two levels: pressed below 9.5 V, released at 10.0 V or more.
+- The circuit board thread added the divider on 28 Nov. The two ways without it were worse. Reading D8 only while the driver is enabled shows a press in Idle as a driver that does not answer. Driving the enable line low for the length of one reading was my own design with no source.
+- A 12 V supply that is switched off reads the same as a pressed button, and the firmware reports `stop_button` for both. A robot powered only through its USB cable is therefore in Aborted with `stop_button`.
+- The driver module is a later step. It sets the range of the analog input then.
 
 Two conditions look like faults and are not:
 
@@ -669,7 +672,7 @@ Two conditions look like faults and are not:
 ### Clearing a fault
 
 1. The fault latches. "The machine can only exit the ABORTED state after an explicit Clear command" ([OPC 30050, 6.3.6](https://reference.opcfoundation.org/specs/OPC-30050/6.3.6)).
-2. Clear starts the Clearing state. It checks that the fault condition is gone: first that the Stop button is released, then that the magnet is detected.
+2. Clear starts the Clearing state. It checks that the fault condition is gone. The Stop button is read on every pass, so a Clear while it is pressed ends in the same fault. Then the magnet must be detected.
 3. It resets the fault latch, because the driver module refuses every write while the latch is set.
 4. It rewrites the driver configuration and confirms each write through IFCNT. After a Stop the driver is back at its reset values, because the button cut its supply (see Hardware Stop button).
 5. It reads the driver's flags, which must be clear. A check that fails in step 4 or 5 sets the latch again.
@@ -1119,7 +1122,7 @@ Two notes go to the dashboard work:
 | Step timing jitter (F2) while Wi-Fi and USB are busy | Logic analyzer on the step and direction pins | FastAccelStepper: "Captures the step and dir pins with a logic analyzer as the oracle" (same page) |
 | No sample lost on power loss (F9) | Cut the power during a reading, restart, and check that no sequence number is missing | F9 (the test is my reasoning) |
 | Fault reaction | Force each fault. Time the last step pulse and the enable line on the logic analyzer. Check that no move is accepted before Clear | Faults and stop (the test is my reasoning) |
-| Hardware Stop button | Press it during a jog, in Idle, and in Aborted after another fault. Each time the fault must be `stop_button`. After the release, Clear must end in Stopped, and the driver's run current read back over UART must be the configured one before the next move | Hardware Stop button (the test is my reasoning) |
+| Hardware Stop button | Press it during a jog, in Idle, in Stopped, and in Aborted after another fault followed by Clear. Each time the fault must be `stop_button`. Switch the 12 V supply off with the USB cable connected: the same fault. After the release, Clear must end in Stopped, and the driver's run current read back over UART must be the configured one before the next move | Hardware Stop button (the test is my reasoning) |
 | Rollback | Upload a firmware that never confirms, once over Wi-Fi and once over USB. The previous firmware must return. Then upload a good firmware over USB with the motor supply off and Wi-Fi down. It must stay | "If the diagnostics fail, the application should call esp\_ota\_mark\_app\_invalid\_rollback\_and\_reboot() to roll back to the previous working application" ([ESP-IDF OTA](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/system/ota.html)) |
 | Flash access at standstill | Save a position with the driver enabled. No load cell data fault may follow, and the log must mark the gap | No flash access while the motor turns (the test is my reasoning) |
 
@@ -1537,3 +1540,4 @@ Every link used in this document, by group. The Sparrows practice vault manual i
 - [Klipper, TMC drivers](https://www.klipper3d.org/TMC_Drivers.html)
 - [RepRapFirmware, Platform.cpp](https://github.com/Duet3D/RepRapFirmware/blob/3.5-dev/src/Platform/Platform.cpp)
 - [OctoPrint, virtual printer](https://docs.octoprint.org/en/master/development/virtual_printer.html)
+- [grblHAL core, system.c](https://github.com/grblHAL/core/blob/master/system.c), [alarms.c](https://github.com/grblHAL/core/blob/master/alarms.c), [errors.c](https://github.com/grblHAL/core/blob/master/errors.c)

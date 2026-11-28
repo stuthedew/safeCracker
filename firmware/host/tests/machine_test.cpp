@@ -399,30 +399,36 @@ TEST(StopButton, LatchesUntilReleasedAndCleared) {
   EXPECT_FALSE(r.w().stepper.enabled());
 }
 
-TEST(StopButton, PressedWhileTheDriverIsDisabledIsNamedAtReset) {
+TEST(StopButton, PressedInStoppedAbortsOnTheNextPass) {
   Rig r;
   r.toIdle();
   EXPECT_TRUE(r.cmd("\"op\":\"stop\""));
   ASSERT_TRUE(r.w().runUntil(State::Stopped, 100));
   r.w().stepper.pressStopButton();
-  r.w().runMs(1500);
-  EXPECT_EQ(r.m().state(), State::Stopped);  // nothing needs the driver yet
-  EXPECT_TRUE(r.cmd("\"op\":\"reset\""));
-  r.w().runMs(400);
-  expectAborted(r, Fault::StopButton);  // and not a failed self-test
+  r.w().runMs(5);
+  expectAborted(r, Fault::StopButton);
+  JsonDocument d;
+  ASSERT_TRUE(r.last("evt", "fault", d));
+  EXPECT_STREQ(d["state"], "Stopped");      // where the robot was
+  EXPECT_FALSE(r.cmd("\"op\":\"reset\""));  // Clear comes first
 }
 
-TEST(StopButton, PressedInIdleIsNamedAtStart) {
+TEST(StopButton, PressedInIdleAbortsOnTheNextPass) {
   Rig r;
-  r.toManualExecute();
-  EXPECT_TRUE(r.cmd("\"op\":\"stop\""));
-  ASSERT_TRUE(r.w().runUntil(State::Stopped, 1000));
-  EXPECT_TRUE(r.cmd("\"op\":\"reset\""));
-  ASSERT_TRUE(r.w().runUntil(State::Idle, 2000));
+  r.toIdle();
   r.w().stepper.pressStopButton();
-  EXPECT_TRUE(r.cmd("\"op\":\"start\""));
-  r.w().runMs(50);
-  expectAborted(r, Fault::StopButton);  // and not a communication fault
+  r.w().runMs(5);
+  expectAborted(r, Fault::StopButton);
+  EXPECT_FALSE(r.cmd("\"op\":\"start\""));
+}
+
+TEST(StopButton, HeldDownIsReportedOnce) {
+  Rig r;
+  r.toIdle();
+  r.w().stepper.pressStopButton();
+  r.w().runMs(2000);
+  expectAborted(r, Fault::StopButton);
+  EXPECT_EQ(r.count("evt", "fault"), 1);
 }
 
 TEST(StopButton, PressedAfterAnotherFaultIsNamedAtClear) {
@@ -454,6 +460,8 @@ TEST(StopButton, CanBeClearedOnARobotWithNoSettings) {
   // The reset flag alone does not keep the fault: Starting writes the whole
   // configuration before it enables the driver.
   EXPECT_TRUE(r.w().runUntil(State::Stopped, 100));
+  r.w().runMs(1000);
+  EXPECT_EQ(r.m().state(), State::Stopped);  // Reset is now the operator's
 }
 
 TEST(StopButton, ASilentDriverWithTheButtonReleasedIsACommunicationFault) {
