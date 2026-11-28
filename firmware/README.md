@@ -36,7 +36,7 @@ Not done yet, in the design's bring-up order: connecting the TMC2209 driver; the
 | `../docs/firmware/` | One design note per work package (see Working in parallel) |
 | `host/tests/` | Host tests |
 | `protocol/` | The host protocol's JSON Schema, the machine-readable form of "Host protocol" below |
-| `tools/` | `update.sh` (builds and installs on the robot), `build.sh` (robot build, signs the update image), `update_robot.py` (finds the robot and sends the image), `update_key.py` (the key that signs update images), `wifi_setup.py` (first-time Wi-Fi setup over USB), `check.sh` (every host check), `assert_density.py` (the assertion report that `check.sh` prints) and `reading_stop_check.py` (the calculation behind the stop rise of a reading) |
+| `tools/` | `update.sh` (builds and installs on the robot), `build.sh` (robot build, signs the update image), `update_robot.py` (finds the robot and sends the image), `update_key.py` (the key that signs update images), `wifi_setup.py` (first-time Wi-Fi setup over USB), `check.sh` (every host check), `assert_density.py` (the assertion report that `check.sh` prints), `coverage.py` (the device drivers' coverage report that `check.sh` prints) and `reading_stop_check.py` (the calculation behind the stop rise of a reading) |
 
 ## Commands
 
@@ -55,7 +55,7 @@ Run from the repository root.
 | Start the simulator | `firmware/host/build/safecracker_simulator --preset` |
 | Format the code | `clang-format -i <files>` |
 
-`check.sh` runs three things and stops at the first failure: formatting (clang-format), the build with warnings as errors followed by the tests, and static analysis (clang-tidy, findings as errors). It then prints the assertion report, which never fails the check. It takes about a minute.
+`check.sh` runs three things and stops at the first failure: formatting (clang-format), the build with warnings as errors followed by the tests, and static analysis (clang-tidy, findings as errors). It then prints the assertion report and, when gcov is installed, the line and branch coverage of each device driver from a separate build in `host/build-cov`. Neither report fails the check. It takes about two minutes, or one without gcov.
 
 Tools: [Arduino CLI](https://docs.arduino.cc/arduino-cli/installation/) 1.3.0 or later (built with 1.6.0), CMake 3.20 or later, a C++20 compiler, clang-format and clang-tidy (checked with LLVM 18), Python 3 with the packages in `tools/requirements.txt` (`pip install -r firmware/tools/requirements.txt`: `cryptography` and `keyring` for the update key, `zeroconf` to find the robot, `pyserial` for the USB port) and in `protocol/requirements.txt` (`pip install -r firmware/protocol/requirements.txt`: `jsonschema` for the protocol schema test, which is skipped without it). The first robot build downloads the board package and the libraries pinned in `safecracker/sketch.yaml`. The first host build downloads ArduinoJson, and GoogleTest when it is not installed. The simulator test compares the robot's fit with the dashboard's package when `piecewise-regression` is installed (`pip install piecewise-regression`) and skips that comparison otherwise.
 

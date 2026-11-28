@@ -15,6 +15,10 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 option(SAFECRACKER_CLANG_TIDY "Run clang-tidy on the firmware's own code" OFF)
+# Coverage of the device drivers, for the report in tools/check.sh. It is
+# built in its own folder (host/build-cov), so the normal test build keeps
+# its flags.
+option(SAFECRACKER_COVERAGE "Measure test coverage of the device drivers (gcov)" OFF)
 
 # ArduinoJson, the same version the robot build pins in sketch.yaml. The
 # single-header release is fetched once and checked against its hash.
@@ -66,6 +70,10 @@ if(SAFECRACKER_DEVICE_SOURCES)
   target_include_directories(safecracker_devices PUBLIC ${SAFECRACKER_DEVICES_DIR})
   target_link_libraries(safecracker_devices PUBLIC safecracker_core)
   target_compile_options(safecracker_devices PRIVATE ${SAFECRACKER_WARNINGS})
+  if(SAFECRACKER_COVERAGE)
+    target_compile_options(safecracker_devices PRIVATE --coverage -fno-exceptions)
+    target_link_options(safecracker_devices PUBLIC --coverage)
+  endif()
 else()
   add_library(safecracker_devices INTERFACE)
   target_include_directories(safecracker_devices INTERFACE ${SAFECRACKER_DEVICES_DIR})
