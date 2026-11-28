@@ -11,7 +11,8 @@ Status, step by step:
 | 1 | Checkpoint record, two copies, CRC-32 in the Core | Merged (PR #56) |
 | 2 | Run file in flash and the save sequence (ring, file, checkpoint, ring mark) | Merged (PR #63) |
 | 3 | Resume decision with a named reason for every failure | Merged (PR #67). Dial moved during the cut: Set zero, then resume (Stuart, 28 Nov) |
-| 4 | Save rule at 75% of the ring; update refused while records are unsaved | This pull request |
+| 4 | Save rule at 75% of the ring; update refused while records are unsaved | Merged (PR #69) |
+| 2b | Compressed samples in the run file | This pull request |
 | 5 | Full flash: at Start, delete only runs the laptop has copied until a whole run fits, else refuse Start (Stuart, 28 Nov: "Delete copied runs"). The dashboard copies every uncopied run before it sends Start. If a run outgrows the room, the robot deletes copied runs at the next stop between positions, and holds only when none is left. "Copied" means the laptop has confirmed the whole run with a matching check value | Decided, not written |
 
 ## Summary
@@ -21,7 +22,7 @@ Status, step by step:
 - At start-up the robot reads both copies and takes the newest one that passes its check.
 - The procedure's own progress (phase, positions done, contact points, the deferred list) is a block that the dialing thread defines. Storage keeps it unchanged.
 - Each run has one file in flash. Each save appends the sample ring's unsaved records to it, commits the file, saves the checkpoint, and only then marks the records saved in the ring. A power cut at any point loses no record and stores none twice.
-- Phase 1 (now, store everything): the file holds every sample whole. Compression comes later and does not change the save sequence.
+- Phase 1 (now, store everything): the file keeps every sample, compressed without loss the way FLAC compresses audio. On simulated signals that is about 2.4 bytes a sample, against 31 uncompressed.
 
 ## Files
 
@@ -70,16 +71,38 @@ The first chunks of every file are Format and Info:
 - **Format** is text that names each field of the chunk header and of each record, with its type, in the order stored. A reader that knows only this text can read the file.
 - **Info** is the run header as `key=value` lines: firmware and protocol versions, the run settings, the host's clock at Start. The Integration thread fills it.
 
-A Records chunk holds whole ring records, each with its ring record number:
+A Records chunk holds whole ring records, each with its ring record number. Protocol lines always go here; a sample goes here only when it cannot be compressed (below):
 
 | Record | Bytes |
 | --- | --- |
 | Sample | Tag 1 (1), record number (4), sequence number (4), time in µs (8), motor steps (4), dial angle in 0.001° (4), raw load cell reading (4), flags (2): 31 bytes |
 | Protocol line | Tag 2 (1), record number (4), slots it took in the ring (2), source (2), time in µs (8), length (2), the text: 19 bytes plus the text |
 
+A Samples chunk (type 5) holds up to 256 consecutive samples, one per ring record number. A protocol line, a gap or a break in the numbers ends the block. It begins with the first record number (4 bytes), the count (2) and the encoder's counts per turn (2; 0 when the angle is kept in 0.001°). Then the six fields follow one after another as bit streams, most significant bit first. Each field is coded as FLAC codes one audio channel ([RFC 9639](https://www.rfc-editor.org/rfc/rfc9639.txt)):
+
+- a fixed predictor of order 0 to 4, in 3 bits. The predictors are those of Table 20, for example order 2 predicts "2 * a(n-1) - a(n-2)";
+- as many warm-up values as the order, "stored unencoded" at the field's width (section 9.2.5);
+- the residual, as FLAC's "Partitioned Rice code with 5-bit parameters" with one partition, the escape code `0b11111` for unencoded residuals, and zigzag folding (section 9.2.7).
+
+The encoder tries every order and every parameter and keeps the fewest bits, field by field and block by block. A block that cannot be coded, for example a residual outside FLAC's 32-bit limit (section 9.2.7.3), is split. A single sample that still cannot be coded is stored uncoded in a Records chunk.
+
+The angle is coded in encoder counts when the run store knows the encoder's counts per turn (`setAngleCountsPerRev()`) and every angle in the block is one the Sampler makes from counts. One count is 88 thousandths of a degree, so this takes about 0.35 bytes a sample instead of 1.1.
+
+**Phase 1 size (store everything):** about 2.4 bytes a sample, by field:
+
+| Field | Bytes a sample |
+| --- | --- |
+| Time | 0.77 |
+| Sequence number | 0.12 |
+| Motor steps | 0.32 |
+| Angle | 0.35 |
+| Load cell | 1.17 |
+| Flags | 0.09 |
+
+The signals are those of the dashboard's `lossless_storage_sim.py`: 80 samples a second, the dial at 1 number/s, a 4,096-count encoder, 59 counts rms of load cell noise and 3 µs of timing jitter. That is about 11.5 kB of samples a position (4,800 samples, the design's figure of 8.4 kB ÷ 1.75 bytes), 13.5 kB with the design's 2 kB of events. A 150-position run takes about 2.0 MB, so the 9.8 MB partition holds about 4.8 such runs (my arithmetic). The design estimated 1.75 bytes a sample for time, angle and load alone (firmware architecture, "Storage phases"). This codec spends 2.29 on those three fields, because it has only FLAC's fixed predictors: the simulation also had a straight-line predictor and started a block at each reversal. The other 0.5 bytes go to the three fields the simulation left out. The real figure comes from the first bench logs. Without compression a position took about 149 kB and no whole run fitted the partition.
+
 A Gap chunk names records the file lacks: the first and last record number and why (1: the ring could not read them twice in a row, 2: the ring no longer held them). It does not happen in a run that stays within the 75% rule (step 4).
 
-**Phase 1 size (store everything):** a sample takes 31 bytes, and chunk headers add 28 bytes per 2,048. At 80 load cell samples a second (firmware architecture, F3) that is about 2.5 kB a second, or 151 kB a minute, before protocol lines (my arithmetic: 31 × 80 × 2,076 / 2,048).
 
 ### The save
 
@@ -170,7 +193,7 @@ For the robot that means Set zero. When the zero has been set since the restart,
 These go to the Integration thread, and to the dialing thread for the procedure block.
 
 1. At start-up, after the settings are loaded and before the driver can be enabled: `Checkpoints::load()`. Report `checkpointFoundName(report.found)` and `report.otherDamaged` in the boot record.
-2. In Starting, before the driver is enabled: `RunStore::openRun(runId, info, infoLen)` with the run header as `key=value` lines.
+2. In Starting, before the driver is enabled: `RunStore::openRun(runId, info, infoLen)` with the run header as `key=value` lines. Once at start-up, `RunStore::setAngleCountsPerRev(angle.countsPerRev())`, so the angle is coded in counts. The `RunStore` object holds about 17 KB (the sample block, the codec's working memory and two chunk buffers), so it belongs in static memory, not on a task's stack.
 3. On a resume, in Resetting: `planResume(cp, report, now, procedure, runStore, settings)` instead of `openRun()`. It opens the file again itself. `now` holds the self-test result, the Sampler's angle, the encoder's own reading and counts per turn, `resume_tol_mdeg`, and whether Set zero was done since the restart (with its offset). On `ResumeWhy::Ok`, set the dial position offset to `plan.zeroMdeg`, restore the procedure from `cp.procedure`, and resume by itself only if `plan.autoResume` is set. Otherwise report `resumeWhyName(plan.why)` and offer End run.
 4. While the motor turns, optionally: `RunStore::stage()`, which reads FRAM only, to shorten the next save.
 5. At each save point (end of a position, Holding, Stopping, Completing): fill a `Checkpoint` (run settings with `captureRunSettings()`, dial position offset, dial angle, the encoder's own reading and counts per turn, procedure block from the procedure), then `RunStore::commit()`. It fills the ring id, last record and last sample and calls `Checkpoints::save()` itself. While the driver is enabled, set the Sampler's flash flag around the call (design, item 4 of the flash rule). `Status::Refused` means the motor still turns: a firmware error, since the save points are at standstill.
@@ -187,7 +210,8 @@ The run store takes the ring id from `SampleLog::ringId()`. The Sampler does not
 | `Checkpoints.*` | Nothing stored; saves alternate and the newest wins; the newest wins across the wrap of the generation count; one damaged copy falls back to the other, and the next save replaces the damaged one; both damaged or unreadable; another version, then replaced; refused while the motor turns and allowed at standstill with the driver enabled; every store access holds the flash mutex; a failed write keeps the newest copy |
 | `CheckpointPower.*` | Four saves with the power cut after every byte, for a copy written in place, a file truncated and rewritten, and a random byte at the cut. After each restart the robot finds the last record whose save returned Ok, unchanged, or none before the first; then it saves again and finds that one after another restart |
 | `RunStore.*` | A run without a cut keeps every record once; a small stage buffer still copies everything; refused while the motor turns with nothing written; a formatted ring starts a new segment; no file, a damaged file; the Format and Info chunks; a failed save keeps the records in the ring, which refuses new ones rather than overwrite them |
-| `RunStorePower.*` | Four positions of 20 samples and 2 protocol lines each, with the power cut before every write to flash or FRAM in turn. After each restart the robot reopens the run, carries on for 2 more positions and ends it. The file then holds every record the ring accepted, each once, in whole chunks, and the checkpoint names its last record and last sample. Once with a large stage buffer and once with one chunk's worth |
+| `SampleCodec.*` | The simulated signals take under 3 bytes a sample; every block length from 1 to 256 comes back exact; random values come back exact or are refused; values no predictor can reach are refused and constant extremes are coded; the angle in counts is smaller, and an angle not made from counts falls back; a block cut short anywhere is refused, never read past its end |
+| `RunStorePower.*` | Four positions of 20 samples and 2 protocol lines each, with the power cut before every write to flash or FRAM in turn. After each restart the robot reopens the run, carries on for 2 more positions and ends it. The file then holds every record the ring accepted, each once, in whole chunks, every sample's fields come back from the Samples chunks, and the checkpoint names its last record and last sample. Once with a large stage buffer and once with one chunk's worth |
 | `SaveRule.*` | Not due one slot below 75%, due at 75%; a commit clears it and `logSaved()` turns true; the two protocol names |
 | `Resume.*` | A resume from the checkpoint keeps every dial number; a small move across the encoder's wrap is accepted; `auto_resume` follows the run setting; a formatted ring is reported and the run goes on; each of the 15 failures gives its name and leaves the settings unchanged; the tolerance is inclusive; names are distinct snake_case; Set zero after the restart replaces the angle check and keeps the rest |
 
