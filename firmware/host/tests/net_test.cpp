@@ -162,7 +162,8 @@ TEST(Links, WifiStatusIsReportedOnAChangeAndAfterHello) {
 // On the robot the state machine's lines wait in a queue for the task that
 // sends them. The answer to one message must fit it, or part of the answer
 // is dropped. The longest answers are those to `hello` and to `settings`,
-// which list every setting.
+// which list every setting. A resend in portions leaves kAnswerReserveBytes
+// of the queue free, so the answer must fit that part.
 TEST(Links, TheLongestAnswerFitsTheQueueToTheSendingTask) {
   test::Rig rig;
   rig.toProductionIdle();
@@ -175,7 +176,7 @@ TEST(Links, TheLongestAnswerFitsTheQueueToTheSendingTask) {
       bytes += answer.size() + safecracker::kQueuedLineOverhead;
     }
     EXPECT_GT(bytes, 1000u) << line;  // it did list the settings
-    EXPECT_LE(bytes, safecracker::kOutboundQueueBytes) << line;
+    EXPECT_LE(bytes, safecracker::kAnswerReserveBytes) << line;
   }
 }
 

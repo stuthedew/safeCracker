@@ -183,6 +183,10 @@ class OutboundLines {
     }
   }
 
+  // Bytes free in the queue now. Only the writer's task may ask, as with
+  // any call on a message buffer's writing side.
+  size_t room() const { return xMessageBufferSpacesAvailable(buffer_); }
+
   // Lines that did not fit, and the most bytes that ever waited. For the
   // on-target check and the health record.
   uint32_t dropped() const { return dropped_.load(); }
@@ -198,6 +202,7 @@ class OutboundLines {
     void writeLine(const char* line, size_t len) override {
       out_->put(link_, line, len);
     }
+    size_t room() const override { return out_->room(); }
 
    private:
     OutboundLines* out_ = nullptr;

@@ -55,4 +55,9 @@ void LinkSwitch::writeLine(const char* line, size_t len) {
   }
 }
 
+size_t LinkSwitch::room() const {
+  const size_t active = active_.load();
+  return active < count_ ? links_[active]->room() : 0;
+}
+
 }  // namespace safecracker
