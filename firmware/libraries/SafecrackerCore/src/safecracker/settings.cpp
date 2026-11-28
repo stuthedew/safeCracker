@@ -22,11 +22,21 @@ constexpr Layer N = Layer::Run;
 //  - auto_resume 0: "Initial state". It is a run default that the host sends
 //    for each run and that is saved with the run (dashboard document), so it
 //    is in the run layer.
-// Ranges are only what the meaning of the value allows (a sign is +1 or -1,
-// a time is not negative). Register field ranges are checked by the driver.
-// enc_filter is 0 to 31, the AS5600's five filter bits
-// (docs/firmware/sensors.md), so that a wrong value is refused when it is
-// set and not at the next Start.
+// Ranges are what the meaning of the value allows (a sign is +1 or -1, a
+// time is not negative) and, for a value that goes into a chip register,
+// what the register field holds. A wrong value is then refused when it is
+// set and not at the next Start: "Reject any input that does not strictly
+// conform to specifications" (MITRE CWE-20). Klipper refuses a driver
+// setting outside its field when it reads its configuration (tmc.py,
+// set_config_field), and grblHAL refuses a setting outside its range when
+// it is written (settings.c, validate_value).
+//  - enc_filter 0 to 31: the AS5600's five filter bits
+//    (docs/firmware/sensors.md).
+//  - sc_toff 1 to 15, sc_tbl 0 to 3, sc_hstrt 0 to 7, sc_hend 0 to 15: the
+//    TMC2209's CHOPCONF fields (docs/firmware/motor-driver.md). TOFF 0
+//    switches the driver off, so it is refused.
+// The largest run current depends on the board's sense resistors, so the
+// Machine checks it (MachineConfig::maxRunCurrentMa).
 const SettingDef kDefs[kKeyCount] = {
     {"lc_cnt_per_mnm", "counts/mN.m", R, false, 0, 1, kMax},
     {"lc_ref_tare", "counts", R, false, 0, INT32_MIN, kMax},
@@ -39,10 +49,10 @@ const SettingDef kDefs[kKeyCount] = {
     {"run_cur_ma", "mA", R, false, 0, 1, kMax},
     {"hold_cur_ma", "mA", R, false, 0, 1, kMax},
     {"chopper", "", R, false, 0, 0, 1},
-    {"sc_toff", "", R, true, -1, -1, 255},
-    {"sc_tbl", "", R, true, -1, -1, 255},
-    {"sc_hstrt", "", R, true, -1, -1, 255},
-    {"sc_hend", "", R, true, -1, -1, 255},
+    {"sc_toff", "", R, true, -1, -1, 15},
+    {"sc_tbl", "", R, true, -1, -1, 3},
+    {"sc_hstrt", "", R, true, -1, -1, 7},
+    {"sc_hend", "", R, true, -1, -1, 15},
     {"torque_lim_unm", "uN.m", R, false, 0, 1, kMax},
     {"ferr_lim_mdeg", "mdeg", R, false, 0, 1, kMax},
     {"max_speed_mrps", "0.001 rev/s", R, true, 4000, 1, kMax},
@@ -109,8 +119,9 @@ Status Settings::set(Key k, int32_t value) {
   if (value < d.min || value > d.max) {
     return Status::Invalid;
   }
-  // A sign is +1 or -1, never 0.
-  if ((k == Key::StepSign || k == Key::DialSign) && value == 0) {
+  // A sign is +1 or -1, never 0. TOFF 0 would switch the driver off.
+  if ((k == Key::StepSign || k == Key::DialSign || k == Key::ScToff) &&
+      value == 0) {
     return Status::Invalid;
   }
   value_[i] = value;

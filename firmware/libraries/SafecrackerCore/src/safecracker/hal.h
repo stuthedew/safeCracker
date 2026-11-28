@@ -102,6 +102,8 @@ class StepperDriver {
   // driver's reset flag. Called before every enable and in Clearing, because
   // the driver loses its registers with its supply (TMC2209 datasheet,
   // "External Reset"), and the hardware Stop button opens that supply.
+  // Invalid: the driver cannot take one of the settings and has written no
+  // register.
   Status configure(const DriverConfig& c) {
     return latch_.load() ? Status::Latched : doConfigure(c);
   }
@@ -119,6 +121,9 @@ class StepperDriver {
   }
   bool enabled() const { return enabled_.load(); }
 
+  // Both take effect on a move that is already under way, without
+  // restarting it or changing its target. The Core relies on this at the
+  // end of a reversal zone and when the rapid speed drops.
   Status setSpeedInMilliHz(uint32_t mHz) {
     return latch_.load() ? Status::Latched : doSetSpeed(mHz);
   }

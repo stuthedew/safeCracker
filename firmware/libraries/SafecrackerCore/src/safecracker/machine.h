@@ -28,6 +28,9 @@ struct MachineConfig {
   const char* fwVersion;  // `git describe --dirty`, compiled in (F18)
   bool simulated;         // true in the software-in-the-loop simulator
   MotorModel motor;       // motor, driver and supply, for the rapid speed
+  // The largest run current the driver can set with the board's sense
+  // resistors, in mA. A larger `run_cur_ma` is refused. 0 = no limit known.
+  int32_t maxRunCurrentMa;
 };
 
 enum class ResetReason : uint8_t {
@@ -222,8 +225,9 @@ class Machine : public FaultSink {
   void tickClearing();
   bool selfTestNow(bool& drv, bool& enc, bool& lc);
   Fault enableDriver();
-  bool rewriteDriver();
+  Status rewriteDriver();
   Fault silentDriverFault();
+  Fault configureFault(Status s);
   bool checkDriver();
 
   // Moves

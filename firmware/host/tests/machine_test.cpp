@@ -119,6 +119,11 @@ TEST(Settings, AreStoredAndRefusedInStopped) {
   EXPECT_EQ(r.lastWhy, "unknown_key");
   EXPECT_FALSE(r.cmd("\"op\":\"set\",\"k\":\"chopper\",\"v\":7"));
   EXPECT_EQ(r.lastWhy, "out_of_range");
+  // The run current stops at the driver's full scale on this board.
+  EXPECT_TRUE(r.cmd("\"op\":\"set\",\"k\":\"run_cur_ma\",\"v\":1795"));
+  EXPECT_FALSE(r.cmd("\"op\":\"set\",\"k\":\"run_cur_ma\",\"v\":1796"));
+  EXPECT_EQ(r.lastWhy, "out_of_range");
+  EXPECT_EQ(r.w().store.values["run_cur_ma"], 1795);
   r.w().store.failWrites = true;
   EXPECT_FALSE(r.cmd("\"op\":\"set\",\"k\":\"torque_lim_unm\",\"v\":46000"));
   EXPECT_EQ(r.lastWhy, "store_failed");
@@ -632,6 +637,28 @@ TEST(Faults, DriverFlagsAndCommunication) {
     JsonDocument d;
     EXPECT_TRUE(r.last("evt", "otpw", d));
   }
+}
+
+// A driver that refuses its settings has written no register. That is
+// neither a pressed Stop button nor a broken wire, and it stays until a
+// setting changes.
+TEST(Faults, ADriverThatRefusesItsSettingsIsItsOwnFault) {
+  Rig r;
+  r.toManualExecute();
+  ASSERT_TRUE(r.cmd("\"op\":\"stop\""));
+  ASSERT_TRUE(r.w().runUntil(State::Stopped, 1000));
+  ASSERT_TRUE(r.cmd("\"op\":\"reset\""));
+  ASSERT_TRUE(r.w().runUntil(State::Idle, 2000));
+  r.w().stepper.configureResult = safecracker::Status::Invalid;
+  EXPECT_TRUE(r.cmd("\"op\":\"start\""));
+  expectAborted(r, Fault::DriverSettings);
+  EXPECT_TRUE(r.cmd("\"op\":\"clear\""));
+  r.w().runMs(50);
+  expectAborted(r, Fault::DriverSettings);  // the settings are unchanged
+  EXPECT_TRUE(r.cmd("\"op\":\"set\",\"k\":\"sc_hend\",\"v\":3"));
+  r.w().stepper.configureResult = safecracker::Status::Ok;
+  EXPECT_TRUE(r.cmd("\"op\":\"clear\""));
+  EXPECT_TRUE(r.w().runUntil(State::Stopped, 100));
 }
 
 TEST(Faults, DriverResetIsRewrittenInClearing) {

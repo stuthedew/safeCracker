@@ -19,6 +19,8 @@ Done by the Protocol schema and GitHub checks work package: the protocol's JSON 
 
 Done by the Sample log work package, tested on the host against a simulated chip that loses power after any byte and **not run on a board yet**: the FRAM chip driver and the sample ring (`docs/firmware/sample-log.md`). The Core and the simulator use the ring in memory. The sketch does too, until the FreeRTOS tasks connect the chip.
 
+Done by the Motor driver work package, tested on the host against a simulated chip and **not run on a board yet**: the TMC2209 driver, and the robot's side with FastAccelStepper for the step pulses and an ESP-IDF pulse counter for the commanded position (`docs/firmware/motor-driver.md`). The sketch does not use it yet; the FreeRTOS tasks will.
+
 Not done yet, in the design's bring-up order: connecting the TMC2209 driver; the FreeRTOS tasks; run storage, checkpoints and resume; procedure phases 1 and 3 to 8 (the Core does phase 2, the readings at one position).
 
 ## Layout
@@ -88,7 +90,7 @@ Host to robot:
 | `{"t":"resend","from":800}` | Asks again for samples from sequence number 800 (the last 10 s are kept) |
 | `{"t":"cmd","id":4,"op":"stop"}` | PackML command: `reset`, `start`, `stop`, `hold`, `unhold`, `abort`, `clear` |
 | `{"t":"cmd","id":5,"op":"mode","mode":"manual"}` | Unit mode, `production` or `manual`. Accepted in Stopped only |
-| `{"t":"cmd","id":6,"op":"set","k":"grad","v":100}` | Sets a setting. Accepted in Idle. Robot settings are also accepted in Aborted |
+| `{"t":"cmd","id":6,"op":"set","k":"grad","v":100}` | Sets a setting. Accepted in Idle. Robot settings are also accepted in Aborted. A value outside the setting's range is refused with `out_of_range`. For the driver's settings the range is what the chip can take: `sc_toff` 1 to 15, `sc_tbl` 0 to 3, `sc_hstrt` 0 to 7, `sc_hend` 0 to 15 (−1 keeps the chip's own value), and `run_cur_ma` up to 1,795 on the robot, the driver's full scale with its 110 mΩ sense resistors |
 | `{"t":"cmd","id":7,"op":"unset","k":"grad"}` | Returns a setting to its default, or to not set |
 | `{"t":"cmd","id":8,"op":"settings"}` | Asks for every setting |
 | `{"t":"cmd","id":9,"op":"dial","n":0}` | Dial position: the dial now shows number `n` (Set zero is `n` 0) |
@@ -121,7 +123,7 @@ Robot to host:
 | `{"t":"done","id":11,"why":"target","s0":15692,"s1":15732}` | A move ended: `target`, `torque_stop`, `released`, `heartbeat`, `stopped`, `held` or `fault`, with its first and last sample numbers. A reading adds `fit` and `cp`; `fit` is `ok`, `no_contact` (the turn reached `to` without the rise), `too_few_points`, `no_breakpoint`, `out_of_range` or `too_long` |
 | `{"t":"d","s":801,"us":10025000,"st":0,"a":0,"raw":123731,"f":0}` | One sample: sequence number, time in µs, step count, dial angle in 0.001°, load cell counts, flags (1 not for fit, 2 late, 4 bad, 8 gap, 16 unpaired) |
 | `{"t":"evt","code":"state","name":"Idle","sv":4,"mode":"Production","s":800}` | State change, with the PackML state value |
-| `{"t":"evt","code":"fault","fault":"stop_button","bits":512,"state":"Execute","s":…,"us":…,"a":…,"raw":…}` | Fault record: first fault, all fault bits, the state it happened in, sample number, time, angle, load cell counts. The state goes to Aborted. `stop_button` is the hardware Stop button, in any state. A 12 V supply that is off reads the same, so a robot on USB power alone reports it too. Clear while it is still pressed sends the record again. After the `abort` command the record has `"fault":"none"` and `"bits":0`: the host asked for the stop and no fault was found |
+| `{"t":"evt","code":"fault","fault":"stop_button","bits":512,"state":"Execute","s":…,"us":…,"a":…,"raw":…}` | Fault record: first fault, all fault bits, the state it happened in, sample number, time, angle, load cell counts. The state goes to Aborted. `stop_button` is the hardware Stop button, in any state. A 12 V supply that is off reads the same, so a robot on USB power alone reports it too. Clear while it is still pressed sends the record again. After the `abort` command the record has `"fault":"none"` and `"bits":0`: the host asked for the stop and no fault was found. `driver_settings` means the driver refused its settings at Start or at Clear and wrote none of them: change the setting, then Clear |
 | `{"t":"evt","code":"self_test","driver":true,"encoder":true,"load_cell":true,"noise":1432,…}` | Self-test result |
 | `{"t":"evt","code":"tare","counts":123448,…}` | Run tare value |
 | `{"t":"evt","code":"reading","side":"left","i":0,"fit":"ok","cp":9.984,…}` | One reading of a run. `left` is the contact point reached turning toward falling numbers |
@@ -216,6 +218,8 @@ The hardware Stop button needs the carrier board, the driver and the button (des
 6. With the button released, unplug the driver's UART wire and Start. Expect `driver_comm`.
 
 The sensor drivers have 12 on-target checks of their own, 6 for the AS5600 and 6 for the HX711, in `docs/firmware/sensors.md`, "On-target checks". One decides a design point: whether the AS5600's status and angle can be read in one transfer.
+
+The motor driver has 11 on-target checks in `docs/firmware/motor-driver.md`, "On-target checks": the chip answers over UART with Wi-Fi on, its power-up values against the datasheet's two tables, the configuration read back, the run current from UART whatever the trimmer, the Stop button in Idle and while enabled, the supply reading, the pulse counter past 32,767 steps, a speed change during a move, the DIAG wire, and the fault reaction within 1 ms.
 
 The sample log has 8 on-target checks in `docs/firmware/sample-log.md`, "On-target checks": the chip's device ID, the times to open the ring and to append a sample, the clock line shared with the built-in LED on D13, 20 power cuts and 20 resets during appends, the power-off sequence on a scope, and the fall-back to the ring in memory with no chip.
 

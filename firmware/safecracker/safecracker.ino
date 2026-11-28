@@ -11,6 +11,7 @@
 #include <SafecrackerCore.h>
 #include <SafecrackerDevices.h>
 #include <safecracker/devices/sample_ring.h>
+#include <safecracker/devices/tmc2209.h>
 
 #include "target_bringup.h"
 #include "target_net.h"
@@ -49,8 +50,9 @@ safecracker::Sampler sampler(stepper, angleSensor, sampleLog, spinlock);
 safecracker::Machine machine(
     safecracker::Machine::Deps{espClock, stepper, angleSensor, loadCell,
                                sampleLog, store, links, sampler, flashMutex},
-    safecracker::MachineConfig{board::kStepsPerRev, SAFECRACKER_FW_VERSION,
-                               false, board::kMotor});
+    safecracker::MachineConfig{
+        board::kStepsPerRev, SAFECRACKER_FW_VERSION, false, board::kMotor,
+        safecracker::tmc2209::maxRunCurrentMa(board::kDriverSenseMilliohm)});
 safecracker::ImprovSerial wifiSetup(
     safecracker::ImprovSerial::Deps{espClock, wifi, credentials, usb, stepper,
                                     flashMutex},

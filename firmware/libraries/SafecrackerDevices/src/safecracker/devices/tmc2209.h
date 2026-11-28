@@ -87,6 +87,9 @@ struct CurrentBits {
 // False when the run current is above the full scale of the sense resistor.
 bool currentBits(int32_t runMa, int32_t holdMa, int32_t senseMilliohm,
                  CurrentBits& out);
+// The largest run current currentBits() accepts, in mA, so that the Core
+// can refuse a larger setting when it is set.
+int32_t maxRunCurrentMa(int32_t senseMilliohm);
 
 }  // namespace tmc2209
 

@@ -100,6 +100,13 @@ TEST(Tmc2209Current, AboveFullScaleRefused) {
   t::CurrentBits cb{};
   EXPECT_FALSE(t::currentBits(1900, 500, 110, cb));
   EXPECT_FALSE(t::currentBits(0, 500, 110, cb));
+  // The limit the Core is given is the last value that is accepted.
+  for (int32_t sense : {50, 110, 220}) {
+    const int32_t top = t::maxRunCurrentMa(sense);
+    EXPECT_TRUE(t::currentBits(top, top, sense, cb)) << sense;
+    EXPECT_FALSE(t::currentBits(top + 1, top, sense, cb)) << sense;
+  }
+  EXPECT_EQ(t::maxRunCurrentMa(110), 1795);
 }
 
 TEST(Tmc2209Current, HoldNeverAboveRun) {
