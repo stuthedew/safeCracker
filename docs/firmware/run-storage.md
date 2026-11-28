@@ -1,6 +1,6 @@
 # Run storage: checkpoints, run files and resume
 
-This note belongs to the Run storage work package (`firmware/README.md`, "Working in parallel"). It records the checkpoint record, the decisions behind it with their sources, what the state machine must call, and the checks to run on the first board. The design is `../firmware-architecture.md`, "Checkpoints and resume", "No flash access while the motor turns" and "Data logging"; this note adds detail to it.
+This note belongs to the Run storage work package (`firmware/README.md`, "Working in parallel"). It records the checkpoint record, the run file and the save sequence, the decisions behind it with their sources, what the state machine must call, and the checks to run on the first board. The design is `../firmware-architecture.md`, "Checkpoints and resume", "No flash access while the motor turns" and "Data logging"; this note adds detail to it.
 
 **None of this code has run on a board.** It is tested on the host against stores that can lose power after any byte.
 
@@ -8,8 +8,8 @@ Status, step by step:
 
 | Step | What | State |
 | --- | --- | --- |
-| 1 | Checkpoint record, two copies, CRC-32 in the Core | This pull request |
-| 2 | Run file in flash and the save sequence (ring, file, checkpoint, ring mark) | Not written |
+| 1 | Checkpoint record, two copies, CRC-32 in the Core | Merged (PR #56) |
+| 2 | Run file in flash and the save sequence (ring, file, checkpoint, ring mark) | This pull request |
 | 3 | Resume decision with a named reason for every failure | Not written |
 | 4 | Save rule at 75% of the ring; update refused while records are unsaved | Not written |
 | 5 | Full flash: at Start, delete only runs the laptop has copied until a whole run fits, else refuse Start (Stuart, 28 Nov: "Delete copied runs"). The dashboard copies every uncopied run before it sends Start. If a run outgrows the room, the robot deletes copied runs at the next stop between positions, and holds only when none is left. "Copied" means the laptop has confirmed the whole run with a matching check value | Decided, not written |
@@ -20,13 +20,16 @@ Status, step by step:
 - Two copies are kept and written in turn. Each carries a generation count and ends with a CRC-32. A power cut can damage only the copy being written; the other one still holds the previous checkpoint.
 - At start-up the robot reads both copies and takes the newest one that passes its check.
 - The procedure's own progress (phase, positions done, contact points, the deferred list) is a block that the dialing thread defines. Storage keeps it unchanged.
+- Each run has one file in flash. Each save appends the sample ring's unsaved records to it, commits the file, saves the checkpoint, and only then marks the records saved in the ring. A power cut at any point loses no record and stores none twice.
+- Phase 1 (now, store everything): the file holds every sample whole. Compression comes later and does not change the save sequence.
 
 ## Files
 
 - `firmware/libraries/SafecrackerCore/src/safecracker/checkpoint.h` and `.cpp`: the record (`Checkpoint`), its encoding, the store interface `CheckpointStore` and the two-copy logic (`Checkpoints`).
 - `firmware/libraries/SafecrackerCore/src/safecracker/crc32.h` and `.cpp`: the one CRC-32 of the firmware. The sample ring moves to it in a pull request of the Sample log package.
+- `firmware/libraries/SafecrackerCore/src/safecracker/run_store.h` and `.cpp`: the file system interface `FileSystem`, the checkpoint copies as two files (`FileCheckpointStore`), the run file and the save sequence (`RunStore`).
+- `firmware/safecracker/target_run_store.h` and `.cpp`: `FileSystem` over LittleFS on the `ffat` partition. It compiles in the robot build; nothing calls it yet.
 - `firmware/host/tests/run_store_test.cpp`: the tests.
-- Later: `run_store.h/.cpp` (run files and the save sequence) and `firmware/safecracker/target_run_store.h/.cpp` (the stores over LittleFS).
 
 ## The checkpoint record
 
@@ -42,7 +45,54 @@ All numbers are little-endian. One copy is 1,757 bytes.
 
 ### Procedure block
 
-The thread "Write remaining dialing phases" defines and fills it. Its estimate for a 100-graduation dial is about 545 bytes: phase state 16, contact region 8, wheel count 4, found numbers for up to 5 wheels 25, Mapping 40 positions × 2 contact points × 4 bytes = 320, Narrowing 11 × 2 × 4 = 88, Wheel identification 40, and the deferred list, one byte per position, 40. The design's phase table gives the 40 and 11 positions. A dial of more than 100 graduations has more positions (one every 2.5 graduations, Blaze 2004, p. 28), and the dialing thread refuses Start for a dial whose positions do not fit.
+The thread "Write remaining dialing phases" defines and fills it. Its estimate for a 100-graduation dial is about 545 bytes: phase state 16, contact region 8, wheel count 4, found numbers for up to 5 wheels 25, Mapping 40 positions × 2 contact points × 4 bytes = 320, Narrowing 11 × 2 × 4 = 88, Wheel identification 40, and the deferred list, one byte per position, 40. The design's phase table gives the 40 and 11 positions. The dialing thread has since confirmed that the block has a fixed size for any dial, because Mapping takes 40 positions whatever the graduations, and added the learned opening stop position (4 bytes). About 549 bytes, inside the 1,024 offered (`dialing-procedure.md`, "What a checkpoint must hold").
+
+## The run file
+
+One file per run, `/run_XXXXXXXX.scr` with the run id in hexadecimal. All numbers are little-endian. The file is a sequence of chunks:
+
+| Bytes of a chunk | Content |
+| --- | --- |
+| 0 to 3 | `SCHK` |
+| 4 | Type: 1 Format, 2 Info, 3 Records, 4 Gap |
+| 5 | Flags: bit 0 set when the file holds a sample |
+| 6 to 7 | Payload length, at most 2,048 |
+| 8 to 11 | Ring id the records came from |
+| 12 to 15 | Last ring record number the file holds, this chunk included |
+| 16 to 19 | Sequence number of the last sample the file holds |
+| 20 to 21 | Run file version (1) |
+| 22 to 23 | Zero |
+| 24 to 24 + length | Payload |
+| then 4 | CRC-32 of bytes 4 to the end of the payload |
+
+The first chunks of every file are Format and Info:
+
+- **Format** is text that names each field of the chunk header and of each record, with its type, in the order stored. A reader that knows only this text can read the file.
+- **Info** is the run header as `key=value` lines: firmware and protocol versions, the run settings, the host's clock at Start. The Integration thread fills it.
+
+A Records chunk holds whole ring records, each with its ring record number:
+
+| Record | Bytes |
+| --- | --- |
+| Sample | Tag 1 (1), record number (4), sequence number (4), time in µs (8), motor steps (4), dial angle in 0.001° (4), raw load cell reading (4), flags (2): 31 bytes |
+| Protocol line | Tag 2 (1), record number (4), slots it took in the ring (2), source (2), time in µs (8), length (2), the text: 19 bytes plus the text |
+
+A Gap chunk names records the file lacks: the first and last record number and why (1: the ring could not read them twice in a row, 2: the ring no longer held them). It does not happen in a run that stays within the 75% rule (step 4).
+
+**Phase 1 size (store everything):** a sample takes 31 bytes, and chunk headers add 28 bytes per 2,048. At 80 load cell samples a second (firmware architecture, F3) that is about 2.5 kB a second, or 151 kB a minute, before protocol lines (my arithmetic: 31 × 80 × 2,076 / 2,048).
+
+### The save
+
+`RunStore::commit()`, at standstill:
+
+1. Copy the ring's unsaved records into the stage buffer (`stage()`, which may also run while the motor turns, because the FRAM chip is not on the flash bus).
+2. Open the file, append the staged chunks, close it. littlefs commits a file only at sync or close, so a cut before the close leaves the file as it was.
+3. Save the checkpoint, which now names the file's last record and last sample.
+4. Move the ring's saved mark to that record.
+
+A cut after step 2 and before step 4 leaves records in the ring that the file already holds. At the next start, `reopenRun()` reads the newest whole chunk at the end of the file and copies from the record after it, so none is stored twice. It does not trust the ring's saved mark for this, because the mark is the last thing to move.
+
+If a save fails, the mark stays where it was. The ring then refuses new records rather than overwrite ones the file lacks (`SampleRing` returns `Full`), and the next save copies them all.
 
 ## Decisions
 
@@ -56,6 +106,12 @@ The thread "Write remaining dialing phases" defines and fills it. Its estimate f
 | A copy that passes its CRC but holds an impossible value counts as damaged | A run status other than 1 or 2, a flag other than 0 or 1, a setting name without its end, a procedure length above 1,024. It does not happen without a firmware fault, and it is stored data, so it is checked and never asserted (design, "Assertions") |
 | Run settings stored by name | A firmware update between the cut and the resume may add or reorder settings. The design allows an update in Stopped, and a run that stopped is resumed from Stopped. A name this firmware does not know, a robot setting, or a value out of range refuses the restore and changes nothing |
 | Run status "ended" instead of deleting the copies | Deleting two files is two operations, and a cut between them leaves one. Saving a record that says the run ended is one save, with the same protection as every other |
+| Save order: file, commit, checkpoint, ring mark | The write-ahead log order. SQLite moves frames into the database and only then resets the log ([SQLite, write-ahead logging](https://www.sqlite.org/wal.html)); the design's "write to the safe place first, then copy to the main store, then mark it done" (firmware architecture, "Data logging"). The sample ring writes its own stored mark before the mark in RAM for the same reason (`sample-log.md`, Decisions). The tests `AFailedSaveKeepsTheRecordsInTheRing` and the power-cut tests catch the other order |
+| The file's last chunk, not the ring's mark, says where copying resumes | The mark moves last, so after a cut it can lag the file. littlefs commits whole appends, so the file ends at a whole chunk; the backward search for the newest whole chunk also skips a torn tail on a file system that does not. A changed ring id (the ring was formatted) starts a new segment at the ring's oldest unsaved record; the chunks' ring ids keep the two numberings apart |
+| A self-describing file | PX4 ULog: "the format is self-describing", with definitions written at the start of the file; ArduPilot writes FMT messages for the same purpose (`sample-log.md`, Decisions; [ULog file format](https://docs.px4.io/main/en/dev_log/ulog_file_format.html); [LogStructure.h](https://github.com/ArduPilot/ardupilot/blob/master/libraries/AP_Logger/LogStructure.h)). The laptop, and any later tool, reads the file from its Format chunk instead of from this firmware's source |
+| A CRC-32 per chunk | The ring's CRC, once per chunk instead of once per record. SQLite WAL frames and littlefs commits each carry a checksum "to guard against incomplete writes" (`sample-log.md`, Decisions). PX4 ULog has none |
+| Open, append and close at each save | One file is open at a time, and the close commits it (littlefs README, quoted above). A file left open across positions would hold uncommitted bytes in RAM that a cut loses, and would keep a file handle during motion |
+| Records copied whole, with their ring numbers | Phase 1, store everything (Stuart, 28 Nov). The numbers let the laptop find any lost or doubled record, and let the tests check that none is |
 | Refused while the motor turns, flash mutex held for each store access | The flash rule (design, "No flash access while the motor turns"). Enabled at standstill is allowed: Holding saves a checkpoint with the driver enabled (design, "States") |
 
 ## What the state machine must call
@@ -63,8 +119,12 @@ The thread "Write remaining dialing phases" defines and fills it. Its estimate f
 These go to the Integration thread, and to the dialing thread for the procedure block.
 
 1. At start-up, after the settings are loaded and before the driver can be enabled: `Checkpoints::load()`. Report `checkpointFoundName(report.found)` and `report.otherDamaged` in the boot record.
-2. At each save point (end of a position, Holding, Stopping, Completing): fill a `Checkpoint` (run settings with `captureRunSettings()`, dial position offset, dial angle, ring id and last record from the run store, procedure block from the procedure), then `Checkpoints::save()`. While the driver is enabled, set the Sampler's flash flag around the call (design, item 4 of the flash rule). `Status::Refused` means the motor still turns: a firmware error, since the save points are at standstill.
-3. When the run ends (Complete, or End run): save the record with `RunStatus::Ended`.
+2. In Starting, before the driver is enabled: `RunStore::openRun(runId, ringId, info, infoLen)` with the run header as `key=value` lines. On a resume, `RunStore::reopenRun(runId, ringId)` instead; `Status::NotReady` means the run's file does not exist and `Status::Invalid` that it holds no whole chunk.
+3. While the motor turns, optionally: `RunStore::stage()`, which reads FRAM only, to shorten the next save.
+4. At each save point (end of a position, Holding, Stopping, Completing): fill a `Checkpoint` (run settings with `captureRunSettings()`, dial position offset, dial angle, procedure block from the procedure), then `RunStore::commit()`. It fills the ring id, last record and last sample and calls `Checkpoints::save()` itself. While the driver is enabled, set the Sampler's flash flag around the call (design, item 4 of the flash rule). `Status::Refused` means the motor still turns: a firmware error, since the save points are at standstill.
+5. When the run ends (Complete, or End run): commit with `RunStatus::Ended`.
+
+The ring id comes in as a parameter until `SampleLog` in `hal.h` has `ringId()` (asked of Integration).
 
 ## Host tests
 
@@ -75,13 +135,17 @@ These go to the Integration thread, and to the dialing thread for the procedure 
 | `Checkpoints.*` | Nothing stored; saves alternate and the newest wins; the newest wins across the wrap of the generation count; one damaged copy falls back to the other, and the next save replaces the damaged one; both damaged or unreadable; another version, then replaced; refused while the motor turns and allowed at standstill with the driver enabled; every store access holds the flash mutex; a failed write keeps the newest copy |
 | `CheckpointPower.*` | Four saves with the power cut after every byte, for a copy written in place, a file truncated and rewritten, and a random byte at the cut. After each restart the robot finds the last record whose save returned Ok, unchanged, or none before the first; then it saves again and finds that one after another restart |
 
-Two deliberate faults were each caught by the power-cut tests: writing always to the same copy, and no CRC check.
+| `RunStore.*` | A run without a cut keeps every record once; a small stage buffer still copies everything; refused while the motor turns with nothing written; a formatted ring starts a new segment; no file, a damaged file; the Format and Info chunks; a failed save keeps the records in the ring, which refuses new ones rather than overwrite them |
+| `RunStorePower.*` | Four positions of 20 samples and 2 protocol lines each, with the power cut before every write to flash or FRAM in turn. After each restart the robot reopens the run, carries on for 2 more positions and ends it. The file then holds every record the ring accepted, each once, in whole chunks, and the checkpoint names its last record and last sample. Once with a large stage buffer and once with one chunk's worth |
+
+Deliberate faults caught: writing always to the same checkpoint copy, and no CRC check (`CheckpointPower`); resuming the copy from the ring's mark instead of the file (`RunStorePower`); moving the ring's mark before the file is written (`AFailedSaveKeepsTheRecordsInTheRing`).
 
 ## On-target checks
 
-Each needs a bare Nano ESP32; none needs the motor. They follow the Target code of step 2.
+Each needs a bare Nano ESP32 (the FRAM chip too for check 3); none needs the motor.
 
-1. **Save time.** Time 100 saves with `esp_timer_get_time()`. Record the median and the longest: they add to the stop at the end of each position.
+1. **Save time.** Time 100 checkpoint saves, and 100 commits of one position's records (phase 1), with `esp_timer_get_time()`. Record the median and the longest: they add to the stop at the end of each position.
 2. **Power cut during saves.** Save once a second and cut all power (USB) 20 times. After each restart the newest copy is valid and its generation is at most one below the last one printed before the cut.
-3. **Unreadable copy.** Delete one copy's file by hand: the robot reports `otherDamaged` false and loads the other. Overwrite it with zeros: `otherDamaged` true.
-4. **Copy before Start.** Time the copy of one whole run (about 1.6 MB in phase 1) to the laptop over Wi-Fi and over USB, and time the delete of one run file. Both hold up Start. Espressif's best lab figure for ESP32-S3 TCP is 20 Mbit/s ([ESP-IDF, Wi-Fi throughput](https://docs.espressif.com/projects/esp-idf/en/v6.0/esp32s3/api-guides/wifi-driver/wifi-performance-and-power-save.html)).
+3. **Power cut during commits.** Commit a fake position once a second and cut all power 20 times. After each restart, `reopenRun()` succeeds and the file read on the laptop has every record number once, with no gap.
+4. **Unreadable copy.** Delete one copy's file by hand: the robot reports `otherDamaged` false and loads the other. Overwrite it with zeros: `otherDamaged` true.
+5. **Copy before Start.** Time the copy of one whole run (about 1.6 MB in phase 1) to the laptop over Wi-Fi and over USB, and time the delete of one run file. Both hold up Start. Espressif's best lab figure for ESP32-S3 TCP is 20 Mbit/s ([ESP-IDF, Wi-Fi throughput](https://docs.espressif.com/projects/esp-idf/en/v6.0/esp32s3/api-guides/wifi-driver/wifi-performance-and-power-save.html)).

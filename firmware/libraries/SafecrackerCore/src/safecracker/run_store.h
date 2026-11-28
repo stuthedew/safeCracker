@@ -1,0 +1,163 @@
+// Run storage: the run's file in flash and the save that copies the sample
+// ring into it (design, "Data logging"; docs/firmware/run-storage.md).
+//
+// A save has four steps, in this order, the order of a write-ahead log:
+//   1. append the ring's unsaved records to the run's file,
+//   2. sync the file, which commits it,
+//   3. save the checkpoint,
+//   4. move the ring's saved mark.
+// SQLite drops log frames only after its checkpoint has copied them into
+// the database, in the same way ("Write-Ahead Logging",
+// https://www.sqlite.org/wal.html). A power cut before step 4 leaves the
+// records in the ring, and the next save copies them again; the file's own
+// last record number keeps them from being stored twice.
+//
+// Reading the ring (stage()) may run while the motor turns, because the FRAM
+// chip is not on the flash bus. Every flash access (commit(), openRun(),
+// reopenRun()) happens at standstill under the flash mutex.
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+
+#include "safecracker/checkpoint.h"
+#include "safecracker/hal.h"
+
+namespace safecracker {
+
+// The flash file system: LittleFS on the robot (target_run_store.h), memory
+// in the host tests. One file is open at a time. littlefs commits a file's
+// new bytes only at sync() or close(): "file updates are not actually
+// committed to the filesystem until sync or close is called on the file"
+// (littlefs README). A power cut loses what was appended since then.
+class FileSystem {
+ public:
+  virtual ~FileSystem() = default;
+  // Opens `path` for writing at its end, and creates it if it does not
+  // exist. `truncate` empties it first.
+  virtual Status open(const char* path, bool truncate) = 0;
+  virtual Status append(const uint8_t* data, size_t len) = 0;
+  virtual Status sync() = 0;
+  virtual Status close() = 0;
+  // Status::NotReady: no such file.
+  virtual Status size(const char* path, uint32_t& bytes) = 0;
+  virtual Status read(const char* path, uint32_t offset, uint8_t* out,
+                      size_t len, size_t& got) = 0;
+  virtual Status remove(const char* path) = 0;
+  virtual uint32_t freeBytes() = 0;
+};
+
+// The two checkpoint copies as two files, written whole at each save.
+class FileCheckpointStore : public CheckpointStore {
+ public:
+  explicit FileCheckpointStore(FileSystem& fs) : fs_(fs) {}
+  Status read(uint8_t copy, uint8_t* out, size_t size, size_t& got) override;
+  Status write(uint8_t copy, const uint8_t* data, size_t len) override;
+
+ private:
+  FileSystem& fs_;
+};
+
+// ---- The run file ----------------------------------------------------------
+//
+// A run file is a sequence of chunks. Every chunk has a 24-byte header and
+// ends with a CRC-32 of everything after its magic. Layout: run-storage.md,
+// "Run file".
+constexpr uint32_t kChunkMagic = 0x4B484353u;  // "SCHK" in file order
+constexpr uint16_t kRunFileVersion = 1;
+constexpr size_t kChunkHeaderBytes = 24;
+constexpr size_t kChunkPayloadMax = 2048;
+constexpr size_t kChunkMax = kChunkHeaderBytes + kChunkPayloadMax + 4;
+
+enum class ChunkType : uint8_t {
+  Format = 1,   // text: what the file holds and how each record is laid out
+  Info = 2,     // text: the run header (versions, settings, host clock)
+  Records = 3,  // ring records: samples and protocol lines
+  Gap = 4,      // ring records that could not be copied
+};
+
+// Why records are missing, in a Gap chunk.
+enum class GapWhy : uint8_t {
+  Unreadable = 1,   // the ring could not read the record twice in a row
+  Overwritten = 2,  // the ring no longer held them when the copy began
+};
+
+// "/run_0000002A.scr" for run 42.
+constexpr size_t kRunPathBytes = 20;
+void runPath(uint32_t runId, char* out, size_t size);
+
+class RunStore {
+ public:
+  struct Deps {
+    FileSystem& fs;
+    SampleLog& log;
+    Checkpoints& checkpoints;
+    Lockable& flashMutex;
+    const StepperDriver& stepper;
+  };
+  // `stage` holds records between stage() and commit(): PSRAM on the
+  // robot. At least kChunkMax bytes; allocated once (Power of Ten, rule 3).
+  RunStore(const Deps& d, uint8_t* stage, size_t stageBytes);
+
+  // In Starting, before the driver is enabled: creates the run's file with
+  // its Format chunk and the run header `info` (key=value lines), and
+  // starts copying at the ring's oldest unsaved record. Refused while the
+  // motor turns.
+  Status openRun(uint32_t runId, uint32_t ringId, const char* info,
+                 size_t infoLen);
+  // After a restart: opens the run's file again and finds the last record
+  // it holds, so that no record is stored twice. Status::NotReady: the file
+  // does not exist.
+  Status reopenRun(uint32_t runId, uint32_t ringId);
+  // Copies unsaved ring records into the stage buffer. Allowed while the
+  // motor turns. Status::Full: the buffer is full; commit() makes room.
+  Status stage();
+  // At standstill: stage(), then the four steps of a save. Fills the
+  // storage fields of `cp` (ring id, last record, last sample) before it
+  // saves it. Status::Refused while the motor turns, with nothing written.
+  Status commit(Checkpoint& cp);
+
+  bool isOpen() const { return open_; }
+  uint32_t runId() const { return runId_; }
+  // Last ring record number the file holds, 0 = none.
+  uint32_t fileLastRecord() const { return fileLast_; }
+  size_t stagedBytes() const { return used_ + (chunkOpen_ ? chunkLen() : 0); }
+
+ private:
+  struct Mark {
+    uint32_t lastRecord = 0;
+    bool hasSample = false;
+    uint32_t lastSeq = 0;
+  };
+
+  size_t chunkLen() const { return kChunkHeaderBytes + payload_ + 4; }
+  bool room(size_t bytes) const;
+  void startChunk(ChunkType t);
+  void sealChunk();
+  void put(const uint8_t* p, size_t n);
+  bool stageRecord(const Record& r);
+  bool stageGap(uint32_t from, uint32_t to, GapWhy why);
+  Status stageOne();
+  Status writeText(ChunkType t, const char* text, size_t len);
+  Status findFileEnd(const char* path, uint32_t size);
+  Status writeStaged();
+
+  Deps d_;
+  uint8_t* stage_;
+  size_t stageBytes_;
+  bool open_ = false;
+  uint32_t runId_ = 0;
+  uint32_t ringId_ = 0;
+  char path_[kRunPathBytes] = {};
+  uint32_t next_ = 1;      // next ring record to stage
+  uint32_t fileLast_ = 0;  // last record committed to the file
+  Mark file_;              // what the file holds
+  Mark staged_;            // what the file will hold after commit()
+  size_t used_ = 0;        // sealed chunk bytes in the stage buffer
+  bool chunkOpen_ = false;
+  size_t chunkAt_ = 0;                   // offset of the open chunk
+  size_t payload_ = 0;                   // payload bytes of the open chunk
+  Record rec_{};                         // a record being staged
+  uint8_t scratch_[2 * kChunkMax] = {};  // text chunks, the file's tail
+};
+
+}  // namespace safecracker
