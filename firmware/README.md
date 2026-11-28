@@ -13,7 +13,9 @@ Done (steps 1 and 2 of the design's "Next steps"):
 - Wi-Fi: first-time setup over USB (Improv Wi-Fi), the protocol on a TCP server, and service discovery (mDNS and DNS-SD). The logic is in the Core and is tested on the host. The robot's side of it compiles but **has not run on a board yet**; "On-target checks" below lists what to check on the first board.
 - Firmware update over Wi-Fi (OTA), with a signature check on every image, confirmation of a new image and rollback, and one command that builds and installs (`tools/update.sh`). The decisions are in the Core and in `tools/update_robot.py`, and are tested on the host. The robot's side compiles but **has not run on a board yet**.
 
-Not done yet, in the design's bring-up order: the AS5600, HX711, TMC2209 and FRAM drivers; the FreeRTOS tasks; run storage, checkpoints and resume; procedure phases 1 and 3 to 8 (the Core does phase 2, the readings at one position); the check of every message against the dashboard's JSON Schema.
+Done by the Sensors work package, tested on the host against simulated chips and **not run on a board yet**: the AS5600 and HX711 drivers (`docs/firmware/sensors.md`). The sketch does not use them yet; the FreeRTOS tasks will.
+
+Not done yet, in the design's bring-up order: the TMC2209 and FRAM drivers; the FreeRTOS tasks; run storage, checkpoints and resume; procedure phases 1 and 3 to 8 (the Core does phase 2, the readings at one position); the check of every message against the dashboard's JSON Schema.
 
 ## Layout
 
@@ -107,7 +109,7 @@ Robot to host:
 
 | Message | Meaning |
 | --- | --- |
-| `{"t":"hello","proto":1,"fw":"…","sim":false,"sensors":{…},"log":"ram","log_safe":false,"reset":"power_on"}` | Firmware version, simulated or not, sensor names and resolutions, sample log, reset reason |
+| `{"t":"hello","proto":1,"fw":"…","sensors":{…},"log":"ram","log_safe":false,"reset":"power_on"}` | Firmware version, sensor names and resolutions, sample log, reset reason. The simulator adds `"sim":true`; the robot leaves `sim` out |
 | `{"t":"ack","id":5,"ok":false,"why":"wrong_state"}` | Every command is accepted or refused with a reason. A command the robot cannot understand gets `bad_command`. A reading or a Start whose stop rise is below one load cell count gets `stop_too_small` |
 | `{"t":"done","id":11,"why":"target","s0":15692,"s1":15732}` | A move ended: `target`, `torque_stop`, `released`, `heartbeat`, `stopped`, `held` or `fault`, with its first and last sample numbers. A reading adds `fit` and `cp`; `fit` is `ok`, `no_contact` (the turn reached `to` without the rise), `too_few_points`, `no_breakpoint`, `out_of_range` or `too_long` |
 | `{"t":"d","s":801,"us":10025000,"st":0,"a":0,"raw":123731,"f":0}` | One sample: sequence number, time in µs, step count, dial angle in 0.001°, load cell counts, flags (1 not for fit, 2 late, 4 bad, 8 gap, 16 unpaired) |
@@ -124,7 +126,7 @@ Robot to host:
 | `{"t":"set","k":"grad","v":null,"u":"graduations","layer":"run"}` | One setting. `null` means not set |
 | `{"t":"pong","n":7}` | Answer to `ping` |
 | `{"t":"evt","code":"assert","at":"machine.cpp:811",…}` | The restart that `hello` reports as `"reset":"panic"` followed a failed assertion at this file and line. Sent after each `hello` until the next restart |
-| `{"t":"evt","code":"update","phase":"status","last":"none","key":true,"key_id":"…",…}` | Firmware update. `status` follows each `hello`: `last` is `none`, `pending` (a new image is not confirmed yet), `confirmed` or `rolled_back`, `key` says whether this firmware was built with an update key, and `key_id` gives that key's fingerprint (16 hex digits, the value `update_key.py status` prints). With `"key":false` the robot takes no update over Wi-Fi. During an update: `start`, `receiving` with `pct` every 10%, `written` (the restart follows) or `failed` with `why` (`signature` for an image that is unsigned or signed with another key, `begin`, `connect`, `receive`, `end`, or `unknown`). The signature is checked after the last byte, so `receiving` reaches 100 before `signature` |
+| `{"t":"evt","code":"update","phase":"status","last":"none","key":true,"key_id":"…",…}` | Firmware update. `status` follows each `hello`: `last` is `none`, `pending` (a new image is not confirmed yet), `confirmed` or `rolled_back`, `key` says whether this firmware was built with an update key, and `key_id` gives that key's fingerprint (16 hex digits, the value `update_key.py status` prints). With `"key":false` the robot takes no update over Wi-Fi. During an update: `start`, `receiving` with `pct` every 10%, `written` (the restart follows) or `failed` with `why` (`signature` for an image that is unsigned or signed with another key, `auth`, `begin`, `connect`, `receive`, `end`, or `unknown`). The signature is checked after the last byte, so `receiving` reaches 100 before `signature` |
 | `{"t":"evt","code":"wifi","online":true,"ip":"192.168.1.23","host":"safecracker","port":50505,…}` | Where the robot is on the network. Sent on a change and after each `hello`. `ip` is absent while the robot is not online |
 
 Start is refused with `not_set:<key>` while a setting it needs has no value (F20), and a run is refused with `dial_position_not_set` until the dial position is set.
@@ -205,6 +207,8 @@ The hardware Stop button needs the carrier board, the driver and the button (des
 4. Press in Idle, and again in Stopped. Expect `stop_button` and Aborted within a tenth of a second each time, with no command sent.
 5. With the button released and the USB cable connected, switch the 12 V supply off. Expect `stop_button`.
 6. With the button released, unplug the driver's UART wire and Start. Expect `driver_comm`.
+
+The sensor drivers have 12 on-target checks of their own, 6 for the AS5600 and 6 for the HX711, in `docs/firmware/sensors.md`, "On-target checks". One decides a design point: whether the AS5600's status and angle can be read in one transfer.
 
 Failed assertions have not run on a board either. With the same bare Nano ESP32:
 

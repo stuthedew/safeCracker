@@ -51,6 +51,16 @@ constexpr uint8_t kPinHxDout = D6;
 constexpr uint8_t kPinHxSck = D7;
 constexpr uint8_t kPinHxRate = D9;
 
+// Sample log: MB85RS2MTA FRAM on the Nano's default SPI bus, D11 data out
+// (COPI), D12 data in (CIPO), D13 clock (circuit board document, pin
+// table). Chip select has a 10 kOhm pull-up on the board, so the chip stays
+// deselected while the Nano starts. WP and HOLD are tied to 3.3 V.
+constexpr uint8_t kPinFramSelect = D10;
+// 8 MHz: the chip takes up to 40 MHz at 2.7 to 3.6 V (datasheet
+// DS501-00032-6v1-E, p. 14); ESP-IDF advises tuning the input delay only
+// above 8 MHz. See docs/firmware/sample-log.md.
+constexpr uint32_t kFramSpiHz = 8000000;
+
 // ---- Motor driver work package (docs/firmware/motor-driver.md)
 // Circuit board drawings v6 of 28 Nov 2026:
 // DRV_STEP on D2, DRV_DIR on D3, DRV_UART on D0/RX, UART_TX on D1/TX

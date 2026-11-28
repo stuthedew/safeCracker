@@ -13,3 +13,5 @@ The working documents live as Claude Docs. Each link opens the current version.
 | [Price survey](https://claude.ai/artifact/QbSBPGkbgPH65UuH9Y2AaH) | Typical Adafruit/SparkFun prices per part type, used as the cost yardstick |
 
 The firmware that implements the firmware architecture is in [`firmware/`](../firmware/README.md).
+
+Repository security settings (branch rules, required checks, vulnerability reporting, Dependabot) and the reason for each are in [repository-security.md](repository-security.md).
