@@ -2,7 +2,13 @@
 
 This note belongs to the Dialing procedure work package (`firmware/README.md`, "Working in parallel"). It gives the source of every dialing rule the firmware will follow in phases 1 and 3 to 8 of the design's "Manipulation procedure" (`../firmware-architecture.md`). Phase 2 and one reading are already written. Four findings need a change to the design. They are marked **Design change** and were sent to the Integration thread.
 
-**No code for these phases exists yet, and nothing here has run on a board.** The rules were checked against the documents below, not against a lock.
+**Nothing here has run on a board.** The rules were checked against the documents below, not against a lock. Written so far: the moves (see Files). The phases that use them are not written yet.
+
+## Files
+
+- `firmware/libraries/SafecrackerCore/src/safecracker/moves.h` and `.cpp`: `DialSequence` works out the turns that dial a number onto a wheel (Reset, Go to number, the turn into the contact region, the plan of a Final turn, and which Mapping positions a reading would disturb). `FinalTurn` says when a Final turn has met the hard stop.
+- `firmware/host/tests/moves_test.cpp`: 15 tests, suites `DialSequence` and `FinalTurn`. They check the sequence against the lock makers' instructions and dial it on the simulated wheel pack (`host/sim/lock_model.h`).
+- `procedure.h` and `.cpp`, `reading.h` and `.cpp`: the sequencer and one reading. They do not use the moves yet.
 
 ## Sources
 
