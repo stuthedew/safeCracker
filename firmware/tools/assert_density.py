@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reports assertions per function in the Core (Power of Ten, rule 5).
+"""Reports assertions per function in the firmware (Power of Ten, rule 5).
 
 "The assertion density of the code should average to a minimum of two
 assertions per function" (Holzmann, The Power of Ten, rule 5,
@@ -18,7 +18,8 @@ that it can never fail or never hold violates this rule." Read the list
 (docs/firmware-architecture.md, "Assertions").
 
 A function is every function, method, constructor or destructor with a body
-in libraries/SafecrackerCore/src, in a .cpp or a .h file. A lambda belongs to
+in libraries/SafecrackerCore/src (the Core) or libraries/SafecrackerDevices/src
+(the device drivers), in a .cpp or a .h file. A lambda belongs to
 the function around it. An assertion is one SAFECRACKER_ASSERT. A
 static_assert does not count: the rule is about checks at run time.
 
@@ -38,7 +39,9 @@ import subprocess
 import sys
 
 FIRMWARE = pathlib.Path(__file__).resolve().parent.parent
-CORE = FIRMWARE / "libraries" / "SafecrackerCore" / "src"
+LIBRARIES = FIRMWARE / "libraries"
+ROOTS = [LIBRARIES / "SafecrackerCore" / "src",
+         LIBRARIES / "SafecrackerDevices" / "src"]
 MACRO = "SAFECRACKER_ASSERT("
 LONG_FUNCTION = 10  # lines; JPL rule 16
 FUNCTION_KINDS = {
@@ -88,12 +91,15 @@ def walk(node, locations, in_lambda, found):
         walk(child, locations, in_lambda, found)
 
 
-def core_flags(build_dir):
-    """The compiler flags of the first Core source in the host build."""
+def flags_for(build_dir, root):
+    """The compiler flags of the first source under `root` in the host build.
+
+    None when the build compiles no source there (a library of headers only).
+    """
     with open(build_dir / "compile_commands.json", encoding="utf-8") as f:
         commands = json.load(f)
     for entry in commands:
-        if str(CORE) in str(pathlib.Path(entry["file"]).resolve()):
+        if str(root) in str(pathlib.Path(entry["file"]).resolve()):
             words = shlex.split(entry["command"])[1:]
             flags = []
             skip = False
@@ -105,7 +111,7 @@ def core_flags(build_dir):
                 elif word != entry["file"]:
                     flags.append(word)
             return flags, entry["directory"]
-    sys.exit("assert_density: no Core source in compile_commands.json")
+    return None
 
 
 def functions_in(source, flags, directory):
@@ -129,14 +135,25 @@ def main():
                         "that has no assertion")
     args = parser.parse_args()
 
-    flags, directory = core_flags(args.build_dir.resolve())
-    sources = sorted(p for p in CORE.rglob("*") if p.suffix in (".cpp", ".h"))
+    sources = []
     functions = set()
-    for source in sources:
-        for file, first, last, name in functions_in(source, flags, directory):
-            path = pathlib.Path(directory, file).resolve()
-            if CORE in path.parents:
-                functions.add((path, first, last, name))
+    for root in ROOTS:
+        found = flags_for(args.build_dir.resolve(), root)
+        if found is None:
+            if root == ROOTS[0]:
+                sys.exit("assert_density: no Core source in "
+                         "compile_commands.json")
+            continue
+        flags, directory = found
+        in_root = sorted(p for p in root.rglob("*")
+                         if p.suffix in (".cpp", ".h"))
+        sources += in_root
+        for source in in_root:
+            for file, first, last, name in functions_in(source, flags,
+                                                        directory):
+                path = pathlib.Path(directory, file).resolve()
+                if any(r in path.parents for r in ROOTS):
+                    functions.add((path, first, last, name))
 
     per_file = {}
     in_functions = 0
@@ -152,7 +169,8 @@ def main():
         if last - first + 1 > LONG_FUNCTION:
             long_total += 1
             if count == 0:
-                long_without.append(f"{path.relative_to(CORE)}:{first} {name}")
+                long_without.append(
+                    f"{path.relative_to(LIBRARIES)}:{first} {name}")
 
     assertions = 0
     for source in sources:
@@ -163,9 +181,10 @@ def main():
         sys.exit(f"assert_density: {assertions} assertions in the files but "
                  f"{in_functions} inside counted functions")
 
-    print(f"{'file':40s} functions assertions")
+    print(f"{'file':64s} functions assertions")
     for path, (count, asserts) in sorted(per_file.items()):
-        print(f"{str(path.relative_to(CORE)):40s} {count:9d} {asserts:10d}")
+        print(f"{str(path.relative_to(LIBRARIES)):64s} {count:9d} "
+              f"{asserts:10d}")
     total = len(functions)
     density = assertions / total if total else 0.0
     if args.list:

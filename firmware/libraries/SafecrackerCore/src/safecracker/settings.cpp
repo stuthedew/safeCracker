@@ -24,13 +24,16 @@ constexpr Layer N = Layer::Run;
 //    is in the run layer.
 // Ranges are only what the meaning of the value allows (a sign is +1 or -1,
 // a time is not negative). Register field ranges are checked by the driver.
+// enc_filter is 0 to 31, the AS5600's five filter bits
+// (docs/firmware/sensors.md), so that a wrong value is refused when it is
+// set and not at the next Start.
 const SettingDef kDefs[kKeyCount] = {
     {"lc_cnt_per_mnm", "counts/mN.m", R, false, 0, 1, kMax},
     {"lc_ref_tare", "counts", R, false, 0, INT32_MIN, kMax},
     {"lc_tare_tol", "uN.m", R, false, 0, 0, kMax},
     {"lc_latency_us", "us", R, true, 0, 0, kMax},
     {"enc_latency_us", "us", R, true, 2200, 0, kMax},
-    {"enc_filter", "", R, true, -1, -1, 255},
+    {"enc_filter", "", R, true, -1, -1, 31},
     {"step_sign", "", R, false, 0, -1, 1},
     {"dial_sign", "", R, false, 0, -1, 1},
     {"run_cur_ma", "mA", R, false, 0, 1, kMax},
