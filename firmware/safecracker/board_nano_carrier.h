@@ -61,4 +61,17 @@ constexpr uint8_t kPinFramSelect = D10;
 // above 8 MHz. See docs/firmware/sample-log.md.
 constexpr uint32_t kFramSpiHz = 8000000;
 
+// ---- Motor driver work package (docs/firmware/motor-driver.md)
+// Circuit board drawings v6 of 28 Nov 2026:
+// DRV_STEP on D2, DRV_DIR on D3, DRV_UART on D0/RX, UART_TX on D1/TX
+// through R5 (1 kOhm) to the same line, DRV_DIAG on A2 through R11 (1 kOhm).
+constexpr uint8_t kPinStep = D2;
+constexpr uint8_t kPinDir = D3;
+constexpr uint8_t kPinDriverUartRx = D0;
+constexpr uint8_t kPinDriverUartTx = D1;
+constexpr uint8_t kPinDriverDiag = A2;
+// "Our 2209 drivers utilise 110 mOhm RSENSE resistors"
+// (https://global.bttwiki.com/TMC2209.html).
+constexpr int32_t kDriverSenseMilliohm = 110;
+
 }  // namespace board
