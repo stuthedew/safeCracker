@@ -25,6 +25,8 @@ enum class Fault : uint8_t {
   SelfTest,        // self-test in Resetting or Unholding failed
   Tare,            // tare in Starting too far from the reference tare value
   DriverSettings,  // the driver refused its settings and wrote no register
+  StepGenerator,   // the step pulse generator did not start, or refused a
+                   // move or a speed
   Count
 };
 

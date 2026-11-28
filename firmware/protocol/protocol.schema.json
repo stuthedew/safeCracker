@@ -227,7 +227,7 @@
       "additionalProperties": false
     },
     "evt_fault": {
-      "description": "Fault record: first fault, all fault bits, state, sample number, time, angle, load cell counts. fault none with bits 0: the host sent the abort command and no fault was found. driver_settings: the driver refused its settings and wrote no register",
+      "description": "Fault record: first fault, all fault bits, state, sample number, time, angle, load cell counts. fault none with bits 0: the host sent the abort command and no fault was found. driver_settings: the driver refused its settings and wrote no register. step_generator: the step pulse generator did not start, or refused a move or a speed",
       "type": "object",
       "properties": {
         "t": { "const": "evt" },
@@ -235,7 +235,7 @@
         "fault": { "enum": ["none", "torque_limit", "following_error", "load_cell_data", "encoder",
                             "driver", "driver_comm", "sample_log", "motion_timeout",
                             "stop_button", "reset_reason", "self_test", "tare",
-                            "driver_settings"] },
+                            "driver_settings", "step_generator"] },
         "bits": { "$ref": "#/$defs/uint32", "description": "One bit per fault (faults.h faultBit)" },
         "state": { "$ref": "#/$defs/state_name" },
         "s": { "$ref": "#/$defs/seq" },

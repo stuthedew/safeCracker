@@ -177,6 +177,10 @@ class SimStepper : public safecracker::StepperDriver {
   safecracker::DriverStatus status{};
   safecracker::Status statusResult = safecracker::Status::Ok;
   safecracker::Status configureResult = safecracker::Status::Ok;
+  // The step pulse generator: did it start, does it take a speed, a move.
+  safecracker::Status enableResult = safecracker::Status::Ok;
+  safecracker::Status speedResult = safecracker::Status::Ok;
+  safecracker::Status moveResult = safecracker::Status::Ok;
   int configureCount = 0;
   safecracker::DriverConfig lastConfig{};
 
@@ -188,12 +192,13 @@ class SimStepper : public safecracker::StepperDriver {
     if (configureResult == safecracker::Status::Ok) status.reset = false;
     return configureResult;
   }
-  safecracker::Status doEnable() override { return safecracker::Status::Ok; }
+  safecracker::Status doEnable() override { return enableResult; }
   void doDisable() override {
     running_ = false;
     v_ = 0;
   }
   safecracker::Status doSetSpeed(uint32_t mHz) override {
+    if (speedResult != safecracker::Status::Ok) return speedResult;
     speed_ = mHz / 1000.0;
     return safecracker::Status::Ok;
   }
@@ -202,6 +207,7 @@ class SimStepper : public safecracker::StepperDriver {
     return safecracker::Status::Ok;
   }
   safecracker::Status doMove(int32_t steps) override {
+    if (moveResult != safecracker::Status::Ok) return moveResult;
     if (steps == 0) return safecracker::Status::Ok;
     target_ = round(pos_) + steps;
     dir_ = steps > 0 ? 1 : -1;

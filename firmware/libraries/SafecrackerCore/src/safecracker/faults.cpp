@@ -35,6 +35,8 @@ const char* faultCode(Fault f) {
       return "tare";
     case Fault::DriverSettings:
       return "driver_settings";
+    case Fault::StepGenerator:
+      return "step_generator";
     case Fault::Count:
       break;
   }
