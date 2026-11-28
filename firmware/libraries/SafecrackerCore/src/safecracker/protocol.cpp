@@ -126,6 +126,15 @@ bool parseTrialCmd(const char* op, JsonObjectConst o, Message& m) {
   return false;
 }
 
+// The register address has 7 bits (TMC2209 datasheet, UART datagrams).
+bool parseDriverRegCmd(const char* op, JsonObjectConst o, Message& m) {
+  if (strcmp(op, "driver_reg") != 0) {
+    return false;
+  }
+  m.op = Op::DriverReg;
+  return readInt(o, "reg", m.reg, true) && m.reg >= 0 && m.reg <= 127;
+}
+
 bool parseCmd(JsonObjectConst o, Message& m) {
   if (!o["id"].is<uint32_t>()) {
     return false;
@@ -183,12 +192,7 @@ bool parseCmd(JsonObjectConst o, Message& m) {
     m.op = Op::Settings;
     return true;
   }
-  if (strcmp(op, "driver_reg") == 0) {
-    // The register address has 7 bits (TMC2209 datasheet, UART datagrams).
-    m.op = Op::DriverReg;
-    return readInt(o, "reg", m.reg, true) && m.reg >= 0 && m.reg <= 127;
-  }
-  return parseTrialCmd(op, o, m);
+  return parseDriverRegCmd(op, o, m) || parseTrialCmd(op, o, m);
 }
 
 }  // namespace
