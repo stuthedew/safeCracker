@@ -11,6 +11,8 @@ This note belongs to the Sensors work package (`firmware/README.md`, "Working in
 | AS5600 datasheet | ams, AS5600 datasheet v1-02, 2015-11-13 ([PDF](https://pcbparts.dev/mcp/datasheet/C79815), the copy linked from the JLCPCB part C79815). The design links the same document on [infineon.com](https://www.infineon.com/assets/row/public/documents/24/49/infineon-as5600-datasheet-en.pdf) |
 | Wire.cpp | Espressif Arduino core 3.3.13, the version `sketch.yaml` pins: `libraries/Wire/src/Wire.cpp` ([GitHub](https://github.com/espressif/arduino-esp32/blob/3.3.13/libraries/Wire/src/Wire.cpp)) |
 | Tillaart AS5600 | Rob Tillaart's Arduino AS5600 library, the most used AS5600 driver for Arduino ([AS5600.cpp](https://github.com/RobTillaart/AS5600/blob/master/AS5600.cpp)) |
+| HX711 datasheet | Avia Semiconductor, HX711 datasheet V2.0 ([PDF](https://pcbparts.dev/mcp/datasheet/C43656), the copy linked from the JLCPCB part C43656 that the board uses). The design links a SparkFun copy of the same chip's datasheet ([PDF](https://cdn.sparkfun.com/datasheets/Sensors/ForceFlex/hx711_english.pdf)). The PDF prints µs as "s" in its timing tables; the units below are µs |
+| Klipper HX71x | Klipper's HX711 and HX717 driver, the design's model for this one ([sensor\_hx71x.c](https://github.com/Klipper3d/klipper/blob/master/src/sensor_hx71x.c)) |
 | Board drawings | Controller circuit board drawings v6, 28 Nov 2026 ([drawings](https://claude.ai/artifact/3LPdN7GAFh5cxTuj32mKk3), source `/mnt/project-files/pcb/drawings/gen.py`) |
 
 ## AS5600 dial angle sensor
@@ -52,3 +54,55 @@ Each needs the carrier board, or a bare Nano ESP32 with an AS5600 breakout on A4
 4. **Configuration.** `configure(3)`, then read 0x07 and 0x08: 0x03 in the low 5 bits of 0x07, bit 5 clear, and the low 2 bits of 0x08 clear. Leave the dial still for 2 minutes and check that the angle still updates every read (watchdog off).
 5. **Magnet distance.** `readAgc()` near the middle of 0 to 128 at the chosen magnet gap (p. 20).
 6. **Cable pulled during a jog.** Unplug the Qwiic cable: expect the encoder fault, state Aborted.
+
+## HX711 load cell amplifier
+
+Files: `firmware/libraries/SafecrackerDevices/src/safecracker/devices/hx711.h` and `.cpp`, `firmware/safecracker/target_hx711.h` and `.cpp`, tests in `firmware/host/tests/devices/hx711_test.cpp` with the simulated chip `sim_hx711.h`.
+
+### Decisions
+
+| Decision | Reason and source |
+| --- | --- |
+| `read()` checks DOUT first and sends no pulse while it is high | "When output data is not ready for retrieval, digital output pin DOUT is high ... When DOUT goes to low, it indicates data is ready for retrieval" (HX711 datasheet p. 4). This is the design's step 3, "checks that DOUT is still low". It returns `NotReady` |
+| 24 data pulses plus 1 | 25 pulses select channel A at gain 128 for the next conversion (p. 4, Table 3). Bits come MSB first (p. 4) |
+| Bad sample, check 1: DOUT not high after pulse 25 | "The 25th pulse at PD\_SCK input will pull DOUT pin back to high" (p. 4). Klipper reads DOUT after the extra pulse and calls anything but high a desync (Klipper HX71x, `SAMPLE_ERROR_DESYNC`). Returns `Invalid` |
+| Bad sample, check 3: 800000h or 7FFFFFh | "When input differential signal goes out of the 24 bit range, the output data will be saturated at 800000h (MIN) or 7FFFFFh (MAX)" (p. 4). Returns `Invalid`. The value is still returned, sign-extended |
+| Bad sample, check 2 is the Load cell task's | "The next sample became ready before this read finished" needs the data-ready timestamp and the interrupt, which the task owns. The driver offers `dataReady()` for the task's look at DOUT after it turns the interrupt back on (design, step 5) |
+| Sign extension in the driver | "The output 24 bits of data is in 2's complement format" (p. 4). The design asks for 32-bit sign-extended counts (step 7) |
+| The first 4 samples after `restart()` return `NotReady` | Output settling time is 50 ms at 80 samples/s and 400 ms at 10 samples/s, counted "from power up, reset, input channel change and gain change" (p. 3, Table 2). Both are 4 conversion periods (my arithmetic: 50 ms × 80/s, 400 ms × 10/s). The samples are still clocked out, so the chip's handshake stays normal, and none of them counts for or against the self-test |
+| Self-test: Ok only with at least one good sample and no bad one since the last self-test | It does not touch the pins, so it cannot collide with the Load cell task's read. It reads two counters that the task's reads keep (atomics). One bad sample fails it, as strict as Klipper, which "forever send[s] errors until reset" after one (Klipper HX71x, `hx71x_read_adc`). No sample gives `Timeout`, which is what a missing chip with DOUT held high produces |
+| Each clock pulse's high phase runs with interrupts off | "When PD\_SCK pin changes from low to high and stays at high for longer than 60 µs, HX711 enters power down mode" (p. 5). Klipper disables interrupts around each pulse (`hx71x_raw_read`), and the design does the same (step 3). On the ESP32-S3 a spinlock critical section (`portENTER_CRITICAL`) also masks interrupts on that core (design, Tasks and cores, rules) |
+| 1 µs high, 1 µs low | The datasheet's typical values, 0.2 µs minimum each and 50 µs maximum high (p. 5, T3 and T4). 25 pulses take about 50 µs plus the time of `digitalWrite()` and `digitalRead()` (on-target check 2 measures it) |
+| DOUT read after the falling edge | Klipper does the same. DOUT is valid within 0.1 µs of the rising edge (p. 5, T2) and keeps its bit until the next rising edge (p. 5, Fig. 2) |
+| `begin()` drives RATE high, then holds PD\_SCK high for 1 ms and low again | RATE high selects 80 samples/s with the internal oscillator, which XI tied to ground selects (p. 2, pins 14 and 15; board drawings, frame 7). The board also pulls RATE up through R4. PD\_SCK high for more than 60 µs powers the chip down and low again returns it to normal operation (p. 5). This resets the chip into a known state whatever the firmware did before a restart, and starts the settling time. 1 ms is the shortest `delay()` step and is well over 60 µs. Klipper holds PD\_SCK high until it starts measuring (`command_config_hx71x`) |
+| Pins D6 (DOUT), D7 (PD\_SCK), D9 (RATE) | Board drawings, frames 4 and 7 |
+
+### Known limits of the bad-sample checks
+
+These follow from the datasheet's interface and are pinned by tests, so a change in behaviour shows.
+
+- **A missed clock edge is caught half the time.** If the chip misses one of the 25 edges, it has seen only 24, and DOUT shows the last data bit instead of high. That bit is 1 for about half of all values, and then the sample passes with a value shifted by one bit (test `AMissedEdgeWithLsbOneIsNotCaught`).
+- **An extra clock edge is not caught.** A glitch that the chip sees as two edges shifts the value by one bit, and DOUT is high after pulse 25 as usual (test `AnExtraClockEdgeIsNotCaught`). The chip has then seen 26 pulses, which selects channel B at gain 32 for the next conversion (p. 4, Table 3). Channel B is not connected on this board (board drawings, frame 7), so that next sample reads an open input. The read after it, with 25 pulses, selects channel A again.
+- Both shift the value by a factor of 2, which the torque limit check or the fit would see as a step. The design's checks are Klipper's, and no other check was found in the datasheet or in Klipper. Short PD\_SCK and DOUT traces at layout make both less likely.
+
+### What the tasks must do
+
+- **Start-up:** `GpioHx711Pins::begin()`, then `Hx711::restart()`. Then attach the data-ready interrupt on DOUT's falling edge (design, step 2).
+- **Load cell task, on each notification:** call `read(counts)`.
+  - `Ok`: pass the sample on with `Sampler::onLoadCell(t, Status::Ok, counts, late)`.
+  - `Invalid`: pass it on with its status; the Core counts bad samples (`lc_bad_max`).
+  - `NotReady`: there is no sample. Do not call `onLoadCell`. It comes from a notification while DOUT is already high again, or from the 4 settling samples after `restart()`.
+  - After the read: clear the notification, turn the interrupt back on, then `dataReady()`. True means the next sample became ready during the read: mark the sample just read as bad (check 2) and read the next one at once with a late timestamp (design, step 5).
+- **Procedure task:** `selfTest()` in Resetting and Unholding (already in the Core). Its result covers the samples since the previous self-test, so the two calls must be at least one conversion period apart, 12.5 ms at 80 samples/s. The Core's 250 ms in Resetting meets that.
+- **Do not call `read()` from two tasks.** The settling counter is the Load cell task's alone.
+
+### On-target checks
+
+Each needs the carrier board with the HX711 and a load cell connected.
+
+1. **Sample rate.** Count data-ready interrupts for 10 s. Expect about 800, 80 samples/s with the internal oscillator (p. 4, "typically ... 80SPS"). Record the measured rate: the design's timing numbers use 80.
+2. **Read time.** Time 1,000 reads with `esp_timer_get_time()`. Expect about 50 to 70 µs. Check on a logic analyser that PD\_SCK is never high for more than 50 µs, with Wi-Fi and USB traffic running.
+3. **Sign.** Push the load cell arm one way, then the other. The counts change in opposite directions around the tare value.
+4. **Saturation.** Disconnect one signal wire of the load cell (J3). Expect samples at 800000h or 7FFFFFh reported as bad, and the load cell fault after `lc_bad_max` of them in a row.
+5. **No chip.** With the HX711's DOUT held high (or the chip unpowered), expect no samples and a self-test failure with `Timeout`.
+6. **Reset.** After `begin()`, the first 4 samples are discarded and the 5th is within the noise of the values 1 s later.

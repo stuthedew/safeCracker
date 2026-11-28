@@ -39,4 +39,12 @@ constexpr uint8_t kPinI2cScl = A5;
 // (AS5600 datasheet v1-02, p. 12).
 constexpr uint32_t kI2cClockHz = 400000;
 
+// HX711 load cell amplifier U5 (board drawings v6, frames 4 and 7): DOUT on
+// D6, PD_SCK on D7, RATE on D9 with the 10 kOhm pull-up R4. XI is grounded,
+// so the internal oscillator runs: RATE high = 80 samples/s (HX711
+// datasheet V2.0, p. 2).
+constexpr uint8_t kPinHxDout = D6;
+constexpr uint8_t kPinHxSck = D7;
+constexpr uint8_t kPinHxRate = D9;
+
 }  // namespace board
