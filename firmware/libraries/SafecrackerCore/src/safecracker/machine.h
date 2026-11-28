@@ -80,7 +80,9 @@ constexpr int64_t kDriverPollUs = 1000000;  // driver status poll, 1 s
 // data" (datasheet, Table 2). 250 ms is 20 samples and 15 cycles of 60 Hz
 // mains. No source gives the length itself (judgment): Klipper has no
 // start-up check of its load cell, only a 10 s diagnostic run by hand
-// (load_cell.py, LOAD_CELL_DIAGNOSTIC).
+// (load_cell.py, LOAD_CELL_DIAGNOSTIC). Prusa's MK4 self-test waits 200 ms
+// for new load cell samples (selftest_loadcell.cpp); its noise window is a
+// 5 s countdown (selftest_MK4.cpp).
 constexpr int64_t kSelfTestUs = 250000;
 // Tare: the mean of one second of samples, as Klipper's LOAD_CELL_TARE
 // takes it (load_cell.py, avg_counts: num_samples is the samples per
