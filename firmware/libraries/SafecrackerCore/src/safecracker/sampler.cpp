@@ -96,6 +96,7 @@ void Sampler::onEncoder(int64_t tUs, Status st, uint16_t counts) {
   const int32_t syncMdeg = syncMdeg_;
   lock_.unlock();
   angleMdeg_.store(mdeg);
+  encCounts_.store(counts);
   lastEncUs_ = tUs;
   haveEnc_ = true;
 

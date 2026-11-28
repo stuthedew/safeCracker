@@ -207,6 +207,23 @@ Two library tasks outrank the Encoder and Load cell tasks: the step generator, w
 
 Events flow one way. The load cell amplifier's data-ready interrupt notifies the Load cell task. The Load cell, Encoder and Communication tasks post events (sample result, fault, command) to the Procedure task's event queue. The Procedure task is the only code that changes state or commands the motor, with one exception: the task that detects a fault stops the step pulses and disables the driver itself (see Faults and stop).
 
+### Procedure and Communication tasks as built (28 Nov)
+
+The Procedure task and the Communication task are in the firmware. The Encoder, Load cell and Storage tasks wait for the sensor drivers to be connected. None of this has run on a board; the [firmware README](https://github.com/stuthedew/safeCracker/blob/main/firmware/README.md) lists the on-target checks.
+
+| Detail | Choice | Source |
+| --- | --- | --- |
+| How the Communication task reaches the state machine | It hands the Procedure task one call at a time and waits until the call has run. The Procedure task takes at most one call between two passes of the state machine, so the active-object rule above holds: one task owns the state machine and handles one event at a time. Only the lower-priority caller waits, for at most one pass | lwIP, the network stack under this firmware, reaches its own thread the same way: `tcpip_callback_wait()` "Sends a message to TCPIP thread to call a function. Caller thread blocks until the function returns" ([lwIP, tcpip.c](https://github.com/lwip-tcpip/lwip/blob/master/src/api/tcpip.c)) |
+| How lines reach the host | The state machine writes each line into a queue and never waits. The Communication task sends them. The queue is a FreeRTOS message buffer, which is made for one writer and one reader | It "assumes there is only one task or interrupt that will write to the buffer (the writer), and only one task or interrupt that will read from the buffer (the reader)", and "The calling task will never block if xTicksToWait is zero" ([message\_buffer.h](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/main/include/message_buffer.h)) |
+| A full queue | The line is dropped and counted. The host fills a gap in the samples with `resend` | ArduPilot does the same with a telemetry message that does not fit its transmit space, and counts it: `HAVE_PAYLOAD_SPACE` and `out_of_space_to_send_count` ([GCS.h](https://github.com/ArduPilot/ardupilot/blob/master/libraries/GCS_MAVLink/GCS.h)). ESPHome logs "%s dropped, TCP buffer full" ([api\_connection.cpp](https://github.com/esphome/esphome/blob/dev/esphome/components/api/api_connection.cpp)) |
+| A long answer | `resend` can ask for 800 samples. At the 66 bytes of an average sample line in the laptop tests, plus 5 bytes each in the queue, that is about 57 kB, seven times what the queue holds (my arithmetic). The state machine sends them in portions: one portion with the request and one on each later pass, each ending when the queue has only its reserve left or after 1 ms. The reserve is half the queue, kept for the answer to a message that arrives meanwhile. Live samples can arrive between the portions, and each line carries its sequence number | ArduPilot streams a requested parameter list the same way: per loop it sends what fits `txspace()`, may "use at most 30% of bandwidth on parameters", and stops with "don't use more than 1ms sending blocks of parameters" ([GCS\_Param.cpp](https://github.com/ArduPilot/ardupilot/blob/master/libraries/GCS_MAVLink/GCS_Param.cpp)). ESPHome sends its list of entities in batches, and a pass "stops early on a refused send and resumes next loop pass" (api\_connection.cpp, `process_iterator_batch_`) |
+| Queue size | 8,192 bytes. It must hold the longest answer to one message: `hello` with the settings, 2,651 bytes in 36 lines today. A laptop test fails when the answer no longer fits. Above that bound the size is judgment: a larger queue only means fewer live samples dropped while the Communication task is held up | Next power of two above the TCP send buffer the queue empties into, 5,744 bytes (`CONFIG_LWIP_TCP_SND_BUF_DEFAULT` in the Nano ESP32's `sdkconfig.h`). ArduPilot counts at most the same figure of transmit space in one loop: `MIN(_port->txspace(), 8192U)` (GCS.h) |
+| Flash mutex | A FreeRTOS mutex with priority inheritance, not recursive. A robot setting sent while an image is written is refused with `updating`, because the update holds the mutex and saving the setting would take it a second time | "Mutexes created using this function can be accessed using the xSemaphoreTake() and xSemaphoreGive() macros. The xSemaphoreTakeRecursive() and xSemaphoreGiveRecursive() macros must not be used" ([semphr.h](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/main/include/semphr.h)) |
+| Stack of each task | 8,192 bytes, the stack of the Arduino loop task that ran the same code before (`CONFIG_ARDUINO_LOOP_STACK_SIZE` in `sdkconfig.h`). A build with the log level at Info reports the unused stack of both tasks every 10 s | The on-target check records the figures, and they set the sizes when the sensor tasks are added |
+| A host that stops reading | The Arduino core's `NetworkClient::write` tries 10 times with a 1 s wait each, then closes the connection (`WIFI_CLIENT_MAX_WRITE_RETRY`, `WIFI_CLIENT_SELECT_TIMEOUT_US`). The Communication task can be held for those 10 s. The Procedure task runs on: motion commanded by the host stops at the 0.5 s heartbeat timeout, and a run carries on | [NetworkClient.cpp](https://github.com/espressif/arduino-esp32/blob/master/libraries/Network/src/NetworkClient.cpp), read in version 3.3.13 |
+
+Two points differ from the task table above until the sensor tasks exist. The Procedure task makes one pass every millisecond instead of waking on each event, because the simulated sensors are still read inside the pass. The Communication task also runs every millisecond.
+
 ## Motion and sampling timing
 
 The load cell amplifier (HX711) sets the pace at 80 samples/s. Each sample gets its timestamp in the interrupt service routine, its dial angle from the two nearest encoder samples, and a torque limit check before anything else happens. No flash memory is touched while the motor turns.
@@ -259,7 +276,7 @@ The driver for this chip is written (28 Nov). Its [design note](https://github.c
 - The Load cell task compares each raw sample with the limit, as integers, before pairing or logging.
 - The check is two-sided: it takes the distance of the sample from the reference tare value, in either direction. One load cell carries both directions ([one-load-cell review](https://claude.ai/artifact/G86qf3kXFi3g3Z5kmbzMKD)).
 - The reference tare value is the load cell's zero-force reading stored at calibration, a robot setting. Klipper's load cell probe works the same way. Its `force_safety_limit` is described as "The safe limit for probing force relative to the reference\_tare\_counts on the load\_cell. The default is +/-2Kg.", and `reference_tare_counts` is "the baseline tare value that is set by LOAD\_CELL\_CALIBRATE" ([Klipper configuration reference](https://www.klipper3d.org/Config_Reference.html), [Klipper load cell](https://www.klipper3d.org/Load_Cell.html)).
-- The limit is therefore active whenever the driver is enabled, in Manual mode as well as in a run. The tare taken in the Starting state sets only the zero of the logged torque, so a bad tare cannot move the limit. Starting refuses to go on if that tare is further from the reference tare value than a set amount (my reasoning).
+- The limit is therefore active whenever the driver is enabled, in Manual mode as well as in a run. The tare taken in the Starting state sets only the zero of the logged torque, so a bad tare cannot move the limit. Starting refuses to go on if that tare is further from the reference tare value than a set amount (see Load cell health checks).
 - Over the limit, it calls FastAccelStepper's `forceStopAndNewPosition()`: "No further step will be issued" ([FastAccelStepper.h](https://github.com/gin66/FastAccelStepper/blob/master/src/FastAccelStepper.h)). Plain `forceStop()` lets the stepper "stop within approx. 20ms" (same file), which is longer than F6 allows. The Load cell task then disables the driver itself (see Fault reaction in Faults and stop).
 - That call discards the library's step position. The dial angle always comes from the encoder, so nothing is lost.
 - Reaction time to a measured value is one sample period, 12.5 ms, plus the read. The dial travels 0.045° in that time at 1 dial number per second (my arithmetic). The amplifier's own response time comes on top (see load cell latency above): 50 ms would add 0.18° (my arithmetic).
@@ -272,6 +289,34 @@ At 1 rev/s the dial travels 4.5° in one sample period, and at 2.4 rev/s it trav
 Neither of the two limits the first impact, which comes from the inertia of the moving parts (my reasoning). Speed is the only protection there, so the maximum dial speed is a setting. The torque logs cannot give its upper bound: an impact lasts about 0.1 to 0.5 ms, and the load cell samples every 12.5 ms. The bound is calculated from the gripper's stiffness once the gripper is designed ([dial speeds document](https://claude.ai/artifact/PdmwYNfszf2C1TBCoD49bp), limit 4).
 
 Any move that is expected to end at a hard stop, such as the final turn of a trial combination, runs at the measurement feed rate. The speed of each phase is a setting.
+
+### Load cell health checks (28 Nov)
+
+Stuart asked for the best-practice checks of the load cell, and of raw sensor data in general, and agreed to them on 28 Nov ("Agree with best practice").
+
+**Evidence.** Two functional-safety standards give the same list of sensor checks, each with the share of faults it can find (its diagnostic coverage): IEC 61508-2 Table A.14, "Sensors" ([IS/IEC 61508-2:2000](https://law.resource.org/pub/in/bis/S05/is.iec.61508.2.2000.pdf)), and ISO 26262-5:2018 Table D.9 (listed by [Microchip](https://onlinedocs.microchip.com/oxy/GUID-19E56E84-992B-48CE-9AA5-0B6DAB59D2D6-en-US-1/GUID-90F02565-0E6C-4997-ADA4-ADE0CDE34715.html)). Load cell makers' fault guides say which beam-cell fault each symptom points to.
+
+| Check | Coverage | Beam-cell fault it finds | In the firmware |
+| --- | --- | --- | --- |
+| Valid range | Low ("Sensor valid range", ISO 26262-5) | A broken wire: "Scale reads overload, incorrect or not at all" points to bridge integrity ([VPG TN VPGT-08](https://docs.ampnuts.ru/eevblog.docs/VPG/vpgt-docs/11867.pdf), test 3) | A saturated sample is invalid (Reading the load cell amplifier) |
+| Data on time | Low to medium ("Failure detection by on-line monitoring", both standards) | Amplifier stopped | Sample age and the self-test |
+| Zero against calibration | Medium ("Sensor rationality check", ISO 26262-5) | Overload: "Changes in Zero Balance usually occur if the load cell has been permanently deformed by overloading" (VPG, test 1) | The tare check in Starting, limit below |
+| Noise against a limit | Medium (same) | Leakage from moisture, which gives "unstable/unreliable readings" (VPG, test 2) | The noise check in Starting, below |
+| Known test input | High ("Test pattern", both standards) | A change of gain in the cell, the cable or the amplifier. For strain gauges this is shunt calibration, the "industry accepted method of in field calibration" ([PCB TN-9](https://www.pcb.com/techsupport/docs/ftq/TN-9-0202_Shunt_Calibration.pdf)) | Needs a resistor and a switch on the circuit board. Sent to the circuit board work |
+
+Klipper's load cell code has the first and third kinds: it warns when a tare is "more than 2% away from 0" of the converter's range and refuses a calibration reading that is saturated or "the same" as the tare ([load\_cell.py](https://github.com/Klipper3d/klipper/blob/master/klippy/extras/load_cell.py)).
+
+**Noise check in Starting.**
+
+- Window: the 80 samples of the 1 s tare, with the driver enabled, so the noise includes the driver's. One second is 60 cycles of 60 Hz mains, a whole number of cycles as in Klipper's tare ("Collect 4 x 60hz power cycles of data to average across power noise", [load\_cell\_probe.py](https://github.com/Klipper3d/klipper/blob/master/klippy/extras/load_cell_probe.py)).
+- Figure: the RMS of the samples about a fitted straight line, so slow creep does not count as noise.
+- Limit: 0.11 mN·m RMS, the noise per sample that the reading calculation assumes (What ends a reading). It is the robot setting `lc_noise_lim_unm`, default 110 µN·m, replaced by the measured noise once phase 1 bench data exist.
+- Decision rule: guarded rejection. A noise figure from n samples has a relative standard uncertainty of about 1/√(2(n − 1)) (GUM 4.3.2, [JCGM 100:2008](https://www.bipm.org/documents/20126/2071204/JCGM_100_2008_E.pdf)), 8% for 80 samples. Starting refuses only when the figure exceeds the limit by twice that, 1.16 times the limit. JCGM 106 describes the rule: "Such a guarded rejection decision rule is often employed when one wants clear evidence that a limit has been exceeded prior to taking a negative action" ([JCGM 106:2012](https://www.bipm.org/documents/20126/2071204/JCGM_106_2012_E.pdf), 8.3.3), with the guard band "w = U = 2u" as its common choice (8.3.2.3). Its real-world cost: a run can start with noise up to 16% over the limit. The readings' own shape checks still apply to each reading.
+- Fault: `lc_noise`, with the figure and the limit in the fault record.
+
+**Limit of the tare check (`lc_tare_tol`).** It is the zero drift the load cell's datasheet allows between calibration and a run: the zero temperature coefficient times the room's temperature swing, plus creep, as a torque at the arm. For the TAL221 that is "temperature coefficient of ZERO ± 0.1 %FS/10℃" and "creep ± 0.05 %FS/3min" ([TAL221 datasheet](https://cdn.components.ru/media/PDF/2459570.pdf)). For the 500 g cell on the 82 mm arm, full scale is 0.40 N·m, so a 10 °C swing gives 0.15% of it, 0.6 mN·m (my arithmetic). A larger shift points to damage: Interface reads a zero offset of 10% to 20% of rated output as "an indication of probable overload" ([Interface troubleshooting guide](https://www.interfaceforce.com/wp-content/uploads/Trouble-Shooting-Guide.pdf), 2.1). The setting is entered at calibration from the datasheet of the cell fitted.
+
+**Gain.** No check here finds a loss of gain, and the torque limit would then trip late by the same factor. Shunt calibration finds it. PCB's formula for the resistor is Rcal = 25000 × Rb / (Output FS × Lcal), with Lcal in % of capacity (PCB TN-9). For the TAL221's 1000 Ω output resistance and 0.7 mV/V at 50% of capacity that is about 714 kΩ (my arithmetic).
 
 ### Following error
 
@@ -619,6 +664,7 @@ The latch is the firmware's own because the library's does not hold. After a for
 | Driver settings refused | Procedure task, in Starting and in Clearing | The driver checks every value before it writes a register ([motor driver note](https://github.com/stuthedew/safeCracker/blob/main/docs/firmware/motor-driver.md)). What is left after the checks at entry: two SpreadCycle values that the datasheet rules out together, where one of them is the chip's own value and the chip had not answered since start-up when the other was set, or where both were stored by a firmware older than the check at entry; or a stored run current above the driver's full scale | Abort with `driver_settings`. No register was written. The fault returns at Clear until the setting is changed, and robot settings change in Aborted |
 | Step generator fault | Procedure task | The step pulse generator did not get its RMT channel or its pulse counter at start-up, so the driver cannot be enabled, or it refuses a move or a speed that the firmware asks for ([motor driver note](https://github.com/stuthedew/safeCracker/blob/main/docs/firmware/motor-driver.md), What the tasks must do, item 1) | Abort with `step_generator`. The cause is in the firmware or its set-up, not in the wiring, so it is kept apart from the driver communication fault |
 | FRAM fault | Load cell task | A write that fails its check | Abort, because F9 no longer holds |
+| Load cell zero or noise out of limit | Procedure task, in Starting | The tare further from the reference tare value than `lc_tare_tol` (`tare`), or the noise figure over 1.16 times `lc_noise_lim_unm` (`lc_noise`). See Load cell health checks | Abort |
 | Motion timeout | Procedure task | A move that runs longer than its expected time plus a margin | Abort |
 | Hardware Stop button | Procedure task, on every pass and in every state | The motor supply behind the button's contact, measured on pin A0, is below its threshold. While the driver is enabled, also: pin D8 reads the driver's EN line high while the firmware drives it low ([circuit board document](https://claude.ai/artifact/TYr7gVWuGocac9M3DFAktv)) | The button has already opened the enable line and the motor supply in hardware. It is a latching button, so both stay open until you release it (circuit board document). Abort, so that the state is latched and shown |
 | Watchdog reset, panic or brownout | Next power-up | `esp_reset_reason()` | Initial state is Aborted (see State machine) |
@@ -1016,6 +1062,7 @@ The simulator's TCP stream stands for the USB port, so it answers Improv packets
 
 - The Encoder, Load cell and Procedure tasks never call a network function. They put samples and events in queues.
 - The Communication task, on core 0, empties those queues. If the host is slow or away, live samples are dropped from the queue to the host, never from the FRAM log.
+- Built on 28 Nov for the Procedure and Communication tasks (see Procedure and Communication tasks as built).
 - The host fills any gap afterwards with the `resend` message or a download (see Data logging).
 
 ## Firmware update
@@ -1144,9 +1191,10 @@ The update code is written and tested on the laptop. The robot's side compiles a
 | Rollback is not possible | `esp_ota_mark_app_invalid_rollback_and_reboot()` returns when "flash does not have valid firmware in passive partition". The firmware then carries on unconfirmed and does not try again | esp\_ota\_ops.h |
 | What the host is told | An `update` event. Phases: `start`, `receiving` with a percentage every 10%, `written`, `failed` with the reason. After each `hello`: `status`, with the last result (`none`, `pending`, `confirmed`, `rolled_back`), whether the firmware has an update key (`key`) and that key's fingerprint (`key_id`) | The phases follow the library's callbacks: `onPrepare`, `onProgress`, `onEnd` and `onError` (ArduinoOTA.h). The `status` result follows the standard device-management object for firmware update, which keeps a State and an Update Result that "Contains the result of downloading or updating the firmware", with values such as "1: Firmware updated successfully" and "8: Firmware update failed" ([OMA LwM2M object 5](https://github.com/OpenMobileAlliance/lwm2m-registry/blob/prod/5.xml)). `pending` and `rolled_back` are ESP-IDF's image states `ESP_OTA_IMG_PENDING_VERIFY` and `ESP_OTA_IMG_INVALID` ([ESP-IDF OTA](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/system/ota.html)). `key` and `key_id` have no counterpart in those sources; they let the dashboard check that it holds the matching signing key before it sends an image |
 | The library's own mDNS announcement | Turned off with `setMdnsEnabled(false)`, so that only the firmware's own code sets the robot's host name and service | `ArduinoOTA.begin()` starts an announcement by default (ArduinoOTA.cpp) |
-| The check "all its tasks run" | True for now, because this build has one task. Each FreeRTOS task will report in when the tasks exist | Step 6 |
+| The check "all its tasks run" | The Procedure task has made at least one pass since start-up. The Encoder and Load cell tasks will report in the same way when they exist | Step 6 |
+| An update the state machine refuses | The library's `onPrepare` callback cannot refuse an update, and the state can change between the invitation and that callback. If the state machine does not take the flash mutex there, the firmware calls `Update.abort()` in the next callback, `onStart`. Nothing is written, and the host is told `failed` | `onStart` runs after `Update.begin()` and before the first byte is received (ArduinoOTA.cpp, `_runUpdate()`); `abort()` sets the updater's progress and size to 0 ([Updater.cpp](https://github.com/espressif/arduino-esp32/blob/master/libraries/Update/src/Updater.cpp), `_reset()`), `isFinished()` is `_progress == _size` (Update.h), and the receive loop runs only `while (!_updater->isFinished() && client.connected())` |
 
-While an image is received, the library does not return to the firmware's main loop (`_runUpdate()` in ArduinoOTA.cpp), so nothing else runs for that time. That is acceptable because the motor driver is disabled in Idle, Stopped and Aborted.
+While an image is received, the library does not return to its caller (`_runUpdate()` in ArduinoOTA.cpp). The caller is the Communication task, so no host command is read for that time. The Procedure task runs on and still reads the Stop button. The motor driver is disabled in Idle, Stopped and Aborted.
 
 ### Update signature (28 Nov)
 
@@ -1733,6 +1781,16 @@ Devices whose firmware or software solves a problem close to one of the robot's.
 - [PX4, ULog file format](https://github.com/PX4/PX4-Autopilot/blob/main/docs/en/dev_log/ulog_file_format.md)
 - [ArduPilot, LogStructure.h](https://github.com/ArduPilot/ardupilot/blob/master/libraries/AP_Logger/LogStructure.h)
 
+### Added with the FreeRTOS tasks of 28 Nov
+
+- [lwIP, tcpip.c](https://github.com/lwip-tcpip/lwip/blob/master/src/api/tcpip.c)
+- [FreeRTOS kernel, message\_buffer.h](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/main/include/message_buffer.h)
+- [FreeRTOS kernel, semphr.h](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/main/include/semphr.h)
+- [ArduPilot, GCS.h](https://github.com/ArduPilot/ardupilot/blob/master/libraries/GCS_MAVLink/GCS.h)
+- [ArduPilot, GCS\_Param.cpp](https://github.com/ArduPilot/ardupilot/blob/master/libraries/GCS_MAVLink/GCS_Param.cpp)
+- [Arduino core for ESP32, NetworkClient.cpp](https://github.com/espressif/arduino-esp32/blob/master/libraries/Network/src/NetworkClient.cpp)
+- [Arduino core for ESP32, Updater.cpp](https://github.com/espressif/arduino-esp32/blob/master/libraries/Update/src/Updater.cpp)
+
 ### Added with the source research of 28 Nov
 
 Sources cited in the text above that this list did not have yet.
@@ -1825,3 +1883,12 @@ Sources cited in the text above that this list did not have yet.
 - [Mender Hub, rollback because Wi-Fi was not yet available](https://hub.mender.io/t/mender-2-0-update-failure-because-wifi-network-not-immediately-available/711)
 - [ISO 13849-2:2003 preview, validation](https://cdn.standards.iteh.ai/samples/36180/619aa11b44cd4cd097aeea8cef3ccb5f/ISO-13849-2-2003.pdf)
 - [littlefs, lfs\_emubd.h](https://github.com/littlefs-project/littlefs/blob/master/bd/lfs_emubd.h)
+- [IS/IEC 61508-2:2000, Table A.14 Sensors](https://law.resource.org/pub/in/bis/S05/is.iec.61508.2.2000.pdf)
+- [Microchip, ISO 26262-5:2018 safety mechanisms, Table D.9 Sensors](https://onlinedocs.microchip.com/oxy/GUID-19E56E84-992B-48CE-9AA5-0B6DAB59D2D6-en-US-1/GUID-90F02565-0E6C-4997-ADA4-ADE0CDE34715.html)
+- [VPG Transducers, Technical Note VPGT-08, Load Cell Troubleshooting](https://docs.ampnuts.ru/eevblog.docs/VPG/vpgt-docs/11867.pdf)
+- [Interface, Troubleshooting Guide](https://www.interfaceforce.com/wp-content/uploads/Trouble-Shooting-Guide.pdf)
+- [PCB Piezotronics, TN-9 Shunt Calibration of a Strain Gage Sensor](https://www.pcb.com/techsupport/docs/ftq/TN-9-0202_Shunt_Calibration.pdf)
+- [TAL221 datasheet](https://cdn.components.ru/media/PDF/2459570.pdf)
+- [JCGM 100:2008 (GUM), Evaluation of measurement data](https://www.bipm.org/documents/20126/2071204/JCGM_100_2008_E.pdf)
+- [JCGM 106:2012, measurement uncertainty in conformity assessment](https://www.bipm.org/documents/20126/2071204/JCGM_106_2012_E.pdf)
+- [Klipper, load\_cell.py](https://github.com/Klipper3d/klipper/blob/master/klippy/extras/load_cell.py) and [load\_cell\_probe.py](https://github.com/Klipper3d/klipper/blob/master/klippy/extras/load_cell_probe.py)

@@ -693,6 +693,20 @@ TEST(Faults, EncoderReadErrorAndStuckEncoderTask) {
   }
 }
 
+TEST(Sampling, TheEncodersOwnReadingIsKeptFromTheLastGoodRead) {
+  Rig r;
+  r.toIdle();
+  // A quarter turn by hand, with the driver disabled.
+  r.w().dialOffsetDeg = 90.0;
+  r.w().runMs(2);
+  EXPECT_EQ(r.w().sampler.encCounts(), sim::kEncoderCounts / 4);
+  // A failed read leaves the last good reading in place.
+  r.w().angle.readResult = safecracker::Status::Timeout;
+  r.w().dialOffsetDeg = 180.0;
+  r.w().runMs(2);
+  EXPECT_EQ(r.w().sampler.encCounts(), sim::kEncoderCounts / 4);
+}
+
 TEST(Faults, DriverFlagsAndCommunication) {
   {
     Rig r;
@@ -1039,6 +1053,75 @@ TEST(Sampling, EverySampleIsNumberedLoggedAndResendable) {
   r.w().capture.lines.clear();
   r.w().send("{\"t\":\"resend\",\"from\":" + std::to_string(prev - 9) + "}");
   EXPECT_EQ(r.w().capture.lines.size(), 10u);
+}
+
+// Counts the sample lines in the capture and checks that their sequence
+// numbers follow on from `next`.
+static int countSamplesFrom(Rig& r, int64_t& next) {
+  int n = 0;
+  JsonDocument d;
+  for (const std::string& line : r.w().capture.lines) {
+    if (deserializeJson(d, line) != DeserializationError::Ok || d["t"] != "d") {
+      continue;
+    }
+    EXPECT_EQ(d["s"].as<int64_t>(), next);
+    ++next;
+    ++n;
+  }
+  r.w().capture.lines.clear();
+  return n;
+}
+
+TEST(Sampling, AResendGoesOutInPortionsTheLinkHasRoomFor) {
+  Rig r;
+  r.toIdle();
+  r.w().runMs(4000);
+  r.w().loadCellRuns = false;  // no live samples between the portions
+  JsonDocument newest;
+  ASSERT_TRUE(r.last("d", nullptr, newest));
+  const int64_t last = newest["s"].as<int64_t>();
+  ASSERT_GE(last, 300);
+  r.w().capture.lines.clear();
+  // The queue as it is on the robot: empty, one byte less than its storage.
+  const size_t queue = safecracker::kOutboundQueueBytes - 1;
+  r.w().capture.roomBytes = queue;
+  int64_t next = last - 299;
+  r.w().send("{\"t\":\"resend\",\"from\":" + std::to_string(next) + "}");
+  // The first portion follows the request and leaves the reserve free.
+  int sent = countSamplesFrom(r, next);
+  EXPECT_GT(sent, 10);
+  EXPECT_LT(sent, 300);
+  EXPECT_GE(r.w().capture.roomBytes, safecracker::kAnswerReserveBytes);
+  // A full link gets nothing more.
+  r.w().runMs(1);
+  EXPECT_EQ(countSamplesFrom(r, next), 0);
+  // The sending task empties the queue once a millisecond. Every sample
+  // arrives once and in order.
+  int passes = 0;
+  for (; sent < 300 && passes < 100; ++passes) {
+    r.w().capture.roomBytes = queue;
+    r.w().runMs(1);
+    sent += countSamplesFrom(r, next);
+    EXPECT_GE(r.w().capture.roomBytes, safecracker::kAnswerReserveBytes);
+  }
+  EXPECT_EQ(sent, 300);
+  EXPECT_GT(passes, 2);
+  EXPECT_EQ(next, last + 1);
+}
+
+TEST(Sampling, AHelloEndsAResendInCourse) {
+  Rig r;
+  r.toIdle();
+  r.w().runMs(4000);
+  r.w().loadCellRuns = false;
+  r.w().capture.roomBytes = safecracker::kOutboundQueueBytes - 1;
+  r.w().send("{\"t\":\"resend\",\"from\":0}");
+  r.w().capture.roomBytes = SIZE_MAX;
+  r.w().send("{\"t\":\"hello\",\"proto\":1}");
+  r.w().capture.lines.clear();
+  r.w().runMs(5);
+  int64_t next = 0;
+  EXPECT_EQ(countSamplesFrom(r, next), 0);
 }
 
 TEST(Sampling, SamplesAfterAReversalAreMarkedNotForFitting) {

@@ -4,8 +4,10 @@
 // The image is received by the ArduinoOTA library of the Arduino core. The
 // decisions are in the Core, where they are tested on the host: UpdateGuard
 // decides whether a new image is kept, and the Machine decides when an
-// update may begin. Nothing in this file has run on a board;
-// firmware/README.md lists the on-target checks.
+// update may begin. The image is received on the Communication task; every
+// call to the Machine runs on the Procedure task (MachineCalls). Nothing in
+// this file has run on a board; firmware/README.md lists the on-target
+// checks.
 #pragma once
 
 #include <Arduino.h>
@@ -69,7 +71,7 @@ inline const char* otaErrorName(ota_error_t e) {
 
 class OtaUpdate {
  public:
-  OtaUpdate(safecracker::Machine& machine, safecracker::UpdateGuard& guard,
+  OtaUpdate(MachineCalls& machine, safecracker::UpdateGuard& guard,
             safecracker::Lockable& flashMutex)
       : machine_(machine), guard_(guard), flashMutex_(flashMutex) {}
 
@@ -98,7 +100,21 @@ class OtaUpdate {
     // (design, "Update signature"). onPrepare runs "before the updater
     // begins receiving data" (ArduinoOTA.h), so before the first flash
     // write.
-    ArduinoOTA.onPrepare([this]() { (void)machine_.updateBegin(); });
+    //
+    // The state machine can leave Idle between the last look at
+    // updateAllowed() and this call, on its own task. It then refuses, and
+    // the update is called off in onStart, which runs after the updater's
+    // begin() and before any byte is received. After abort() the updater
+    // has no size left and counts as finished (Update.h, isFinished():
+    // "_progress == _size"), so ArduinoOTA's receive loop does not run and
+    // nothing is written. Its end() then fails, and ArduinoOTA reports an
+    // end error (ArduinoOTA.cpp, _runUpdate).
+    ArduinoOTA.onPrepare([this]() { begun_ = machine_.updateBegin(); });
+    ArduinoOTA.onStart([this]() {
+      if (!begun_) {
+        Update.abort();
+      }
+    });
     ArduinoOTA.onProgress([this](unsigned int done, unsigned int total) {
       machine_.updateProgress(done, total);
     });
@@ -126,15 +142,16 @@ class OtaUpdate {
     return safecracker::updateResultName(guard_.result());
   }
 
-  // On every pass of the main loop. While an image is received this call
-  // does not return, which is acceptable because the driver is disabled.
-  void service(bool wifiOnline) {
-    confirmOrRollBack(wifiOnline);
+  // On every pass of the Communication task. While an image is received
+  // this call does not return; the Procedure task carries on.
+  // `updateAllowed` is the Machine's updateAllowed() as the Procedure task
+  // last saw it, and `procedureRan` says that task has made a full pass.
+  void service(bool wifiOnline, bool updateAllowed, bool procedureRan) {
+    confirmOrRollBack(wifiOnline, procedureRan);
     // The update service exists only while an update may begin. Outside
     // Idle, Stopped and Aborted its port is closed, so an invitation is not
     // kept for later.
-    if (SAFECRACKER_UPDATE_KEY == 0 || !wifiOnline ||
-        !machine_.updateAllowed()) {
+    if (SAFECRACKER_UPDATE_KEY == 0 || !wifiOnline || !updateAllowed) {
       stop();  // a firmware built without the key takes no update over Wi-Fi
       return;
     }
@@ -153,11 +170,12 @@ class OtaUpdate {
     }
   }
 
-  void confirmOrRollBack(bool wifiOnline) {
-    // This build has one task, the loop that calls this function, so
-    // "every task has run" is true here. Each FreeRTOS task will report in
-    // when the tasks exist.
-    const safecracker::UpdateChecks checks{settingsReadable_, true, wifiOnline};
+  void confirmOrRollBack(bool wifiOnline, bool procedureRan) {
+    // "Every task has run": this call is the Communication task running,
+    // and the Procedure task reports its first full pass. The Encoder and
+    // Load cell tasks will report in when they exist.
+    const safecracker::UpdateChecks checks{settingsReadable_, procedureRan,
+                                           wifiOnline};
     const safecracker::UpdateVerdict verdict = guard_.tick(checks);
     if (verdict == safecracker::UpdateVerdict::Confirm) {
       flashMutex_.lock();
@@ -181,11 +199,12 @@ class OtaUpdate {
     }
   }
 
-  safecracker::Machine& machine_;
+  MachineCalls& machine_;
   safecracker::UpdateGuard& guard_;
   safecracker::Lockable& flashMutex_;
   bool settingsReadable_ = false;
   bool running_ = false;
+  bool begun_ = false;
   bool rollBackFailed_ = false;
 };
 

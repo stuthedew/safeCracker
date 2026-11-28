@@ -11,8 +11,9 @@ Status, step by step:
 | 1 | Checkpoint record, two copies, CRC-32 in the Core | Merged (PR #56) |
 | 2 | Run file in flash and the save sequence (ring, file, checkpoint, ring mark) | Merged (PR #63) |
 | 3 | Resume decision with a named reason for every failure | Merged (PR #67). Dial moved during the cut: Set zero, then resume (Stuart, 28 Nov) |
-| 4 | Save rule at 75% of the ring; update refused while records are unsaved | This pull request |
-| 5 | Full flash: at Start, delete only runs the laptop has copied until a whole run fits, else refuse Start (Stuart, 28 Nov: "Delete copied runs"). The dashboard copies every uncopied run before it sends Start. If a run outgrows the room, the robot deletes copied runs at the next stop between positions, and holds only when none is left. "Copied" means the laptop has confirmed the whole run with a matching check value | Decided, not written |
+| 4 | Save rule at 75% of the ring; update refused while records are unsaved | Merged (PR #69) |
+| 2b | Compressed samples in the run file | Merged (PR #73) |
+| 5 | Full flash: at Start, delete only runs the laptop has copied until a whole run fits, else refuse Start (Stuart, 28 Nov: "Delete copied runs"). The dashboard copies every uncopied run before it sends Start. If a run outgrows the room, the robot deletes copied runs at the next save, and holds only when none is left. "Copied" means the laptop has confirmed the whole run with a matching check value | This pull request |
 
 ## Summary
 
@@ -21,7 +22,7 @@ Status, step by step:
 - At start-up the robot reads both copies and takes the newest one that passes its check.
 - The procedure's own progress (phase, positions done, contact points, the deferred list) is a block that the dialing thread defines. Storage keeps it unchanged.
 - Each run has one file in flash. Each save appends the sample ring's unsaved records to it, commits the file, saves the checkpoint, and only then marks the records saved in the ring. A power cut at any point loses no record and stores none twice.
-- Phase 1 (now, store everything): the file holds every sample whole. Compression comes later and does not change the save sequence.
+- Phase 1 (now, store everything): the file keeps every sample, compressed without loss the way FLAC compresses audio. On simulated signals that is about 2.4 bytes a sample, against 31 uncompressed.
 
 ## Files
 
@@ -70,16 +71,38 @@ The first chunks of every file are Format and Info:
 - **Format** is text that names each field of the chunk header and of each record, with its type, in the order stored. A reader that knows only this text can read the file.
 - **Info** is the run header as `key=value` lines: firmware and protocol versions, the run settings, the host's clock at Start. The Integration thread fills it.
 
-A Records chunk holds whole ring records, each with its ring record number:
+A Records chunk holds whole ring records, each with its ring record number. Protocol lines always go here; a sample goes here only when it cannot be compressed (below):
 
 | Record | Bytes |
 | --- | --- |
 | Sample | Tag 1 (1), record number (4), sequence number (4), time in µs (8), motor steps (4), dial angle in 0.001° (4), raw load cell reading (4), flags (2): 31 bytes |
 | Protocol line | Tag 2 (1), record number (4), slots it took in the ring (2), source (2), time in µs (8), length (2), the text: 19 bytes plus the text |
 
+A Samples chunk (type 5) holds up to 256 consecutive samples, one per ring record number. A protocol line, a gap or a break in the numbers ends the block. It begins with the first record number (4 bytes), the count (2) and the encoder's counts per turn (2; 0 when the angle is kept in 0.001°). Then the six fields follow one after another as bit streams, most significant bit first. Each field is coded as FLAC codes one audio channel ([RFC 9639](https://www.rfc-editor.org/rfc/rfc9639.txt)):
+
+- a fixed predictor of order 0 to 4, in 3 bits. The predictors are those of Table 20, for example order 2 predicts "2 * a(n-1) - a(n-2)";
+- as many warm-up values as the order, "stored unencoded" at the field's width (section 9.2.5);
+- the residual, as FLAC's "Partitioned Rice code with 5-bit parameters" with one partition, the escape code `0b11111` for unencoded residuals, and zigzag folding (section 9.2.7).
+
+The encoder tries every order and every parameter and keeps the fewest bits, field by field and block by block. A block that cannot be coded, for example a residual outside FLAC's 32-bit limit (section 9.2.7.3), is split. A single sample that still cannot be coded is stored uncoded in a Records chunk.
+
+The angle is coded in encoder counts when the run store knows the encoder's counts per turn (`setAngleCountsPerRev()`) and every angle in the block is one the Sampler makes from counts. One count is 88 thousandths of a degree, so this takes about 0.35 bytes a sample instead of 1.1.
+
+**Phase 1 size (store everything):** about 2.4 bytes a sample, by field:
+
+| Field | Bytes a sample |
+| --- | --- |
+| Time | 0.77 |
+| Sequence number | 0.12 |
+| Motor steps | 0.32 |
+| Angle | 0.35 |
+| Load cell | 1.17 |
+| Flags | 0.09 |
+
+The signals are those of the dashboard's `lossless_storage_sim.py`: 80 samples a second, the dial at 1 number/s, a 4,096-count encoder, 59 counts rms of load cell noise and 3 µs of timing jitter. That is about 11.5 kB of samples a position (4,800 samples, the design's figure of 8.4 kB ÷ 1.75 bytes), 13.5 kB with the design's 2 kB of events. A 150-position run takes about 2.0 MB, so the 9.8 MB partition holds about 4.8 such runs (my arithmetic). The design estimated 1.75 bytes a sample for time, angle and load alone (firmware architecture, "Storage phases"). This codec spends 2.29 on those three fields, because it has only FLAC's fixed predictors: the simulation also had a straight-line predictor and started a block at each reversal. The other 0.5 bytes go to the three fields the simulation left out. The real figure comes from the first bench logs. Without compression a position took about 149 kB and no whole run fitted the partition.
+
 A Gap chunk names records the file lacks: the first and last record number and why (1: the ring could not read them twice in a row, 2: the ring no longer held them). It does not happen in a run that stays within the 75% rule (step 4).
 
-**Phase 1 size (store everything):** a sample takes 31 bytes, and chunk headers add 28 bytes per 2,048. At 80 load cell samples a second (firmware architecture, F3) that is about 2.5 kB a second, or 151 kB a minute, before protocol lines (my arithmetic: 31 × 80 × 2,076 / 2,048).
 
 ### The save
 
@@ -107,6 +130,37 @@ This is item 5 of the design's "Data logging". The threshold works as a write-ah
 `logSaved(log)` is true when the ring holds no unsaved record. A firmware update is accepted only then, and otherwise is refused with `log_unsaved`. The reason is data loss: a new firmware may use another ring layout, and the ring refuses a layout it does not know (`sample-log.md`, Decisions), so the records would never reach flash. The state machine saves the ring at power-up in Stopped (design, States table), so the refusal lasts only until that save has run.
 
 Until the run store is connected, `machine.cpp` releases ring records without saving them once half the ring is unsaved. That stopgap goes when `commit()` and `saveDue()` are called.
+
+## Full flash
+
+Stuart decided this on 28 Nov: "Delete copied runs". The robot deletes only runs the laptop has copied, oldest first. It never deletes the run being written or the run the checkpoint names.
+
+**Copied.** The run's file is renamed from `run_XXXXXXXX.scr` to `run_XXXXXXXX.cpy` once the laptop has confirmed the whole file:
+1. The laptop reads the file and sends its size and CRC-32.
+2. `markCopied()` computes both from the file in flash and renames it only when they match. A mismatch is refused with `copy_mismatch`.
+3. The rename is a single step that a power cut cannot split: "All POSIX operations, such as remove and rename, are atomic, even in event of power-loss" ([littlefs README](https://github.com/littlefs-project/littlefs/blob/master/README.md)). The tests cut the power at each step and find each run under one name.
+
+The rule is the one rsync's `--remove-source-files` uses: it deletes a source file only once it has been "successfully duplicated on the receiving side" ([rsync manual](https://download.samba.org/pub/rsync/rsync.1.html)). An open run is refused until `closeRun()`, because the robot may still write to it.
+
+**At Start.** `makeRoom(need, keep)` deletes copied runs, oldest first, until `need` bytes plus a margin are free. PX4 cleans its logs in the same way when a log starts: "The oldest logs are deleted until the free space meets this threshold", and the threshold "reserves headroom so that a full new file always fits after cleanup" ([PX4, logging](https://docs.px4.io/main/en/dev_log/logging.html)). If no copied run is left and the room is still short, Start is refused with `flash_full`. Phase 1: a 150-position run is about 2.0 MB (above), so that is the room to ask for at Start until the bench logs give a figure.
+
+**During a run.** Each save checks the free space first. If it is short, the save deletes copied runs. If none is left, it returns `Status::Full` without writing, the ring keeps the records, and the state machine holds with `why` = `flash_full`. After the laptop has copied a run, the next save goes on. This only happens when the run outgrows the room asked for at Start.
+
+**Margin.** 24 KB (six 4 KB blocks) is kept free beyond the bytes a save writes. These are the blocks littlefs itself takes during one save, each found in its source:
+
+| Blocks | What takes them | Source |
+| --- | --- | --- |
+| 1 | Appending to a file copies its incomplete last block to a new one: "just copy out the last block if it is incomplete" | `lfs_ctz_extend` in [lfs.c](https://github.com/littlefs-project/littlefs/blob/master/lfs.c) |
+| 1 | The checkpoint copy rewritten whole. At 1,761 bytes it is too large to live inside the metadata: inline files must be "<= cache_size, <= attr_max, and <= block_size/8", and block_size/8 is 512 bytes | `inline_max` in [lfs.h](https://github.com/littlefs-project/littlefs/blob/master/lfs.h) |
+| 2 × 2 | Each of the save's two commits (run file, checkpoint) may move its metadata to a new pair of blocks. A pair is split once it passes half full (DESIGN.md: "we split the metadata pair once we exceed 50% capacity"), and moved after `block_cycles` erases ("evicts metadata logs and moves the metadata to another block", lfs.h) | `lfs_dir_alloc`: "allocate pair of dir blocks" |
+
+The block size is 4,096 bytes: esp_littlefs's "ESP32 can only operate at 4kb" ([esp_littlefs.c](https://github.com/joltwallet/esp_littlefs/blob/master/src/esp_littlefs.c)). The free space the robot reads errs on the safe side. esp_littlefs counts used bytes as `block_size * lfs_fs_size()`, and littlefs warns that this count "is best effort. If files share COW structures, the returned size may be larger than the filesystem actually is" (lfs.h).
+
+The loggers' larger margins do a different job. ArduPilot's `LOG_FILE_MB_FREE` is "Old logs on the SD card will be deleted to maintain this amount of free space. Set this such that the free space is larger than your largest typical flight log" ([AP_Logger.cpp](https://github.com/ArduPilot/ardupilot/blob/master/libraries/AP_Logger/AP_Logger.cpp)). PX4's `SDLOG_MAX_SIZE` "also reserves headroom so that a full new file always fits after cleanup" ([PX4 logging](https://docs.px4.io/main/en/dev_log/logging)). Here that job is done by the room for a whole run asked for at Start (about 2.0 MB in phase 1, "Full flash" above). PX4 also keeps "at least `(100 - SDLOG_ROTATE)%` of the disk" free (`SDLOG_ROTATE` default 90, so 10%); the page states no reason for the 10%.
+
+On-target check 7 confirms the 24 KB on the board.
+
+**Run ids.** The robot has no clock, so runs are numbered: one above the highest run in flash and above the checkpoint's run. PX4 numbers its log sessions the same way when it has no time ("session directories (`sess001`) when it doesn't", [PX4, logging](https://docs.px4.io/main/en/dev_log/logging.html)). The laptop names a run by the host clock time in its Info chunk.
 
 ## Resume
 
@@ -170,11 +224,18 @@ For the robot that means Set zero. When the zero has been set since the restart,
 These go to the Integration thread, and to the dialing thread for the procedure block.
 
 1. At start-up, after the settings are loaded and before the driver can be enabled: `Checkpoints::load()`. Report `checkpointFoundName(report.found)` and `report.otherDamaged` in the boot record.
-2. In Starting, before the driver is enabled: `RunStore::openRun(runId, info, infoLen)` with the run header as `key=value` lines.
+2. In Starting, before the driver is enabled: `RunStore::openRun(runId, info, infoLen)` with the run header as `key=value` lines. Once at start-up, `RunStore::setAngleCountsPerRev(angle.countsPerRev())`, so the angle is coded in counts. The `RunStore` object holds about 22 KB (the sample block, the codec's working memory, two chunk buffers and the directory listing), so it belongs in static memory, not on a task's stack.
 3. On a resume, in Resetting: `planResume(cp, report, now, procedure, runStore, settings)` instead of `openRun()`. It opens the file again itself. `now` holds the self-test result, the Sampler's angle, the encoder's own reading and counts per turn, `resume_tol_mdeg`, and whether Set zero was done since the restart (with its offset). On `ResumeWhy::Ok`, set the dial position offset to `plan.zeroMdeg`, restore the procedure from `cp.procedure`, and resume by itself only if `plan.autoResume` is set. Otherwise report `resumeWhyName(plan.why)` and offer End run.
 4. While the motor turns, optionally: `RunStore::stage()`, which reads FRAM only, to shorten the next save.
 5. At each save point (end of a position, Holding, Stopping, Completing): fill a `Checkpoint` (run settings with `captureRunSettings()`, dial position offset, dial angle, the encoder's own reading and counts per turn, procedure block from the procedure), then `RunStore::commit()`. It fills the ring id, last record and last sample and calls `Checkpoints::save()` itself. While the driver is enabled, set the Sampler's flash flag around the call (design, item 4 of the flash rule). `Status::Refused` means the motor still turns: a firmware error, since the save points are at standstill.
-6. When the run ends (Complete, or End run): commit with `RunStatus::Ended`.
+6. When the run ends (Complete, or End run): commit with `RunStatus::Ended`. Then `closeRun()`.
+7. Before Start, in Idle: `makeRoom(runBytes, cp.runId, deleted)`. On `Status::Full`, refuse Start with `flash_full`. Then `nextRunId(cp.runId)` for the new run.
+8. A save that returns `Status::Full`: hold with `why` = `flash_full`, and retry the save after each `run_copied`.
+9. Protocol for the laptop's copy. The names are proposals for the protocol owner:
+   - `runs` replies with each run's id, size and whether it is copied (`listRuns()`);
+   - `run_read` with `run`, `at` and `len` sends that part of the file;
+   - `run_copied` with `run`, `bytes` and `crc` calls `markCopied()`. Its refusals: `copy_mismatch` (Invalid), `run_open` (Refused), `not_found` (NotReady).
+   All of these run only at standstill, and they take the flash mutex themselves, so the caller must not hold it.
 
 The run store takes the ring id from `SampleLog::ringId()`. The Sampler does not yet expose the encoder's own reading; the lines it needs went to Integration.
 
@@ -187,8 +248,10 @@ The run store takes the ring id from `SampleLog::ringId()`. The Sampler does not
 | `Checkpoints.*` | Nothing stored; saves alternate and the newest wins; the newest wins across the wrap of the generation count; one damaged copy falls back to the other, and the next save replaces the damaged one; both damaged or unreadable; another version, then replaced; refused while the motor turns and allowed at standstill with the driver enabled; every store access holds the flash mutex; a failed write keeps the newest copy |
 | `CheckpointPower.*` | Four saves with the power cut after every byte, for a copy written in place, a file truncated and rewritten, and a random byte at the cut. After each restart the robot finds the last record whose save returned Ok, unchanged, or none before the first; then it saves again and finds that one after another restart |
 | `RunStore.*` | A run without a cut keeps every record once; a small stage buffer still copies everything; refused while the motor turns with nothing written; a formatted ring starts a new segment; no file, a damaged file; the Format and Info chunks; a failed save keeps the records in the ring, which refuses new ones rather than overwrite them |
-| `RunStorePower.*` | Four positions of 20 samples and 2 protocol lines each, with the power cut before every write to flash or FRAM in turn. After each restart the robot reopens the run, carries on for 2 more positions and ends it. The file then holds every record the ring accepted, each once, in whole chunks, and the checkpoint names its last record and last sample. Once with a large stage buffer and once with one chunk's worth |
+| `SampleCodec.*` | The simulated signals take under 3 bytes a sample; every block length from 1 to 256 comes back exact; random values come back exact or are refused; values no predictor can reach are refused and constant extremes are coded; the angle in counts is smaller, and an angle not made from counts falls back; a block cut short anywhere is refused, never read past its end |
+| `RunStorePower.*` | Four positions of 20 samples and 2 protocol lines each, with the power cut before every write to flash or FRAM in turn. After each restart the robot reopens the run, carries on for 2 more positions and ends it. The file then holds every record the ring accepted, each once, in whole chunks, every sample's fields come back from the Samples chunks, and the checkpoint names its last record and last sample. Once with a large stage buffer and once with one chunk's worth |
 | `SaveRule.*` | Not due one slot below 75%, due at 75%; a commit clears it and `logSaved()` turns true; the two protocol names |
+| `FullFlash.*` | Only run files are listed; run ids go up past every file and the checkpoint; a copy is marked only when its size and CRC match, never for the open run or while the motor turns; copied runs go oldest first, never an uncopied run or the one named; a save deletes a copied run or holds with the records kept, then goes on once a run is copied; a cut during a mark or a delete leaves each run under one name |
 | `Resume.*` | A resume from the checkpoint keeps every dial number; a small move across the encoder's wrap is accepted; `auto_resume` follows the run setting; a formatted ring is reported and the run goes on; each of the 15 failures gives its name and leaves the settings unchanged; the tolerance is inclusive; names are distinct snake_case; Set zero after the restart replaces the angle check and keeps the rest |
 
 Deliberate faults caught: writing always to the same checkpoint copy, and no CRC check (`CheckpointPower`); resuming the copy from the ring's mark instead of the file (`RunStorePower`); moving the ring's mark before the file is written (`AFailedSaveKeepsTheRecordsInTheRing`).
@@ -203,3 +266,4 @@ Each needs a bare Nano ESP32 (the FRAM chip too for check 3); none needs the mot
 4. **Unreadable copy.** Delete one copy's file by hand: the robot reports `otherDamaged` false and loads the other. Overwrite it with zeros: `otherDamaged` true.
 5. **Copy before Start.** Time the copy of one whole run (about 1.6 MB in phase 1) to the laptop over Wi-Fi and over USB, and time the delete of one run file. Both hold up Start. Espressif's best lab figure for ESP32-S3 TCP is 20 Mbit/s ([ESP-IDF, Wi-Fi throughput](https://docs.espressif.com/projects/esp-idf/en/v6.0/esp32s3/api-guides/wifi-driver/wifi-performance-and-power-save.html)).
 6. **Resume across a cut.** Set zero, save a checkpoint, cut the power. With the dial untouched, the resume is `ok` and the dial number read back matches the one before the cut. Turned by hand past `resume_tol_mdeg` while off, it is `dial_moved`. Record the move the encoder shows with the dial untouched: it sets a floor for `resume_tol_mdeg`.
+7. **Full flash.** Fill the partition with run files until an append fails. Record what `freeBytes()` reported just before. Then fill again with saves only, and check that none fails while `freeBytes()` is above the save's bytes plus 24 KB. Then mark one run copied and check that the next save deletes it and succeeds.

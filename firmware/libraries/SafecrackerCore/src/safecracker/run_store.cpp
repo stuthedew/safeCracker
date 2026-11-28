@@ -39,12 +39,20 @@ constexpr char kFormatText[] =
     "chunk=uint32 magic;uint8 type;uint8 flags;uint16 len;uint32 ring_id;"
     "uint32 last_record;uint32 last_seq;uint16 version;uint16 zero;"
     "uint8[len] payload;uint32 crc32\n"
-    "types=1 format,2 info,3 records,4 gap\n"
+    "types=1 format,2 info,3 records,4 gap,5 samples\n"
     "record.1=uint32 number;uint32 seq;int64 t_us;int32 steps;"
     "int32 angle_mdeg;int32 raw;uint16 flags\n"
     "record.2=uint32 number;uint8 slots;uint8 source;int64 t_us;uint16 len;"
     "char[len] text\n"
     "gap=uint32 from;uint32 to;uint8 why(1 unreadable,2 overwritten)\n"
+    "samples=uint32 first_record;uint16 count;uint16 angle_cpr;bits: for "
+    "each field of "
+    "record.1 after number, in order (t_us 64,seq 32,steps 32,angle_mdeg 32,"
+    "raw 32,flags 16): uint3 order;order warm-up values at the field's "
+    "width;FLAC coded residual (RFC 9639 9.2.7) with method 0b01, partition "
+    "order 0;fixed predictors of RFC 9639 table 20;msb first;"
+    "record numbers first_record+i;angle_cpr>0: the angle field is coded "
+    "in encoder counts c and angle_mdeg=trunc(c*360000/angle_cpr)\n"
     "byte_order=little\n";
 
 void put16(uint8_t* p, uint16_t v) {
@@ -105,6 +113,48 @@ void runPath(uint32_t runId, char* out, size_t size) {
                  static_cast<unsigned long>(runId));
 }
 
+void copiedRunPath(uint32_t runId, char* out, size_t size) {
+  SAFECRACKER_ASSERT(size >= kRunPathBytes);
+  (void)snprintf(out, size, "/run_%08lX.cpy",
+                 static_cast<unsigned long>(runId));
+}
+
+namespace {
+
+// "run_0000002A.scr" or "run_0000002A.cpy", with or without the leading /.
+bool parseRunName(const char* name, uint32_t& runId, bool& copied) {
+  if (name[0] == '/') {
+    ++name;
+  }
+  if (strlen(name) != 16 || strncmp(name, "run_", 4) != 0 || name[12] != '.') {
+    return false;
+  }
+  uint32_t id = 0;
+  for (size_t i = 4; i < 12; ++i) {
+    const char c = name[i];
+    uint32_t d = 0;
+    if (c >= '0' && c <= '9') {
+      d = static_cast<uint32_t>(c - '0');
+    } else if (c >= 'A' && c <= 'F') {
+      d = static_cast<uint32_t>(c - 'A' + 10);
+    } else {
+      return false;
+    }
+    id = (id << 4) | d;
+  }
+  if (strcmp(name + 12, ".scr") == 0) {
+    copied = false;
+  } else if (strcmp(name + 12, ".cpy") == 0) {
+    copied = true;
+  } else {
+    return false;
+  }
+  runId = id;
+  return true;
+}
+
+}  // namespace
+
 // ---- checkpoint copies as files ---------------------------------------------
 
 namespace {
@@ -137,6 +187,421 @@ Status FileCheckpointStore::write(uint8_t copy, const uint8_t* data,
   // failed append it ends the file without committing anything new.
   const Status c = fs_.close();
   return s != Status::Ok ? s : c;
+}
+
+// ---- Compressed samples
+// ------------------------------------------------------
+
+namespace {
+
+// Bits are written most significant first, as in a FLAC bitstream
+// (RFC 9639, section 5).
+class BitWriter {
+ public:
+  BitWriter(uint8_t* out, size_t cap) : out_(out), cap_(cap) {
+    memset(out_, 0, cap_);
+  }
+  void bits(uint64_t v, unsigned n) {
+    SAFECRACKER_ASSERT(n <= 64);
+    for (unsigned i = n; i > 0 && ok_; --i) {
+      bit(((v >> (i - 1)) & 1u) != 0);
+    }
+  }
+  // "zero bits terminated with a one bit" (RFC 9639, section 5).
+  void unary(uint64_t q) {
+    for (uint64_t i = 0; i < q && ok_; ++i) {
+      bit(false);
+    }
+    bit(true);
+  }
+  bool ok() const { return ok_; }
+  size_t bytes() const { return (pos_ + 7) / 8; }
+
+ private:
+  void bit(bool one) {
+    if (pos_ >= cap_ * 8) {
+      ok_ = false;
+      return;
+    }
+    if (one) {
+      out_[pos_ / 8] |= static_cast<uint8_t>(0x80u >> (pos_ % 8));
+    }
+    ++pos_;
+  }
+  uint8_t* out_;
+  size_t cap_;
+  size_t pos_ = 0;
+  bool ok_ = true;
+};
+
+class BitReader {
+ public:
+  BitReader(const uint8_t* in, size_t len) : in_(in), len_(len) {}
+  uint64_t bits(unsigned n) {
+    SAFECRACKER_ASSERT(n <= 64);
+    uint64_t v = 0;
+    for (unsigned i = 0; i < n; ++i) {
+      v = (v << 1) | (bit() ? 1u : 0u);
+    }
+    return v;
+  }
+  // Zero bits up to the terminating one, at most `limit`.
+  uint64_t unary(uint64_t limit) {
+    uint64_t q = 0;
+    while (ok_ && !bit()) {
+      if (++q > limit) {
+        ok_ = false;
+      }
+    }
+    return q;
+  }
+  bool ok() const { return ok_; }
+
+ private:
+  bool bit() {
+    if (pos_ >= len_ * 8) {
+      ok_ = false;
+      return false;
+    }
+    const bool one = (in_[pos_ / 8] & (0x80u >> (pos_ % 8))) != 0;
+    ++pos_;
+    return one;
+  }
+  const uint8_t* in_;
+  size_t len_;
+  size_t pos_ = 0;
+  bool ok_ = true;
+};
+
+// The fields of a sample, coded one after another, with the width of a
+// warm-up value.
+constexpr size_t kFields = 6;
+constexpr unsigned kFieldBits[kFields] = {64, 32, 32, 32, 32, 16};
+// seq and flags are unsigned.
+constexpr bool kFieldSigned[kFields] = {true, false, true, true, true, false};
+constexpr unsigned kOrderBits = 3;
+constexpr unsigned kMethodBits = 2;
+constexpr uint64_t kMethodRice5 = 1;  // 0b01: 5-bit parameters (Table 23)
+constexpr unsigned kPartitionBits = 4;
+constexpr unsigned kParamBits = 5;
+constexpr uint32_t kEscape = 31;  // 0b11111
+constexpr unsigned kWidthBits = 5;
+constexpr unsigned kMaxOrder = 4;
+// Larger values could overflow the order-4 prediction in 64 bits.
+constexpr int64_t kPredictLimit = int64_t{1} << 58;
+constexpr int64_t kResidualLimit = int64_t{1} << 31;
+// First record number, count, and the encoder's counts per turn (0: the
+// angle field is coded in 0.001 degrees).
+constexpr size_t kBlockHeadBytes = 8;
+constexpr size_t kAngleField = 3;
+
+// The Sampler's angle from encoder counts (Sampler::unwrap).
+int64_t mdegOfCounts(int64_t counts, uint16_t cpr) {
+  return counts * 360000 / cpr;
+}
+
+// The encoder counts that give `mdeg`, when there are any. The map from
+// counts to 0.001 degrees is one to one while cpr < 360000.
+bool countsOfMdeg(int64_t mdeg, uint16_t cpr, int64_t& counts) {
+  const int64_t k0 = mdeg * cpr / 360000;
+  for (int64_t k = k0 - 1; k <= k0 + 1; ++k) {
+    if (mdegOfCounts(k, cpr) == mdeg) {
+      counts = k;
+      return true;
+    }
+  }
+  return false;
+}
+
+int64_t field(const Sample& s, size_t f) {
+  switch (f) {
+    case 0:
+      return s.tUs;
+    case 1:
+      return s.seq;
+    case 2:
+      return s.steps;
+    case 3:
+      return s.angleMdeg;
+    case 4:
+      return s.raw;
+    default:
+      return s.flags;
+  }
+}
+
+void setField(Sample& s, size_t f, int64_t v) {
+  switch (f) {
+    case 0:
+      s.tUs = v;
+      break;
+    case 1:
+      s.seq = static_cast<uint32_t>(v);
+      break;
+    case 2:
+      s.steps = static_cast<int32_t>(v);
+      break;
+    case 3:
+      s.angleMdeg = static_cast<int32_t>(v);
+      break;
+    case 4:
+      s.raw = static_cast<int32_t>(v);
+      break;
+    default:
+      s.flags = static_cast<uint16_t>(v);
+      break;
+  }
+}
+
+// The fixed predictors of RFC 9639, Table 20.
+int64_t predict(const int64_t* x, size_t i, unsigned order) {
+  SAFECRACKER_ASSERT(order <= kMaxOrder && i >= order);
+  switch (order) {
+    case 0:
+      return 0;
+    case 1:
+      return x[i - 1];
+    case 2:
+      return 2 * x[i - 1] - x[i - 2];
+    case 3:
+      return 3 * x[i - 1] - 3 * x[i - 2] + x[i - 3];
+    default:
+      return 4 * x[i - 1] - 6 * x[i - 2] + 4 * x[i - 3] - x[i - 4];
+  }
+}
+
+// Zigzag folding (RFC 9639, section 9.2.7.2).
+uint32_t fold(int32_t r) {
+  return r >= 0 ? static_cast<uint32_t>(r) << 1
+                : (static_cast<uint32_t>(-(r + 1)) << 1) | 1u;
+}
+int32_t unfold(uint32_t u) {
+  return (u & 1u) == 0 ? static_cast<int32_t>(u >> 1)
+                       : -static_cast<int32_t>(u >> 1) - 1;
+}
+
+// Bits to hold `r` as a signed two's complement number.
+unsigned signedWidth(int32_t r) {
+  uint32_t m =
+      r >= 0 ? static_cast<uint32_t>(r) : static_cast<uint32_t>(-(r + 1));
+  unsigned w = 1;
+  while (m != 0) {
+    ++w;
+    m >>= 1;
+  }
+  return w;
+}
+
+struct FieldCode {
+  unsigned order = 0;
+  uint32_t param = 0;  // Rice parameter, or kEscape
+  unsigned width = 0;  // with kEscape: bits per residual
+  uint64_t cost = UINT64_MAX;
+};
+
+// Residuals of one field for one order. False when one is out of range.
+bool residuals(const int64_t* x, size_t n, unsigned order, int32_t* res) {
+  for (size_t i = order; i < n; ++i) {
+    const int64_t r = x[i] - predict(x, i, order);
+    if (r <= -kResidualLimit || r >= kResidualLimit) {
+      return false;
+    }
+    res[i - order] = static_cast<int32_t>(r);
+  }
+  return true;
+}
+
+// The cheapest Rice parameter or escape for `count` residuals.
+void bestParam(const int32_t* res, size_t count, FieldCode& c) {
+  uint64_t sum[kEscape] = {};
+  unsigned width = 0;
+  for (size_t i = 0; i < count; ++i) {
+    const uint32_t u = fold(res[i]);
+    for (uint32_t k = 0; k < kEscape; ++k) {
+      sum[k] += u >> k;
+    }
+    const unsigned w = res[i] == 0 ? 0 : signedWidth(res[i]);
+    width = w > width ? w : width;
+  }
+  c.param = kEscape;
+  c.width = width;
+  uint64_t best = kWidthBits + static_cast<uint64_t>(count) * width;
+  for (uint32_t k = 0; k < kEscape; ++k) {
+    const uint64_t bits = sum[k] + static_cast<uint64_t>(count) * (1 + k);
+    if (bits < best) {
+      best = bits;
+      c.param = k;
+    }
+  }
+  c.cost = best;
+}
+
+// Picks the order and parameter with the fewest bits. False when no order
+// keeps every residual in range.
+bool chooseCode(const int64_t* x, size_t n, unsigned warmBits, int32_t* res,
+                FieldCode& out) {
+  bool small = true;
+  for (size_t i = 0; i < n; ++i) {
+    small = small && x[i] > -kPredictLimit && x[i] < kPredictLimit;
+  }
+  bool found = false;
+  for (unsigned order = 0; order <= kMaxOrder && order <= n; ++order) {
+    if ((order > 0 && !small) || !residuals(x, n, order, res)) {
+      continue;
+    }
+    FieldCode c;
+    c.order = order;
+    bestParam(res, n - order, c);
+    c.cost += kOrderBits + static_cast<uint64_t>(order) * warmBits +
+              kMethodBits + kPartitionBits + kParamBits;
+    if (c.cost < out.cost) {
+      out = c;
+      found = true;
+    }
+  }
+  return found;
+}
+
+}  // namespace
+
+size_t encodeSampleBlock(uint32_t first, const Sample* samples, size_t count,
+                         uint16_t angleCpr, SampleCodecWork& work, uint8_t* out,
+                         size_t cap) {
+  SAFECRACKER_ASSERT(count > 0 && count <= kSampleBlockMax);
+  if (cap < kBlockHeadBytes) {
+    return 0;
+  }
+  put32(out, first);
+  put16(out + 4, static_cast<uint16_t>(count));
+  // The angle is coded in encoder counts when every sample's angle is one
+  // the Sampler makes from counts: about one bit a sample instead of
+  // nine, since one count is 88 thousandths of a degree.
+  uint16_t cpr = angleCpr;
+  int64_t* x = work.x;
+  int32_t* res = work.res;
+  for (size_t i = 0; i < count && cpr != 0; ++i) {
+    if (!countsOfMdeg(samples[i].angleMdeg, cpr, x[i])) {
+      cpr = 0;
+    }
+  }
+  put16(out + 6, cpr);
+  BitWriter w(out + kBlockHeadBytes, cap - kBlockHeadBytes);
+  for (size_t f = 0; f < kFields; ++f) {
+    for (size_t i = 0; i < count; ++i) {
+      if (f == kAngleField && cpr != 0) {
+        (void)countsOfMdeg(samples[i].angleMdeg, cpr, x[i]);  // found above
+      } else {
+        x[i] = field(samples[i], f);
+      }
+    }
+    FieldCode c;
+    if (!chooseCode(x, count, kFieldBits[f], res, c)) {
+      return 0;
+    }
+    (void)residuals(x, count, c.order, res);
+    w.bits(c.order, kOrderBits);
+    for (unsigned i = 0; i < c.order; ++i) {
+      w.bits(static_cast<uint64_t>(x[i]), kFieldBits[f]);  // warm-up
+    }
+    w.bits(kMethodRice5, kMethodBits);
+    w.bits(0, kPartitionBits);  // one partition
+    w.bits(c.param, kParamBits);
+    const size_t nres = count - c.order;
+    if (c.param == kEscape) {
+      w.bits(c.width, kWidthBits);
+      for (size_t i = 0; i < nres && c.width > 0; ++i) {
+        w.bits(static_cast<uint32_t>(res[i]), c.width);
+      }
+    } else {
+      for (size_t i = 0; i < nres; ++i) {
+        const uint32_t u = fold(res[i]);
+        w.unary(u >> c.param);
+        w.bits(u, c.param);
+      }
+    }
+  }
+  return w.ok() ? kBlockHeadBytes + w.bytes() : 0;
+}
+
+namespace {
+
+int64_t signExtend(uint64_t v, unsigned bits) {
+  if (bits >= 64) {
+    return static_cast<int64_t>(v);
+  }
+  const uint64_t sign = uint64_t{1} << (bits - 1);
+  return static_cast<int64_t>((v ^ sign) - sign);
+}
+
+// One field of a block. False when the bits are malformed.
+bool decodeField(BitReader& r, size_t f, size_t count, int64_t* x) {
+  const unsigned order = static_cast<unsigned>(r.bits(kOrderBits));
+  if (order > kMaxOrder || order > count) {
+    return false;
+  }
+  for (unsigned i = 0; i < order; ++i) {
+    const uint64_t v = r.bits(kFieldBits[f]);
+    x[i] = kFieldSigned[f] ? signExtend(v, kFieldBits[f])
+                           : static_cast<int64_t>(v);
+  }
+  if (r.bits(kMethodBits) != kMethodRice5 || r.bits(kPartitionBits) != 0) {
+    return false;
+  }
+  const uint32_t param = static_cast<uint32_t>(r.bits(kParamBits));
+  const unsigned width =
+      param == kEscape ? static_cast<unsigned>(r.bits(kWidthBits)) : 0;
+  for (size_t i = order; i < count && r.ok(); ++i) {
+    int64_t res = 0;
+    if (param == kEscape) {
+      res = width == 0 ? 0 : signExtend(r.bits(width), width);
+    } else {
+      const uint64_t q = r.unary(UINT32_MAX >> param);
+      const uint64_t u = (q << param) | r.bits(param);
+      if (u > UINT32_MAX) {
+        return false;
+      }
+      res = unfold(static_cast<uint32_t>(u));
+    }
+    x[i] = predict(x, i, order) + res;
+    if (order > 0 && (x[i] <= -kPredictLimit || x[i] >= kPredictLimit)) {
+      return false;  // the encoder never predicts from such values
+    }
+  }
+  return r.ok();
+}
+
+}  // namespace
+
+bool decodeSampleBlock(const uint8_t* in, size_t len, uint32_t& first,
+                       Sample* out, size_t max, size_t& count,
+                       SampleCodecWork& work) {
+  if (len < kBlockHeadBytes) {
+    return false;
+  }
+  first = get32(in);
+  count = get16(in + 4);
+  const uint16_t cpr = get16(in + 6);
+  if (count == 0 || count > max || count > kSampleBlockMax) {
+    return false;
+  }
+  BitReader r(in + kBlockHeadBytes, len - kBlockHeadBytes);
+  int64_t* x = work.x;
+  for (size_t f = 0; f < kFields; ++f) {
+    if (!decodeField(r, f, count, x)) {
+      return false;
+    }
+    for (size_t i = 0; i < count; ++i) {
+      int64_t v = x[i];
+      if (f == kAngleField && cpr != 0) {
+        if (v <= -kPredictLimit || v >= kPredictLimit) {
+          return false;
+        }
+        v = mdegOfCounts(v, cpr);
+      }
+      setField(out[i], f, v);
+    }
+  }
+  return true;
 }
 
 // ---- RunStore -------------------------------------------------------------
@@ -176,9 +641,9 @@ void RunStore::put(const uint8_t* p, size_t n) {
   payload_ += n;
 }
 
-// Puts one record into the open Records chunk, or a new one. False when the
-// stage buffer has no room.
-bool RunStore::stageRecord(const Record& r) {
+// Puts one record into the open Records chunk, or a new one, uncoded. False
+// when the stage buffer has no room.
+bool RunStore::stagePlain(const Record& r) {
   uint8_t b[kLineHeadBytes + kMaxLineBytes];
   size_t n = 0;
   if (r.kind == RecordKind::Sample) {
@@ -223,8 +688,76 @@ bool RunStore::stageRecord(const Record& r) {
   return true;
 }
 
-bool RunStore::stageGap(uint32_t from, uint32_t to, GapWhy why) {
+// Samples gather in block_ and are coded a block at a time; a line, a gap,
+// a break in the record numbers or a full block ends the block first, so
+// the chunks stay in record order.
+bool RunStore::stageRecord(const Record& r) {
+  if (r.kind != RecordKind::Sample) {
+    return flushBlock() && stagePlain(r);
+  }
+  if (blockCount_ == kSampleBlockMax ||
+      (blockCount_ > 0 && r.number != blockFirst_ + blockCount_)) {
+    if (!flushBlock()) {
+      return false;
+    }
+  }
+  if (blockCount_ == 0) {
+    blockFirst_ = r.number;
+  }
+  block_[blockCount_++] = r.sample;
+  return true;
+}
+
+// Codes the gathered samples into Samples chunks. A block that does not fit
+// one chunk is split in halves; a sample that cannot be coded at all is
+// stored uncoded. False when the stage buffer has no room: what is left
+// stays in block_ for the next try.
+bool RunStore::flushBlock() {
   sealChunk();
+  for (size_t pass = 0; pass < kSampleBlockMax && blockCount_ > 0; ++pass) {
+    size_t n = blockCount_;
+    size_t len = 0;
+    for (size_t tries = 0; tries < 10 && n > 0; ++tries) {
+      len = encodeSampleBlock(blockFirst_, block_, n, angleCpr_, work_, coded_,
+                              sizeof coded_);
+      if (len > 0 || n == 1) {
+        break;
+      }
+      n /= 2;
+    }
+    if (len == 0) {
+      Record plain{};
+      plain.number = blockFirst_;
+      plain.slots = 1;
+      plain.kind = RecordKind::Sample;
+      plain.sample = block_[0];
+      if (!stagePlain(plain)) {
+        return false;
+      }
+      sealChunk();
+      n = 1;
+    } else {
+      if (!room(len)) {
+        return false;
+      }
+      startChunk(ChunkType::Samples);
+      put(coded_, len);
+      staged_.lastRecord = blockFirst_ + static_cast<uint32_t>(n) - 1;
+      staged_.hasSample = true;
+      staged_.lastSeq = block_[n - 1].seq;
+      sealChunk();
+    }
+    memmove(block_, block_ + n, (blockCount_ - n) * sizeof block_[0]);
+    blockCount_ -= n;
+    blockFirst_ += static_cast<uint32_t>(n);
+  }
+  return blockCount_ == 0;
+}
+
+bool RunStore::stageGap(uint32_t from, uint32_t to, GapWhy why) {
+  if (!flushBlock()) {
+    return false;
+  }
   if (!room(9)) {
     return false;
   }
@@ -297,6 +830,16 @@ Status RunStore::writeStaged() {
     return Status::Ok;
   }
   d_.flashMutex.lock();
+  const uint32_t freeNow = d_.fs.freeBytes();
+  d_.flashMutex.unlock();
+  if (freeNow < used_ + kFlashMarginBytes) {
+    uint32_t deleted = 0;
+    const Status r = makeRoom(static_cast<uint32_t>(used_), runId_, deleted);
+    if (r != Status::Ok) {
+      return r;  // Full: the records stay in the ring; the machine holds
+    }
+  }
+  d_.flashMutex.lock();
   Status s = d_.fs.open(path_, false);
   if (s == Status::Ok) {
     s = d_.fs.append(stage_, used_);
@@ -323,7 +866,10 @@ Status RunStore::commit(Checkpoint& cp) {
   // over one chunk bounds the passes.
   const uint32_t passes = d_.log.capacity() / 8 + 2;
   for (uint32_t i = 0; i < passes; ++i) {
-    const Status st = stage();
+    Status st = stage();
+    if (st == Status::Ok && !flushBlock()) {
+      st = Status::Full;  // written below, then the rest is coded
+    }
     if (st != Status::Ok && st != Status::Full) {
       return st;
     }
@@ -380,6 +926,7 @@ Status RunStore::openRun(uint32_t runId, const char* info, size_t infoLen) {
   fileLast_ = 0;
   used_ = 0;
   chunkOpen_ = false;
+  blockCount_ = 0;
   d_.flashMutex.lock();
   Status s = d_.fs.open(path_, true);
   if (s == Status::Ok) {
@@ -456,6 +1003,7 @@ Status RunStore::reopenRun(uint32_t runId) {
   staged_ = file_;
   used_ = 0;
   chunkOpen_ = false;
+  blockCount_ = 0;
   open_ = true;
   return Status::Ok;
 }
@@ -468,6 +1016,144 @@ bool saveDue(const SampleLog& log) {
   const uint64_t unsaved = log.unsavedCount();
   SAFECRACKER_ASSERT(unsaved <= cap);  // the ring's own invariant
   return cap > 0 && unsaved * 100 >= cap * kSaveDuePercent;
+}
+
+// ---- Run files and full flash
+// -------------------------------------------------
+
+Status RunStore::listRuns(RunEntry* out, size_t max, size_t& count) {
+  count = 0;
+  FileSystem::Entry* entries = entries_;
+  size_t n = 0;
+  d_.flashMutex.lock();
+  const Status s = d_.fs.list(entries, kMaxRuns, n);
+  d_.flashMutex.unlock();
+  if (s != Status::Ok && s != Status::Full) {
+    return s;
+  }
+  bool more = s == Status::Full;
+  for (size_t i = 0; i < n; ++i) {
+    RunEntry e{};
+    if (!parseRunName(entries[i].name, e.runId, e.copied)) {
+      continue;
+    }
+    if (count == max) {
+      more = true;
+      break;
+    }
+    e.bytes = entries[i].bytes;
+    out[count++] = e;
+  }
+  return more ? Status::Full : Status::Ok;
+}
+
+uint32_t RunStore::nextRunId(uint32_t atLeast) {
+  RunEntry* runs = runs_;
+  size_t n = 0;
+  (void)listRuns(runs, kMaxRuns, n);
+  uint32_t top = atLeast;
+  for (size_t i = 0; i < n; ++i) {
+    top = runs[i].runId > top ? runs[i].runId : top;
+  }
+  SAFECRACKER_ASSERT(top < UINT32_MAX);  // four billion runs
+  return top + 1;
+}
+
+Status RunStore::fileCrc(uint32_t runId, uint32_t& bytes, uint32_t& crc) {
+  if (d_.stepper.isRunning()) {
+    return Status::Refused;
+  }
+  char path[kRunPathBytes];
+  runPath(runId, path, sizeof path);
+  d_.flashMutex.lock();
+  Status s = d_.fs.size(path, bytes);
+  d_.flashMutex.unlock();
+  if (s != Status::Ok) {
+    return s;
+  }
+  uint32_t state = kCrc32Start;
+  uint32_t at = 0;
+  // One read of scratch_ at a time; the file's size bounds the loop.
+  const uint32_t reads = bytes / sizeof scratch_ + 1;
+  for (uint32_t i = 0; i < reads && at < bytes; ++i) {
+    size_t got = 0;
+    d_.flashMutex.lock();
+    s = d_.fs.read(path, at, scratch_, sizeof scratch_, got);
+    d_.flashMutex.unlock();
+    if (s != Status::Ok || got == 0) {
+      return s != Status::Ok ? s : Status::IoError;
+    }
+    state = crc32Update(state, scratch_, got);
+    at += static_cast<uint32_t>(got);
+  }
+  crc = crc32Final(state);
+  return at == bytes ? Status::Ok : Status::IoError;
+}
+
+Status RunStore::markCopied(uint32_t runId, uint32_t bytes, uint32_t crc) {
+  if (d_.stepper.isRunning() || (open_ && runId == runId_)) {
+    return Status::Refused;
+  }
+  uint32_t have = 0;
+  uint32_t sum = 0;
+  const Status s = fileCrc(runId, have, sum);
+  if (s != Status::Ok) {
+    return s;  // NotReady: no uncopied file of that run
+  }
+  if (have != bytes || sum != crc) {
+    return Status::Invalid;
+  }
+  char from[kRunPathBytes];
+  char to[kRunPathBytes];
+  runPath(runId, from, sizeof from);
+  copiedRunPath(runId, to, sizeof to);
+  d_.flashMutex.lock();
+  const Status r = d_.fs.rename(from, to);
+  d_.flashMutex.unlock();
+  return r;
+}
+
+Status RunStore::makeRoom(uint32_t needBytes, uint32_t keepRunId,
+                          uint32_t& deleted) {
+  deleted = 0;
+  if (d_.stepper.isRunning()) {
+    return Status::Refused;
+  }
+  const uint64_t want = static_cast<uint64_t>(needBytes) + kFlashMarginBytes;
+  RunEntry* runs = runs_;
+  size_t n = 0;
+  (void)listRuns(runs, kMaxRuns, n);
+  // Each pass deletes one file or stops; the list bounds the loop.
+  for (size_t pass = 0; pass <= n; ++pass) {
+    d_.flashMutex.lock();
+    const uint32_t freeNow = d_.fs.freeBytes();
+    d_.flashMutex.unlock();
+    if (freeNow >= want) {
+      return Status::Ok;
+    }
+    size_t oldest = n;
+    for (size_t i = 0; i < n; ++i) {
+      if (runs[i].copied && runs[i].runId != keepRunId &&
+          (oldest == n || runs[i].runId < runs[oldest].runId)) {
+        oldest = i;
+      }
+    }
+    if (oldest == n) {
+      return Status::Full;
+    }
+    char path[kRunPathBytes];
+    copiedRunPath(runs[oldest].runId, path, sizeof path);
+    d_.flashMutex.lock();
+    const Status s = d_.fs.remove(path);
+    d_.flashMutex.unlock();
+    if (s != Status::Ok) {
+      return s;
+    }
+    ++deleted;
+    runs[oldest] = runs[n - 1];
+    --n;
+  }
+  return Status::Full;
 }
 
 // ---- Resume ----------------------------------------------------------------

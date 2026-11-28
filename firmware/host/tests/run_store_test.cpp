@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 #include <string.h>
 
+#include <cmath>
 #include <map>
 #include <memory>
 #include <random>
@@ -673,7 +674,30 @@ class MemFs : public safecracker::FileSystem {
     files.erase(path);
     return Status::Ok;
   }
-  uint32_t freeBytes() override { return 1u << 20; }
+  Status rename(const char* from, const char* to) override {
+    if (!power.spend()) return Status::IoError;
+    auto it = files.find(from);
+    if (it == files.end()) return Status::NotReady;
+    files[to] = it->second;  // one step, as littlefs's atomic rename
+    files.erase(from);
+    return Status::Ok;
+  }
+  uint32_t freeBytes() override {
+    size_t used = working.size();
+    for (const auto& [name, f] : files) used += f.size();
+    return used >= capacity ? 0 : static_cast<uint32_t>(capacity - used);
+  }
+  Status list(Entry* out, size_t max, size_t& count) override {
+    count = 0;
+    for (const auto& [name, f] : files) {
+      if (count == max) return Status::Full;
+      const char* n = name.c_str() + (name[0] == '/' ? 1 : 0);
+      snprintf(out[count].name, sizeof out[count].name, "%s", n);
+      out[count].bytes = static_cast<uint32_t>(f.size());
+      ++count;
+    }
+    return Status::Ok;
+  }
   void restart() {
     openPath.clear();
     working.clear();
@@ -684,6 +708,7 @@ class MemFs : public safecracker::FileSystem {
   std::string openPath;
   std::vector<uint8_t> working;
   int failOpens = 0;  // the next opens fail, as a flash error would
+  size_t capacity = size_t{1} << 22;
 };
 
 // The ring's bytes in memory, with every write counted by `power`.
@@ -722,7 +747,9 @@ struct ParsedRun {
   int dupes = 0;
   int gaps = 0;
   int badChunks = 0;
+  int sampleChunks = 0;
   uint32_t lastRecord = 0;
+  std::map<uint32_t, safecracker::Sample> samples;  // from Samples chunks
 };
 
 uint32_t le32(const uint8_t* p) {
@@ -777,6 +804,25 @@ ParsedRun parseRun(const std::vector<uint8_t>& f) {
       case 4:
         ++out.gaps;
         break;
+      case 5: {
+        uint32_t first = 0;
+        size_t count = 0;
+        std::vector<safecracker::Sample> block(safecracker::kSampleBlockMax);
+        static safecracker::SampleCodecWork codecWork;
+        if (!safecracker::decodeSampleBlock(payload, len, first, block.data(),
+                                            block.size(), count, codecWork)) {
+          ++out.badChunks;
+          break;
+        }
+        ++out.sampleChunks;
+        for (size_t i = 0; i < count; ++i) {
+          const uint32_t number = first + static_cast<uint32_t>(i);
+          if (out.records.count(number)) ++out.dupes;
+          out.records[number] = Want{true, block[i].seq, ""};
+          out.samples[number] = block[i];
+        }
+        break;
+      }
     }
     out.lastRecord = le32(c + 12);
     at += 28 + len;
@@ -937,6 +983,14 @@ void runWithCut(size_t cutAt, uint32_t positions, size_t stageBytes,
     EXPECT_EQ(it->second.seq, want.seq);
     EXPECT_EQ(it->second.text, want.text);
   }
+  // Coded samples come back with every field.
+  for (const auto& [number, smp] : run.samples) {
+    EXPECT_EQ(smp.tUs, int64_t{1000} * smp.seq) << number;
+    EXPECT_EQ(smp.steps, static_cast<int32_t>(smp.seq)) << number;
+    EXPECT_EQ(smp.angleMdeg, 5);
+    EXPECT_EQ(smp.raw, -7);
+  }
+  EXPECT_GT(run.sampleChunks, 0) << "cut " << cutAt;
   // The checkpoint names the file's last record and last sample.
   Checkpoint after{};
   CheckpointReport arep{};
@@ -1383,4 +1437,344 @@ TEST(SaveRule, DueAtThreeQuartersOfTheRing) {
 TEST(SaveRule, TheNamesAreTheProtocolValues) {
   EXPECT_STREQ(safecracker::kHoldWhyLogSave, "log_save");
   EXPECT_STREQ(safecracker::kUpdateWhyLogUnsaved, "log_unsaved");
+}
+
+// ------------------------------------------------------------ sample codec
+
+namespace {
+
+using safecracker::Sample;
+
+safecracker::SampleCodecWork codecWork;
+
+bool sameSample(const Sample& a, const Sample& b) {
+  return a.seq == b.seq && a.tUs == b.tUs && a.steps == b.steps &&
+         a.angleMdeg == b.angleMdeg && a.raw == b.raw && a.flags == b.flags;
+}
+
+// Encodes and decodes `in`; checks every field comes back. Returns the
+// coded bytes, 0 when the block was not coded.
+size_t roundTrip(const std::vector<Sample>& in, uint32_t first = 77,
+                 uint16_t cpr = 4096) {
+  std::vector<uint8_t> buf(8192);
+  const size_t len = safecracker::encodeSampleBlock(
+      first, in.data(), in.size(), cpr, codecWork, buf.data(), buf.size());
+  if (len == 0) return 0;
+  std::vector<Sample> out(safecracker::kSampleBlockMax);
+  uint32_t f = 0;
+  size_t n = 0;
+  EXPECT_TRUE(safecracker::decodeSampleBlock(buf.data(), len, f, out.data(),
+                                             out.size(), n, codecWork));
+  EXPECT_EQ(f, first);
+  EXPECT_EQ(n, in.size());
+  for (size_t i = 0; i < in.size() && i < n; ++i) {
+    EXPECT_TRUE(sameSample(in[i], out[i])) << "sample " << i;
+  }
+  return len;
+}
+
+// A dial sweep at 1 number/s on a 100-number dial, an AS5600 angle (4,096
+// counts a turn), HX711 counts with 59 counts rms noise, 80 samples/s with
+// 3 µs of timing jitter: the signals of lossless_storage_sim.py (dashboard
+// storage document).
+std::vector<Sample> realistic(size_t n, uint32_t seed) {
+  std::mt19937 rng(seed);
+  std::normal_distribution<double> noise(0.0, 59.0), jitter(0.0, 3.0);
+  std::vector<Sample> v(n);
+  for (size_t i = 0; i < n; ++i) {
+    const double t = static_cast<double>(i) / 80.0;
+    const double deg = 3.6 * t;
+    const int64_t counts = std::llround(deg / 360.0 * 4096.0);
+    v[i].seq = 5000 + static_cast<uint32_t>(i);
+    v[i].tUs = 900000000 + std::llround(t * 1e6 + jitter(rng));
+    v[i].steps = static_cast<int32_t>(std::llround(deg / 1.8 * 16));
+    v[i].angleMdeg = static_cast<int32_t>(counts * 360000 / 4096);
+    v[i].raw = static_cast<int32_t>(std::llround(150000.0 + noise(rng)));
+    v[i].flags = 0;
+  }
+  return v;
+}
+
+}  // namespace
+
+TEST(SampleCodec, RealisticSignalsRoundTripSmall) {
+  const std::vector<Sample> v = realistic(safecracker::kSampleBlockMax, 3);
+  const size_t len = roundTrip(v);
+  ASSERT_GT(len, 0u);
+  const double perSample = static_cast<double>(len) / v.size();
+  // Load noise alone has an entropy of about 8 bits a sample; the six
+  // fields together stay well under the 31 bytes of an uncoded sample.
+  EXPECT_LT(perSample, 3.0) << perSample;
+  printf("[ sizes    ] %.2f bytes a sample in a block of %zu\n", perSample,
+         v.size());
+}
+
+TEST(SampleCodec, TheAngleInCountsIsSmallerAndExact) {
+  const std::vector<Sample> v = realistic(safecracker::kSampleBlockMax, 4);
+  const size_t inMdeg = roundTrip(v, 1, 0);
+  const size_t inCounts = roundTrip(v, 1, 4096);
+  ASSERT_GT(inMdeg, 0u);
+  EXPECT_LT(inCounts, inMdeg);
+  // An angle the Sampler cannot make from counts falls back to 0.001 deg.
+  std::vector<Sample> odd = v;
+  odd[100].angleMdeg += 1;
+  EXPECT_GT(roundTrip(odd, 1, 4096), 0u);
+}
+
+TEST(SampleCodec, EveryBlockLengthRoundTrips) {
+  const std::vector<Sample> all = realistic(safecracker::kSampleBlockMax, 9);
+  for (size_t n = 1; n <= all.size(); ++n) {
+    std::vector<Sample> v(all.begin(), all.begin() + n);
+    ASSERT_GT(roundTrip(v), 0u) << n;
+    if (HasFailure()) return;
+  }
+}
+
+TEST(SampleCodec, RandomValuesRoundTrip) {
+  std::mt19937_64 rng(11);
+  for (int trial = 0; trial < 50; ++trial) {
+    std::vector<Sample> v(1 + rng() % safecracker::kSampleBlockMax);
+    for (Sample& s : v) {
+      s.seq = static_cast<uint32_t>(rng());
+      s.tUs = static_cast<int64_t>(rng() >> 8);
+      s.steps = static_cast<int32_t>(rng());
+      s.angleMdeg = static_cast<int32_t>(rng());
+      s.raw = static_cast<int32_t>(rng() % 16777216) - 8388608;
+      s.flags = static_cast<uint16_t>(rng());
+    }
+    roundTrip(v);  // coded or refused; when coded, exact
+    if (HasFailure()) return;
+  }
+}
+
+TEST(SampleCodec, ExtremeValuesRoundTripOrAreRefused) {
+  std::vector<Sample> v(8);
+  for (size_t i = 0; i < v.size(); ++i) {
+    v[i].seq = i % 2 ? UINT32_MAX : 0;
+    v[i].tUs = i % 2 ? INT64_MAX : INT64_MIN;
+    v[i].steps = i % 2 ? INT32_MAX : INT32_MIN;
+    v[i].angleMdeg = i % 2 ? INT32_MIN : INT32_MAX;
+    v[i].raw = INT32_MIN;
+    v[i].flags = UINT16_MAX;
+  }
+  EXPECT_EQ(roundTrip(v), 0u);  // t_us cannot be predicted
+  // Alternating INT32_MIN and INT32_MAX cannot be predicted either: every
+  // residual is out of the range FLAC allows (RFC 9639, 9.2.7.3).
+  for (Sample& s : v) s.tUs = 1;
+  EXPECT_EQ(roundTrip(v), 0u);
+  // Constant extremes are coded: the warm-up value holds them whole.
+  for (Sample& s : v) {
+    s.seq = UINT32_MAX;
+    s.steps = INT32_MIN;
+    s.angleMdeg = INT32_MAX;
+  }
+  EXPECT_GT(roundTrip(v, 77, 0), 0u);
+}
+
+TEST(SampleCodec, MalformedInputIsRefused) {
+  const std::vector<Sample> v = realistic(100, 5);
+  std::vector<uint8_t> buf(4096);
+  const size_t len = safecracker::encodeSampleBlock(
+      1, v.data(), v.size(), 4096, codecWork, buf.data(), buf.size());
+  ASSERT_GT(len, 0u);
+  std::vector<Sample> out(safecracker::kSampleBlockMax);
+  uint32_t first = 0;
+  size_t n = 0;
+  // Cut short anywhere: refused, never a read past the end.
+  for (size_t cut = 0; cut < len - 1; ++cut) {
+    EXPECT_FALSE(safecracker::decodeSampleBlock(
+        buf.data(), cut, first, out.data(), out.size(), n, codecWork))
+        << cut;
+  }
+  // A count larger than the caller's room.
+  EXPECT_FALSE(safecracker::decodeSampleBlock(buf.data(), len, first,
+                                              out.data(), 10, n, codecWork));
+}
+
+TEST(SampleCodec, ABlockThatDoesNotFitIsRefused) {
+  const std::vector<Sample> v = realistic(safecracker::kSampleBlockMax, 2);
+  std::vector<uint8_t> buf(40);
+  EXPECT_EQ(safecracker::encodeSampleBlock(1, v.data(), v.size(), 4096,
+                                           codecWork, buf.data(), buf.size()),
+            0u);
+}
+
+// ------------------------------------------------------------ full flash
+
+namespace {
+
+// A robot with `capacity` bytes of flash and old runs already stored.
+struct Flash {
+  Power power;
+  MemFs fs{power};
+  CutRingStore ringMem{
+      power, safecracker::kRingBase + kRingSlots* safecracker::kSlotBytes};
+  std::unique_ptr<Robot> r;
+  explicit Flash(size_t capacity) {
+    fs.capacity = capacity;
+    r = std::make_unique<Robot>(power, fs, ringMem, 64 * 1024);
+    safecracker::RecoveryReport rep{};
+    EXPECT_EQ(r->ring.open(rep), Status::Ok);
+    Checkpoint cp{};
+    CheckpointReport crep{};
+    r->cps.load(cp, crep);
+  }
+  void oldRun(uint32_t id, size_t bytes, bool copied) {
+    char p[safecracker::kRunPathBytes];
+    if (copied) {
+      safecracker::copiedRunPath(id, p, sizeof p);
+    } else {
+      safecracker::runPath(id, p, sizeof p);
+    }
+    fs.files[p] = std::vector<uint8_t>(bytes, static_cast<uint8_t>(id));
+  }
+  bool has(const char* p) const { return fs.files.count(p) != 0; }
+  std::string path(uint32_t id, bool copied) const {
+    char p[safecracker::kRunPathBytes];
+    if (copied) {
+      safecracker::copiedRunPath(id, p, sizeof p);
+    } else {
+      safecracker::runPath(id, p, sizeof p);
+    }
+    return p;
+  }
+};
+
+}  // namespace
+
+TEST(FullFlash, ListsOnlyRunFiles) {
+  Flash x(1 << 20);
+  x.oldRun(3, 10, false);
+  x.oldRun(0xABCDEF01, 20, true);
+  x.fs.files["/ckpt0.bin"] = std::vector<uint8_t>(5);
+  x.fs.files["/run_0000000G.scr"] = std::vector<uint8_t>(5);
+  x.fs.files["/run_00000001.txt"] = std::vector<uint8_t>(5);
+  safecracker::RunEntry runs[8];
+  size_t n = 0;
+  ASSERT_EQ(x.r->store.listRuns(runs, 8, n), Status::Ok);
+  ASSERT_EQ(n, 2u);
+  std::map<uint32_t, safecracker::RunEntry> by;
+  for (size_t i = 0; i < n; ++i) by[runs[i].runId] = runs[i];
+  EXPECT_FALSE(by.at(3).copied);
+  EXPECT_EQ(by.at(3).bytes, 10u);
+  EXPECT_TRUE(by.at(0xABCDEF01).copied);
+  EXPECT_EQ(x.r->store.listRuns(runs, 1, n), Status::Full);
+  EXPECT_EQ(n, 1u);
+}
+
+TEST(FullFlash, RunIdsGoUpWithoutAClock) {
+  Flash x(1 << 20);
+  EXPECT_EQ(x.r->store.nextRunId(0), 1u);
+  EXPECT_EQ(x.r->store.nextRunId(41), 42u);  // the checkpoint's run
+  x.oldRun(7, 10, true);
+  x.oldRun(5, 10, false);
+  EXPECT_EQ(x.r->store.nextRunId(0), 8u);
+}
+
+TEST(FullFlash, ACopyIsMarkedOnlyWhenItsCrcMatches) {
+  Flash x(1 << 20);
+  ASSERT_EQ(x.r->store.openRun(9, kInfo, 4), Status::Ok);
+  Checkpoint cp{};
+  cp.status = RunStatus::Ended;
+  ASSERT_EQ(x.r->store.commit(cp), Status::Ok);
+  uint32_t bytes = 0, crc = 0;
+  ASSERT_EQ(x.r->store.fileCrc(9, bytes, crc), Status::Ok);
+  const std::vector<uint8_t>& f = x.fs.files[x.path(9, false)];
+  EXPECT_EQ(bytes, f.size());
+  EXPECT_EQ(crc, safecracker::crc32(f.data(), f.size()));
+  // Still open: the robot may write to it.
+  EXPECT_EQ(x.r->store.markCopied(9, bytes, crc), Status::Refused);
+  x.r->store.closeRun();
+  EXPECT_EQ(x.r->store.markCopied(9, bytes, crc ^ 1), Status::Invalid);
+  EXPECT_EQ(x.r->store.markCopied(9, bytes + 1, crc), Status::Invalid);
+  EXPECT_TRUE(x.has(x.path(9, false).c_str()));
+  ASSERT_EQ(x.r->stepper.enable(), Status::Ok);
+  ASSERT_EQ(x.r->stepper.runForward(), Status::Ok);
+  EXPECT_EQ(x.r->store.markCopied(9, bytes, crc), Status::Refused);
+  x.r->stepper.forceStop();
+  EXPECT_EQ(x.r->store.markCopied(9, bytes, crc), Status::Ok);
+  EXPECT_FALSE(x.has(x.path(9, false).c_str()));
+  EXPECT_TRUE(x.has(x.path(9, true).c_str()));
+  EXPECT_EQ(x.r->store.markCopied(9, bytes, crc), Status::NotReady);
+  EXPECT_EQ(x.r->store.markCopied(10, bytes, crc), Status::NotReady);
+}
+
+TEST(FullFlash, MakeRoomDeletesCopiedRunsOldestFirst) {
+  const size_t kRun = 100 * 1024;
+  Flash x(safecracker::kFlashMarginBytes + 5 * kRun);
+  x.oldRun(4, kRun, true);
+  x.oldRun(2, kRun, true);
+  x.oldRun(1, kRun, false);  // not copied: never deleted
+  x.oldRun(3, kRun, true);
+  x.oldRun(6, kRun, true);  // kept: the run named
+  uint32_t deleted = 0;
+  // Two runs' room: runs 2 and 3 go, the oldest copied ones.
+  ASSERT_EQ(x.r->store.makeRoom(2 * kRun, 6, deleted), Status::Ok);
+  EXPECT_EQ(deleted, 2u);
+  EXPECT_FALSE(x.has(x.path(2, true).c_str()));
+  EXPECT_FALSE(x.has(x.path(3, true).c_str()));
+  EXPECT_TRUE(x.has(x.path(4, true).c_str()));
+  EXPECT_TRUE(x.has(x.path(1, false).c_str()));
+  EXPECT_TRUE(x.has(x.path(6, true).c_str()));
+  // Enough room already: nothing deleted.
+  ASSERT_EQ(x.r->store.makeRoom(kRun, 6, deleted), Status::Ok);
+  EXPECT_EQ(deleted, 0u);
+  // More than the copied runs can free: run 4 goes, then Full.
+  EXPECT_EQ(x.r->store.makeRoom(4 * kRun, 6, deleted), Status::Full);
+  EXPECT_EQ(deleted, 1u);
+  EXPECT_TRUE(x.has(x.path(1, false).c_str()));
+  EXPECT_TRUE(x.has(x.path(6, true).c_str()));
+}
+
+// A save in a run that outgrows the flash deletes copied runs, and holds
+// (Full) only when none is left; the ring keeps the records meanwhile.
+TEST(FullFlash, ASaveMakesRoomOrHoldsWithTheRecordsKept) {
+  const size_t kRun = 40 * 1024;
+  Flash x(safecracker::kFlashMarginBytes + 2 * kRun + 2048);
+  x.oldRun(1, kRun, true);
+  x.oldRun(2, kRun, false);
+  ASSERT_EQ(x.r->store.openRun(3, kInfo, 4), Status::Ok);
+  Taken t;
+  for (int i = 0; i < 40; ++i) ASSERT_TRUE(appendSample(*x.r, t));
+  Checkpoint cp{};
+  cp.status = RunStatus::InProgress;
+  ASSERT_EQ(x.r->store.commit(cp), Status::Ok);  // run 1 deleted
+  EXPECT_FALSE(x.has(x.path(1, true).c_str()));
+  EXPECT_TRUE(x.has(x.path(2, false).c_str()));
+  // Fill the flash: nothing copied is left to delete.
+  x.fs.capacity =
+      x.fs.capacity - x.fs.freeBytes() + safecracker::kFlashMarginBytes + 10;
+  for (int i = 0; i < 40; ++i) ASSERT_TRUE(appendSample(*x.r, t));
+  const uint32_t unsaved = x.r->ring.unsavedCount();
+  EXPECT_EQ(x.r->store.commit(cp), Status::Full);
+  EXPECT_EQ(x.r->ring.unsavedCount(), unsaved);
+  // The laptop copies run 2; the next save deletes it and goes on.
+  uint32_t bytes = 0, crc = 0;
+  ASSERT_EQ(x.r->store.fileCrc(2, bytes, crc), Status::Ok);
+  ASSERT_EQ(x.r->store.markCopied(2, bytes, crc), Status::Ok);
+  ASSERT_EQ(x.r->store.commit(cp), Status::Ok);
+  EXPECT_FALSE(x.has(x.path(2, true).c_str()));
+  EXPECT_EQ(x.r->ring.unsavedCount(), 0u);
+  const ParsedRun run = parseRun(x.fs.files[x.path(3, false)]);
+  EXPECT_EQ(run.records.size(), t.records.size());
+  EXPECT_EQ(run.dupes, 0);
+}
+
+// A power cut during the mark or a delete leaves each run under one name.
+TEST(FullFlash, ACutDuringMarkOrDeleteLeavesOneName) {
+  for (size_t cut = 0; cut < 4; ++cut) {
+    Flash x(1 << 20);
+    x.oldRun(5, 1000, false);
+    x.oldRun(4, 1000, true);
+    uint32_t bytes = 0, crc = 0;
+    ASSERT_EQ(x.r->store.fileCrc(5, bytes, crc), Status::Ok);
+    x.power.budget = cut;
+    (void)x.r->store.markCopied(5, bytes, crc);
+    uint32_t deleted = 0;
+    (void)x.r->store.makeRoom(1 << 20, 5, deleted);  // run 4 may go
+    x.power.restart();
+    EXPECT_NE(x.has(x.path(5, false).c_str()), x.has(x.path(5, true).c_str()))
+        << cut;
+    EXPECT_LE(x.fs.files.size(), 2u);
+  }
 }

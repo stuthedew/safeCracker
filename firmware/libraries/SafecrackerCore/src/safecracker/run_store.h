@@ -43,7 +43,17 @@ class FileSystem {
   virtual Status read(const char* path, uint32_t offset, uint8_t* out,
                       size_t len, size_t& got) = 0;
   virtual Status remove(const char* path) = 0;
+  // Atomic: "All POSIX operations, such as remove and rename, are atomic,
+  // even in event of power-loss" (littlefs README).
+  virtual Status rename(const char* from, const char* to) = 0;
   virtual uint32_t freeBytes() = 0;
+  // The files in the root directory: their names (without the leading /)
+  // and sizes. At most `max`; Status::Full when there were more.
+  struct Entry {
+    char name[24];
+    uint32_t bytes;
+  };
+  virtual Status list(Entry* out, size_t max, size_t& count) = 0;
 };
 
 // The two checkpoint copies as two files, written whole at each save.
@@ -73,6 +83,7 @@ enum class ChunkType : uint8_t {
   Info = 2,     // text: the run header (versions, settings, host clock)
   Records = 3,  // ring records: samples and protocol lines
   Gap = 4,      // ring records that could not be copied
+  Samples = 5,  // consecutive samples, compressed (encodeSampleBlock)
 };
 
 // Why records are missing, in a Gap chunk.
@@ -81,9 +92,76 @@ enum class GapWhy : uint8_t {
   Overwritten = 2,  // the ring no longer held them when the copy began
 };
 
-// "/run_0000002A.scr" for run 42.
+// ---- Compressed samples
+// ------------------------------------------------------
+//
+// A Samples chunk holds up to kSampleBlockMax consecutive samples, one per
+// ring record number, with each field coded as FLAC codes an audio channel
+// (RFC 9639): a fixed predictor of order 0 to 4 (section 9.2.5), its
+// warm-up values stored whole, and the residual as a partitioned Rice code
+// with 5-bit parameters, one partition, and the escape for unencoded
+// residuals (section 9.2.7). The encoder picks the order and parameter that
+// give the fewest bits, field by field and block by block. Lossless: every
+// field comes back exactly. Phase 1 (store everything): the design's
+// estimate is 1.75 bytes a sample for time, angle and load (firmware
+// architecture, "Storage phases"; CCSDS 121.0-B-3).
+constexpr size_t kSampleBlockMax = 256;
+
+// Working memory of the codec, 3 KB: kept by the caller so that it is not
+// on the storage task's stack.
+struct SampleCodecWork {
+  int64_t x[kSampleBlockMax];
+  int32_t res[kSampleBlockMax];
+};
+
+// Encodes samples[0..count) with record numbers first, first + 1, ... into
+// out[0..cap). `angleCpr` is the encoder's counts per turn (0: unknown);
+// with it the angle is coded in counts. Returns the bytes used, or 0 when
+// they do not fit in `cap` or a field cannot be coded (the caller then
+// stores them uncoded).
+size_t encodeSampleBlock(uint32_t first, const Sample* samples, size_t count,
+                         uint16_t angleCpr, SampleCodecWork& work, uint8_t* out,
+                         size_t cap);
+// Decodes a Samples chunk's payload. False when it is malformed. `count`
+// is at most `max`.
+bool decodeSampleBlock(const uint8_t* in, size_t len, uint32_t& first,
+                       Sample* out, size_t max, size_t& count,
+                       SampleCodecWork& work);
+
+// "/run_0000002A.scr" for run 42, or "/run_0000002A.cpy" once the laptop
+// has confirmed its copy.
 constexpr size_t kRunPathBytes = 20;
 void runPath(uint32_t runId, char* out, size_t size);
+void copiedRunPath(uint32_t runId, char* out, size_t size);
+
+// ---- Full flash
+// ----------------------------------------------------------------
+//
+// Stuart, 28 Nov: "Delete copied runs". Only runs the laptop has copied
+// are deleted, oldest first, until the room needed is free; with none left
+// Start is refused, and a save during a run holds, both with kWhyFlashFull.
+// "Copied" means the laptop has confirmed the whole file with a matching
+// CRC-32 (markCopied).
+inline constexpr char kWhyFlashFull[] = "flash_full";
+// markCopied's refusal when the laptop's CRC or size differs from the file.
+inline constexpr char kWhyCopyMismatch[] = "copy_mismatch";
+// Free bytes kept beyond what a save writes, for the blocks littlefs takes
+// itself during that save (run-storage.md, "Margin"): the copy of the
+// file's incomplete last block (lfs_ctz_extend: "just copy out the last
+// block if it is incomplete"), the checkpoint copy's block, and a new
+// metadata pair (lfs_dir_alloc: "allocate pair of dir blocks") for each of
+// the two commits. Six blocks of 4,096 bytes, the ESP32's only block size
+// in esp_littlefs.
+constexpr uint32_t kLfsBlockBytes = 4096;
+constexpr uint32_t kFlashMarginBytes = 6 * kLfsBlockBytes;
+// The most run files listed or considered at once.
+constexpr size_t kMaxRuns = 128;
+
+struct RunEntry {
+  uint32_t runId;
+  uint32_t bytes;
+  bool copied;
+};
 
 class RunStore {
  public:
@@ -115,6 +193,33 @@ class RunStore {
   // saves it. Status::Refused while the motor turns, with nothing written.
   Status commit(Checkpoint& cp);
 
+  // After the run's last commit (Complete, or End run): the file is
+  // finished, and the laptop may copy it and confirm the copy.
+  void closeRun() { open_ = false; }
+
+  // The run files in flash, in no order. Files of other names are left
+  // out. Status::Full: more than `max`.
+  Status listRuns(RunEntry* out, size_t max, size_t& count);
+  // A run id no file in flash uses: one above the highest, and above
+  // `atLeast` (the checkpoint's run). The robot has no clock, so runs are
+  // numbered, as PX4 numbers its log sessions without one (sess001).
+  uint32_t nextRunId(uint32_t atLeast);
+  // The size and CRC-32 of a run's file, read at standstill.
+  Status fileCrc(uint32_t runId, uint32_t& bytes, uint32_t& crc);
+  // The laptop has copied the run whole: renames the file to its copied
+  // name when `bytes` and `crc` match the file. Status::Invalid on a
+  // mismatch, Status::Refused for the open run or while the motor turns,
+  // Status::NotReady when no such uncopied run exists.
+  Status markCopied(uint32_t runId, uint32_t bytes, uint32_t crc);
+  // Deletes copied runs, oldest first, never `keepRunId`, until
+  // `needBytes` plus kFlashMarginBytes are free. Status::Full when no
+  // copied run is left and the room is still short.
+  Status makeRoom(uint32_t needBytes, uint32_t keepRunId, uint32_t& deleted);
+
+  // The encoder's counts per turn, which lets the angle be coded in counts
+  // (encodeSampleBlock). 0, the default, codes it in 0.001 degrees.
+  void setAngleCountsPerRev(uint16_t cpr) { angleCpr_ = cpr; }
+
   bool isOpen() const { return open_; }
   uint32_t runId() const { return runId_; }
   uint32_t ringId() const { return ringId_; }
@@ -139,6 +244,8 @@ class RunStore {
   void sealChunk();
   void put(const uint8_t* p, size_t n);
   bool stageRecord(const Record& r);
+  bool stagePlain(const Record& r);
+  bool flushBlock();
   bool stageGap(uint32_t from, uint32_t to, GapWhy why);
   Status stageOne();
   Status writeText(ChunkType t, const char* text, size_t len);
@@ -160,10 +267,20 @@ class RunStore {
   Mark staged_;      // what the file will hold after commit()
   size_t used_ = 0;  // sealed chunk bytes in the stage buffer
   bool chunkOpen_ = false;
-  size_t chunkAt_ = 0;                   // offset of the open chunk
-  size_t payload_ = 0;                   // payload bytes of the open chunk
-  Record rec_{};                         // a record being staged
+  size_t chunkAt_ = 0;  // offset of the open chunk
+  size_t payload_ = 0;  // payload bytes of the open chunk
+  Record rec_{};        // a record being staged
+  // Samples read from the ring and not yet coded into a chunk.
+  Sample block_[kSampleBlockMax] = {};
+  uint32_t blockFirst_ = 0;
+  size_t blockCount_ = 0;
+  uint16_t angleCpr_ = 0;
+  uint8_t coded_[kChunkPayloadMax] = {};
+  SampleCodecWork work_ = {};
   uint8_t scratch_[2 * kChunkMax] = {};  // text chunks, the file's tail
+  // The directory listing, off the stack (5 KB).
+  FileSystem::Entry entries_[kMaxRuns] = {};
+  RunEntry runs_[kMaxRuns] = {};
 };
 
 // ---- The save rule

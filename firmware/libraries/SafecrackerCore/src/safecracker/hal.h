@@ -322,6 +322,9 @@ class HostLink {
  public:
   virtual ~HostLink() = default;
   virtual void writeLine(const char* line, size_t len) = 0;
+  // Bytes that can be written now without a line being lost. A link that
+  // writes straight to its port has no limit of its own.
+  virtual size_t room() const { return SIZE_MAX; }
 };
 
 // Raw bytes to the host on the USB serial port. Improv packets share that

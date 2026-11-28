@@ -146,6 +146,7 @@ class LockModel {
     dir_ = 0;
     carriedDragMnm_ = 0;
     carried_ = 0;
+    seated_ = false;
     double driverDeg = dialDeg_;
     for (int i = p_.wheelCount - 1; i >= 0; --i) {
       const double wheelDeg = wheel(i).startNum * degPerNum();
@@ -164,9 +165,11 @@ class LockModel {
   double turnTo(double dialDeg) {
     const double delta = dialDeg - dialDeg_;
     if (delta != 0) {
+      const double fromNum = dialNum();
       dir_ = delta > 0 ? 1 : -1;
       carry(delta);
       dialDeg_ = dialDeg;
+      updateSeat(fromNum, delta);
     }
     return torqueMnm();
   }
@@ -203,6 +206,9 @@ class LockModel {
     return fence;
   }
   bool gatesAligned() const { return fenceNum() <= 0; }
+  // The nose is fully down in the cam gate, so a turn the opening way
+  // retracts the bolt.
+  bool noseSeated() const { return seated_; }
   double lowContactNum() const {
     return wrapPositive(p_.lowContactNum + (1 - p_.highSideShare) * dropNum());
   }
@@ -285,10 +291,34 @@ class LockModel {
     return top - fenceNum();
   }
 
+  // The nose drops fully only when the cam gate comes under it with every
+  // wheel gate under the fence (Blaze pp. 9-10, 13): the dial must reach
+  // the contact region. The nose then stays down while the bolt retracts,
+  // and leaves when the dial turns back out over the other wall.
+  void updateSeat(double fromNum, double deltaDeg) {
+    if (!gatesAligned()) {
+      seated_ = false;
+      return;
+    }
+    const double low = lowContactNum();
+    const double high = highContactNum();
+    const double width = wrapPositive(high - low);
+    const double sweptNum = fabs(deltaDeg) / degPerNum();
+    const double toRegion = deltaDeg > 0 ? wrapPositive(low - fromNum)
+                                         : wrapPositive(fromNum - high);
+    if (wrapPositive(fromNum - low) <= width || toRegion <= sweptNum) {
+      seated_ = true;
+    }
+    const double x = dialNum();
+    const double outNum =
+        p_.openDir < 0 ? wrapSigned(x - high) : wrapSigned(low - x);
+    if (outNum * degPerNum() > p_.rampDeg) seated_ = false;
+  }
+
   // Torque from the nose against a side of the cam gate.
   double contactMnm() const {
     const double x = dialNum();
-    const bool open = gatesAligned();
+    const bool open = seated_;
     if (dir_ > 0) {
       const double past = wrapSigned(x - highContactNum()) * degPerNum();
       return riseMnm(past, p_.highSlopeMnmPerDeg, open && p_.openDir > 0);
@@ -311,6 +341,7 @@ class LockModel {
   int dir_ = 0;
   int carried_ = 0;
   double carriedDragMnm_ = 0;
+  bool seated_ = false;
 };
 
 }  // namespace sim

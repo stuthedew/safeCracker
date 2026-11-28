@@ -894,6 +894,7 @@ void Machine::tick() {
     default:
       break;  // Stopped, Idle, Held, Complete, Aborted: waiting for a command
   }
+  resendService();
 }
 
 void Machine::onSample(const Sample& s) {
@@ -1052,7 +1053,13 @@ void Machine::onNetwork(const NetworkInfo& n) {
 }
 
 // Sends again the samples from `from` on that are still in RAM.
-void Machine::resend(uint32_t from) {
+// A resend goes out in portions, as ArduPilot streams a requested parameter
+// list (GCS_Param.cpp, queued_param_send) and ESPHome its list of entities,
+// which "stops early on a refused send and resumes next loop pass"
+// (api_connection.cpp, process_iterator_batch_). The first portion follows
+// the request at once, the rest one a tick.
+void Machine::resendStart(uint32_t from) {
+  resending_ = false;
   if (recentCount_ == 0) {
     return;
   }
@@ -1061,13 +1068,37 @@ void Machine::resend(uint32_t from) {
       lastSeq_ >= recentCount_ - 1
           ? lastSeq_ - static_cast<uint32_t>(recentCount_ - 1)
           : 0;
-  uint32_t seq = from > oldest ? from : oldest;
-  for (size_t i = 0; i < kResendSamples && seq <= lastSeq_; ++i, ++seq) {
-    const Sample& s = recent_[seq % kResendSamples];
-    if (s.seq == seq) {
+  resendNext_ = from > oldest ? from : oldest;
+  // Samples taken after the request reach the host as live samples.
+  resendLast_ = lastSeq_;
+  resending_ = resendNext_ <= resendLast_;
+  resendService();
+}
+
+void Machine::resendService() {
+  if (!resending_) {
+    return;
+  }
+  SAFECRACKER_ASSERT(resendLast_ <= lastSeq_);
+  const int64_t startUs = d_.clock.nowUs();
+  for (size_t i = 0; i < kResendSamples && resendNext_ <= resendLast_; ++i) {
+    // A portion ends where the link has room only for the reserve, or
+    // after kResendPassUs, and the next tick carries on.
+    if (d_.links.room() <
+        kAnswerReserveBytes + kMaxLine + kQueuedLineOverhead) {
+      return;
+    }
+    // A sample that a newer one has replaced meanwhile is left out.
+    const Sample& s = recent_[resendNext_ % kResendSamples];
+    if (s.seq == resendNext_) {
       out_.sample(s);
     }
+    ++resendNext_;
+    if (d_.clock.nowUs() - startUs > kResendPassUs) {
+      return;
+    }
   }
+  resending_ = resendNext_ <= resendLast_;
 }
 
 void Machine::handleLine(const char* line, size_t len, size_t link) {
@@ -1098,6 +1129,7 @@ void Machine::handleLine(const char* line, size_t len, size_t link) {
   lastHostUs_ = d_.clock.nowUs();
   switch (m.type) {
     case MsgType::Hello:
+      resending_ = false;  // a resend belongs to the session that asked
       sendHello();
       out_.state(state_, mode_, lastSeq_, holdWhy());
       if (faultBits_ != 0) {
@@ -1114,7 +1146,7 @@ void Machine::handleLine(const char* line, size_t len, size_t link) {
       out_.pong(m.n);
       break;
     case MsgType::Resend:
-      resend(m.from);
+      resendStart(m.from);
       break;
     case MsgType::Cmd:
       handleCommand(m);

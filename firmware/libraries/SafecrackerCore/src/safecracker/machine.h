@@ -96,6 +96,10 @@ constexpr char kHoldCommand[] = "command";  // the host's hold command
 // The newest 10 s of samples, kept in RAM for `resend` (controller document;
 // design document, "What the controller document fixes", item 6).
 constexpr size_t kResendSamples = 800;
+// The longest that one tick spends on a resend. ArduPilot gives a requested
+// parameter list the same share of one loop: "don't use more than 1ms
+// sending blocks of parameters" (GCS_Param.cpp, queued_param_send).
+constexpr int64_t kResendPassUs = 1000;
 
 class Machine : public FaultSink, private DialUnits, private TorqueLevels {
  public:
@@ -193,7 +197,8 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   void abortWith(uint32_t bits);
   void fail(Fault f);
   void handleCommand(const Message& m);
-  void resend(uint32_t from);
+  void resendStart(uint32_t from);
+  void resendService();
   void cmdMode(const Message& m);
   void cmdSetting(const Message& m);
   void reportUpdateStatus();
@@ -326,6 +331,10 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   Sample recent_[kResendSamples];
   size_t recentCount_ = 0;
   uint32_t lastSeq_ = 0;
+  // A resend in course: the next sequence number to send and the last.
+  bool resending_ = false;
+  uint32_t resendNext_ = 0;
+  uint32_t resendLast_ = 0;
 };
 
 }  // namespace safecracker

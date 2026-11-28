@@ -2,12 +2,12 @@
 // Design: docs/firmware-architecture.md. Build: firmware/README.md.
 //
 // This sketch is the Target layer. The logic is in the SafecrackerCore
-// library, which also builds for the host. At this bring-up step everything
-// runs in the Arduino loop task, the network included; the Encoder, Load
-// cell, Procedure, Communication and Storage tasks arrive with the device
-// drivers. Until then a stalled TCP client can hold the loop for seconds
-// (NetworkClient::write retries), which is acceptable only because no motor
-// driver is fitted to this build.
+// library, which also builds for the host. Two FreeRTOS tasks run it
+// (target_tasks.h): the Procedure task owns the state machine, and the
+// Communication task serves USB and Wi-Fi. A stalled TCP client can hold
+// the Communication task for up to 10 s (NetworkClient::write retries 10
+// times with a 1 s wait each); the Procedure task does not wait for it. The
+// Encoder, Load cell and Storage tasks arrive with the device drivers.
 #include <SafecrackerCore.h>
 #include <SafecrackerDevices.h>
 #include <safecracker/devices/sample_ring.h>
@@ -16,6 +16,7 @@
 #include "target_bringup.h"
 #include "target_net.h"
 #include "target_ota.h"
+#include "target_tasks.h"
 
 #if __has_include("fw_version.h")
 #include "fw_version.h"  // written by tools/build.sh from `git describe`
@@ -30,9 +31,11 @@ namespace {
 constexpr uint32_t kLogSlots = 512;
 
 target::EspClock espClock;
-target::NoLock spinlock;
-target::NoLock flashMutex;
-target::NoLock logLock;
+target::NoLock spinlock;  // the Sampler's: one task uses it until the sensor
+target::NoLock logLock;   // tasks exist, and so with the ring's lock
+target::Mutex flashMutex;
+target::ProcedureCalls procedureCalls;
+target::OutboundLines outbound;
 target::NvsStore store;
 target::NvsCredentials credentials;
 target::HostNames names;
@@ -61,9 +64,74 @@ safecracker::ImprovSerial wifiSetup(
                                     flashMutex, hostName},
     safecracker::DeviceInfo{"safeCracker", SAFECRACKER_FW_VERSION,
                             "Arduino Nano ESP32", hostName.name()});
+target::MachineCalls machineCalls(machine, procedureCalls, outbound);
 safecracker::UpdateGuard updateGuard(espClock, store);
-target::OtaUpdate otaUpdate(machine, updateGuard, flashMutex);
+target::OtaUpdate otaUpdate(machineCalls, updateGuard, flashMutex);
 size_t usbLink = 0;
+
+// What the Procedure task tells the Communication task without a call: it
+// has made a full pass, and whether an update may begin now.
+std::atomic<bool> procedureRan{false};
+std::atomic<bool> updateAllowed{false};
+
+StackType_t procedureStack[target::kTaskStackBytes];
+StackType_t communicationStack[target::kTaskStackBytes];
+StaticTask_t procedureControl;
+StaticTask_t communicationControl;
+TaskHandle_t procedureHandle = nullptr;  // set before the other task exists
+
+// For the on-target check of the tasks (firmware/README.md). In a build
+// with the core's debug level at Info it logs, every 10 s, the least stack
+// each task has had free, in bytes (portSTACK_TYPE is uint8_t here), and
+// how full the queue of lines for the host has been. An ordinary build
+// compiles it to nothing.
+void logTaskMargins() {
+#if ARDUHAL_LOG_LEVEL >= ARDUHAL_LOG_LEVEL_INFO
+  static int64_t nextUs = 10000000;
+  if (espClock.nowUs() < nextUs) {
+    return;
+  }
+  nextUs += 10000000;
+  log_i(
+      "stack free: procedure %u, communication %u; queue: most %u of %u "
+      "bytes, %u lines dropped",
+      static_cast<unsigned>(uxTaskGetStackHighWaterMark(procedureHandle)),
+      // nullptr is the calling task, the Communication task.
+      static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)),
+      static_cast<unsigned>(outbound.highWater()),
+      static_cast<unsigned>(safecracker::kOutboundQueueBytes),
+      static_cast<unsigned>(outbound.dropped()));
+#endif
+}
+
+// Owns the state machine: runs one call from another task, then one tick.
+// tick() must run at least every 10 ms (machine.h); it runs every tick of
+// the scheduler, 1 ms (CONFIG_FREERTOS_HZ is 1000), as it ran every 1 ms in
+// the loop before the tasks existed.
+void procedureTask(void*) {
+  for (;;) {
+    procedureCalls.serve(1);
+    machine.tick();
+    updateAllowed.store(machine.updateAllowed());
+    procedureRan.store(true);
+  }
+}
+
+// Everything that can wait for a host. vTaskDelay(1) lets the idle task of
+// core 0 run, which the task watchdog expects.
+void communicationTask(void*) {
+  for (;;) {
+    usb.service(wifiSetup, machineCalls, usbLink);
+    tcp.service(machineCalls, links);
+    wifiSetup.tick();
+    (void)hostName.tick();
+    network.service(wifi, tcp, machineCalls, hostName.name());
+    otaUpdate.service(wifi.online(), updateAllowed.load(), procedureRan.load());
+    outbound.drain();
+    logTaskMargins();
+    vTaskDelay(1);
+  }
+}
 
 }  // namespace
 
@@ -96,9 +164,15 @@ void setup() {
   stepper.begin();  // F10: the driver is disabled before anything else
   Serial.begin(115200);
   // Without the store every setting reads as not set.
+  flashMutex.begin();
+  procedureCalls.begin();
+  outbound.begin();
   const bool settingsReadable = store.begin();
-  usbLink = links.add(usb);  // the first link is the active one until a hello
-  tcp.addTo(links);
+  // Every link sits behind the queue of lines for the host. The first link
+  // is the active one until a hello.
+  usbLink = outbound.add(links, usb);
+  tcp.addTo(
+      [](safecracker::HostLink& link) { return outbound.add(links, link); });
   // A failed assertion is reported once, after the restart it caused.
   char place[safecracker::kAssertPlaceMax];
   const safecracker::ResetReason reason = target::resetReason();
@@ -126,15 +200,16 @@ void setup() {
     }
     wifiSetup.begin();  // joins the stored network, if there is one
   }
+  // From here on the state machine belongs to the Procedure task.
+  procedureHandle = target::startTask(
+      procedureTask, "procedure", target::kProcedurePriority,
+      target::kProcedureCore, procedureStack, &procedureControl);
+  procedureCalls.attach(procedureHandle);
+  (void)target::startTask(
+      communicationTask, "communication", target::kCommunicationPriority,
+      target::kCommunicationCore, communicationStack, &communicationControl);
 }
 
-void loop() {
-  usb.service(wifiSetup, machine, usbLink);
-  tcp.service(machine, links);
-  wifiSetup.tick();
-  (void)hostName.tick();
-  network.service(wifi, tcp, machine, hostName.name());
-  otaUpdate.service(wifi.online());
-  machine.tick();
-  delay(1);
-}
+// The Arduino loop task has created the tasks and has nothing more to do
+// (design, "Tasks").
+void loop() { vTaskDelay(portMAX_DELAY); }

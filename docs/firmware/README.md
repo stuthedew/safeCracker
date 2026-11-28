@@ -11,5 +11,6 @@ One note per firmware work package. Each records what its thread decided, the so
 | `lock-simulator.md` | Simulated wheel pack for the laptop simulator and the procedure's tests |
 | `run-storage.md` | Run files in flash, the checkpoint and resuming after a restart |
 | `dialing-procedure.md` | Moves and phases of the manipulation procedure, with the source of each dialing rule |
+| `driver-review.md` | Review of the four chip drivers: the comparison with the established Arduino libraries, and the check against each datasheet |
 
 The notes are written by their threads and may not exist yet.
