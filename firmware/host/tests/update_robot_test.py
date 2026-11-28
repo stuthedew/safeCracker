@@ -6,10 +6,13 @@ The lookup by DNS-SD, the upload and the USB install themselves are on the
 list of on-target checks in firmware/README.md.
 """
 
+import contextlib
 import importlib.util
+import io
 import pathlib
 import tempfile
 import unittest
+from unittest import mock
 
 TOOL = pathlib.Path(__file__).resolve().parents[2] / "tools" / "update_robot.py"
 spec = importlib.util.spec_from_file_location("update_robot", TOOL)
@@ -119,6 +122,60 @@ class OverWifi(unittest.TestCase):
         self.assertEqual(bench.run(host="10.0.0.7"), update_robot.EXIT_OK)
         self.assertEqual(bench.sent, [("10.0.0.7", "image.bin")])
         self.assertTrue(bench.said("dashboard shows the version"))
+
+
+class OverUsbByItself(unittest.TestCase):
+    """main() with the build, the network and Arduino CLI replaced."""
+
+    def run_main(self, key, wifi_exit, port):
+        installs = []
+
+        def install(used_port):
+            installs.append(used_port)
+            return 0
+
+        signed = mock.Mock()
+        signed.exists.return_value = key is not None
+        text = io.StringIO()
+        with mock.patch.object(update_robot, "built_firmware",
+                               return_value=(NEW, key)), \
+             mock.patch.object(update_robot, "SIGNED_IMAGE", signed), \
+             mock.patch.object(update_robot.Update, "run",
+                               return_value=wifi_exit), \
+             mock.patch.object(update_robot, "usb_port", return_value=port), \
+             mock.patch.object(update_robot, "install_over_usb", install), \
+             contextlib.redirect_stdout(text):
+            code = update_robot.main([])
+        return code, installs, text.getvalue()
+
+    def test_no_key_on_this_computer_installs_over_the_cable(self):
+        code, installs, text = self.run_main(None, None, "/dev/ttyACM0")
+        self.assertEqual(code, update_robot.EXIT_OK)
+        self.assertEqual(installs, ["/dev/ttyACM0"])
+        self.assertIn("takes no update over Wi-Fi", text)
+
+    def test_no_key_and_no_cable(self):
+        code, installs, text = self.run_main(None, None, None)
+        self.assertEqual(code, update_robot.EXIT_NO_KEY)
+        self.assertEqual(installs, [])
+        self.assertIn("--usb", text)
+
+    def test_a_robot_that_is_not_found_or_needs_usb(self):
+        for wifi_exit in (update_robot.EXIT_NOT_FOUND,
+                          update_robot.EXIT_NEEDS_USB):
+            code, installs, _ = self.run_main(KEY, wifi_exit, "COM3")
+            self.assertEqual(code, update_robot.EXIT_OK, wifi_exit)
+            self.assertEqual(installs, ["COM3"])
+            code, installs, _ = self.run_main(KEY, wifi_exit, None)
+            self.assertEqual(code, wifi_exit)
+            self.assertEqual(installs, [])
+
+    def test_other_results_do_not_fall_back(self):
+        for wifi_exit in (update_robot.EXIT_OK, update_robot.EXIT_NOT_TAKEN,
+                          update_robot.EXIT_NOT_CONFIRMED):
+            code, installs, _ = self.run_main(KEY, wifi_exit, "COM3")
+            self.assertEqual(code, wifi_exit)
+            self.assertEqual(installs, [])
 
 
 class BuiltFirmware(unittest.TestCase):

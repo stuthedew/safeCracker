@@ -6,7 +6,8 @@ Starts the simulator, connects over TCP like the dashboard, and checks:
   2. a Manual-mode session (jog set-up, go to number, one reading),
   3. the robot's contact point fit against the host's fit of the same samples
      (piecewise-regression, the package the dashboard uses), and
-  4. a Production run to Complete.
+  4. a Production run to Complete, and
+  5. the hardware Stop button, pressed with the simulator's own line.
 
 Usage: sil_test.py <path to safecracker_simulator>
 """
@@ -171,6 +172,33 @@ def host_fit(samples):
     return None if est is None else est["breakpoint1"]["estimate"]
 
 
+def stop_button(r):
+    """Pressed during a run: a latched fault that Clear ends only after the
+    release."""
+    def press(pressed):
+        r.send({"t": "sim", "op": "stop_button", "pressed": pressed})
+        reply = r.wait(lambda m: m["t"] == "sim", 2, "the simulator's reply")
+        assert reply["ok"] and reply["pressed"] is pressed, reply
+
+    def fault():
+        return lambda m: m["t"] == "evt" and m.get("code") == "fault"
+
+    r.cmd("reset"); r.wait_state("Idle", 3)
+    r.cmd("start"); r.wait_state("Execute", 3)
+    mark = len(r.msgs)
+    press(True)
+    assert r.wait(fault(), 2, "fault", start=mark)["fault"] == "stop_button"
+    r.wait_state("Aborted", 2)
+    mark = len(r.msgs)
+    r.cmd("clear")  # still pressed: the fault stays
+    assert r.wait(fault(), 2, "fault", start=mark)["fault"] == "stop_button"
+    r.wait_state("Aborted", 2)
+    press(False)
+    r.cmd("clear"); r.wait_state("Stopped", 2)
+    r.send({"t": "sim", "op": "no_such_thing"})
+    assert r.wait(lambda m: m["t"] == "sim", 2, "reply")["ok"] is False
+
+
 def main():
     sim = sys.argv[1]
     with socket.socket() as s:  # a free port
@@ -228,6 +256,7 @@ def main():
         pos = r.wait(lambda m: m["t"] == "evt" and m.get("code") == "position", 15, "position")
         assert abs(pos["left"] - 10.0) < 0.125 and abs(pos["right"] - 20.0) < 0.125, pos
         r.wait_state("Complete", 2)
+        stop_button(r)
         print(f"position: left {pos['left']}, right {pos['right']}; "
               f"{len(r.msgs)} lines checked")
     finally:

@@ -61,6 +61,8 @@ The TCP stream stands for the robot's USB serial port, so it also answers Improv
 | `--hard-stop N` | Adds a hard stop at N degrees |
 | `--seed N` | Seed of the simulated noise |
 
+One line is for the simulator alone: `{"t":"sim","op":"stop_button","pressed":true}` presses the hardware Stop button, and `"pressed":false` releases it. The simulator answers with the same line plus `"ok":true`, or `"ok":false` for a line it does not understand. While the button is pressed the simulated driver does not answer, and after the release it reports a reset, as the real driver does when its supply is cut (design, "Hardware Stop button").
+
 ## Host protocol
 
 JSON Lines, one object per line, at most 256 bytes ([dashboard document](https://claude.ai/artifact/VrA8VVpLCVSadChkMRLEP4)). The message types are that document's. The command names below are this implementation's and are the reference for the dashboard.
@@ -93,7 +95,7 @@ Robot to host:
 | `{"t":"done","id":11,"why":"target","s0":15692,"s1":15732}` | A move ended: `target`, `torque_stop`, `released`, `heartbeat`, `stopped`, `held` or `fault`, with its first and last sample numbers. A reading adds `fit` and `cp`; `fit` is `ok`, `no_contact` (the turn reached `to` without the rise), `too_few_points`, `no_breakpoint`, `out_of_range` or `too_long` |
 | `{"t":"d","s":801,"us":10025000,"st":0,"a":0,"raw":123731,"f":0}` | One sample: sequence number, time in µs, step count, dial angle in 0.001°, load cell counts, flags (1 not for fit, 2 late, 4 bad, 8 gap, 16 unpaired) |
 | `{"t":"evt","code":"state","name":"Idle","sv":4,"mode":"Production","s":800}` | State change, with the PackML state value |
-| `{"t":"evt","code":"fault",…}` | Fault record: first fault, all fault bits, state, sample number, time, angle, load cell counts |
+| `{"t":"evt","code":"fault","fault":"stop_button","bits":512,"state":"Execute","s":…,"us":…,"a":…,"raw":…}` | Fault record: first fault, all fault bits, the state it happened in, sample number, time, angle, load cell counts. The state goes to Aborted. `stop_button` is the hardware Stop button: it is sent when the button is pressed with the driver enabled, and at the next Reset, Start or Clear when it was pressed with the driver disabled. Clear while it is still pressed sends the record again |
 | `{"t":"evt","code":"self_test","driver":true,"encoder":true,"load_cell":true,"noise":1432,…}` | Self-test result |
 | `{"t":"evt","code":"tare","counts":123448,…}` | Run tare value |
 | `{"t":"evt","code":"reading","side":"left","i":0,"fit":"ok","cp":9.984,…}` | One reading of a run. `left` is the contact point reached turning toward falling numbers |
@@ -133,7 +135,7 @@ Wi-Fi settings and scans are refused while the motor driver is enabled, because 
 **Firmware update.** Design: "Firmware update" and "How an update is started".
 
 - `firmware/tools/update.sh` builds the firmware and installs it. Over Wi-Fi it finds the robot by its DNS-SD service, sends the signed image, waits until the robot is back with the new version and has confirmed it, and prints the version. `--usb` installs over the cable; the command also does that by itself when the robot is not on the network, or needs this computer's key, and a Nano ESP32 is on the cable. `--host <address>` names the robot when discovery does not work, and `--force` sends a version the robot already runs.
-- Exit codes: 0 installed and confirmed, or already current; 1 the upload failed or a tool is missing; 3 no update key on this computer; 4 robot not found; 5 the robot needs one install over USB (no key, or another key); 6 the robot did not take the update (not in Idle or Stopped, or still confirming the last one); 7 the new firmware was not confirmed and the robot runs the previous one.
+- Exit codes: 0 installed and confirmed, or already current; 1 the upload failed or a tool is missing; 3 no update key on this computer and no Nano ESP32 on USB; 4 robot not found; 5 the robot needs one install over USB (no key, or another key); 6 the robot did not take the update (not in Idle or Stopped, or still confirming the last one); 7 the new firmware was not confirmed and the robot runs the previous one.
 - Every update image is signed, and the robot installs only an image whose signature matches the public key built into its firmware (design, "Update signature"). The key is ECDSA P-256. There is no update password (design, "One key, not two").
   - The first build on a computer makes the key. The private half goes into the operating system's credential store (Keychain, Credential Locker or Secret Service, through the `keyring` package) and is never written to a file. It never goes into the repository or a cloud session: a computer with no credential store gets no key, and its builds take no update over Wi-Fi.
   - `build.sh` writes the public half into `safecracker/update_public_key.h` (not in version control) and signs the image: `firmware/build/safecracker.ino.bin` is for USB, `firmware/build/safecracker.signed.bin` for Wi-Fi.
@@ -167,6 +169,15 @@ The firmware update has not run on a board either. With the same bare Nano ESP32
 8. Rollback after a crash: send a build with `SAFECRACKER_ASSERT(false);` in `setup()`. Expect the previous version back at once, and the same report from the command.
 9. A firmware built on a computer without the key shows `"key":false` and no `key` in the TXT record, and `update.sh` stops with exit code 5.
 10. In Manual mode with the driver enabled (needs the driver, later): `update.sh` reports after 10 s that the robot did not take the update, exit code 6.
+11. Stop a USB install part-way (Ctrl-C during `update.sh --usb`). Expect the previous firmware after a restart. Restart the robot before the next USB install: the core's USB code ignores the stop (`tud_dfu_abort_cb` in `dfu_callbacks.cpp`) and would carry on from the stopped transfer.
+
+The hardware Stop button needs the carrier board, the driver and the button (design, "Hardware Stop button"). The driver module is a later step, so none of this can run yet:
+
+1. Press during a jog. Expect the motor to drop out at once, `evt` `fault` with `"fault":"stop_button"`, and state Aborted.
+2. Clear while it is pressed. Expect the same fault record again and state Aborted.
+3. Release, then Clear. Expect Stopped. Then Reset, Start and a jog: read the driver's run current back over UART and compare it with the setting.
+4. Press in Idle, then Start. Expect `stop_button`, and not `driver_comm` or a failed self-test.
+5. With the button released, unplug the driver's UART wire and Start. Expect `driver_comm`.
 
 Failed assertions have not run on a board either. With the same bare Nano ESP32:
 

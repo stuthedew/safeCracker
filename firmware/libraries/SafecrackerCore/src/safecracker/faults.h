@@ -19,7 +19,7 @@ enum class Fault : uint8_t {
   DriverComm,      // register write or read not confirmed
   SampleLog,       // FRAM write failed its check
   MotionTimeout,   // a move ran longer than its expected time plus the margin
-  StopButton,      // hardware Stop button holds the enable line off
+  StopButton,      // hardware Stop button: enable line and motor supply open
   ResetReason,     // watchdog reset, panic, brownout or unexplained restart
   SelfTest,        // self-test in Resetting or Unholding failed
   Tare,            // tare in Starting too far from the reference tare value

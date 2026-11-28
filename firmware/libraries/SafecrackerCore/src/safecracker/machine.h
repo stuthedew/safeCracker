@@ -195,7 +195,9 @@ class Machine : public FaultSink {
   void readingSample(const Sample& s);
   void tickClearing();
   bool selfTestNow(bool& drv, bool& enc, bool& lc);
-  Status enableDriver();
+  Fault enableDriver();
+  bool rewriteDriver();
+  Fault silentDriverFault();
   bool checkDriver();
 
   // Moves

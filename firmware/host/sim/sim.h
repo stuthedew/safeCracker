@@ -123,16 +123,29 @@ class SimStepper : public safecracker::StepperDriver {
   }
   double position() const { return pos_; }
 
+  // The hardware Stop button: a latching button that opens the enable line
+  // and the driver's motor supply. Without that supply the driver does not
+  // answer, and it comes back with its registers at their reset values.
+  void pressStopButton() {
+    stopButton_ = true;
+    running_ = false;  // the motor has no supply
+    v_ = 0;
+  }
+  void releaseStopButton() {
+    status.reset = status.reset || stopButton_;
+    stopButton_ = false;
+  }
+
   // Test controls
   safecracker::DriverStatus status{};
   safecracker::Status statusResult = safecracker::Status::Ok;
   safecracker::Status configureResult = safecracker::Status::Ok;
-  bool stopButton = false;
   int configureCount = 0;
   safecracker::DriverConfig lastConfig{};
 
  protected:
   safecracker::Status doConfigure(const safecracker::DriverConfig& c) override {
+    if (stopButton_) return safecracker::Status::Timeout;
     ++configureCount;
     lastConfig = c;
     if (configureResult == safecracker::Status::Ok) status.reset = false;
@@ -177,15 +190,17 @@ class SimStepper : public safecracker::StepperDriver {
     return static_cast<int32_t>(lround(pos_));
   }
   safecracker::Status doReadStatus(safecracker::DriverStatus& out) override {
+    if (stopButton_) return safecracker::Status::Timeout;
     out = status;
     return statusResult;
   }
-  bool doStopButtonPressed() override { return stopButton; }
+  bool doStopButtonPressed() override { return stopButton_; }
 
  private:
   enum class Mode : uint8_t { Move, Run, Stop };
   Mode mode_ = Mode::Move;
   bool running_ = false;
+  bool stopButton_ = false;
   double pos_ = 0, v_ = 0, target_ = 0, speed_ = 0, accel_ = 1000;
   int dir_ = 1;
 };

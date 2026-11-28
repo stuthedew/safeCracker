@@ -56,6 +56,7 @@ Two other threads revised values this document inherits, and Stuart asked for th
 - Reversal log (test T9): a fixed boundary now tells a mechanical ramp from an electronic one. See Pairing samples.
 - Firmware update: one command builds and installs, the first build makes the update key, and the update password is removed. See How an update is started.
 - Host heartbeat timeout: 0.5 s, was 1 s. Hold-to-run timeout: 0.5 s, was 300 ms. The dashboard sends a line at least every 125 ms. See Watchdog timers and timeouts.
+- Hardware Stop button: it now also cuts the motor driver's 12 V supply. The driver then stops answering and loses its settings, so the firmware names the button as the cause and writes the settings again. See Hardware Stop button.
 
 ### What is not decided here
 
@@ -546,7 +547,7 @@ Every fault ends the same way: the step pulses stop, the motor driver is disable
 | --- | --- | --- |
 | Hold | 2: "a controlled stop with power left available to the machine actuators" | Decelerates to standstill. The driver stays enabled and holds the dial |
 | Stop | 1: "a controlled stop (see 3.11) with power available to the machine actuators to achieve the stop and then removal of power when the stop is achieved" | Decelerates to standstill, disables the driver, then saves |
-| Abort, a second Stop, the hardware Stop button | 0: "stopping by immediate removal of power to the machine actuators (i.e. an uncontrolled stop)" | Stops the step pulses and sets the driver's ENN pin high |
+| Abort, a second Stop, the hardware Stop button | 0: "stopping by immediate removal of power to the machine actuators (i.e. an uncontrolled stop)" | Stops the step pulses and sets the driver's ENN pin high. The hardware Stop button also opens the driver's 12 V supply, without any firmware |
 
 The category definitions are from IEC 60204-1 as quoted by [Machinery Safety 101](https://machinerysafety101.com/2010/09/27/emergency-stop-categories/). The same page says category 2 "may only be used for operational or 'normal' stopping functions", so only Hold uses it.
 
@@ -575,10 +576,10 @@ The latch is the firmware's own because the library's does not hold. After a for
 | Load cell data fault | Load cell task | Repeated bad samples (the three checks in Reading the load cell amplifier), or no data-ready signal within a timeout. The Encoder task also raises it when the newest load cell sample is older than a set age | Abort |
 | Encoder fault | Encoder task | AS5600 STATUS register: MD ("Magnet was detected") clear, ML ("magnet too weak") or MH ("magnet too strong") set ([datasheet](https://www.infineon.com/assets/row/public/documents/24/49/infineon-as5600-datasheet-en.pdf)); or an I²C error or timeout. The Load cell task also raises it when the newest encoder sample is older than a set age | Abort |
 | Driver fault | Procedure task, polled every 1 s and before every move | TMC2209 DRV\_STATUS flags ot (overtemperature), s2ga and s2gb (short to ground), s2vsa and s2vsb (low-side short); GSTAT flags reset, drv\_err and uv\_cp (datasheet pp. 25, 38) | Abort. The overtemperature prewarning flag, otpw, is reported as a warning only |
-| Driver communication fault | Procedure task | A register write that does not increase IFCNT, the driver's count of successful UART writes (datasheet pp. 19, 26) | Retry, then Abort |
+| Driver communication fault | Procedure task | A register write that does not increase IFCNT, the driver's count of successful UART writes (datasheet pp. 19, 26), or a read with no answer | Retry, then Abort. If the Stop button is pressed, the fault is the Stop button instead (see Hardware Stop button) |
 | FRAM fault | Load cell task | A write that fails its check | Abort, because F9 no longer holds |
 | Motion timeout | Procedure task | A move that runs longer than its expected time plus a margin | Abort |
-| Hardware Stop button | Procedure task | Pin D8 reads the driver's EN line high while the firmware drives it low ([circuit board document](https://claude.ai/artifact/TYr7gVWuGocac9M3DFAktv)) | The button has already disabled the driver in hardware. It is a latching button, so the driver stays off until you release it (circuit board document). Abort, so that the state is latched and shown |
+| Hardware Stop button | Procedure task | Pin D8 reads the driver's EN line high while the firmware drives it low ([circuit board document](https://claude.ai/artifact/TYr7gVWuGocac9M3DFAktv)). Also read at Reset, Start and Clear, and whenever the driver does not answer | The button has already opened the enable line and the motor supply in hardware. It is a latching button, so both stay open until you release it (circuit board document). Abort, so that the state is latched and shown |
 | Watchdog reset, panic or brownout | Next power-up | `esp_reset_reason()` | Initial state is Aborted (see State machine) |
 
 Notes on the table:
@@ -591,6 +592,44 @@ Notes on the table:
 - The two sensor tasks check each other. Each one looks at the age of the other's newest sample, so a stuck sensor task is caught by its neighbour within milliseconds, long before the task watchdog (my reasoning). The age limits are settings.
 - The motion timeout does not rely on the library noticing a stalled step command queue (see Platform and build).
 - Fault thresholds, repeat counts and timeouts are settings (F20).
+
+### Hardware Stop button (28 Nov)
+
+The Stop button now removes the motor's power as well as the enable signal. Stuart chose this on 28 Nov. The firmware names the button as the cause, and after the release it writes the driver's settings again before it accepts a move. The code is tested on the laptop against a simulated button. Nothing has run on a board.
+
+**What the button does** ([circuit board document](https://claude.ai/artifact/TYr7gVWuGocac9M3DFAktv), section 6). It is a latching button with two normally closed contacts.
+
+- J10 "sits in series between the +12V rail and the driver's VM pin". "Pressing the button removes motor power. The Nano's VIN stays on +12V, so the controller keeps logging and the dashboard keeps its link."
+- J6 "sits in series between D4 and the driver's EN pin". When it opens, "R6 pulls EN high, which turns the driver off whatever the firmware is doing. D8 reads the EN line".
+
+**What that does to the driver.**
+
+- It stops answering. Klipper's manual, on a TMC2209 that does not answer: "Make sure that the motor power is enabled, as the stepper motor driver generally needs motor power before it can communicate with the micro-controller" ([Klipper TMC drivers](https://www.klipper3d.org/TMC_Drivers.html)).
+- It loses its settings. "In order to reset the chip to power on defaults, any of the supply voltages monitored by internal reset circuitry (VS, +5VOUT or VCC\_IO) must be cycled" ([TMC2209 datasheet rev 1.03](https://pcbparts.dev/mcp/datasheet/C2150710), section 17, p. 71). VS is the motor supply. The datasheet's answer is to "store configuration in the CPU and transfer it to the on-chip registers following each power-up" (p. 5).
+
+**What the firmware does.**
+
+| Moment | Firmware |
+| --- | --- |
+| Pressed while the driver is enabled, in a run or a jog | D8 reads the enable line high while the firmware drives it low. Fault reaction and Abort on the next pass of the Procedure task. The fault is `stop_button` |
+| The driver does not answer | The firmware reads the button before it names the fault: `stop_button` if it is pressed, `driver_comm` if not |
+| Reset, Start and Clear | Each reads the button first. If it is pressed: Abort with `stop_button`, so the dashboard shows the button and not a failed self-test |
+| Clear after the release | Writes every driver register again and confirms each write, reads the driver's flags, then goes to Stopped |
+| Every Start | Writes every driver register before the driver is enabled |
+
+- Writing the registers before every enable is Klipper's method. Its enable handler calls `_init_registers()` and then starts the driver checks (`_do_enable` in [tmc.py](https://github.com/Klipper3d/klipper/blob/master/klippy/extras/tmc.py)).
+- Clear accepts a reset flag that is still set when a new robot has no settings to write yet. Starting writes them before the driver is enabled, so a Stop on a new robot can still be cleared (my reasoning).
+- On the board as drawn the button cannot be seen while the driver is disabled. D8 sits behind the button's contact, and the firmware itself holds that line high when the driver is disabled, so pressed and released read the same. A press in Idle or Stopped is therefore reported at the next Reset, Start or Clear, and not at once.
+
+**Reading the button while the driver is disabled.** The Core asks the motor driver's HAL module whether the button is pressed, and the module answers as the board allows. Three ways:
+
+| Option | Board | Result |
+| --- | --- | --- |
+| A. Read D8 only while the driver is enabled | As drawn | A press while the driver is disabled shows as a driver that does not answer. The dashboard text would repeat Klipper's hint |
+| B. Drive the enable line low for the length of one reading, at Reset, Start and Clear | As drawn | Names the button at those three moments. A driver that has power is switched on for that reading, some microseconds. My design; I found no source for it |
+| C. Measure the driver's supply on a spare analog pin | Two more resistors | The firmware knows in every state and can show the button within a second of the press. RepRapFirmware does this on Duet boards: it sets the "minimum voltage at which we initialise the drivers" and "voltages below this flag the drivers as unusable" ([Platform.cpp](https://github.com/Duet3D/RepRapFirmware/blob/3.5-dev/src/Platform/Platform.cpp)) |
+
+C is the established method and the one I recommend. It changes the circuit board, which is not ordered yet, so it is with the circuit board thread. The Core is the same for all three. The choice is made in the motor driver module, which is a later step.
 
 Two conditions look like faults and are not:
 
@@ -614,7 +653,7 @@ Two conditions look like faults and are not:
 - "By default the TWDT watches the Idle Tasks of each CPU, however any task can subscribe to be watched by the TWDT." A task subscribes with `esp_task_wdt_add()` and feeds the watchdog with `esp_task_wdt_reset()` ([ESP-IDF watchdogs](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/system/wdts.html)).
 - The task watchdog timeout can be changed while the firmware runs: "It is also possible to change this timeout at runtime" (same ESP-IDF page).
 - The I²C default is too long for stall detection: at 1 rev/s the dial turns 18° in 50 ms (my arithmetic).
-- A reset leaves the driver disabled without any firmware. With the Nano in reset, the 4.7 kΩ pull-up on the EN line "turns the driver off whatever the firmware is doing" ([circuit board document](https://claude.ai/artifact/TYr7gVWuGocac9M3DFAktv)).
+- A reset leaves the driver disabled without any firmware. With the Nano in reset, the 1 kΩ pull-up on the EN line (R6) "turns the driver off whatever the firmware is doing" ([circuit board document](https://claude.ai/artifact/TYr7gVWuGocac9M3DFAktv)).
 - Klipper works the same way. Its microcontroller "goes into a 'shutdown' state which is designed to turn off all heaters and stepper motors" when the host stops confirming ([Klipper FAQ](https://www.klipper3d.org/FAQ.html)). Here the host heartbeat timeout stops only host-commanded motion, because the run lives on the robot.
 - The two 0.5 s values come from the dashboard document (D3, revised 28 Nov), which took them from devices that move on a host's command. ROS 2's wheeled-robot controller drops a command after `cmd_vel_timeout`, "Timeout in seconds after which a command received on the cmd\_vel topic is considered stale", default 0.5 ([ros2\_controllers](https://control.ros.org/jazzy/doc/ros2_controllers/diff_drive_controller/doc/userdoc.html)). PX4's manual control loss timeout, `COM_RC_LOSS_T`, defaults to 0.5 s: "This must be kept short as the vehicle will use the last supplied setpoint until the timeout triggers" ([PX4 parameter reference](https://docs.px4.io/main/en/advanced_config/parameter_reference.html)).
 - The host sends every 125 ms, so four messages in a row must be lost before a timeout. MAVLink systems commonly "consider another system to have disconnected if four or five messages are not received" ([MAVLink heartbeat](https://mavlink.io/en/services/heartbeat.html)).
@@ -630,10 +669,11 @@ Two conditions look like faults and are not:
 ### Clearing a fault
 
 1. The fault latches. "The machine can only exit the ABORTED state after an explicit Clear command" ([OPC 30050, 6.3.6](https://reference.opcfoundation.org/specs/OPC-30050/6.3.6)).
-2. Clear starts the Clearing state. It checks that the fault condition is gone, for example that the Stop button is released, the magnet is detected and the driver flags are clear.
-3. It rewrites the driver configuration and confirms each write through IFCNT.
-4. It resets the fault latch.
-5. The state machine goes to Stopped. Resume or End run follow as in State machine.
+2. Clear starts the Clearing state. It checks that the fault condition is gone: first that the Stop button is released, then that the magnet is detected.
+3. It resets the fault latch, because the driver module refuses every write while the latch is set.
+4. It rewrites the driver configuration and confirms each write through IFCNT. After a Stop the driver is back at its reset values, because the button cut its supply (see Hardware Stop button).
+5. It reads the driver's flags, which must be clear. A check that fails in step 4 or 5 sets the latch again.
+6. The state machine goes to Stopped. Resume or End run follow as in State machine.
 
 ## Settings storage
 
@@ -820,7 +860,7 @@ The simulator's TCP stream stands for the USB port, so it answers Improv packets
 ### Wi-Fi behaviour
 
 - On a disconnect the firmware reconnects and reopens its server socket. "The most common event handle code for this event in application is to call esp\_wifi\_connect() to reconnect the Wi-Fi", and "the application callback can choose to close all sockets and re-create them" ([ESP-IDF Wi-Fi guide](https://docs.espressif.com/projects/esp-idf/en/v5.5/esp32s3/api-guides/wifi.html)).
-- Wi-Fi power saving is switched off with `WiFi.setSleep(false)` ([WiFiGeneric.h](https://github.com/espressif/arduino-esp32/blob/master/libraries/WiFi/src/WiFiGeneric.h)). "The default Modem-sleep mode is WIFI\_PS\_MIN\_MODEM", in which the "station wakes up every DTIM to receive beacon" ([ESP-IDF Wi-Fi guide](https://docs.espressif.com/projects/esp-idf/en/v5.5/esp32s3/api-guides/wifi.html)). Commands to the robot can wait for that wake-up, against a hold-to-run timeout of 300 ms, and the robot runs from a 12 V supply with no need to save power (my reasoning).
+- Wi-Fi power saving is switched off with `WiFi.setSleep(false)` ([WiFiGeneric.h](https://github.com/espressif/arduino-esp32/blob/master/libraries/WiFi/src/WiFiGeneric.h)). "The default Modem-sleep mode is WIFI\_PS\_MIN\_MODEM", in which the "station wakes up every DTIM to receive beacon" ([ESP-IDF Wi-Fi guide](https://docs.espressif.com/projects/esp-idf/en/v5.5/esp32s3/api-guides/wifi.html)). Commands to the robot can wait for that wake-up, against a hold-to-run timeout of 0.5 s, and the robot runs from a 12 V supply with no need to save power (my reasoning).
 - A run does not depend on Wi-Fi (F8). Only host-commanded motion stops when the host heartbeat times out.
 - mDNS works on the local network only. That matches the decision to keep the robot off the Internet.
 - Any device on your home network can connect, because there is no sign-in (U22).
@@ -1064,6 +1104,7 @@ SiL testing is "testing embedded software, algorithms or entire control loops wi
 - The dashboard connects to it over TCP, as to a robot. grblHAL's simulator is used the same way: "hook it to a fake serial port ... and use it to test your grblHAL interface software" (grblHAL Simulator).
 - The simulated lock turns step pulses into a dial angle and a torque. The dashboard document already specifies that signal for its own simulator: "torque-versus-angle data with a contact rise and noise".
 - Gate positions, contact points, noise and the random seed are simulator inputs. The dashboard records the seed with each run (dashboard document).
+- One line is for the simulator alone and never reaches the firmware: `{"t":"sim","op":"stop_button","pressed":true}` stands for a hand on the Stop button. OctoPrint's virtual printer takes its test commands the same way, in the stream: "All commands start with !!DEBUG: and are followed by the command you want to execute" ([OctoPrint](https://docs.octoprint.org/en/master/development/virtual_printer.html)).
 
 Two notes go to the dashboard work:
 
@@ -1078,6 +1119,7 @@ Two notes go to the dashboard work:
 | Step timing jitter (F2) while Wi-Fi and USB are busy | Logic analyzer on the step and direction pins | FastAccelStepper: "Captures the step and dir pins with a logic analyzer as the oracle" (same page) |
 | No sample lost on power loss (F9) | Cut the power during a reading, restart, and check that no sequence number is missing | F9 (the test is my reasoning) |
 | Fault reaction | Force each fault. Time the last step pulse and the enable line on the logic analyzer. Check that no move is accepted before Clear | Faults and stop (the test is my reasoning) |
+| Hardware Stop button | Press it during a jog, in Idle, and in Aborted after another fault. Each time the fault must be `stop_button`. After the release, Clear must end in Stopped, and the driver's run current read back over UART must be the configured one before the next move | Hardware Stop button (the test is my reasoning) |
 | Rollback | Upload a firmware that never confirms, once over Wi-Fi and once over USB. The previous firmware must return. Then upload a good firmware over USB with the motor supply off and Wi-Fi down. It must stay | "If the diagnostics fail, the application should call esp\_ota\_mark\_app\_invalid\_rollback\_and\_reboot() to roll back to the previous working application" ([ESP-IDF OTA](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/system/ota.html)) |
 | Flash access at standstill | Save a position with the driver enabled. No load cell data fault may follow, and the log must mark the gap | No flash access while the motor turns (the test is my reasoning) |
 
@@ -1488,3 +1530,10 @@ Every link used in this document, by group. The Sparrows practice vault manual i
 - [Klipper, contact page](https://www.klipper3d.org/Contact.html) and [debugging page](https://www.klipper3d.org/Debugging.html)
 - [OPC 30050, PackML Admin object type](https://reference.opcfoundation.org/specs/OPC-30050/6.3.4)
 - [49 CFR Part 563, Event Data Recorders](https://www.ecfr.gov/current/title-49/part-563)
+
+### Added with the Stop button change of 28 Nov
+
+- [TMC2209 datasheet, rev 1.03](https://pcbparts.dev/mcp/datasheet/C2150710)
+- [Klipper, TMC drivers](https://www.klipper3d.org/TMC_Drivers.html)
+- [RepRapFirmware, Platform.cpp](https://github.com/Duet3D/RepRapFirmware/blob/3.5-dev/src/Platform/Platform.cpp)
+- [OctoPrint, virtual printer](https://docs.octoprint.org/en/master/development/virtual_printer.html)
