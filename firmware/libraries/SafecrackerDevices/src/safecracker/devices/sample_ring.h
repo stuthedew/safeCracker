@@ -54,11 +54,6 @@ class MemoryStore : public RingStore {
   uint32_t size_;
 };
 
-// CRC-32/ISO-HDLC, the CRC of zlib, Ethernet and littlefs: polynomial
-// 0x04C11DB7 reflected, initial value and final XOR 0xFFFFFFFF. The CRC of
-// "123456789" is 0xCBF43926.
-uint32_t ringCrc32(const uint8_t* data, size_t len);
-
 // RecordKind, Line, Record, kMaxLineBytes and kLineSent are in hal.h.
 
 constexpr uint32_t kSlotBytes = 32;

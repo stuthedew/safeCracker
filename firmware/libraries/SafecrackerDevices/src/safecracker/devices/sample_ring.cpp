@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "safecracker/assert.h"
+#include "safecracker/crc32.h"
 
 namespace safecracker {
 
@@ -80,27 +81,10 @@ int32_t get24signed(const uint8_t* p) {
                               : static_cast<int32_t>(u);
 }
 
-// Table for the byte-at-a-time CRC, built at compile time from the
-// reflected polynomial 0xEDB88320.
-struct CrcTable {
-  uint32_t v[256];
-};
-constexpr CrcTable makeCrcTable() {
-  CrcTable t{};
-  for (uint32_t i = 0; i < 256; ++i) {
-    uint32_t c = i;
-    for (int k = 0; k < 8; ++k) {
-      c = (c & 1u) != 0 ? (c >> 1) ^ 0xEDB88320u : c >> 1;
-    }
-    t.v[i] = c;
-  }
-  return t;
-}
-constexpr CrcTable kCrcTable = makeCrcTable();
-
-void seal(uint8_t* slot) { put32(slot + kCrcAt, ringCrc32(slot, kCrcAt)); }
+// The slot CRC is the firmware's one CRC-32 (safecracker/crc32.h).
+void seal(uint8_t* slot) { put32(slot + kCrcAt, crc32(slot, kCrcAt)); }
 bool sealed(const uint8_t* slot) {
-  return get32(slot + kCrcAt) == ringCrc32(slot, kCrcAt);
+  return get32(slot + kCrcAt) == crc32(slot, kCrcAt);
 }
 
 uint32_t lineSlots(size_t len) {
@@ -112,14 +96,6 @@ uint32_t lineSlots(size_t len) {
 }
 
 }  // namespace
-
-uint32_t ringCrc32(const uint8_t* data, size_t len) {
-  uint32_t c = 0xFFFFFFFFu;
-  for (size_t i = 0; i < len; ++i) {
-    c = kCrcTable.v[(c ^ data[i]) & 0xFFu] ^ (c >> 8);
-  }
-  return c ^ 0xFFFFFFFFu;
-}
 
 Status MemoryStore::read(uint32_t addr, uint8_t* out, size_t len) {
   if (buf_ == nullptr || addr > size_ || len > size_ - addr) {
@@ -291,7 +267,7 @@ Status SampleRing::storeMark(uint32_t through) {
   const uint32_t gen = markGen_ + 1;
   put32(m, gen);
   put32(m + 4, through);
-  put32(m + 12, ringCrc32(m, 12));
+  put32(m + 12, crc32(m, 12));
   const uint8_t copy = markCopy_ == 0 ? 1 : 0;
   const Status s = writeChecked(kMarkAddr + copy * kMarkBytes, m, kMarkBytes);
   if (s == Status::Ok) {
@@ -307,7 +283,7 @@ void SampleRing::loadMark(RecoveryReport& report) {
     uint8_t m[kMarkBytes];
     if (store_.read(kMarkAddr + copy * kMarkBytes, m, kMarkBytes) !=
             Status::Ok ||
-        get32(m + 12) != ringCrc32(m, 12)) {
+        get32(m + 12) != crc32(m, 12)) {
       continue;
     }
     const uint32_t gen = get32(m);
@@ -661,7 +637,7 @@ Status SampleRing::format() {
   if (sealed(old) && get32(old) == kMagic) {
     ringId_ = get32(old + kRingIdAt) + 1;
   } else {
-    ringId_ = newId_ != nullptr ? newId_() : ringCrc32(old, kSlotBytes);
+    ringId_ = newId_ != nullptr ? newId_() : crc32(old, kSlotBytes);
   }
   memset(scan_, 0, sizeof(scan_));
   const uint32_t end = kRingBase + slots_ * kSlotBytes;

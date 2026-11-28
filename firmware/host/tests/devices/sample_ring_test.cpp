@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "fram_sim.h"
+#include "safecracker/crc32.h"
 #include "safecracker/devices/fram.h"
 
 using safecracker::kMaxLineBytes;
@@ -50,12 +51,6 @@ struct Fixture {
 };
 
 }  // namespace
-
-TEST(SampleRing, Crc32CheckValue) {
-  // CRC-32/ISO-HDLC of "123456789"; Python's zlib.crc32 gives the same.
-  const uint8_t s[] = {'1', '2', '3', '4', '5', '6', '7', '8', '9'};
-  EXPECT_EQ(safecracker::ringCrc32(s, sizeof(s)), 0xCBF43926u);
-}
 
 TEST(SampleRing, FormatsABlankStoreOnce) {
   Fixture f;
@@ -356,7 +351,7 @@ TEST(SampleRing, AnotherFormatVersionIsRefusedNotWiped) {
   ASSERT_EQ(f.ring.append(sample(1)), Status::Ok);
   std::vector<uint8_t>& m = f.store.memory();
   m[4] = 3;  // format version 3
-  uint32_t crc = safecracker::ringCrc32(m.data(), 28);
+  uint32_t crc = safecracker::crc32(m.data(), 28);
   for (int i = 0; i < 4; ++i) {
     m[28 + i] = static_cast<uint8_t>(crc >> (8 * i));
   }
@@ -380,7 +375,7 @@ void writeHeaderVersion1(std::vector<uint8_t>& m) {
   for (int i = 16; i < 28; ++i) {
     m[i] = 0;
   }
-  const uint32_t crc = safecracker::ringCrc32(m.data(), 28);
+  const uint32_t crc = safecracker::crc32(m.data(), 28);
   for (int i = 0; i < 4; ++i) {
     m[28 + i] = static_cast<uint8_t>(crc >> (8 * i));
   }
