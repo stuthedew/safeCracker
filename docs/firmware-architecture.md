@@ -1822,5 +1822,5 @@ Sources cited in the text above that this list did not have yet.
 - [ESPHome, safe\_mode.cpp](https://github.com/esphome/esphome/blob/dev/esphome/components/safe_mode/safe_mode.cpp)
 - [Mender Hub, post-update checks and the server connection](https://hub.mender.io/t/does-post-update-integrity-checks-include-a-connection-to-the-server/3958)
 - [Mender Hub, rollback because Wi-Fi was not yet available](https://hub.mender.io/t/mender-2-0-update-failure-because-wifi-network-not-immediately-available/711)
-- {ISO13849.replace('preview','preview, validation')}
+- [ISO 13849-2:2003 preview, validation](https://cdn.standards.iteh.ai/samples/36180/619aa11b44cd4cd097aeea8cef3ccb5f/ISO-13849-2-2003.pdf)
 - [littlefs, lfs\_emubd.h](https://github.com/littlefs-project/littlefs/blob/master/bd/lfs_emubd.h)
