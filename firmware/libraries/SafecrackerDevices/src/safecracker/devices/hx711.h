@@ -24,6 +24,9 @@ class Hx711Pins {
   // One PD_SCK pulse: high for 0.2 to 50 us with interrupts off, then low
   // (p. 5, T3 and T4). Returns the DOUT level read after the falling edge.
   virtual bool pulse() = 0;
+  // Microseconds since start (esp_timer_get_time() on the robot), for the
+  // settling time.
+  virtual int64_t nowUs() = 0;
 };
 
 namespace hx711 {
@@ -35,9 +38,11 @@ constexpr int kPulses = 25;
 // (pp. 3, 4).
 constexpr uint32_t kRawMin = 0x800000;
 constexpr uint32_t kRawMax = 0x7FFFFF;
-// Output settling time: 50 ms at 80 samples/s and 400 ms at 10 samples/s
-// after power-up or reset (p. 3, Table 2). Both are 4 conversion periods.
-constexpr uint32_t kSettlingSamples = 4;
+// Output settling time at 80 samples/s, the board's rate (RATE high): 50 ms
+// "from power up, reset, input channel change and gain change" (p. 3,
+// Table 2). Counted as time, because the datasheet does not say when the
+// first sample after a reset comes (docs/firmware/driver-review.md).
+constexpr int64_t kSettlingUs = 50000;
 
 // The 24-bit value as a signed 32-bit number.
 constexpr int32_t signExtend(uint32_t raw) {
@@ -54,8 +59,8 @@ class Hx711 : public LoadCellAdc {
 
   const char* name() const override { return "HX711"; }
   // Load cell task, after the data-ready signal. Ok: a good sample.
-  // NotReady: DOUT was not low, so nothing was read, or the sample is one of
-  // the first four after restart() and is discarded. Invalid: a bad sample
+  // NotReady: DOUT was not low, so nothing was read, or the sample came less
+  // than 50 ms after restart() and is discarded. Invalid: a bad sample
   // (DOUT not high after pulse 25, or a value at either end of the range);
   // `counts` still holds it.
   Status read(int32_t& counts) override;
@@ -63,16 +68,21 @@ class Hx711 : public LoadCellAdc {
   // self-test. Timeout: no sample. Invalid: a bad sample.
   Status selfTest() override;
 
-  // Call after power-up or after the chip was reset through PD_SCK: the
-  // next four samples are discarded.
-  void restart() { settled_ = 0; }
+  // Call after power-up or after the chip was reset through PD_SCK: samples
+  // for the next 50 ms are discarded. Until the first call, the first read
+  // counts as the restart.
+  void restart() {
+    restartUs_ = pins_.nowUs();
+    restarted_ = true;
+  }
   // DOUT low: the next sample is ready. The Load cell task asks after it
   // turns the data-ready interrupt back on (design, step 5).
   bool dataReady() { return !pins_.doutHigh(); }
 
  private:
   Hx711Pins& pins_;
-  uint32_t settled_ = 0;  // samples since restart(), up to kSettlingSamples
+  int64_t restartUs_ = 0;  // when restart() ran
+  bool restarted_ = false;
   // Counted by the Load cell task, read and cleared by the self-test.
   std::atomic<uint32_t> good_{0};
   std::atomic<uint32_t> bad_{0};

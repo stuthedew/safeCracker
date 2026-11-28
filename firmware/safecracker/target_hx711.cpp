@@ -42,4 +42,6 @@ bool GpioHx711Pins::pulse() {
   return digitalRead(board::kPinHxDout) == HIGH;
 }
 
+int64_t GpioHx711Pins::nowUs() { return esp_timer_get_time(); }
+
 }  // namespace target

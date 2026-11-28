@@ -20,8 +20,10 @@ Status Hx711::read(int32_t& counts) {
   SAFECRACKER_ASSERT(raw <= 0xFFFFFFu);
   counts = hx711::signExtend(raw);
 
-  if (settled_ < hx711::kSettlingSamples) {
-    ++settled_;
+  if (!restarted_) {
+    restart();
+  }
+  if (pins_.nowUs() - restartUs_ < hx711::kSettlingUs) {
     return Status::NotReady;
   }
   // The checks of the design's step 6 that the driver can see. The third,
