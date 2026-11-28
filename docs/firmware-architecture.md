@@ -207,6 +207,22 @@ Two library tasks outrank the Encoder and Load cell tasks: the step generator, w
 
 Events flow one way. The load cell amplifier's data-ready interrupt notifies the Load cell task. The Load cell, Encoder and Communication tasks post events (sample result, fault, command) to the Procedure task's event queue. The Procedure task is the only code that changes state or commands the motor, with one exception: the task that detects a fault stops the step pulses and disables the driver itself (see Faults and stop).
 
+### Procedure and Communication tasks as built (28 Nov)
+
+The Procedure task and the Communication task are in the firmware. The Encoder, Load cell and Storage tasks wait for the sensor drivers to be connected. None of this has run on a board; the [firmware README](https://github.com/stuthedew/safeCracker/blob/main/firmware/README.md) lists the on-target checks.
+
+| Detail | Choice | Source |
+| --- | --- | --- |
+| How the Communication task reaches the state machine | It hands the Procedure task one call at a time and waits until the call has run. The Procedure task takes at most one call between two passes of the state machine, so the active-object rule above holds: one task owns the state machine and handles one event at a time. Only the lower-priority caller waits, for at most one pass | lwIP, the network stack under this firmware, reaches its own thread the same way: `tcpip_callback_wait()` "Sends a message to TCPIP thread to call a function. Caller thread blocks until the function returns" ([lwIP, tcpip.c](https://github.com/lwip-tcpip/lwip/blob/master/src/api/tcpip.c)) |
+| How lines reach the host | The state machine writes each line into a queue and never waits. The Communication task sends them. The queue is a FreeRTOS message buffer, which is made for one writer and one reader | It "assumes there is only one task or interrupt that will write to the buffer (the writer), and only one task or interrupt that will read from the buffer (the reader)", and "The calling task will never block if xTicksToWait is zero" ([message\_buffer.h](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/main/include/message_buffer.h)) |
+| A full queue | The line is dropped and counted. The host fills a gap in the samples with `resend` | ArduPilot does the same with a telemetry message that does not fit its transmit space, and counts it: `HAVE_PAYLOAD_SPACE` and `out_of_space_to_send_count` ([GCS.h](https://github.com/ArduPilot/ardupilot/blob/master/libraries/GCS_MAVLink/GCS.h)). ESPHome logs "%s dropped, TCP buffer full" ([api\_connection.cpp](https://github.com/esphome/esphome/blob/dev/esphome/components/api/api_connection.cpp)) |
+| Queue size | 8,192 bytes. It must hold the longest answer to one message: `hello` with the settings, 2,651 bytes in 36 lines today. A laptop test fails when the answer no longer fits. Above that bound the size is judgment: a larger queue only means fewer live samples dropped while the Communication task is held up | Next power of two above the TCP send buffer the queue empties into, 5,744 bytes (`CONFIG_LWIP_TCP_SND_BUF_DEFAULT` in the Nano ESP32's `sdkconfig.h`). ArduPilot counts at most the same figure of transmit space in one loop: `MIN(_port->txspace(), 8192U)` (GCS.h) |
+| Flash mutex | A FreeRTOS mutex with priority inheritance, not recursive. A robot setting sent while an image is written is refused with `updating`, because the update holds the mutex and saving the setting would take it a second time | "Mutexes created using this function can be accessed using the xSemaphoreTake() and xSemaphoreGive() macros. The xSemaphoreTakeRecursive() and xSemaphoreGiveRecursive() macros must not be used" ([semphr.h](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/main/include/semphr.h)) |
+| Stack of each task | 8,192 bytes, the stack of the Arduino loop task that ran the same code before (`CONFIG_ARDUINO_LOOP_STACK_SIZE` in `sdkconfig.h`). A build with the log level at Info reports the unused stack of both tasks every 10 s | The on-target check records the figures, and they set the sizes when the sensor tasks are added |
+| A host that stops reading | The Arduino core's `NetworkClient::write` tries 10 times with a 1 s wait each, then closes the connection (`WIFI_CLIENT_MAX_WRITE_RETRY`, `WIFI_CLIENT_SELECT_TIMEOUT_US`). The Communication task can be held for those 10 s. The Procedure task runs on: motion commanded by the host stops at the 0.5 s heartbeat timeout, and a run carries on | [NetworkClient.cpp](https://github.com/espressif/arduino-esp32/blob/master/libraries/Network/src/NetworkClient.cpp), read in version 3.3.13 |
+
+Two points differ from the task table above until the sensor tasks exist. The Procedure task makes one pass every millisecond instead of waking on each event, because the simulated sensors are still read inside the pass. The Communication task also runs every millisecond.
+
 ## Motion and sampling timing
 
 The load cell amplifier (HX711) sets the pace at 80 samples/s. Each sample gets its timestamp in the interrupt service routine, its dial angle from the two nearest encoder samples, and a torque limit check before anything else happens. No flash memory is touched while the motor turns.
@@ -1045,6 +1061,7 @@ The simulator's TCP stream stands for the USB port, so it answers Improv packets
 
 - The Encoder, Load cell and Procedure tasks never call a network function. They put samples and events in queues.
 - The Communication task, on core 0, empties those queues. If the host is slow or away, live samples are dropped from the queue to the host, never from the FRAM log.
+- Built on 28 Nov for the Procedure and Communication tasks (see Procedure and Communication tasks as built).
 - The host fills any gap afterwards with the `resend` message or a download (see Data logging).
 
 ## Firmware update
@@ -1173,9 +1190,10 @@ The update code is written and tested on the laptop. The robot's side compiles a
 | Rollback is not possible | `esp_ota_mark_app_invalid_rollback_and_reboot()` returns when "flash does not have valid firmware in passive partition". The firmware then carries on unconfirmed and does not try again | esp\_ota\_ops.h |
 | What the host is told | An `update` event. Phases: `start`, `receiving` with a percentage every 10%, `written`, `failed` with the reason. After each `hello`: `status`, with the last result (`none`, `pending`, `confirmed`, `rolled_back`), whether the firmware has an update key (`key`) and that key's fingerprint (`key_id`) | The phases follow the library's callbacks: `onPrepare`, `onProgress`, `onEnd` and `onError` (ArduinoOTA.h). The `status` result follows the standard device-management object for firmware update, which keeps a State and an Update Result that "Contains the result of downloading or updating the firmware", with values such as "1: Firmware updated successfully" and "8: Firmware update failed" ([OMA LwM2M object 5](https://github.com/OpenMobileAlliance/lwm2m-registry/blob/prod/5.xml)). `pending` and `rolled_back` are ESP-IDF's image states `ESP_OTA_IMG_PENDING_VERIFY` and `ESP_OTA_IMG_INVALID` ([ESP-IDF OTA](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/system/ota.html)). `key` and `key_id` have no counterpart in those sources; they let the dashboard check that it holds the matching signing key before it sends an image |
 | The library's own mDNS announcement | Turned off with `setMdnsEnabled(false)`, so that only the firmware's own code sets the robot's host name and service | `ArduinoOTA.begin()` starts an announcement by default (ArduinoOTA.cpp) |
-| The check "all its tasks run" | True for now, because this build has one task. Each FreeRTOS task will report in when the tasks exist | Step 6 |
+| The check "all its tasks run" | The Procedure task has made at least one pass since start-up. The Encoder and Load cell tasks will report in the same way when they exist | Step 6 |
+| An update the state machine refuses | The library's `onPrepare` callback cannot refuse an update, and the state can change between the invitation and that callback. If the state machine does not take the flash mutex there, the firmware calls `Update.abort()` in the next callback, `onStart`. Nothing is written, and the host is told `failed` | `onStart` runs after `Update.begin()` and before the first byte is received (ArduinoOTA.cpp, `_runUpdate()`); `abort()` sets the updater's progress and size to 0 ([Updater.cpp](https://github.com/espressif/arduino-esp32/blob/master/libraries/Update/src/Updater.cpp), `_reset()`), `isFinished()` is `_progress == _size` (Update.h), and the receive loop runs only `while (!_updater->isFinished() && client.connected())` |
 
-While an image is received, the library does not return to the firmware's main loop (`_runUpdate()` in ArduinoOTA.cpp), so nothing else runs for that time. That is acceptable because the motor driver is disabled in Idle, Stopped and Aborted.
+While an image is received, the library does not return to its caller (`_runUpdate()` in ArduinoOTA.cpp). The caller is the Communication task, so no host command is read for that time. The Procedure task runs on and still reads the Stop button. The motor driver is disabled in Idle, Stopped and Aborted.
 
 ### Update signature (28 Nov)
 
@@ -1761,6 +1779,15 @@ Devices whose firmware or software solves a problem close to one of the robot's.
 - [Cleanflight, Blackbox internals](https://github.com/cleanflight/cleanflight/blob/master/docs/development/Blackbox%20Internals.md)
 - [PX4, ULog file format](https://github.com/PX4/PX4-Autopilot/blob/main/docs/en/dev_log/ulog_file_format.md)
 - [ArduPilot, LogStructure.h](https://github.com/ArduPilot/ardupilot/blob/master/libraries/AP_Logger/LogStructure.h)
+
+### Added with the FreeRTOS tasks of 28 Nov
+
+- [lwIP, tcpip.c](https://github.com/lwip-tcpip/lwip/blob/master/src/api/tcpip.c)
+- [FreeRTOS kernel, message\_buffer.h](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/main/include/message_buffer.h)
+- [FreeRTOS kernel, semphr.h](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/main/include/semphr.h)
+- [ArduPilot, GCS.h](https://github.com/ArduPilot/ardupilot/blob/master/libraries/GCS_MAVLink/GCS.h)
+- [Arduino core for ESP32, NetworkClient.cpp](https://github.com/espressif/arduino-esp32/blob/master/libraries/Network/src/NetworkClient.cpp)
+- [Arduino core for ESP32, Updater.cpp](https://github.com/espressif/arduino-esp32/blob/master/libraries/Update/src/Updater.cpp)
 
 ### Added with the source research of 28 Nov
 

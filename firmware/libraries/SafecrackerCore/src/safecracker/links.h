@@ -48,6 +48,23 @@ constexpr uint16_t kDefaultTcpPort = 50505;
 // guide allows (4.2.1) and as RepRapFirmware does (NumTelnetResponders = 2).
 constexpr size_t kMaxLinks = 3;
 
+// The queue of lines from the state machine's task to the task that sends
+// them (the Target layer's OutboundLines). Each line costs its length plus
+// kQueuedLineOverhead: 4 bytes in which a FreeRTOS message buffer stores
+// the length on a 32-bit processor (message_buffer.h), and 1 for the link.
+//
+// The size is judgment inside two bounds. The lower bound is the largest
+// answer to one message, the answer to `hello`: about 2.7 kB with today's
+// settings, and a host test fails when it no longer fits. Above that, a
+// larger queue only means fewer live samples dropped while the sending task
+// is held up, and the host asks for those again with `resend`. The queue is
+// the next power of two above the TCP send buffer it empties into
+// (CONFIG_LWIP_TCP_SND_BUF_DEFAULT is 5744 in the Nano ESP32's
+// sdkconfig.h). ArduPilot likewise counts at most 8192 bytes of transmit
+// space for telemetry in one loop (GCS.h, "MIN(_port->txspace(), 8192U)").
+constexpr size_t kQueuedLineOverhead = 5;
+constexpr size_t kOutboundQueueBytes = 8192;
+
 // Sends every line to the active link. The Machine makes a link active when
 // that link sends `hello`.
 class LinkSwitch : public HostLink {

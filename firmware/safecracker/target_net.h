@@ -12,6 +12,8 @@
 #include <SafecrackerCore.h>
 #include <WiFi.h>
 
+#include "target_tasks.h"
+
 namespace target {
 
 // The robot's host name is a setting (safecracker/host_name.h); HostNames
@@ -212,7 +214,7 @@ class UsbPort : public safecracker::HostLink, public safecracker::ByteSink {
   }
   // Passes what has arrived to the Wi-Fi setup service or the line reader,
   // at most kBytesPerCall bytes a call.
-  void service(safecracker::ImprovSerial& improv, safecracker::Machine& machine,
+  void service(safecracker::ImprovSerial& improv, MachineCalls& machine,
                size_t link) {
     for (int i = 0; i < kBytesPerCall && Serial.available() > 0; ++i) {
       const uint8_t byte = static_cast<uint8_t>(Serial.read());
@@ -258,9 +260,12 @@ class TcpServer {
  public:
   TcpServer() : server_(safecracker::kDefaultTcpPort, kTcpClients) {}
 
-  void addTo(safecracker::LinkSwitch& links) {
+  // `add` puts one link behind the queue of lines for the host and returns
+  // its number (OutboundLines::add).
+  template <class Add>
+  void addTo(Add&& add) {
     for (TcpClientLink& c : clients_) {
-      c.link = links.add(c);
+      c.link = add(c);
     }
   }
   // Opens the listening socket. Called again after Wi-Fi comes back: "the
@@ -275,8 +280,7 @@ class TcpServer {
     server_.begin();
     server_.setNoDelay(true);
   }
-  void service(safecracker::Machine& machine,
-               const safecracker::LinkSwitch& links) {
+  void service(MachineCalls& machine, const safecracker::LinkSwitch& links) {
     if (!server_) {
       return;  // not listening yet: Wi-Fi has not come up
     }
@@ -365,10 +369,12 @@ inline bool startDiscovery(const char* hostName, const char* fwVersion,
 }
 
 // Follows the Wi-Fi connection: reports it to the Machine and reopens the
-// server socket each time the connection comes back.
+// server socket each time the connection comes back. The Machine is told
+// only of a change, so that this task does not call across to the Procedure
+// task on every pass.
 class NetworkWatch {
  public:
-  void service(EspWifi& wifi, TcpServer& tcp, safecracker::Machine& machine,
+  void service(EspWifi& wifi, TcpServer& tcp, MachineCalls& machine,
                const char* hostName) {
     safecracker::NetworkInfo info{false, "", hostName,
                                   safecracker::kDefaultTcpPort};
@@ -377,11 +383,23 @@ class NetworkWatch {
       tcp.restart();
     }
     wasOnline_ = info.online;
+    if (told_ && info.online == toldOnline_ && strcmp(info.ip, toldIp_) == 0 &&
+        strcmp(hostName, toldHost_) == 0) {
+      return;
+    }
     machine.onNetwork(info);
+    told_ = true;
+    toldOnline_ = info.online;
+    (void)snprintf(toldIp_, sizeof(toldIp_), "%s", info.ip);
+    (void)snprintf(toldHost_, sizeof(toldHost_), "%s", hostName);
   }
 
  private:
   bool wasOnline_ = false;
+  bool told_ = false;
+  bool toldOnline_ = false;
+  char toldIp_[sizeof(safecracker::NetworkInfo::ip)] = {};
+  char toldHost_[safecracker::kHostNameMax + 1] = {};
 };
 
 }  // namespace target
