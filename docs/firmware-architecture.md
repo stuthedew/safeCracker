@@ -471,7 +471,7 @@ The procedure is the contact-point graphing method in the [design document](http
 | 1. Trial combinations | Dials each trial combination in the run settings (U8) | The final turn ends at a hard stop, which means the lock is open, or the list is finished |
 | 2. Contact region | Parks all wheels, turns into the drive cam gate and takes a reading of the left and right contact points | Both contact points are found |
 | 3. Wheel count | Starts opposite the contact region, turns 6 times in one direction and counts the steps in running torque | A count is found. If the steps are unclear, the profile's default count is used and the result is flagged (U6) |
-| 4. Mapping | At each of 40 positions (0, 2.5, 5 … 97.5): parks all wheels on the position, then takes a reading | 40 positions are done |
+| 4. Mapping | At each of 40 positions (0, 2.5, 5 … 97.5): parks all wheels on the position, then takes a reading. A position inside a reading's travel would be pushed by the reading itself, so there the robot dials p, …, p, q: every wheel but the last on the position p, and the last wheel on q, the number opposite the contact region. Blaze, p. 26: "the last wheel could simply be moved out of the way to a fixed position before readings are taken" ([dialing procedure note](firmware/dialing-procedure.md), "4. Mapping") | 40 positions are done |
 | 5. Narrowing | Finds the low point, the position where the contact region is narrowest. Takes readings at the 11 whole numbers within ±5 of it | 11 positions are done |
 | 6. Wheel identification | Dials three test combinations, each with the low point on two wheels and a distant number on the third | The wheel that owns the gate is known |
 | 7. Remaining wheels | Holds the found wheel at its gate and repeats phases 4 to 6 for the others | All numbers but one are known |
@@ -487,12 +487,12 @@ Every phase is built from four moves.
 
 | Move | What it is | Speed |
 | --- | --- | --- |
-| Reset | Wheel count + 1 full turns in the reset direction, ending on a number, so that every wheel is parked there. On the Sparrows vault: "Reset the dial by turning it CCW at least four complete turns" (manual p. 3, quoted in the control-screen review) | Rapid speed |
+| Reset | Wheel count + 1 full turns, ending on a number, so that every wheel is parked there. The direction is the first number's when a combination follows. When all wheels are read on one number it is against the opening direction, so that the turn to the contact region moves no wheel ([dialing procedure note](firmware/dialing-procedure.md), "The four moves"). On the Sparrows vault: "Reset the dial by turning it CCW at least four complete turns" (manual p. 3, quoted in the control-screen review) | Rapid speed |
 | Go to number | A turn to a dial number, with a set direction and number of full turns | Rapid speed |
 | Reading | One measurement of the left and right contact points (next heading) | Measurement feed rate |
-| Final turn | The last turn of a trial combination, watched for a hard stop | Measurement feed rate |
+| Final turn | The last turn of a trial combination, in the opening direction, watched for a hard stop | Measurement feed rate |
 
-The direction of each phase is a setting, because the Sparrows manual is inconsistent about reset direction ([design document](https://claude.ai/artifact/9Q9X86SykJi6WSMuqWM3oy)).
+Every direction comes from one lock-profile setting, the opening direction: the last number is dialed against it, and directions alternate back to the first number ([dialing procedure note](firmware/dialing-procedure.md), "The dialing sequence"). Blaze (p. 15), the Sargent & Greenleaf and AMSEC dialing instructions and the Sparrows manual (p. 10) give the same sequence for a three-wheel lock, and Sargent & Greenleaf's four-wheel instructions start to the right and still open to the right. The Sparrows manual's one clockwise reset (p. 6) fits the rule: it parks the wheels so that the next counterclockwise turn carries only wheel 3. An earlier version of this section made the direction of each phase a setting.
 
 ### One reading
 
@@ -572,7 +572,8 @@ At 2 mN·m the result is 1.9 times inside the pass mark, the rise is 18 times th
 | Wheel count unclear | Use the profile's default count and flag the result | U6 |
 | A measured value disagrees with your override | Hold, and ask on the dashboard | U6 |
 | A reading is rejected | Repeat it up to 3 times and report the reason. A reading with no contact point holds at once (see Rules, under One reading). The rejection thresholds are settings (F20) | U14 |
-| Hard stop on a final turn | Result: opened. Go to Completing | Design document, open detection |
+| Hard stop on a final turn | Result: opened. Go to Completing. The Final turn ends on a torque rise, as a reading does, at a level halfway between the run's highest running torque and the torque limit, so an opening never trips a fault monitor and the driver stays enabled. The halfway level has no source and is preliminary: the first logged opening on the vault sets it | Design document, open detection; [dialing procedure note](firmware/dialing-procedure.md), "How the Final turn sees the hard stop" |
+| In phases 4 to 7, a reading on the opening side finds no contact point or is rejected | A Final turn from there before the hold. A hard stop means opened; otherwise the hold goes ahead. The vault's installed lever opens on two numbers, and the Sparrows manual (p. 6) says of that case: "the leaver has fallen into the gate: If you now rotate CW the VAULT will open" | [dialing procedure note](firmware/dialing-procedure.md), "Opening before phase 8" |
 | Hard stop or torque limit in any other move | Abort | Faults and stop |
 
 ## Faults and stop
