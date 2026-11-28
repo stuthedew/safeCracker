@@ -51,7 +51,10 @@ const char* resetReasonName(ResetReason r) {
 }
 
 Machine::Machine(const Deps& deps, const MachineConfig& config)
-    : d_(deps), cfg_(config), out_(deps.links), proc_(settings_, out_, *this) {
+    : d_(deps),
+      cfg_(config),
+      out_(deps.links),
+      proc_(settings_, out_, *this, *this) {
   d_.sampler.setFaultSink(this);
 }
 
@@ -141,6 +144,10 @@ int32_t Machine::unmToCounts(int64_t unm) const {
   SAFECRACKER_ASSERT(unm >= 0);
   const int64_t c = unm * settings_.get(Key::LcCountsPerMnm) / 1000;
   return c > INT32_MAX ? INT32_MAX : static_cast<int32_t>(c);
+}
+
+int32_t Machine::torqueLimitCounts() const {
+  return unmToCounts(settings_.get(Key::TorqueLimitUnm));
 }
 
 int32_t Machine::countsToUnm(int64_t counts) const {
@@ -251,6 +258,11 @@ bool Machine::startAllowed(StartRefusal& r) const {
     // A stop rise below one load cell count could never be reached.
     if (unmToCounts(settings_.get(Key::ReadStopUnm)) < 1) {
       r.why = "stop_too_small";
+      return false;
+    }
+    // The procedure's own conditions: trial combinations and watch speed.
+    r.why = proc_.startRefusal();
+    if (r.why != nullptr) {
       return false;
     }
   }
@@ -658,6 +670,17 @@ Status Machine::procStartReading(int32_t travelMnum) {
   return s;
 }
 
+// The watched part of the procedure's move "Final turn": turns by the
+// step's travel at its speed. Every sample of the move goes to the
+// procedure, which says when the dial has met the hard stop (onSample).
+Status Machine::procStartWatch(const ProcStep& st) {
+  SAFECRACKER_ASSERT(st.kind == ProcStep::Kind::Watch);
+  const int32_t t = st.travelMnum;
+  const int32_t travel = mnumToMdeg(t < 0 ? -t : t) *
+                         settings_.get(Key::DialSign) * (t < 0 ? -1 : 1);
+  return beginMove(MoveKind::Watch, 0, travel, feedMHz(st.speedMnps));
+}
+
 // Gives the procedure the reading that has just ended, then does what it
 // asks for in the same tick.
 void Machine::procFinishReading() {
@@ -694,12 +717,17 @@ void Machine::tickProcedure(int64_t now) {
                     rapidMHz());
     } else if (st.kind == ProcStep::Kind::Reading) {
       s = procStartReading(st.travelMnum);
+    } else if (st.kind == ProcStep::Kind::Watch) {
+      s = procStartWatch(st);
     } else {
       procEnd(st);
     }
   } else if (moveFinished(now) && state_ == State::Execute) {
     if (move_.kind == MoveKind::Read) {
       procFinishReading();
+    } else if (move_.kind == MoveKind::Watch) {
+      endMove(move_.why);
+      proc_.watchDone(lastSeq_);
     } else {
       endMove("target");
       proc_.moveDone();
@@ -914,6 +942,16 @@ void Machine::onSample(const Sample& s) {
       s.seq >= move_.s0 && (s.flags & (kFlagUnpaired | kFlagNotForFit)) == 0 &&
       reading_.sample(s)) {
     // The load has risen by the stop setting: the reading ends here.
+    move_.stopping = true;
+    move_.why = "torque_stop";
+    d_.stepper.stopMove();
+  }
+  // The watched part of a Final turn ends when the procedure says the dial
+  // has met the hard stop of the retracted bolt. As in a reading, samples of
+  // the reversal zone are left out: the turn's baseline comes after it.
+  if (move_.kind == MoveKind::Watch && !move_.stopping && s.seq >= move_.s0 &&
+      (s.flags & (kFlagUnpaired | kFlagNotForFit)) == 0 &&
+      proc_.watchSample(s)) {
     move_.stopping = true;
     move_.why = "torque_stop";
     d_.stepper.stopMove();
@@ -1463,6 +1501,23 @@ void Machine::cmdManual(const Message& m) {
   }
 }
 
+// The run's list of trial combinations changes where the run settings do:
+// in Idle. Start checks the list against the wheel count and the dial
+// (Procedure::startRefusal).
+void Machine::cmdTrial(const Message& m) {
+  SAFECRACKER_ASSERT(m.op == Op::Trial || m.op == Op::TrialsClear);
+  if (state_ != State::Idle) {
+    out_.ack(m.id, false, "wrong_state");
+  } else if (m.op == Op::TrialsClear) {
+    proc_.clearTrials();
+    out_.ack(m.id, true, nullptr);
+  } else if (!proc_.addTrial(m.numbers, m.numberCount)) {
+    out_.ack(m.id, false, "trials_full");
+  } else {
+    out_.ack(m.id, true, nullptr);
+  }
+}
+
 void Machine::handleCommand(const Message& m) {
   switch (m.op) {
     case Op::Packml:
@@ -1478,6 +1533,10 @@ void Machine::handleCommand(const Message& m) {
     case Op::Set:
     case Op::Unset:
       cmdSetting(m);
+      break;
+    case Op::Trial:
+    case Op::TrialsClear:
+      cmdTrial(m);
       break;
     default:
       cmdManual(m);

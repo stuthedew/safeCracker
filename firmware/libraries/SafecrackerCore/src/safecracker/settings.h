@@ -51,6 +51,17 @@ enum class Key : uint8_t {
   FeedMnps,     // measurement feed rate
   RapidMrps,    // rapid speed; not set means the maximum
   AccelMrps2,   // not set means the quarter-turn rule
+  // Lock profile, dialing (docs/firmware/dialing-procedure.md)
+  OpenUp,           // 1: the turn that opens the lock raises the numbers
+  Wheels,           // wheel count of the lock
+  FinalMarginMnum,  // Final turn: the watch zone starts this far before the
+                    // contact region
+  FinalPastMnum,    // and ends this far past it while the stop is not known;
+                    // not set: the zone is just under one turn
+  FinalMnps,        // watch speed of a Final turn; not set: the feed rate
+  FinalStopUnm,     // rise above the turn's baseline that ends it; not set:
+                    // half the room below the torque limit
+  OpenStopMnum,     // where the dial stops when the lock opens, once known
   Count
 };
 constexpr size_t kKeyCount = static_cast<size_t>(Key::Count);

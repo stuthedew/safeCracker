@@ -104,7 +104,7 @@ constexpr size_t kResendSamples = 800;
 // sending blocks of parameters" (GCS_Param.cpp, queued_param_send).
 constexpr int64_t kResendPassUs = 1000;
 
-class Machine : public FaultSink, private DialUnits {
+class Machine : public FaultSink, private DialUnits, private TorqueLevels {
  public:
   struct Deps {
     Clock& clock;
@@ -175,7 +175,7 @@ class Machine : public FaultSink, private DialUnits {
   uint32_t ignoredLines() const { return ignoredLines_; }
 
  private:
-  enum class MoveKind : uint8_t { None, Jog, Goto, Read };
+  enum class MoveKind : uint8_t { None, Jog, Goto, Read, Watch };
   struct Move {
     MoveKind kind = MoveKind::None;
     uint32_t id = 0;          // host command id, 0 when the procedure moves
@@ -206,6 +206,7 @@ class Machine : public FaultSink, private DialUnits {
   void cmdSetting(const Message& m);
   void reportUpdateStatus();
   void cmdManual(const Message& m);
+  void cmdTrial(const Message& m);
   const char* cmdDial(const Message& m);
   const char* cmdJog(const Message& m, int64_t now, Status& s);
   const char* cmdGotoOrRead(const Message& m, Status& s);
@@ -228,6 +229,7 @@ class Machine : public FaultSink, private DialUnits {
   void tickManual(int64_t now);
   void tickProcedure(int64_t now);
   Status procStartReading(int32_t travelMnum);
+  Status procStartWatch(const ProcStep& st);
   void procFinishReading();
   void procEnd(const ProcStep& st);
   void tickSupervision(int64_t now);
@@ -258,8 +260,10 @@ class Machine : public FaultSink, private DialUnits {
   int32_t mnumToMdeg(int64_t mnum) const;
   int32_t deltaToNumber(int32_t toMnum, int32_t dir, int32_t turns) const;
   int32_t mdegToMnum(int32_t mdeg) const override;
+  // TorqueLevels, for the procedure's Final turn (procedure.h).
+  int32_t torqueLimitCounts() const override;
   uint32_t feedMHz(int32_t mnps) const;
-  int32_t unmToCounts(int64_t unm) const;
+  int32_t unmToCounts(int64_t unm) const override;
   int32_t countsToUnm(int64_t counts) const;
 
   void reportSettings();

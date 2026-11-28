@@ -21,7 +21,7 @@ Done by the Sample log work package, tested on the host against a simulated chip
 
 Done by the Motor driver work package, tested on the host against a simulated chip and **not run on a board yet**: the TMC2209 driver, and the robot's side with FastAccelStepper for the step pulses and an ESP-IDF pulse counter for the commanded position (`docs/firmware/motor-driver.md`). The sketch does not use it yet; the FreeRTOS tasks will.
 
-Not done yet, in the design's bring-up order: connecting the TMC2209 driver; the Encoder, Load cell and Storage tasks with the sensor and FRAM drivers; run storage, checkpoints and resume; procedure phases 1 and 3 to 8 (the Core does phase 2, the readings at one position).
+Not done yet, in the design's bring-up order: connecting the TMC2209 driver; the Encoder, Load cell and Storage tasks with the sensor and FRAM drivers; run storage, checkpoints and resume; procedure phases 3 to 7. The Core does phase 1 (trial combinations), phase 2 (the readings at the contact region) and phase 8 (the last number); nothing supplies phase 8 with the known numbers until phases 3 to 7 are written, so a run ends after phase 2 (`docs/firmware/dialing-procedure.md`).
 
 ## Layout
 
@@ -99,6 +99,8 @@ Host to robot:
 | `{"t":"cmd","id":10,"op":"jog","dir":1,"nps":2.0}` | Jog toward rising (`1`) or falling (`-1`) numbers at `nps` numbers per second. Hold-to-run: repeat it within 0.5 s or the jog stops. The dashboard repeats it every 125 ms |
 | `{"t":"cmd","id":11,"op":"goto","to":15,"dir":0,"turns":0}` | Go to number `to`. `dir` 0 is the shorter way; `turns` adds full turns |
 | `{"t":"cmd","id":12,"op":"read","to":25,"dir":1,"nps":0,"stop_mNm":2.0}` | One reading: turn toward `to` at the measurement feed rate (`nps` 0 uses the setting) until the load has risen `stop_mNm` above the reading's own baseline (the first 1° of travel), then fit the contact point. `stop_mNm` 0 uses the setting `rd_stop_unm` |
+| `{"t":"cmd","id":13,"op":"trial","n":[35,80,53]}` | Adds a trial combination to the run's list, first number first. Accepted in Idle. The list holds 16; one more is refused with `trials_full`. A run dials the list in order before anything else (phase 1) |
+| `{"t":"cmd","id":14,"op":"trials_clear"}` | Empties the list of trial combinations. Accepted in Idle |
 
 `dial`, `jog`, `goto` and `read` are accepted in Execute in Manual mode. Numbers in commands are in dial numbers and mN·m. Settings are whole numbers in the unit each `set` message names.
 
@@ -116,6 +118,20 @@ With the rapid speed at Max, the robot sets it from the lock's running torque: t
 
 Start is refused with `over_limit:` and the setting's name when one of the three run values is above its machine limit. `jog` and `read` with a speed above the maximum dial speed are refused with `too_fast`. The run values are kept in memory only, so the host sends them again after the robot restarts.
 
+Dialing settings, all in the Run layer (`docs/firmware/dialing-procedure.md`):
+
+| Setting | Meaning |
+| --- | --- |
+| `open_up` | Direction of the turn that opens the lock: 0 toward lower numbers (to the right), 1 toward higher numbers. 0 until you change it. Every other direction of the dialing sequence follows from it |
+| `wheels` | Wheel count, 2 to 4. 3 until you change it. A trial combination has one number for each wheel |
+| `fin_margin_mnum` | Final-turn watch margin, in 0.001 number: the Final turn goes at the rapid speed to this far before the contact region, and is watched from there. 1000 until you change it |
+| `fin_past_mnum` | How far past the contact region the watched part of a Final turn goes while the lock profile holds no opening stop position, in 0.001 number. Not set means just under one whole turn |
+| `fin_mnps` | Final-turn watch speed, in 0.001 number/s. Not set means the measurement feed rate. Start is refused with `over_limit:fin_mnps` when it is above the maximum dial speed |
+| `fin_stop_unm` | Final-turn stop rise, in µN·m: the rise of the load above the Final turn's own baseline (its first 1° of watched travel) that ends the turn as a hard stop. Not set means half the room between that baseline and the torque limit |
+| `open_stop_mnum` | Opening stop position, in 0.001 number: where the dial stopped when the lock opened (`stop` of the `trial` event). Not set means not known. With it, the watched part of a Final turn ends the watch margin past it |
+
+A Final turn ends at a hard stop when the load has risen by the Final-turn stop rise above the turn's own baseline, as a reading ends on its stop rise. The trial combinations are kept in memory only, as the run values are.
+
 Robot to host:
 
 | Message | Meaning |
@@ -132,6 +148,7 @@ Robot to host:
 | `{"t":"evt","code":"reading","side":"left","i":0,"fit":"ok","cp":9.984,…}` | One reading of a run. `left` is the contact point reached turning toward falling numbers |
 | `{"t":"evt","code":"position","pos":15,"left":9.984,"right":19.983,…}` | Both contact points at one position (median of the readings) |
 | `{"t":"evt","code":"reading_rejected",…}` | A reading found no contact point, or its fit was rejected four times in a row; the robot is holding |
+| `{"t":"evt","code":"trial","ph":1,"n":[35,80,53],"opened":true,"stop":2.1,…}` | A trial combination was dialed and its Final turn has ended. `ph` is the phase that dialed it: 1 for the run's list, 8 for the search of the last number. `opened` true means the turn ended at a hard stop: the bolt is retracted, the dial stays there, and the run completes. `stop` is the dial number at the stop and is sent only then |
 | `{"t":"evt","code":"rapid_limit","mrps":3600,…}` | Rapid speed at Max: the speed the logged running torque now allows, in 0.001 rev/s |
 | `{"t":"evt","code":"rapid_slowed","mrps":2100,…}` | Warning: the running torque rose during a move at the rapid speed, and the move slowed down to this speed |
 | `{"t":"evt","code":"torque_margin","need_ma":1817,…}` | Warning, once per run: the motor run current cannot give twice the running torque at any speed. `need_ma` is the run current that would; the dashboard names it as the fix, with the note that the driver module needs its fan above 1.2 A. The robot goes on at the fastest speed at which the motor still gets its whole run current |
@@ -141,7 +158,7 @@ Robot to host:
 | `{"t":"evt","code":"update","phase":"status","last":"none","key":true,"key_id":"…",…}` | Firmware update. `status` follows each `hello`: `last` is `none`, `pending` (a new image is not confirmed yet), `confirmed` or `rolled_back`, `key` says whether this firmware was built with an update key, and `key_id` gives that key's fingerprint (16 hex digits, the value `update_key.py status` prints). With `"key":false` the robot takes no update over Wi-Fi. During an update: `start`, `receiving` with `pct` every 10%, `written` (the restart follows) or `failed` with `why` (`signature` for an image that is unsigned or signed with another key, `auth`, `begin`, `connect`, `receive`, `end`, or `unknown`). The signature is checked after the last byte, so `receiving` reaches 100 before `signature` |
 | `{"t":"evt","code":"wifi","online":true,"ip":"192.168.1.23","host":"safecracker","port":50505,…}` | Where the robot is on the network. Sent on a change and after each `hello`. `ip` is absent while the robot is not online |
 
-Start is refused with `not_set:<key>` while a setting it needs has no value (F20), and a run is refused with `dial_position_not_set` until the dial position is set.
+Start is refused with `not_set:<key>` while a setting it needs has no value (F20), and a run is refused with `dial_position_not_set` until the dial position is set. A run is also refused with `trial_wheels` when a trial combination does not have one number for each wheel, and with `trial_out_of_range` when one of its numbers is not on the dial.
 
 ## Links and Wi-Fi
 
@@ -233,7 +250,7 @@ The motor driver has 11 on-target checks in `docs/firmware/motor-driver.md`, "On
 
 The sample log has 8 on-target checks in `docs/firmware/sample-log.md`, "On-target checks": the chip's device ID, the times to open the ring and to append a sample, the clock line shared with the built-in LED on D13, 20 power cuts and 20 resets during appends, the power-off sequence on a scope, and the fall-back to the ring in memory with no chip.
 
-The dialing procedure has 7 on-target checks in `docs/firmware/dialing-procedure.md`, "On-target checks". They need the robot on the vault: the wheel count as torque steps, the pickup numbers in both directions, a known combination ending at a hard stop inside the watch zone and below the torque limit, a wrong combination passing the contact region without ending, the spread of the stopping position over 10 approaches, Mapping beside a parked wheel, and an opening noticed during phase 7.
+The dialing procedure has 8 on-target checks in `docs/firmware/dialing-procedure.md`, "On-target checks". They need the robot on the vault: the wheel count as torque steps, the pickup numbers in both directions, a known combination ending at a hard stop inside the watch zone and below the torque limit, a wrong combination passing the contact region without ending, the spread of the stopping position over 10 approaches, Mapping beside a parked wheel, an opening noticed during phase 7, and a known combination whose last number lies past the contact region.
 
 Run storage lists its on-target checks in `docs/firmware/run-storage.md`, "On-target checks". They need a bare Nano ESP32 and no motor. The lock simulator has none: it runs only on the laptop.
 
@@ -262,7 +279,7 @@ Several threads write the firmware at the same time. Each has a work package wit
 | Sensors | `as5600.*` and `hx711.*` in the devices folder and in `host/tests/devices/`, `safecracker/target_as5600.*`, `safecracker/target_hx711.*` | `docs/firmware/sensors.md` |
 | Motor driver | `tmc2209*` in the devices folder and in `host/tests/devices/`, `safecracker/target_tmc2209.*` | `docs/firmware/motor-driver.md` |
 | Sample log | `fram*` and `sample_ring*` in the devices folder and in `host/tests/devices/`, `safecracker/target_fram.*` | `docs/firmware/sample-log.md` |
-| Dialing procedure | In the Core: `procedure.*` (what the run does next), `reading.*` (one reading) and `moves.*` (the dialing sequence and the Final turn). `host/tests/procedure_test.cpp`, `host/tests/reading_test.cpp`, `host/tests/moves_test.cpp` | `docs/firmware/dialing-procedure.md` |
+| Dialing procedure | In the Core: `procedure.*` (what the run does next), `reading.*` (one reading) and `moves.*` (the dialing sequence and the Final turn). `host/tests/procedure_test.cpp`, `host/tests/reading_test.cpp`, `host/tests/moves_test.cpp`, `host/tests/trial_test.cpp` | `docs/firmware/dialing-procedure.md` |
 | Lock simulator | `host/sim/lock_model.*`, `host/tests/lock_model_test.cpp` | `docs/firmware/lock-simulator.md` |
 | Run storage | In the Core: `checkpoint.*`, `run_store.*`, `crc32.*`. `host/tests/run_store_test.cpp`, `safecracker/target_run_store.*` | `docs/firmware/run-storage.md` |
 | Design document evidence | The passages of `docs/firmware-architecture.md` it is rewriting (its brief lists them) | The design document |
@@ -279,7 +296,7 @@ Several threads write the firmware at the same time. Each has a work package wit
 
 The state machine (`machine.*`) carries out moves and owns the PackML states. Two classes decide and measure, and neither commands motion or reads a clock, so both are tested with scripted input:
 
-- `Procedure` (`procedure.h`) is a sequencer. The state machine asks `step()` what to do next and gets one of four answers: go to a dial number, take a reading with a given travel, hold with a cause, or complete. It reports the end of a move with `moveDone()` and the outcome of a reading with `readingDone()`. After a hold it calls `resume()`, and the interrupted step starts again.
+- `Procedure` (`procedure.h`) is a sequencer. The state machine asks `step()` what to do next and gets one of five answers: go to a dial number, take a reading with a given travel, watch a given travel for a hard stop (the Final turn), hold with a cause, or complete. It reports the end of a move with `moveDone()`, the outcome of a reading with `readingDone()` and the end of a watched travel with `watchDone()`; during a watched travel it passes every sample past the reversal zone to `watchSample()`, which says when the move must stop. After a hold it calls `resume()`, and the interrupted reading or trial combination starts again. `Procedure` gets the torque limit in load cell counts, and any torque converted to counts, from the state machine through `TorqueLevels`.
 - `Reading` (`reading.h`) takes the samples of one reading's move. It keeps them for the fit, finds the baseline, says when the move must stop, and gives the outcome. The `read` command in Manual mode uses the same class.
 
 A new kind of step, or a new input a step needs from the state machine, is a change to `ProcStep` in `procedure.h` plus a few lines in `Machine::tickProcedure`: the Dialing procedure thread sends the Integration thread those lines.

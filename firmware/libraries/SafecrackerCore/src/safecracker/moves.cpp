@@ -1,8 +1,13 @@
 #include "safecracker/moves.h"
 
 #include "safecracker/assert.h"
+#include "safecracker/reading.h"
 
 namespace safecracker {
+
+namespace {
+int64_t iabs(int64_t v) { return v < 0 ? -v : v; }
+}  // namespace
 
 DialSequence::DialSequence(int wheels, int32_t openDir, int32_t fullMnum)
     : wheels_(wheels), openDir_(openDir), full_(fullMnum) {
@@ -55,22 +60,28 @@ DialMove DialSequence::toContactRegion(int32_t mnum) const {
   return {mnum, openDir_, 0};
 }
 
-FinalTurnPlan DialSequence::finalTurn(int32_t lastMnum, int32_t edgeMnum,
+FinalTurnPlan DialSequence::finalTurn(int32_t lastMnum, int32_t startMnum,
+                                      int32_t regionMnum,
                                       int32_t zoneMnum) const {
   SAFECRACKER_ASSERT(zoneMnum > 0 && zoneMnum < full_);
+  SAFECRACKER_ASSERT(regionMnum >= 0 && regionMnum <= zoneMnum);
   SAFECRACKER_ASSERT(lastMnum >= 0 && lastMnum < full_);
-  const int32_t start = wrap(static_cast<int64_t>(edgeMnum) -
-                             static_cast<int64_t>(openDir_) * kFinalLeadMnum);
-  const int32_t inZone = ahead(start, lastMnum);
+  SAFECRACKER_ASSERT(startMnum >= 0 && startMnum < full_);
+  const int32_t inZone = ahead(startMnum, lastMnum);
+  const int32_t tol = full_ / 100 * kPickupTolCturn;
   FinalTurnPlan plan{};
-  if (inZone < zoneMnum) {
-    // The last number lies inside the watch zone: watch from where the dial
-    // is to the end of the zone.
-    plan.travelMnum = openDir_ * (zoneMnum - inZone);
+  if (inZone <= regionMnum) {
+    // In the watch margin or the contact region: watched from here.
+    const int32_t rest = zoneMnum - inZone;
+    plan.firstMnum = openDir_ * (rest < full_ - tol ? rest : full_ - tol);
   } else {
+    // The dial has yet to reach the region. The watch ends the pickup
+    // tolerance before the dial is back at the last number.
+    const int32_t room = inZone - tol;
+    const int32_t watched = zoneMnum < room ? zoneMnum : room;
     plan.rapid = true;
-    plan.toStart = {start, openDir_, 0};
-    plan.travelMnum = openDir_ * zoneMnum;
+    plan.toStart = {startMnum, openDir_, 0};
+    plan.travelMnum = openDir_ * (watched < 1 ? 1 : watched);
   }
   return plan;
 }
@@ -87,21 +98,18 @@ int32_t DialSequence::outOfTheWay(int32_t midMnum) const {
   return wrap(static_cast<int64_t>(midMnum) + full_ / 2);
 }
 
-int32_t FinalTurn::level(int32_t runningPeakCounts, int32_t limitCounts) {
+void FinalTurn::begin(int32_t riseCounts, int32_t refTareCounts,
+                      int32_t limitCounts) {
+  SAFECRACKER_ASSERT(riseCounts >= 0);
   SAFECRACKER_ASSERT(limitCounts > 0);
-  SAFECRACKER_ASSERT(runningPeakCounts >= 0);
-  if (runningPeakCounts >= limitCounts) {
-    return limitCounts;
-  }
-  return runningPeakCounts + (limitCounts - runningPeakCounts) / 2;
-}
-
-void FinalTurn::begin(int32_t tareCounts, int32_t levelCounts) {
-  SAFECRACKER_ASSERT(levelCounts > 0);
-  tare_ = tareCounts;
-  level_ = levelCounts;
+  rise_ = riseCounts;
+  refTare_ = refTareCounts;
+  limit_ = limitCounts;
   watching_ = true;
   stopped_ = false;
+  baseSet_ = false;
+  baseN_ = 0;
+  baseSum_ = 0;
   stopMdeg_ = 0;
 }
 
@@ -109,10 +117,29 @@ bool FinalTurn::sample(const Sample& s) {
   if (!watching_) {
     return false;
   }
-  // Two-sided, as the torque limit is: one load cell carries both
-  // directions (docs/firmware-architecture.md, "Torque limit").
-  const int64_t d = static_cast<int64_t>(s.raw) - tare_;
-  if ((d < 0 ? -d : d) < level_) {
+  if (!baseSet_) {
+    if (baseN_ == 0) {
+      baseStartMdeg_ = s.angleMdeg;
+    }
+    baseSum_ += s.raw;
+    ++baseN_;
+    if (iabs(static_cast<int64_t>(s.angleMdeg) - baseStartMdeg_) <
+        kBaselineMdeg) {
+      return false;
+    }
+    base_ = static_cast<int32_t>(baseSum_ / baseN_);
+    baseSet_ = true;
+    if (rise_ == 0) {
+      // Half the room between the baseline and the torque limit.
+      const int64_t room =
+          limit_ - iabs(static_cast<int64_t>(base_) - refTare_);
+      rise_ = room > 2 ? static_cast<int32_t>(room / 2) : 1;
+    }
+    return false;
+  }
+  // Either way from the baseline, as in a reading: one load cell carries
+  // both directions (docs/firmware-architecture.md, "Torque limit").
+  if (iabs(static_cast<int64_t>(s.raw) - base_) < rise_) {
     return false;
   }
   watching_ = false;

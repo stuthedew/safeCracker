@@ -85,11 +85,13 @@ TEST(DialSequence, AheadMeasuresAlongTheOpeningDirection) {
   EXPECT_EQ(left.ahead(15000, 20000), 5000);
 }
 
-TEST(DialSequence, TheFinalTurnGoesFastToOneNumberBeforeTheContactRegion) {
+TEST(DialSequence, TheFinalTurnGoesFastToTheStartOfTheWatchZone) {
   // Contact region 6 to 14 (S&G guide p. 12), opened toward lower numbers:
-  // the dial comes to 14 first. The watch zone starts at 15.
+  // the dial comes to 14 first. A watch zone from 15 down to 80; the region
+  // ends 9 numbers into it.
   const DialSequence seq(3, -1, kFull);
-  const FinalTurnPlan plan = seq.finalTurn(78000, 14000, 35000);
+  const FinalTurnPlan plan = seq.finalTurn(60000, 15000, 9000, 35000);
+  EXPECT_EQ(plan.firstMnum, 0);
   EXPECT_TRUE(plan.rapid);
   EXPECT_EQ(plan.toStart.mnum, 15000);
   EXPECT_EQ(plan.toStart.dir, -1);
@@ -97,13 +99,59 @@ TEST(DialSequence, TheFinalTurnGoesFastToOneNumberBeforeTheContactRegion) {
   EXPECT_EQ(plan.travelMnum, -35000);
 }
 
-TEST(DialSequence, AFinalTurnFromInsideTheWatchZoneIsWatchedFromTheStart) {
-  // A last number of 10 lies inside the zone 15 down to 80: the watched
-  // travel is what is left of it, from 10 to 80.
+TEST(DialSequence, AFinalTurnFromInsideTheContactRegionIsWatchedFromThere) {
+  // A last number of 10 lies in the contact region: the watched travel is
+  // what is left of the zone, from 10 down to 80, and nothing follows.
   const DialSequence seq(3, -1, kFull);
-  const FinalTurnPlan plan = seq.finalTurn(10000, 14000, 35000);
+  const FinalTurnPlan plan = seq.finalTurn(10000, 15000, 9000, 35000);
+  EXPECT_EQ(plan.firstMnum, -30000);
   EXPECT_FALSE(plan.rapid);
-  EXPECT_EQ(plan.travelMnum, -30000);
+  EXPECT_EQ(plan.travelMnum, 0);
+}
+
+TEST(DialSequence, AFinalTurnFromPastTheContactRegionGoesRoundToItsStart) {
+  // A last number of 90 lies between the region and the end of the zone at
+  // 80. The dial has not reached the region yet, and the lock cannot open
+  // before it does (Blaze pp. 9-10): the dial goes round to 15 at the rapid
+  // speed. The watch ends at 92, the pickup tolerance of 2 numbers before
+  // the dial is back at 90 and would pick the last wheel up.
+  const DialSequence seq(3, -1, kFull);
+  const FinalTurnPlan plan = seq.finalTurn(90000, 15000, 9000, 35000);
+  EXPECT_EQ(plan.firstMnum, 0);
+  EXPECT_TRUE(plan.rapid);
+  EXPECT_EQ(plan.toStart.mnum, 15000);
+  EXPECT_EQ(plan.travelMnum, -23000);
+}
+
+TEST(DialSequence, AFinalTurnFromTheFarContactPointIsWatchedFromThere) {
+  const DialSequence seq(3, -1, kFull);
+  const FinalTurnPlan plan = seq.finalTurn(6000, 15000, 9000, 35000);
+  EXPECT_EQ(plan.firstMnum, -26000);
+  EXPECT_FALSE(plan.rapid);
+}
+
+TEST(DialSequence, AWholeTurnWatchZoneEndsBeforeTheLastWheelIsPickedUp) {
+  // No opening stop position is known: the zone is one turn less 0.001
+  // number. From a last number of 60 the dial goes to 15, and the watch
+  // goes round from there to 62.
+  const DialSequence seq(3, -1, kFull);
+  FinalTurnPlan plan = seq.finalTurn(60000, 15000, 9000, kFull - 1);
+  EXPECT_EQ(plan.firstMnum, 0);
+  EXPECT_TRUE(plan.rapid);
+  EXPECT_EQ(plan.travelMnum, -53000);
+  // From inside the region, at 10, it is watched from there round to the
+  // end of the zone at 15, which is short of 12.
+  plan = seq.finalTurn(10000, 15000, 9000, kFull - 1);
+  EXPECT_EQ(plan.firstMnum, -94999);
+  EXPECT_FALSE(plan.rapid);
+}
+
+TEST(DialSequence, ALockThatOpensTowardHigherNumbersIsWatchedUpward) {
+  const DialSequence seq(3, 1, kFull);
+  const FinalTurnPlan plan = seq.finalTurn(60000, 5000, 9000, 35000);
+  EXPECT_TRUE(plan.rapid);
+  EXPECT_EQ(plan.toStart.dir, 1);
+  EXPECT_EQ(plan.travelMnum, 35000);
 }
 
 TEST(DialSequence, PositionsInsideAReadingsTravelParkTheLastWheelAway) {
@@ -179,43 +227,109 @@ TEST(DialSequence, AParkedPackStaysPutOnTheTurnIntoTheContactRegion) {
   }
 }
 
-TEST(FinalTurn, TheLevelIsHalfwayBetweenRunningTorqueAndTheLimit) {
-  EXPECT_EQ(FinalTurn::level(20000, 60000), 40000);
-  EXPECT_EQ(FinalTurn::level(0, 60000), 30000);
-  // A running torque at the limit leaves no room: the level is the limit.
-  EXPECT_EQ(FinalTurn::level(70000, 60000), 60000);
+// A watched part that begins at 0.1 degree: two samples a degree apart at
+// `base` give the baseline.
+void baseline(FinalTurn& turn, int32_t base) {
+  safecracker::Sample s{};
+  s.raw = base;
+  s.angleMdeg = 100;
+  EXPECT_FALSE(turn.sample(s));
+  s.angleMdeg = 1100;
+  EXPECT_FALSE(turn.sample(s));
 }
 
-TEST(FinalTurn, EndsAtTheFirstSampleAsFarFromTheTareAsTheLevel) {
+TEST(FinalTurn, EndsAtTheFirstSampleThatHasRisenByTheStopRise) {
   FinalTurn turn;
-  turn.begin(100000, 40000);
+  turn.begin(40000, 100000, 600000);
+  baseline(turn, 130000);
+  EXPECT_EQ(turn.riseCounts(), 40000);
   safecracker::Sample s{};
-  s.raw = 100000 + 39999;
-  s.angleMdeg = 1000;
+  s.raw = 130000 + 39999;
+  s.angleMdeg = 2000;
   EXPECT_FALSE(turn.sample(s));
-  s.raw = 100000 + 40000;
-  s.angleMdeg = 1045;
+  s.raw = 130000 + 40000;
+  s.angleMdeg = 2045;
   EXPECT_TRUE(turn.sample(s));
   EXPECT_TRUE(turn.stopped());
-  EXPECT_EQ(turn.stopMdeg(), 1045);
+  EXPECT_EQ(turn.stopMdeg(), 2045);
   // Later samples of the stopping move change nothing.
-  s.angleMdeg = 1090;
+  s.angleMdeg = 2090;
   EXPECT_FALSE(turn.sample(s));
-  EXPECT_EQ(turn.stopMdeg(), 1045);
+  EXPECT_EQ(turn.stopMdeg(), 2045);
 }
 
-TEST(FinalTurn, TheLevelCountsInBothDirectionsFromTheTare) {
+TEST(FinalTurn, TheBaselineIsTheMeanOfTheFirstDegree) {
   FinalTurn turn;
-  turn.begin(100000, 40000);
+  turn.begin(40000, 0, 600000);
   safecracker::Sample s{};
-  s.raw = 100000 - 40000;
+  const int32_t raws[4] = {1000, 3000, 2000, 2000};
+  for (int i = 0; i < 4; ++i) {
+    s.raw = raws[i];
+    s.angleMdeg = 100 + i * 250;  // 0.75 degree so far
+    EXPECT_FALSE(turn.sample(s));
+    EXPECT_EQ(turn.riseCounts(), 0);  // no baseline yet
+  }
+  s.raw = 2000;
+  s.angleMdeg = 1100;
+  EXPECT_FALSE(turn.sample(s));
+  // Mean 2000: a load of 41999 has not risen 40000, 42000 has.
+  s.raw = 41999;
+  EXPECT_FALSE(turn.sample(s));
+  s.raw = 42000;
   EXPECT_TRUE(turn.sample(s));
+}
+
+TEST(FinalTurn, AHardStopInTheFirstDegreeIsLeftToTheTorqueLimit) {
+  FinalTurn turn;
+  turn.begin(40000, 0, 600000);
+  safecracker::Sample s{};
+  s.raw = 0;
+  s.angleMdeg = 0;
+  EXPECT_FALSE(turn.sample(s));
+  s.raw = 500000;
+  s.angleMdeg = 500;
+  EXPECT_FALSE(turn.sample(s));
+  EXPECT_FALSE(turn.stopped());
+}
+
+TEST(FinalTurn, TheRiseCountsInBothDirectionsFromTheBaseline) {
+  FinalTurn turn;
+  turn.begin(40000, 100000, 600000);
+  baseline(turn, 70000);
+  safecracker::Sample s{};
+  s.raw = 70000 - 40000;
+  s.angleMdeg = 2000;
+  EXPECT_TRUE(turn.sample(s));
+}
+
+TEST(FinalTurn, WithNoStopRiseSetItIsHalfTheRoomBelowTheTorqueLimit) {
+  // Limit 600000 either side of the reference tare value 100000. A baseline
+  // 60000 from it leaves 540000: the stop rise is 270000.
+  FinalTurn turn;
+  turn.begin(0, 100000, 600000);
+  baseline(turn, 40000);
+  EXPECT_EQ(turn.riseCounts(), 270000);
+  safecracker::Sample s{};
+  s.angleMdeg = 2000;
+  s.raw = 40000 - 269999;
+  EXPECT_FALSE(turn.sample(s));
+  s.raw = 40000 - 270000;
+  EXPECT_TRUE(turn.sample(s));
+}
+
+TEST(FinalTurn, ABaselineAtTheTorqueLimitLeavesTheSmallestRise) {
+  FinalTurn turn;
+  turn.begin(0, 0, 600000);
+  baseline(turn, 700000);
+  EXPECT_EQ(turn.riseCounts(), 1);
 }
 
 TEST(FinalTurn, AWrongCombinationPassesWithoutAStop) {
   FinalTurn turn;
-  turn.begin(0, 40000);
+  turn.begin(40000, 0, 600000);
+  baseline(turn, 0);
   safecracker::Sample s{};
+  s.angleMdeg = 2000;
   for (int32_t raw = 0; raw < 30000; raw += 500) {
     s.raw = raw;
     EXPECT_FALSE(turn.sample(s));

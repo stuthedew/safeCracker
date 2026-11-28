@@ -19,6 +19,8 @@ constexpr size_t kMaxLine = 256;
 // ArduinoJson takes one 4096-byte pool plus its strings for a 256-byte line
 // (measured on the host build; the tests fail if a message does not fit).
 constexpr size_t kJsonArenaBytes = 12288;
+// The most numbers a combination has: one per wheel (moves.h, kMaxWheels).
+constexpr int kMaxCombination = 4;
 
 enum class MsgType : uint8_t { Hello, Cmd, Ping, Resend };
 
@@ -31,7 +33,9 @@ enum class Op : uint8_t {
   Read,  // one reading
   Set,
   Unset,
-  Settings,  // report every setting
+  Settings,     // report every setting
+  Trial,        // add a trial combination to the run's list
+  TrialsClear,  // empty that list
 };
 
 // One parsed line from the host. Numbers arrive as JSON numbers in the units
@@ -54,6 +58,8 @@ struct Message {
   int32_t stopUnm;  // read: torque rise that ends it; 0 = use the setting
   char key[16];     // set, unset
   int32_t value;    // set
+  int32_t numbers[kMaxCombination];  // trial: the combination
+  int32_t numberCount;               // trial
 };
 
 enum class ParseResult : uint8_t {
@@ -119,6 +125,11 @@ class Reporter {
                uint32_t seq);
   void position(int32_t midMnum, int32_t leftMnum, int32_t rightMnum,
                 uint32_t seq);
+  // A trial combination was dialed and its Final turn has ended. `phase` is
+  // the design's number of the phase that dialed it, and `stopMnum` the dial
+  // number at the hard stop, sent when the lock opened.
+  void trial(int phase, const int32_t* mnum, int count, bool opened,
+             int32_t stopMnum, uint32_t seq);
   void pong(uint32_t n);
   void network(bool online, const char* ip, const char* host, uint16_t port,
                uint32_t seq);

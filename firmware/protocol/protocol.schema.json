@@ -24,6 +24,7 @@
         { "$ref": "#/$defs/evt_reading" },
         { "$ref": "#/$defs/evt_position" },
         { "$ref": "#/$defs/evt_reading_rejected" },
+        { "$ref": "#/$defs/evt_trial" },
         { "$ref": "#/$defs/evt_otpw" },
         { "$ref": "#/$defs/evt_assert" },
         { "$ref": "#/$defs/evt_update_status" },
@@ -47,7 +48,9 @@
         { "$ref": "#/$defs/cmd_dial" },
         { "$ref": "#/$defs/cmd_jog" },
         { "$ref": "#/$defs/cmd_goto" },
-        { "$ref": "#/$defs/cmd_read" }
+        { "$ref": "#/$defs/cmd_read" },
+        { "$ref": "#/$defs/cmd_trial" },
+        { "$ref": "#/$defs/cmd_trials_clear" }
       ]
     },
 
@@ -93,7 +96,9 @@
                "max_speed_mrps", "max_accel_mrps2", "lc_bad_max", "lc_age_ms",
                "enc_age_ms", "move_margin_ms", "resume_tol_mdeg", "auto_resume",
                "grad", "n_read", "cr_mid_mnum", "cr_span_mnum", "rd_stop_unm",
-               "feed_mnps", "rapid_mrps", "accel_mrps2"]
+               "feed_mnps", "rapid_mrps", "accel_mrps2", "open_up", "wheels",
+               "fin_margin_mnum", "fin_past_mnum", "fin_mnps", "fin_stop_unm",
+               "open_stop_mnum"]
     },
 
     "hello": {
@@ -142,7 +147,8 @@
             { "enum": ["wrong_state", "bad_command", "busy", "fault", "refused",
                        "out_of_range", "store_failed", "unknown_key", "unknown_op",
                        "too_fast", "dial_position_not_set", "stop_too_small",
-                       "updating", "update_pending"] },
+                       "updating", "update_pending", "trials_full",
+                       "trial_wheels", "trial_out_of_range"] },
             { "type": "string", "pattern": "^(not_set|over_limit)(:[a-z0-9_]+)?$",
               "description": "Start refused: a setting it needs has no value, or is above its machine limit" },
             { "type": "string", "pattern": "^conflict:[a-z0-9_]+=-?[0-9]+$",
@@ -333,6 +339,24 @@
       "required": ["t", "code", "s"],
       "additionalProperties": false
     },
+    "evt_trial": {
+      "description": "A trial combination was dialed and its Final turn has ended. ph is the phase that dialed it: 1 Trial combinations, 8 Last number. stop is the dial number at the hard stop and is there exactly when the lock opened",
+      "type": "object",
+      "properties": {
+        "t": { "const": "evt" },
+        "code": { "const": "trial" },
+        "s": { "$ref": "#/$defs/seq" },
+        "ph": { "enum": [1, 8] },
+        "n": { "$ref": "#/$defs/combination" },
+        "opened": { "type": "boolean" },
+        "stop": { "$ref": "#/$defs/dial_number" }
+      },
+      "required": ["t", "code", "s", "ph", "n", "opened"],
+      "if": { "properties": { "opened": { "const": true } } },
+      "then": { "required": ["stop"] },
+      "else": { "not": { "required": ["stop"] } },
+      "additionalProperties": false
+    },
     "evt_otpw": {
       "description": "Motor driver overtemperature pre-warning (TMC2209 otpw flag); a warning only",
       "type": "object",
@@ -492,6 +516,13 @@
       "exclusiveMaximum": 2000000,
       "description": "Read by the robot to 0.001 (protocol.cpp readMilli)"
     },
+    "combination": {
+      "description": "The numbers of a combination, first number first: one for each wheel, 2 to 4 (moves.h)",
+      "type": "array",
+      "items": { "$ref": "#/$defs/milli" },
+      "minItems": 2,
+      "maxItems": 4
+    },
     "cmd_packml": {
       "description": "PackML command",
       "type": "object",
@@ -600,6 +631,29 @@
         "stop_mNm": { "$ref": "#/$defs/milli" }
       },
       "required": ["t", "id", "op", "to", "dir"],
+      "additionalProperties": false
+    },
+    "cmd_trial": {
+      "description": "Adds a trial combination to the run's list (phase 1). Accepted in Idle; the list holds 16",
+      "type": "object",
+      "properties": {
+        "t": { "const": "cmd" },
+        "id": { "$ref": "#/$defs/uint32" },
+        "op": { "const": "trial" },
+        "n": { "$ref": "#/$defs/combination" }
+      },
+      "required": ["t", "id", "op", "n"],
+      "additionalProperties": false
+    },
+    "cmd_trials_clear": {
+      "description": "Empties the run's list of trial combinations. Accepted in Idle",
+      "type": "object",
+      "properties": {
+        "t": { "const": "cmd" },
+        "id": { "$ref": "#/$defs/uint32" },
+        "op": { "const": "trials_clear" }
+      },
+      "required": ["t", "id", "op"],
       "additionalProperties": false
     }
   }
