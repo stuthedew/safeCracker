@@ -36,7 +36,7 @@ Not done yet, in the design's bring-up order: connecting the TMC2209 driver; the
 | `../docs/firmware/` | One design note per work package (see Working in parallel) |
 | `host/tests/` | Host tests |
 | `protocol/` | The host protocol's JSON Schema, the machine-readable form of "Host protocol" below |
-| `tools/` | `update.sh` (builds and installs on the robot), `build.sh` (robot build, signs the update image), `update_robot.py` (finds the robot and sends the image), `update_key.py` (the key that signs update images), `check.sh` (every host check), `assert_density.py` (the assertion report that `check.sh` prints) and `reading_stop_check.py` (the calculation behind the stop rise of a reading) |
+| `tools/` | `update.sh` (builds and installs on the robot), `build.sh` (robot build, signs the update image), `update_robot.py` (finds the robot and sends the image), `update_key.py` (the key that signs update images), `wifi_setup.py` (first-time Wi-Fi setup over USB), `check.sh` (every host check), `assert_density.py` (the assertion report that `check.sh` prints) and `reading_stop_check.py` (the calculation behind the stop rise of a reading) |
 
 ## Commands
 
@@ -49,6 +49,7 @@ Run from the repository root.
 | Run the simulator test only | `firmware/tools/check.sh -R sil_protocol` |
 | Build the firmware and install it on the robot | `firmware/tools/update.sh` (over Wi-Fi; `--usb` for the cable and for the first install) |
 | Build the robot firmware only | `firmware/tools/build.sh` |
+| Give the robot its Wi-Fi network over USB | `firmware/tools/wifi_setup.py scan`, then `firmware/tools/wifi_setup.py join <network name>`. It asks for the passphrase |
 | See the key that signs update images | `firmware/tools/update_key.py status`. The first build makes the key |
 | Find the images after a build | `firmware/build/safecracker.ino.bin` for USB, `firmware/build/safecracker.signed.bin` for an update over Wi-Fi |
 | Start the simulator | `firmware/host/build/safecracker_simulator --preset` |
@@ -56,7 +57,7 @@ Run from the repository root.
 
 `check.sh` runs three things and stops at the first failure: formatting (clang-format), the build with warnings as errors followed by the tests, and static analysis (clang-tidy, findings as errors). It then prints the assertion report, which never fails the check. It takes about a minute.
 
-Tools: [Arduino CLI](https://docs.arduino.cc/arduino-cli/installation/) 1.3.0 or later (built with 1.6.0), CMake 3.20 or later, a C++20 compiler, clang-format and clang-tidy (checked with LLVM 18), Python 3 with the packages in `tools/requirements.txt` (`pip install -r firmware/tools/requirements.txt`: `cryptography` and `keyring` for the update key, `zeroconf` to find the robot) and in `protocol/requirements.txt` (`pip install -r firmware/protocol/requirements.txt`: `jsonschema` for the protocol schema test, which is skipped without it). The first robot build downloads the board package and the libraries pinned in `safecracker/sketch.yaml`. The first host build downloads ArduinoJson, and GoogleTest when it is not installed. The simulator test compares the robot's fit with the dashboard's package when `piecewise-regression` is installed (`pip install piecewise-regression`) and skips that comparison otherwise.
+Tools: [Arduino CLI](https://docs.arduino.cc/arduino-cli/installation/) 1.3.0 or later (built with 1.6.0), CMake 3.20 or later, a C++20 compiler, clang-format and clang-tidy (checked with LLVM 18), Python 3 with the packages in `tools/requirements.txt` (`pip install -r firmware/tools/requirements.txt`: `cryptography` and `keyring` for the update key, `zeroconf` to find the robot, `pyserial` for the USB port) and in `protocol/requirements.txt` (`pip install -r firmware/protocol/requirements.txt`: `jsonschema` for the protocol schema test, which is skipped without it). The first robot build downloads the board package and the libraries pinned in `safecracker/sketch.yaml`. The first host build downloads ArduinoJson, and GoogleTest when it is not installed. The simulator test compares the robot's fit with the dashboard's package when `piecewise-regression` is installed (`pip install piecewise-regression`) and skips that comparison otherwise.
 
 ## Simulator
 
@@ -161,6 +162,8 @@ Design: "Host communication". The sources of each choice are in the design docum
 | `0x07` Get network state | `2` (has Wi-Fi) or `3` (has Wi-Fi and is online). No URL, because the robot has no web page |
 | Any other | Error "unknown RPC command" |
 
+`tools/wifi_setup.py` sends these commands from a terminal: `info`, `state`, `scan`, `join <network name>` and `network`. It finds the Nano ESP32 on USB by itself, asks for the passphrase without showing it, and never takes it as an argument. `--port socket://127.0.0.1:50505` points it at the simulator. The dashboard will do the same job with a screen.
+
 Wi-Fi settings and scans are refused while the motor driver is enabled, because saving the passphrase writes flash ("No flash access while the motor turns"). The passphrase is kept in the robot's non-volatile storage, in plain text as ESPHome keeps it, and never in this repository.
 
 **Firmware update.** Design: "Firmware update" and "How an update is started".
@@ -179,14 +182,14 @@ Wi-Fi settings and scans are refused while the motor driver is enabled, because 
 
 None of the robot's network code has run on a board. On the first Nano ESP32 (no carrier board or motor needed), check in this order:
 
-1. USB: `hello` is answered, and the `evt` `wifi` line shows `"online":false`.
-2. Improv: device information, a scan that lists the home network, then Wi-Fi settings. Expect Provisioned within 30 s and an `evt` `wifi` line with the robot's address.
-3. A wrong passphrase gives "unable to connect" after 30 s.
+1. USB: `hello` is answered, and the `evt` `wifi` line shows `"online":false`. To type the line: `arduino-cli monitor -p <port> --config 115200`, then `{"t":"hello","proto":1}`. Close the monitor before the next step, because one program holds the port at a time.
+2. Improv: `wifi_setup.py info`, `wifi_setup.py scan`, which must list the home network, then `wifi_setup.py join <network name>`. Expect "The robot has joined ..." within 30 s and an `evt` `wifi` line with the robot's address.
+3. `wifi_setup.py join <network name>` with a wrong passphrase prints "unable to connect" after 30 s. `wifi_setup.py state` then shows that the robot is back on the network it had.
 4. After a power cycle the robot joins the network by itself.
 5. Discovery: `dns-sd -L safeCracker _safecracker._tcp` (macOS) shows port 50505 and a TXT record that starts with `txtvers=1`. The order depends on Espressif's mDNS code, which the firmware assumes puts the newest pair first.
 6. TCP: `nc safecracker.local 50505`, send `{"t":"hello","proto":1}`, and the reply arrives there and no longer on USB.
 7. Router off and on again: the robot comes back and a new TCP connection works.
-8. A scan and new Wi-Fi settings while the stored network is out of reach. The firmware stops the driver's own connection attempts first, because the driver refuses both while it is connecting.
+8. `wifi_setup.py scan` and `wifi_setup.py join` while the stored network is out of reach. The firmware stops the driver's own connection attempts first, because the driver refuses both while it is connecting.
 
 The firmware update has not run on a board either. With the same bare Nano ESP32:
 

@@ -136,4 +136,10 @@ if(Python3_FOUND)
   # The program that installs a build on the robot, without a robot.
   add_test(NAME update_robot
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/update_robot_test.py)
+  # The program that sends Wi-Fi settings over USB, against the simulator.
+  # Exit code 77: the pyserial package is not installed here.
+  add_test(NAME wifi_setup
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/wifi_setup_test.py
+            $<TARGET_FILE:safecracker_simulator>)
+  set_tests_properties(wifi_setup PROPERTIES SKIP_RETURN_CODE 77)
 endif()
