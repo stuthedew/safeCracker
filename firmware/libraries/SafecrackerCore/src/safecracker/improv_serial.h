@@ -32,8 +32,18 @@ struct DeviceInfo {
 // 30 s (WIFI_CONNECT_TIMEOUT_MS).
 constexpr int64_t kImprovRxTimeoutUs = 100000;
 constexpr int64_t kJoinTimeoutUs = 30000000;
-// My choice: a scan is given 10 s, and at most 32 networks are read from it.
-// The reference client waits 30 s for the list (sdk-serial-js, SCAN_TIMEOUT).
+// A scan is given 10 s. The limit has to lie between two sourced times: a
+// scan of all 14 channels at the Wi-Fi driver's default of 120 ms a channel
+// takes 1.7 s (esp_wifi_types_generic.h, WIFI_ACTIVE_SCAN_MAX_DEFAULT_TIME),
+// and the reference client stops waiting for the list after 30 s
+// (sdk-serial-js, SCAN_TIMEOUT). No source gives a value between them
+// (judgment). The Arduino core's own limit, 60 s (WiFiScan.cpp), is longer
+// than the client waits.
+// At most 32 networks are read from a scan, strongest first: the driver's
+// list "is sorted in descending order based on RSSI" (esp_wifi.h). Espressif's
+// provisioning manager keeps 16 by default, in a range of 1 to 255
+// (WIFI_PROV_SCAN_MAX_ENTRIES). Which of the two to use is an open choice
+// (firmware/README.md).
 constexpr int64_t kScanTimeoutUs = 10000000;
 constexpr int kScanMax = 32;
 

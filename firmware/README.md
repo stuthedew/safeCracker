@@ -265,7 +265,22 @@ Formatting is the [Google C++ Style Guide](https://google.github.io/styleguide/c
 
 ## Values that are judgment, not sourced
 
-Each is a named constant with a comment saying so: 250 ms of load cell samples in the self-test, 80 samples for the tare and 10 s of samples kept for `resend` (`machine.h`); 10 s for a Wi-Fi scan and at most 32 networks read from it (`improv_serial.h`). Research for these five is still owed. Every other choice has its source in the [design document](../docs/firmware-architecture.md). The simulated lock's numbers (`host/sim/sim.h`) are test inputs, not measurements.
+Each is a named constant, and its comment says what was searched.
+
+- **250 ms of load cell samples in the self-test** (`machine.h`). The window must be longer than the HX711's 50 ms settling time ([datasheet](https://cdn.sparkfun.com/datasheets/Sensors/ForceFlex/hx711_english.pdf), Table 2). No source gives the length itself. Klipper has no start-up check of its load cell, only a 10 s diagnostic run by hand ([load\_cell.py](https://github.com/Klipper3d/klipper/blob/master/klippy/extras/load_cell.py)).
+- **10 s for a Wi-Fi scan** (`improv_serial.h`). It must lie between 1.7 s, a scan of 14 channels at the driver's default of 120 ms a channel ([esp\_wifi\_types\_generic.h](https://github.com/espressif/esp-idf/blob/v5.5/components/esp_wifi/include/esp_wifi_types_generic.h)), and 30 s, where the Improv reference client stops waiting. No source gives a value between them.
+
+Three values that were on this list now have a source: the tare is the mean of one second of samples, as Klipper's `LOAD_CELL_TARE` takes it (load\_cell.py, `avg_counts`); the 10 s of samples kept for `resend` is the controller document's figure; and the network list below.
+
+**Open choice: how many networks a scan lists.** The firmware reads 32, strongest first ("sorted in descending order based on RSSI", [esp\_wifi.h](https://github.com/espressif/esp-idf/blob/v5.5/components/esp_wifi/include/esp_wifi.h)).
+
+| | 32 (now) | 16 |
+| --- | --- | --- |
+| Source | None | Default of Espressif's own Wi-Fi provisioning manager, range 1 to 255 ([Kconfig](https://github.com/espressif/esp-idf/blob/v5.5/components/wifi_provisioning/Kconfig), `WIFI_PROV_SCAN_MAX_ENTRIES`) |
+| What you see | The 32 strongest networks | The 16 strongest. A network weaker than 16 others is not listed |
+| Replies sent over USB for one scan | Up to 32, one for each network | Up to 16 |
+
+The simulated lock's numbers (`host/sim/sim.h`) are test inputs, not measurements.
 
 ## Open design points
 
