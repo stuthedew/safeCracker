@@ -97,6 +97,34 @@ struct HelloInfo {
   const char* resetReason;
 };
 
+// The largest ratio a `fit` line reports, in 0.001: with it the longest line
+// is 254 bytes. A larger ratio is reported as this.
+constexpr int32_t kFitRatioTopMilli = 999999;
+
+// The fit details of one reading (event `fit`). Slopes are in load cell
+// counts per degree of dial angle.
+struct FitReport {
+  uint32_t triggerSeq = 0;  // the sample that reached the stop rise
+  int32_t baseCounts = 0;   // the reading's baseline
+  bool fitted = false;      // the fit gave a contact point
+  int32_t cpMdeg = 0;       // its dial angle, as in the samples
+  int32_t levelCounts = 0;  // the free-running line there
+  int32_t riseCounts = 0;   // the rising line there
+  int32_t slopeFree = 0;
+  int32_t slopeRise = 0;
+  uint16_t nFree = 0;
+  uint16_t nRise = 0;
+  int32_t residualCounts = 0;
+  bool hasLine = false;     // the line check was measured
+  int32_t lineMilli = 0;    // RMS of the confirmation samples / noise,
+                            // at most kFitRatioTopMilli
+  int32_t noiseCounts = 0;  // the noise it was divided by
+  bool hasSlope = false;    // an earlier slope was known
+  int32_t slopeMilli = 0;   // rising slope / earlier slope, within
+                            // +-kFitRatioTopMilli
+  int32_t slopeRef = 0;     // the earlier slope
+};
+
 // Writes messages to one link. One Reporter per task that writes.
 class Reporter {
  public:
@@ -127,6 +155,9 @@ class Reporter {
   void updateStatus(uint32_t seq, const char* last, const char* keyId);
   void selfTest(bool driver, bool encoder, bool loadCell, int32_t noiseCounts,
                 uint32_t seq);
+  // The fit of the reading whose `reading` event came just before, with
+  // the same `seq`, and what the false-contact checks measured.
+  void fitDetail(const FitReport& f, uint32_t seq);
   // One reading of a position. `backoffMdeg` is the free-running line of the
   // position's repeated readings (0: every reading starts from the middle of
   // the contact region); `locating`: this reading only located the contact

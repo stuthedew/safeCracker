@@ -31,6 +31,7 @@
 #include "safecracker/low_point.h"
 #include "safecracker/moves.h"
 #include "safecracker/protocol.h"
+#include "safecracker/reading.h"
 #include "safecracker/settings.h"
 #include "safecracker/wheel_count.h"
 
@@ -51,6 +52,11 @@ constexpr int kMaxReadings = 9;
 // Cause of a hold the procedure asks for, sent as `why` with the Holding and
 // Held state lines (machine.h, kHoldCommand).
 constexpr char kHoldReadingRejected[] = "reading_rejected";
+// The result of a reading whose fit gave a contact point that one of the
+// false-contact checks then rejected, sent as `fit` in the `reading` event
+// (Procedure::checkShape).
+constexpr char kFitLineCheck[] = "line_check";
+constexpr char kFitSlopeCheck[] = "slope_check";
 // The run is set to go on with the lock profile's wheel count, and the six
 // turns gave another one: "A measured value disagrees with your override:
 // hold, and ask on the dashboard" (design, user requirement U6). Resume goes
@@ -141,6 +147,9 @@ struct ReadingOutcome {
   int32_t breakpointMdeg = 0;  // the contact point, when ok
   uint32_t seq = 0;            // the newest sample's sequence number
   uint32_t firstSeq = 0;       // the first sample of the reading's move
+  ReadingShape shape = {};     // the fit's lines and the confirmation travel
+  int32_t noiseCounts = 0;     // the load cell noise of the run's tare; 0:
+                               // not known
 };
 
 class Procedure {
@@ -233,6 +242,8 @@ class Procedure {
   void beginPosition();
   ProcStep positionStep() const;
   int32_t backoffMdeg() const;
+  const char* checkShape(const ReadingOutcome& o, FitReport& report) const;
+  void afterReading(uint32_t seq);
   int32_t readingStart(const DialSequence& seq, int32_t& travelMnum) const;
   void positionDone(int32_t leftMnum, int32_t rightMnum, uint32_t seq);
   void endMapping(uint32_t seq);
@@ -290,6 +301,12 @@ class Procedure {
   // the reading then starts from the middle of the region.
   bool expectKnown_[2] = {};
   int32_t expectMnum_[2] = {};
+  // False-contact checks. The rising slope of each kept reading, in load
+  // cell counts per degree, and the earlier slope the next reading on each
+  // side is held against: the median of the last position's, and until a
+  // position is complete the first accepted reading's. 0: none yet.
+  int32_t slope_[2][kMaxReadings] = {};
+  int32_t slopeRef_[2] = {};
   bool regionKnown_ = false;
   int32_t leftMnum_ = 0;  // the contact points phase 2 found
   int32_t rightMnum_ = 0;

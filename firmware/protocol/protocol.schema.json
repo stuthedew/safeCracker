@@ -22,6 +22,7 @@
         { "$ref": "#/$defs/evt_tare" },
         { "$ref": "#/$defs/evt_lc_noise" },
         { "$ref": "#/$defs/evt_reading" },
+        { "$ref": "#/$defs/evt_fit" },
         { "$ref": "#/$defs/evt_position" },
         { "$ref": "#/$defs/evt_reading_rejected" },
         { "$ref": "#/$defs/evt_trial" },
@@ -92,7 +93,7 @@
     },
     "fit_result": {
       "description": "Result of the contact point fit (README, done)",
-      "enum": ["ok", "no_contact", "too_few_points", "no_breakpoint", "out_of_range", "too_long"]
+      "enum": ["ok", "no_contact", "too_few_points", "no_breakpoint", "out_of_range", "too_long", "line_check", "slope_check"]
     },
     "setting_key": {
       "description": "Every setting the firmware knows (settings.cpp kDefs)",
@@ -107,7 +108,9 @@
                "feed_mnps", "rapid_mrps", "accel_mrps2", "open_up", "wheels",
                "fin_margin_mnum", "fin_past_mnum", "fin_mnps", "fin_stop_unm",
                "open_stop_mnum", "count_wheels", "count_rise_unm",
-               "rd_bo_mdeg", "rd_bo_lo_mdeg", "rd_bo_hi_mdeg", "rd_bo_cycle"]
+               "rd_bo_mdeg", "rd_bo_lo_mdeg", "rd_bo_hi_mdeg", "rd_bo_cycle",
+               "rd_confirm_mdeg", "rd_line_max", "rd_slope_lo", "rd_slope_hi",
+               "rd_slope_min", "rd_slope_max"]
     },
 
     "hello": {
@@ -216,7 +219,8 @@
         "v": { "anyOf": [{ "$ref": "#/$defs/int32" }, { "type": "null" }] },
         "u": { "enum": ["", "counts", "counts/mN.m", "uN.m", "us", "mA", "mdeg", "ms",
                         "samples", "graduations", "readings", "0.001 number",
-                        "0.001 number/s", "0.001 rev/s", "0.001 rev/s2"] },
+                        "0.001 number/s", "0.001 rev/s", "0.001 rev/s2", "0.001",
+                        "uN.m/deg"] },
         "layer": { "enum": ["robot", "run"] }
       },
       "required": ["t", "k", "v", "u", "layer"],
@@ -327,6 +331,36 @@
       "dependentRequired": { "loc": ["bo"] },
       "if": { "properties": { "fit": { "const": "ok" } } },
       "then": { "required": ["cp"] },
+      "additionalProperties": false
+    },
+    "evt_fit": {
+      "description": "The fit details of the reading whose reading event came just before, with the same s. Sent for every reading of a run whose load rose by the stop rise. trig is the sample that reached the stop rise and base the reading's baseline in load cell counts. With a contact point: x is its dial angle in degrees, as a of the samples; the free-running line is lf + mf (a - x) and the rising line lr + mr (a - x), in counts, with mf and mr in counts per degree; nf and nr are the samples on each line; rs is the RMS distance of the samples from the fit's two lines. lc is the line check: the RMS distance of the confirmation samples from the rising line, over nz, the load cell noise of the run's tare in counts. sc is the slope check: mr over ms, this side's earlier slope",
+      "type": "object",
+      "properties": {
+        "t": { "const": "evt" },
+        "code": { "const": "fit" },
+        "s": { "$ref": "#/$defs/seq" },
+        "trig": { "$ref": "#/$defs/seq" },
+        "base": { "type": "integer" },
+        "x": { "type": "number" },
+        "lf": { "type": "integer" },
+        "lr": { "type": "integer" },
+        "mf": { "type": "integer" },
+        "mr": { "type": "integer" },
+        "nf": { "type": "integer", "minimum": 3 },
+        "nr": { "type": "integer", "minimum": 2 },
+        "rs": { "type": "integer", "minimum": 0 },
+        "lc": { "type": "number", "minimum": 0, "maximum": 999.999 },
+        "nz": { "type": "integer", "minimum": 1 },
+        "sc": { "type": "number", "minimum": -999.999, "maximum": 999.999 },
+        "ms": { "type": "integer" }
+      },
+      "required": ["t", "code", "s", "trig", "base"],
+      "dependentRequired": {
+        "x": ["lf", "lr", "mf", "mr", "nf", "nr", "rs"],
+        "lc": ["nz", "x"],
+        "sc": ["ms", "x"]
+      },
       "additionalProperties": false
     },
     "evt_position": {

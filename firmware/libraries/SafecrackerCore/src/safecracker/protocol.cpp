@@ -522,6 +522,37 @@ void Reporter::reading(int side, int index, const char* fit, bool hasCp,
   ReporterAccess::send(*this, doc);
 }
 
+void Reporter::fitDetail(const FitReport& f, uint32_t seq) {
+  SAFECRACKER_ASSERT(f.noiseCounts >= 0);
+  SAFECRACKER_ASSERT(f.lineMilli >= 0 && f.lineMilli <= kFitRatioTopMilli);
+  SAFECRACKER_ASSERT(f.slopeMilli >= -kFitRatioTopMilli &&
+                     f.slopeMilli <= kFitRatioTopMilli);
+  SAFECRACKER_DOC("evt");
+  doc["code"] = "fit";
+  doc["s"] = seq;
+  doc["trig"] = f.triggerSeq;
+  doc["base"] = f.baseCounts;
+  if (f.fitted) {
+    doc["x"] = milli(f.cpMdeg);
+    doc["lf"] = f.levelCounts;
+    doc["lr"] = f.riseCounts;
+    doc["mf"] = f.slopeFree;
+    doc["mr"] = f.slopeRise;
+    doc["nf"] = f.nFree;
+    doc["nr"] = f.nRise;
+    doc["rs"] = f.residualCounts;
+  }
+  if (f.hasLine) {
+    doc["lc"] = milli(f.lineMilli);
+    doc["nz"] = f.noiseCounts;
+  }
+  if (f.hasSlope) {
+    doc["sc"] = milli(f.slopeMilli);
+    doc["ms"] = f.slopeRef;
+  }
+  ReporterAccess::send(*this, doc);
+}
+
 void Reporter::position(int phase, int32_t posMnum, const int32_t* mnum,
                         int count, int32_t leftMnum, int32_t rightMnum,
                         uint32_t seq) {

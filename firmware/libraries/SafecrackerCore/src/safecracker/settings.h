@@ -75,6 +75,15 @@ enum class Key : uint8_t {
   ReadBackoffHiMdeg,  // variants
   ReadBackoffCycle,   // 1: the positions of a phase take the three lines in
                       // turn
+  // Run settings, false-contact checks (dialing-procedure.md)
+  ReadConfirmMdeg,  // confirmation travel past the stop rise; 0: none
+  ReadLineMax,      // line check: largest RMS distance of the confirmation
+                    // samples from the rising line, in 0.001 of the load
+                    // cell noise; 0: no line check
+  ReadSlopeLo,      // slope check: the rising slope over this side's
+  ReadSlopeHi,      // earlier one, in 0.001; hi 0: no slope check
+  ReadSlopeMin,     // slope check while no earlier slope is known: the
+  ReadSlopeMax,     // rising slope itself; not set: no check then
   Count
 };
 constexpr size_t kKeyCount = static_cast<size_t>(Key::Count);
