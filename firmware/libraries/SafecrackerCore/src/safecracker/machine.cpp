@@ -666,7 +666,8 @@ Status Machine::procStartReading(int32_t travelMnum) {
                        settings_.get(Key::DialSign) * (travelMnum < 0 ? -1 : 1);
   const Status s =
       beginMove(MoveKind::Read, 0, span, feedMHz(settings_.get(Key::FeedMnps)));
-  reading_.begin(unmToCounts(settings_.get(Key::ReadStopUnm)));
+  reading_.begin(unmToCounts(settings_.get(Key::ReadStopUnm)),
+                 settings_.get(Key::ReadConfirmMdeg));
   return s;
 }
 
@@ -691,8 +692,11 @@ void Machine::procFinishReading() {
   ReadingOutcome o{};
   FitResult r{};
   o.contact = reading_.triggered();
-  o.fit = readingResult(r, o.ok);
+  o.fit = reading_.result(r, o.ok, &o.shape);
   o.breakpointMdeg = r.breakpointMdeg;
+  // The load cell noise the run's tare measured, for the line check.
+  const double noise = ceil(tareNoise_.rmsCounts());
+  o.noiseCounts = noise < 2147483647.0 ? static_cast<int32_t>(noise) : 0;
   o.firstSeq = move_.s0;
   endMove(move_.why);
   o.seq = lastSeq_;
