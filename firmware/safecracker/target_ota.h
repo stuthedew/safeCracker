@@ -11,7 +11,20 @@
 #include <Arduino.h>
 #include <ArduinoOTA.h>
 #include <SafecrackerCore.h>
+#include <Update.h>
 #include <esp_ota_ops.h>
+
+// The public half of the key that signs update images. tools/build.sh
+// writes the header from the key on the building computer.
+#if __has_include("update_public_key.h")
+#include "update_public_key.h"
+#else
+#define SAFECRACKER_UPDATE_KEY 0
+#endif
+#if SAFECRACKER_UPDATE_KEY && !defined(UPDATE_SIGN)
+#error \
+    "Build with firmware/tools/build.sh, or the image signature is not checked"
+#endif
 
 namespace target {
 
@@ -36,7 +49,9 @@ inline const char* otaErrorName(ota_error_t e) {
     case OTA_RECEIVE_ERROR:
       return "receive";
     case OTA_END_ERROR:
-      return "end";
+      // The signature is checked when the last byte is in. A failed check
+      // leaves the running firmware as the one that starts (Updater.cpp).
+      return Update.getError() == UPDATE_ERROR_SIGN ? "signature" : "end";
   }
   return "unknown";
 }
@@ -51,6 +66,9 @@ class OtaUpdate {
   // store opened.
   void begin(bool settingsReadable) {
     settingsReadable_ = settingsReadable;
+#if SAFECRACKER_UPDATE_KEY
+    machine_.setUpdateKey(SAFECRACKER_UPDATE_KEY_ID);
+#endif
     guard_.begin(imagePendingVerify());
     if (guard_.pending()) {
       // Confirming writes flash, so the driver stays disabled until then.
@@ -59,6 +77,14 @@ class OtaUpdate {
     machine_.onUpdateResult(guard_.result());
     // Only the firmware's own code announces the robot on the network.
     ArduinoOTA.setMdnsEnabled(false);
+#if SAFECRACKER_UPDATE_KEY
+    // Only an image signed with the private half of this key is installed.
+    // The verifier is made here and not at static start-up, because it
+    // parses the key with mbed TLS.
+    static UpdaterECDSAVerifier verifier(kUpdatePublicKey,
+                                         sizeof(kUpdatePublicKey), HASH_SHA256);
+    ArduinoOTA.setSignature(&verifier);
+#endif
     // onPrepare runs "before the updater begins receiving data ... after
     // authentication" (ArduinoOTA.h), so before the first flash write.
     ArduinoOTA.onPrepare([this]() { (void)machine_.updateBegin(); });
@@ -84,8 +110,9 @@ class OtaUpdate {
     // The update service exists only while an update may begin. Outside
     // Idle and Stopped its port is closed, so an invitation is not kept for
     // later.
-    if (!wifiOnline || !machine_.updateAllowed()) {
-      stop();
+    if (SAFECRACKER_UPDATE_KEY == 0 || !wifiOnline ||
+        !machine_.updateAllowed()) {
+      stop();  // a firmware built without the key takes no update over Wi-Fi
       return;
     }
     if (!passwordRead_ ||

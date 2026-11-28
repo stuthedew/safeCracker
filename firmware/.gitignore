@@ -1,4 +1,7 @@
 safecracker/fw_version.h
+safecracker/update_public_key.h
 host/build/
 host/build-tidy/
 safecracker/build/
+build/
+__pycache__/

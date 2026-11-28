@@ -398,7 +398,8 @@ void Reporter::update(uint32_t seq, const char* phase, int32_t pct,
   ReporterAccess::send(*this, doc);
 }
 
-void Reporter::updateStatus(uint32_t seq, const char* last, bool password) {
+void Reporter::updateStatus(uint32_t seq, const char* last, bool password,
+                            const char* keyId) {
   SAFECRACKER_ASSERT(last != nullptr);
   SAFECRACKER_DOC("evt");
   doc["code"] = "update";
@@ -406,6 +407,10 @@ void Reporter::updateStatus(uint32_t seq, const char* last, bool password) {
   doc["phase"] = "status";
   doc["last"] = last;
   doc["password"] = password;
+  doc["key"] = keyId != nullptr;
+  if (keyId != nullptr) {
+    doc["key_id"] = keyId;
+  }
   ReporterAccess::send(*this, doc);
 }
 

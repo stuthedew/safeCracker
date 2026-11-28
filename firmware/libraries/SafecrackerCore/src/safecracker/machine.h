@@ -115,6 +115,11 @@ class Machine : public FaultSink {
   void updateEnd(bool ok, const char* why);
   // The result of the last update. Reported now and after each `hello`.
   void onUpdateResult(UpdateResult r);
+  // The fingerprint of the public key that update images are checked
+  // against: 16 hex digits in storage that outlives the Machine. nullptr:
+  // the firmware was built without a key, and the Target layer then offers
+  // no update over Wi-Fi. Call it before onUpdateResult().
+  void setUpdateKey(const char* keyId) { updateKeyId_ = keyId; }
   // The update password's SHA-256 as 64 hex digits and a terminator. False
   // if none is stored; an update over Wi-Fi is then not offered. It reads
   // the settings store, so call it only while updateAllowed().
@@ -256,6 +261,7 @@ class Machine : public FaultSink {
   UpdateResult updateResult_ = UpdateResult::None;
   uint32_t passwordChanges_ = 0;
   bool passwordSet_ = false;  // kept in RAM: `hello` must not read flash
+  const char* updateKeyId_ = nullptr;
 
   // Dial position
   bool zeroSet_ = false;

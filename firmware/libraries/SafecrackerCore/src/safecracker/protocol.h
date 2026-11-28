@@ -109,7 +109,11 @@ class Reporter {
   // out.
   void update(uint32_t seq, const char* phase, int32_t pct, const char* why);
   // The result of the last update, and whether an update password is set.
-  void updateStatus(uint32_t seq, const char* last, bool password);
+  // password: an update password is stored. keyId: the fingerprint of the
+  // public key this firmware checks every update image against, or nullptr
+  // when it was built without one.
+  void updateStatus(uint32_t seq, const char* last, bool password,
+                    const char* keyId);
   void selfTest(bool driver, bool encoder, bool loadCell, int32_t noiseCounts,
                 uint32_t seq);
   void reading(int side, int index, const char* fit, bool hasCp, int32_t cpMnum,
