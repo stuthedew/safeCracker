@@ -1,0 +1,6 @@
+# Python packages the firmware tools need: pip install -r firmware/tools/requirements.txt
+# cryptography and keyring: the update key (update_key.py, used by build.sh).
+# zeroconf: finding the robot on the network (update_robot.py).
+cryptography
+keyring
+zeroconf

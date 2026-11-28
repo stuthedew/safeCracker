@@ -244,10 +244,29 @@ class TcpServer {
 
 // Service discovery: the mDNS host name and the DNS-SD service
 // "_safecracker._tcp" with its TXT record (RFC 6762, RFC 6763).
+//
+// The TXT record carries what a host wants to know before it connects:
+// the protocol version, the firmware version, the fingerprint of the update
+// key (absent when the firmware has none) and the result of the last
+// update. tools/update_robot.py reads them, so that an update never takes
+// the protocol link away from the dashboard.
+//
 // RFC 6763, 6.7 asks for "txtvers" as the first pair of the record.
 // Espressif's mDNS component puts each new pair in front of the earlier
 // ones (mdns_responder.c: "new_txt->next = srv->txt"), so it is added last.
-inline bool startDiscovery(const char* fwVersion) {
+inline bool discoveryStarted = false;
+
+// The result of the last update changes once after a start-up, when a new
+// image confirms itself. mdns_service_txt_item_set() replaces the value of
+// a key that is already in the record ("Set/Add TXT item", mdns.h).
+inline void setDiscoveryUpdate(const char* result) {
+  if (discoveryStarted) {
+    MDNS.addServiceTxt(kServiceName, "tcp", "update", result);
+  }
+}
+
+inline bool startDiscovery(const char* fwVersion, const char* keyId,
+                           const char* updateResult) {
   static char proto[8];
   (void)snprintf(proto, sizeof(proto), "%d", safecracker::kProtocolVersion);
   if (!MDNS.begin(kHostName)) {
@@ -257,9 +276,14 @@ inline bool startDiscovery(const char* fwVersion) {
   if (!MDNS.addService(kServiceName, "tcp", safecracker::kDefaultTcpPort)) {
     return false;
   }
+  MDNS.addServiceTxt(kServiceName, "tcp", "update", updateResult);
+  if (keyId != nullptr) {
+    MDNS.addServiceTxt(kServiceName, "tcp", "key", keyId);
+  }
   MDNS.addServiceTxt(kServiceName, "tcp", "proto", proto);
   MDNS.addServiceTxt(kServiceName, "tcp", "fw", fwVersion);
   MDNS.addServiceTxt(kServiceName, "tcp", "txtvers", "1");
+  discoveryStarted = true;
   return true;
 }
 

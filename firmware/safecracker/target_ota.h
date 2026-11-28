@@ -14,6 +14,8 @@
 #include <Update.h>
 #include <esp_ota_ops.h>
 
+#include "target_net.h"
+
 // The public half of the key that signs update images. tools/build.sh
 // writes the header from the key on the building computer.
 #if __has_include("update_public_key.h")
@@ -66,9 +68,7 @@ class OtaUpdate {
   // store opened.
   void begin(bool settingsReadable) {
     settingsReadable_ = settingsReadable;
-#if SAFECRACKER_UPDATE_KEY
-    machine_.setUpdateKey(SAFECRACKER_UPDATE_KEY_ID);
-#endif
+    machine_.setUpdateKey(keyId());
     guard_.begin(imagePendingVerify());
     if (guard_.pending()) {
       // Confirming writes flash, so the driver stays disabled until then.
@@ -85,8 +85,10 @@ class OtaUpdate {
                                          sizeof(kUpdatePublicKey), HASH_SHA256);
     ArduinoOTA.setSignature(&verifier);
 #endif
-    // onPrepare runs "before the updater begins receiving data ... after
-    // authentication" (ArduinoOTA.h), so before the first flash write.
+    // No update password is set: the signature decides what is installed
+    // (design, "Update signature"). onPrepare runs "before the updater
+    // begins receiving data" (ArduinoOTA.h), so before the first flash
+    // write.
     ArduinoOTA.onPrepare([this]() { (void)machine_.updateBegin(); });
     ArduinoOTA.onProgress([this](unsigned int done, unsigned int total) {
       machine_.updateProgress(done, total);
@@ -103,6 +105,18 @@ class OtaUpdate {
         [this](ota_error_t e) { machine_.updateEnd(false, otaErrorName(e)); });
   }
 
+  // The fingerprint of the update key, or nullptr without one.
+  static const char* keyId() {
+#if SAFECRACKER_UPDATE_KEY
+    return SAFECRACKER_UPDATE_KEY_ID;
+#else
+    return nullptr;
+#endif
+  }
+  const char* resultName() const {
+    return safecracker::updateResultName(guard_.result());
+  }
+
   // On every pass of the main loop. While an image is received this call
   // does not return, which is acceptable because the driver is disabled.
   void service(bool wifiOnline) {
@@ -114,20 +128,6 @@ class OtaUpdate {
         !machine_.updateAllowed()) {
       stop();  // a firmware built without the key takes no update over Wi-Fi
       return;
-    }
-    if (!passwordRead_ ||
-        passwordChanges_ != machine_.updatePasswordChanges()) {
-      stop();  // setPasswordHash is taken only while the service is idle
-      char hash[65];
-      havePassword_ = machine_.updatePasswordHash(hash, sizeof(hash));
-      if (havePassword_) {
-        ArduinoOTA.setPasswordHash(hash);
-      }
-      passwordChanges_ = machine_.updatePasswordChanges();
-      passwordRead_ = true;
-    }
-    if (!havePassword_) {
-      return;  // no update over Wi-Fi without a password
     }
     if (!running_) {
       ArduinoOTA.begin();
@@ -160,6 +160,7 @@ class OtaUpdate {
       if (err == ESP_OK) {
         machine_.holdStart(nullptr);
         machine_.onUpdateResult(guard_.result());
+        setDiscoveryUpdate(resultName());
       }
     } else if (verdict == safecracker::UpdateVerdict::RollBack &&
                !rollBackFailed_) {
@@ -176,9 +177,6 @@ class OtaUpdate {
   safecracker::Lockable& flashMutex_;
   bool settingsReadable_ = false;
   bool running_ = false;
-  bool passwordRead_ = false;
-  bool havePassword_ = false;
-  uint32_t passwordChanges_ = 0;
   bool rollBackFailed_ = false;
 };
 

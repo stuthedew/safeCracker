@@ -120,13 +120,6 @@ class Machine : public FaultSink {
   // the firmware was built without a key, and the Target layer then offers
   // no update over Wi-Fi. Call it before onUpdateResult().
   void setUpdateKey(const char* keyId) { updateKeyId_ = keyId; }
-  // The update password's SHA-256 as 64 hex digits and a terminator. False
-  // if none is stored; an update over Wi-Fi is then not offered. It reads
-  // the settings store, so call it only while updateAllowed().
-  bool updatePasswordHash(char* out, size_t size);
-  // Counts every stored or removed password, so the Target layer sees a
-  // change.
-  uint32_t updatePasswordChanges() const { return passwordChanges_; }
 
   // Every sample the Sampler finishes, in order.
   void onSample(const Sample& s);
@@ -181,7 +174,6 @@ class Machine : public FaultSink {
   void resend(uint32_t from);
   void cmdMode(const Message& m);
   void cmdSetting(const Message& m);
-  const char* cmdUpdatePassword(const Message& m);
   void reportUpdateStatus();
   void cmdManual(const Message& m);
   const char* cmdDial(const Message& m);
@@ -259,8 +251,6 @@ class Machine : public FaultSink {
   bool updating_ = false;
   int32_t updatePct_ = -1;
   UpdateResult updateResult_ = UpdateResult::None;
-  uint32_t passwordChanges_ = 0;
-  bool passwordSet_ = false;  // kept in RAM: `hello` must not read flash
   const char* updateKeyId_ = nullptr;
 
   // Dial position

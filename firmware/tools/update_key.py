@@ -9,8 +9,10 @@ signature"). The rules this tool follows are listed there with their sources.
   - It is made on this computer and kept in the operating system's credential
     store (Keychain on macOS, Credential Locker on Windows, Secret Service on
     Linux) through the `keyring` package. It is never written to a file.
-  - There is no backup. If the key is lost, `new` makes another and one
-    update over USB installs its public half.
+  - The first build makes it (`ensure`), so there is no step to remember.
+    ESPHome's set-up does the same with its one key per device.
+  - There is no backup. If the key is lost, the next build makes another and
+    one install over USB puts its public half on the robot.
   - `sign` warns when the key is older than three years.
 
 The signed image has the format of the Arduino core's own tool
@@ -18,7 +20,8 @@ The signed image has the format of the Arduino core's own tool
 bytes to 512 bytes.
 
 Commands:
-  update_key.py new [--replace]     make the key
+  update_key.py ensure              make the key if there is none (build.sh)
+  update_key.py new [--replace]     make the key, or replace it
   update_key.py status              say whether there is a key and how old
   update_key.py header <file>       write the public key as a C++ header
   update_key.py sign <in> <out>     sign an image
@@ -81,12 +84,13 @@ class KeyringStore:
         return self._get(KEY_ENTRY), self._get(CREATED_ENTRY)
 
     def save(self, pem, created):
+        """False if this computer has no credential store."""
         try:
             self._keyring.set_password(SERVICE, KEY_ENTRY, pem)
             self._keyring.set_password(SERVICE, CREATED_ENTRY, created)
-        except self._errors.KeyringError as error:
-            sys.exit("update_key: this computer has no credential store the "
-                     f"key could go into ({error})")
+        except self._errors.KeyringError:
+            return False
+        return True
 
 
 class TestFileStore:
@@ -105,6 +109,7 @@ class TestFileStore:
 
     def save(self, pem, created):
         self._path.write_text(created + "\n" + pem, encoding="ascii")
+        return True
 
 
 def open_store():
@@ -154,20 +159,39 @@ def age_days(created, today=None):
     return ((today or datetime.date.today()) - created).days
 
 
+def make_key(store):
+    """Makes and stores a key. Returns it, or None without a store."""
+    key = ec.generate_private_key(ec.SECP256R1())
+    pem = key.private_bytes(serialization.Encoding.PEM,
+                            serialization.PrivateFormat.PKCS8,
+                            serialization.NoEncryption()).decode("ascii")
+    if not store.save(pem, datetime.date.today().isoformat()):
+        return None
+    print(f"New update key, fingerprint {key_id(key)}. It is kept in this "
+          "computer's credential store.")
+    print("The robot needs one install over USB before it accepts updates "
+          "signed with this key.")
+    return key
+
+
 def cmd_new(store, replace):
     existing, _ = load_key(store)
     if existing is not None and not replace:
         sys.exit("update_key: there is a key already (fingerprint "
                  f"{key_id(existing)}). `new --replace` destroys "
-                 "it. The robot then needs one update over USB.")
-    key = ec.generate_private_key(ec.SECP256R1())
-    pem = key.private_bytes(serialization.Encoding.PEM,
-                            serialization.PrivateFormat.PKCS8,
-                            serialization.NoEncryption()).decode("ascii")
-    store.save(pem, datetime.date.today().isoformat())
-    print(f"New update key, fingerprint {key_id(key)}.")
-    print("Build the firmware and install it once over USB. After that the "
-          "robot accepts only images signed with this key.")
+                 "it. The robot then needs one install over USB.")
+    if make_key(store) is None:
+        sys.exit("update_key: this computer has no credential store the key "
+                 "could go into")
+    return 0
+
+
+def cmd_ensure(store):
+    """Makes the key on the first build. Quiet when there is one."""
+    key, _ = load_key(store)
+    if key is None and make_key(store) is None:
+        print("No credential store on this computer, so no update key.")
+        return EXIT_NO_KEY
     return 0
 
 
@@ -224,7 +248,7 @@ def cmd_header(store, path):
         target.write_text(text, encoding="ascii")
     if key is None:
         print("No update key on this computer: this firmware will not accept "
-              "updates over Wi-Fi. Make a key with: tools/update_key.py new")
+              "updates over Wi-Fi.")
         return EXIT_NO_KEY
     if store.is_test:
         print("WARNING: built with a TEST key. Not for the robot.")
@@ -293,6 +317,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(
         description="The key that signs firmware update images.")
     commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("ensure", help="make the key if there is none")
     new = commands.add_parser("new", help="make the key")
     new.add_argument("--replace", action="store_true",
                      help="destroy the present key and make another")
@@ -307,6 +332,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     store = open_store()
+    if args.command == "ensure":
+        return cmd_ensure(store)
     if args.command == "new":
         return cmd_new(store, args.replace)
     if args.command == "status":

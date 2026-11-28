@@ -118,15 +118,6 @@ namespace {
 using safecracker::State;
 using test::Rig;
 
-const char kHash[] =
-    "0123456789abcdefFEDCBA98765432100000000080000000ffffffff7fffffff";
-const char kHashLower[] =
-    "0123456789abcdeffedcba98765432100000000080000000ffffffff7fffffff";
-
-std::string passwordCmd(const std::string& hash) {
-  return "\"op\":\"update_password\",\"sha256\":\"" + hash + "\"";
-}
-
 TEST(Update, AllowedOnlyInIdleAndStoppedWithTheDriverDisabled) {
   Rig r;
   r.toIdle();
@@ -178,8 +169,6 @@ TEST(Update, AFailedUpdateLeavesTheRobotAsItWas) {
   EXPECT_TRUE(r.cmd("\"op\":\"start\"")) << r.lastWhy;
 }
 
-// A wrong password ends the attempt before the first write. The library
-
 // The status event says whether the firmware checks a signature.
 TEST(Update, TheStatusNamesTheUpdateKey) {
   Rig r;
@@ -197,16 +186,17 @@ TEST(Update, TheStatusNamesTheUpdateKey) {
   EXPECT_EQ(d["key_id"], "cd52158354339fbe");
 }
 
-// reports it, nothing is locked, and the host still hears of it.
-TEST(Update, AWrongPasswordIsReportedAndChangesNothing) {
+// An attempt that ends before the first write locks nothing, and the host
+// still hears of it.
+TEST(Update, AFailureBeforeTheFirstWriteIsReportedAndChangesNothing) {
   Rig r;
   r.toProductionIdle();
   const int locksBefore = r.w().flash.locks;
-  r.m().updateEnd(false, "auth");
+  r.m().updateEnd(false, "begin");
   JsonDocument d;
   ASSERT_TRUE(r.last("evt", "update", d));
   EXPECT_EQ(d["phase"], "failed");
-  EXPECT_EQ(d["why"], "auth");
+  EXPECT_EQ(d["why"], "begin");
   EXPECT_EQ(r.w().flash.locks, locksBefore);
   EXPECT_EQ(r.w().flash.depth, 0);
   EXPECT_TRUE(r.m().updateAllowed());
@@ -239,73 +229,6 @@ TEST(Update, ProgressIsReportedOncePerTenPercent) {
   EXPECT_EQ(r.lastWhy, "updating");
 }
 
-TEST(Update, ThePasswordHashIsStoredFromTheUsbLink) {
-  Rig r;
-  r.toIdle();
-  char hash[65];
-  EXPECT_FALSE(r.m().updatePasswordHash(hash, sizeof(hash)));
-  const uint32_t changes = r.m().updatePasswordChanges();
-  ASSERT_TRUE(r.cmd(passwordCmd(kHash))) << r.lastWhy;
-  EXPECT_EQ(r.m().updatePasswordChanges(), changes + 1);
-  ASSERT_TRUE(r.m().updatePasswordHash(hash, sizeof(hash)));
-  EXPECT_STREQ(hash, kHashLower);
-  JsonDocument d;
-  ASSERT_TRUE(r.last("evt", "update", d));
-  EXPECT_EQ(d["phase"], "status");
-  EXPECT_EQ(d["password"], true);
-  EXPECT_EQ(d["last"], "none");
-
-  // An empty hash removes it.
-  ASSERT_TRUE(r.cmd(passwordCmd("")));
-  EXPECT_FALSE(r.m().updatePasswordHash(hash, sizeof(hash)));
-  ASSERT_TRUE(r.last("evt", "update", d));
-  EXPECT_EQ(d["password"], false);
-}
-
-TEST(Update, ThePasswordHashSurvivesARestart) {
-  Rig r;
-  r.toIdle();
-  ASSERT_TRUE(r.cmd(passwordCmd(kHash)));
-  r.m().begin(safecracker::ResetReason::PowerOn);  // the same store
-  r.w().send("{\"t\":\"hello\",\"proto\":1}");
-  JsonDocument d;
-  ASSERT_TRUE(r.last("evt", "update", d));
-  EXPECT_EQ(d["password"], true);
-}
-
-TEST(Update, ThePasswordHashIsRefusedFromTheNetwork) {
-  Rig r;
-  r.toIdle();
-  sim::CaptureLink tcp;
-  const size_t tcpLink = r.w().links.add(tcp);
-  r.w().send("{\"t\":\"hello\",\"proto\":1}", tcpLink);
-  r.w().send("{\"t\":\"cmd\",\"id\":77," + passwordCmd(kHash) + "}", tcpLink);
-  JsonDocument d;
-  ASSERT_EQ(deserializeJson(d, tcp.lines.back()), DeserializationError::Ok);
-  EXPECT_EQ(d["t"], "ack");
-  EXPECT_EQ(d["ok"], false);
-  EXPECT_EQ(d["why"], "usb_only");
-  char hash[65];
-  EXPECT_FALSE(r.m().updatePasswordHash(hash, sizeof(hash)));
-}
-
-TEST(Update, ABadHashIsABadCommand) {
-  Rig r;
-  r.toIdle();
-  EXPECT_FALSE(r.cmd(passwordCmd(std::string(63, 'a'))));
-  EXPECT_EQ(r.lastWhy, "bad_command");
-  EXPECT_FALSE(r.cmd(passwordCmd(std::string(63, 'a') + "g")));
-  EXPECT_EQ(r.lastWhy, "bad_command");
-  EXPECT_FALSE(r.cmd("\"op\":\"update_password\""));  // needs the field
-}
-
-TEST(Update, ThePasswordIsRefusedWhileTheDriverIsEnabled) {
-  Rig r;
-  r.toManualExecute();
-  EXPECT_FALSE(r.cmd(passwordCmd(kHash)));
-  EXPECT_EQ(r.lastWhy, "wrong_state");
-}
-
 TEST(Update, TheLastResultFollowsEachHello) {
   Rig r;
   r.toIdle();
@@ -316,7 +239,6 @@ TEST(Update, TheLastResultFollowsEachHello) {
   ASSERT_TRUE(r.last("evt", "update", d));
   EXPECT_EQ(d["phase"], "status");
   EXPECT_EQ(d["last"], "rolled_back");
-  EXPECT_EQ(d["password"], false);
 }
 
 }  // namespace
