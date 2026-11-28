@@ -445,7 +445,20 @@ PackML leaves the initial state open: "typically the state machine uses either t
 | Power-on with a run in progress (power loss) | Stopped, with Resume and End run offered. Automatic resume is a setting, default off ([controller document](https://claude.ai/artifact/XL92GzR8sSubD2mMXdHnvf)). Switched on, it is the one case where motion starts without a command (F10) |
 | Software restart, `ESP_RST_SW`: after a firmware update, a USB upload or a rollback | As for power-on, in Production mode |
 | Watchdog reset, panic or brownout | Aborted, with the reset reason as the fault |
-| Any other reset reason | Aborted, with the reset reason as the fault. An unexplained restart is treated as a fault (my reasoning) |
+| Any other reset reason | Aborted, with the reset reason as the fault |
+
+**Evidence for treating an unexplained restart as a fault (28 Nov).** On the ESP32-S3 the other reasons are a wake from deep sleep, which the firmware never enters, a reset by the USB peripheral (`ESP_RST_USB`) and `ESP_RST_UNKNOWN` ([reset\_reason.c](https://github.com/espressif/esp-idf/blob/master/components/esp_system/port/soc/esp32s3/reset_reason.c)). The firmware asked for none of them.
+
+| Source | Kind | What it says |
+| --- | --- | --- |
+| ISO 12100:2010 | Standard for machine risk reduction | Has a clause of its own, 6.2.11.4, "Restart following power failure/spontaneous restart" (listed by [ABB](https://help.plc.abb.com/sf_emergencystop.html)). The text is sold and was not read |
+| Memfault | Analog: reboot tracking for embedded devices | Lists "The CPU reset pin was toggled" among the expected reasons, and as unexpected "kMfltRebootReason\_UnknownError: Flags an unexpected reset path, like the CPU reset without any reboot logic being invoked" ([reboot reasons](https://docs.memfault.com/docs/platform/reference-reboot-reason-ids)) |
+| Klipper | Analog: printer host and its microcontroller | A microcontroller that starts again on its own shuts the printer down: "MCU '%s' spontaneous restart" ([mcu.py](https://github.com/Klipper3d/klipper/blob/master/klippy/mcu.py)) |
+| Grbl | Analog: stepper motion firmware on a microcontroller | Alarm 3: "Reset while in motion. Grbl cannot guarantee position. Lost steps are likely. Re-homing is highly recommended." ([Grbl interface](https://github.com/gnea/grbl/blob/master/doc/markdown/interface.md)) |
+
+- Where they agree: a restart the firmware did not ask for ends in a state that needs your action, because what the firmware knew about position is gone.
+- Where they differ: Grbl raises its alarm only for a reset during motion. Klipper and Memfault count every unexplained restart. The firmware does as Klipper does, so an unexplained restart in Idle also ends in Aborted.
+- Decision: kept as designed. Its real-world cost is one Clear after such a restart in Idle.
 
 ## Manipulation procedure
 
@@ -647,7 +660,7 @@ The Stop button now removes the motor's power as well as the enable signal. Stua
 - Writing the registers before every enable is Klipper's method. Its enable handler calls `_init_registers()` and then starts the driver checks (`_do_enable` in [tmc.py](https://github.com/Klipper3d/klipper/blob/master/klippy/extras/tmc.py)).
 - Clear accepts a reset flag that is still set when a new robot has no settings to write yet. Starting writes them before the driver is enabled, so a Stop on a new robot can still be cleared (my reasoning).
 - Reading the button in every state, and refusing Clear while it is pressed, follows ISO 13850's rule for an emergency stop function: it "shall be available and operational at all times and override all other functions and operations in all operating modes of the machine", and no start command may take effect "until the emergency stop function is manually reset" ([ISO 13850:2006 preview](https://cdn.standards.iteh.ai/samples/13178/13a8daf1760e484b87e07e3a408f3bf6/ISO-13850-2006.pdf), 4.1.1). grblHAL is a worked example of that rule for its emergency stop input. Its handler for the control inputs resets the machine on that signal in every state but its own E-stop state (`control_interrupt_handler` in [system.c](https://github.com/grblHAL/core/blob/master/system.c)). The alarm text is "EStop asserted. Clear and reset" ([alarms.c](https://github.com/grblHAL/core/blob/master/alarms.c)). While the input is still on, the unlock command is refused with "Emergency stop active." ([errors.c](https://github.com/grblHAL/core/blob/master/errors.c)). grblHAL fits because it is open-source firmware for a hobby CNC controller with a latching stop button on an input pin.
-- A fault before the first Reset cancels the automatic Reset at power-up. After Clear the robot waits in Stopped for your Reset (my reasoning: after a fault, the next motion-enabling step is the operator's).
+- A fault before the first Reset cancels the automatic Reset at power-up. After Clear the robot waits in Stopped for your Reset. The standards say that clearing a stop must not start the machine: "The reset of the command shall not restart the machinery but only permit restarting" (IEC 60204-1:2016, 9.2.3.4, quoted by [ABB](https://help.plc.abb.com/sf_emergencystop.html)). The automatic Reset at power-up leads on to automatic resume when that setting is on (Initial state, F10). If Clear went on to that Reset, your Clear would end in motion. The analogs differ in the number of steps. LinuxCNC takes two: "Release the E-STOP button (F1) and turn the Machine Power on (F2)" ([axis.adoc](https://github.com/LinuxCNC/linuxcnc/blob/master/docs/src/gui/axis.adoc)). Grbl's `$X` unlock and Klipper's `FIRMWARE_RESTART` take one. The firmware takes two, Clear and then Reset, as LinuxCNC does. Its real-world cost is one more command from you after a fault at power-up.
 
 **How the firmware sees the button.** The Core asks the motor driver's HAL module, and the module has two readings ([circuit board document](https://claude.ai/artifact/TYr7gVWuGocac9M3DFAktv), section 6).
 
@@ -1096,12 +1109,23 @@ Steps 6 and 7 follow Espressif: "Upon the first boot, the application checks its
 
 The 60 s window is ESPHome's default for the same decision: `boot_is_good_after` is described as "The amount of time after which the boot is considered successful. Defaults to 1min" ([ESPHome safe mode](https://esphome.io/components/safe_mode/)). It is also twice the 30 s the firmware allows for joining Wi-Fi (Details settled while writing the Wi-Fi code), so a good firmware has time to rejoin and confirm (my arithmetic).
 
-A USB upload is confirmed the same way, because it takes the same path. The Arduino core writes it with the `Update` library and restarts, and at start-up the core checks every image that is pending verification ([dfu\_callbacks.cpp](https://github.com/espressif/arduino-esp32/blob/master/variants/arduino_nano_nora/dfu_callbacks.cpp), [esp32-hal-misc.c](https://github.com/espressif/arduino-esp32/blob/master/cores/esp32/esp32-hal-misc.c)). Two rules follow (my reasoning):
+A USB upload is confirmed the same way, because it takes the same path. The Arduino core writes it with the `Update` library and restarts, and at start-up the core checks every image that is pending verification ([dfu\_callbacks.cpp](https://github.com/espressif/arduino-esp32/blob/master/variants/arduino_nano_nora/dfu_callbacks.cpp), [esp32-hal-misc.c](https://github.com/espressif/arduino-esp32/blob/master/cores/esp32/esp32-hal-misc.c)). Two rules follow:
 
-- The checks cover only the firmware itself. A USB upload often happens on the bench with the motor supply off, a sensor unplugged or Wi-Fi down. None of those may send a good firmware back. A missing sensor is still reported by the self-test in Resetting.
+- The checks cover only the firmware itself. A USB upload often happens on the bench with the motor supply off, a sensor unplugged or Wi-Fi down. None of those may send a good firmware back. A missing sensor is still reported by the self-test in Resetting. The analogs check no more than this. ESPHome confirms an image once it has run for `boot_is_good_after`, with no check of its sensors (`SafeModeComponent::loop` in [safe\_mode.cpp](https://github.com/esphome/esphome/blob/dev/esphome/components/safe_mode/safe_mode.cpp)). Mender's client "checks the checksum of the downloaded update, and if after rebooting the system we are in the right partition it will consider it successful", besides reaching its server ([Mender Hub](https://hub.mender.io/t/does-post-update-integrity-checks-include-a-connection-to-the-server/3958)).
 - Wi-Fi is checked only when the image arrived over Wi-Fi, which the record from step 4 tells.
 
-Rejoining Wi-Fi is part of the diagnostics for an OTA image because a firmware that cannot reach Wi-Fi could not be replaced over Wi-Fi (my reasoning). ESPHome guards the same case with its safe mode, which keeps only "serial logging, network (Wi-Fi or Ethernet) and the OTA component(s)" running after repeated boot failures ([ESPHome safe mode](https://esphome.io/components/safe_mode/)).
+**Evidence for the Wi-Fi rejoin check (28 Nov).** A firmware that cannot reach Wi-Fi cannot be replaced over Wi-Fi.
+
+| Source | Kind | What it says |
+| --- | --- | --- |
+| ESP-IDF | Chip maker | Leaves the content of the diagnostics to the application (quoted above) |
+| Mender | Analog: an over-the-air updater, answered by its maintainers | "A connection failure to the Mender server is considered a rollback event. This is because we want to guarantee that we can always connect to the server in order to deliver another update to avoid bricking devices" ([Mender Hub](https://hub.mender.io/t/does-post-update-integrity-checks-include-a-connection-to-the-server/3958)) |
+| ESPHome | Analog: firmware for ESP32 devices updated over Wi-Fi | Confirms on time alone (`SafeModeComponent::loop` in [safe\_mode.cpp](https://github.com/esphome/esphome/blob/dev/esphome/components/safe_mode/safe_mode.cpp)). After repeated boot failures its safe mode keeps only "serial logging, network (Wi-Fi or Ethernet) and the OTA component(s)" running ([ESPHome safe mode](https://esphome.io/components/safe_mode/)) |
+
+- Where they agree: the network path that brings the next update is what a new firmware must keep. Mender checks it before it confirms. ESPHome keeps it as the last thing running.
+- Where they differ: ESPHome confirms an image that cannot reach Wi-Fi once it has run for a minute. Either way the robot can still take a firmware over its USB cable. The check saves that trip to the cable.
+- Known problem: good updates rolled back because Wi-Fi joined late. A Mender user reports that the "mender client failed to connect to the mender server initially because the wifi is not available ... and decided to roll back" ([Mender Hub](https://hub.mender.io/t/mender-2-0-update-failure-because-wifi-network-not-immediately-available/711)). The 60 s window, twice the 30 s join limit, leaves room for a late join.
+- Decision: kept as designed. Its real-world cost: if the network is down for the whole window, a good firmware rolls back and you upload it again. Nothing else is lost.
 
 ### Details settled while writing the update code (28 Nov)
 
@@ -1253,13 +1277,21 @@ Two notes go to the dashboard work:
 | --- | --- | --- |
 | Step count | Commanded position against encoder position after each move. The encoder is the independent count | FastAccelStepper tests this way with a second pulse counter: "the library's view of the position should match the independently counted one" ([test strategy](https://github.com/gin66/FastAccelStepper/blob/master/extras/doc/testing.md)) |
 | Step timing jitter (F2) while Wi-Fi and USB are busy | Logic analyzer on the step and direction pins | FastAccelStepper: "Captures the step and dir pins with a logic analyzer as the oracle" (same page) |
-| No sample lost on power loss (F9) | Cut the power during a reading, restart, and check that no sequence number is missing | F9 (the test is my reasoning) |
-| Fault reaction | Force each fault. Time the last step pulse and the enable line on the logic analyzer. Check that no move is accepted before Clear | Faults and stop (the test is my reasoning) |
-| Hardware Stop button | Press it during a jog, in Idle, in Stopped, and in Aborted after another fault followed by Clear. Each time the fault must be `stop_button`. Switch the 12 V supply off with the USB cable connected: the same fault. After the release, Clear must end in Stopped, and the driver's run current read back over UART must be the configured one before the next move | Hardware Stop button (the test is my reasoning) |
+| No sample lost on power loss (F9) | Cut the power during a reading, restart, and check that no sequence number is missing | F9. ISO 13849-2 (below) |
+| Fault reaction | Force each fault. Time the last step pulse and the enable line on the logic analyzer. Check that no move is accepted before Clear | Faults and stop. ISO 13849-2 (below) |
+| Hardware Stop button | Press it during a jog, in Idle, in Stopped, and in Aborted after another fault followed by Clear. Each time the fault must be `stop_button`. Switch the 12 V supply off with the USB cable connected: the same fault. After the release, Clear must end in Stopped, and the driver's run current read back over UART must be the configured one before the next move | Hardware Stop button. ISO 13849-2 and ISO 13850 (below) |
 | Rollback | Upload a firmware that never confirms, once over Wi-Fi and once over USB. The previous firmware must return. Then upload a good firmware over USB with the motor supply off and Wi-Fi down. It must stay | "If the diagnostics fail, the application should call esp\_ota\_mark\_app\_invalid\_rollback\_and\_reboot() to roll back to the previous working application" ([ESP-IDF OTA](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/system/ota.html)) |
-| Flash access at standstill | Save a position with the driver enabled. No load cell data fault may follow, and the log must mark the gap | No flash access while the motor turns (the test is my reasoning) |
+| Flash access at standstill | Save a position with the driver enabled. No load cell data fault may follow, and the log must mark the gap | No flash access while the motor turns. ISO 13849-2 (below) |
 
 The step timing and fault reaction checks need a logic analyzer.
+
+**Evidence for the four tests marked ISO 13849-2 (28 Nov).** ISO 13849-2 is the standard for validating the safety functions of a machine's control system, and these four tests check the robot's stop functions. Its free preview is of the 2003 edition ([ISO 13849-2:2003 preview](https://cdn.standards.iteh.ai/samples/36180/619aa11b44cd4cd097aeea8cef3ccb5f/ISO-13849-2-2003.pdf)); the 2012 edition's preview ends before these clauses.
+
+- Validation uses "tests on the actual circuit and fault simulation on actual components, particularly in areas of doubt", next to "a simulation of control system behaviour" (7.1). The host tests are the simulation. These four cover what the host cannot show: the FRAM chip's power-off, the timing of real pins, a real button and supply, and the flash stall on the chip.
+- Safety functions are "validated in all operating modes", and "in response to foreseeable abnormal signal from any input source including power interruption and restoration" (6). ISO 13850 asks the same of the Stop button: "in all operating modes of the machine" (4.1.1, quoted in Hardware Stop button). Hence one press in each state, and a real power cut for F9.
+- "The precise instant at which a fault is injected into a system can be critical", so "the fault should be injected at the appropriate critical time" (7.1). The F9 cut falls during a reading, while samples are written. One Stop press falls during a jog.
+- Inputs are applied and "the corresponding outputs shall be compared to the appropriate specified outputs", against expected results written before the test (5.1). The Method column gives them.
+- F9 also has host tests that cut the power after every byte the ring writes (`sample_ring_power_test.cpp`). That is the method of littlefs's test block device, which counts "write operations (erase/prog) before triggering a power-loss" ([lfs\_emubd.h](https://github.com/littlefs-project/littlefs/blob/master/bd/lfs_emubd.h)). The simulated chip cannot model a power-off that breaks the datasheet's sequence (FRAM datasheet p. 17). The real cut covers that ([sample log note](https://github.com/stuthedew/safeCracker/blob/main/docs/firmware/sample-log.md), on-target checks 5 and 6).
 
 ### Coding rules
 
@@ -1782,3 +1814,13 @@ Sources cited in the text above that this list did not have yet.
 - [Marlin, ini/esp32.ini](https://github.com/MarlinFirmware/Marlin/blob/bugfix-2.1.x/ini/esp32.ini)
 - [WLED, improv.cpp](https://github.com/wled/WLED/blob/main/wled00/improv.cpp)
 - [ESP-IDF 5.5, wifi\_constants.proto](https://github.com/espressif/esp-idf/blob/v5.5/components/wifi_provisioning/proto/wifi_constants.proto)
+- [ESP-IDF, ESP32-S3 reset\_reason.c](https://github.com/espressif/esp-idf/blob/master/components/esp_system/port/soc/esp32s3/reset_reason.c)
+- [ABB, emergency stop function block (IEC 60204-1 9.2.3.4, ISO 12100 6.2.11.4)](https://help.plc.abb.com/sf_emergencystop.html)
+- [Memfault, reboot reason IDs](https://docs.memfault.com/docs/platform/reference-reboot-reason-ids)
+- [Klipper, mcu.py](https://github.com/Klipper3d/klipper/blob/master/klippy/mcu.py)
+- [LinuxCNC, AXIS GUI (axis.adoc)](https://github.com/LinuxCNC/linuxcnc/blob/master/docs/src/gui/axis.adoc)
+- [ESPHome, safe\_mode.cpp](https://github.com/esphome/esphome/blob/dev/esphome/components/safe_mode/safe_mode.cpp)
+- [Mender Hub, post-update checks and the server connection](https://hub.mender.io/t/does-post-update-integrity-checks-include-a-connection-to-the-server/3958)
+- [Mender Hub, rollback because Wi-Fi was not yet available](https://hub.mender.io/t/mender-2-0-update-failure-because-wifi-network-not-immediately-available/711)
+- {ISO13849.replace('preview','preview, validation')}
+- [littlefs, lfs\_emubd.h](https://github.com/littlefs-project/littlefs/blob/master/bd/lfs_emubd.h)
