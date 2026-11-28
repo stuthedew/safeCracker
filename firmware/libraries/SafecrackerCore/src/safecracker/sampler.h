@@ -3,6 +3,15 @@
 // load cell sample; on the host the simulator calls both in time order.
 // Design: docs/firmware-architecture.md, "Motion and sampling timing" and
 // "Fault reaction". Integer arithmetic only.
+//
+// Three tasks use one Sampler: the Encoder task, the Load cell task and the
+// Procedure task. What more than one of them touches is either an atomic of
+// one machine word or is read and written under the lock, which is a
+// spinlock critical section on the robot (design, "Tasks and cores": "Data
+// shared between tasks sits in a short spinlock critical section"). The two
+// timestamps the tasks check each other with are 64 bits wide. The robot's
+// processor stores them in two steps, and the Encoder task can interrupt the
+// Load cell task between the two, so they are under the lock.
 #pragma once
 #include <stdint.h>
 
@@ -13,7 +22,9 @@
 
 namespace safecracker {
 
-// Limits in the units the checks use. Written only at standstill.
+// Limits in the units the checks use. Written only while the driver is
+// disabled; the sensor tasks use them only while it is enabled, and for
+// pairing under the lock.
 struct SamplerLimits {
   int32_t refTare;            // counts
   int32_t torqueLimitCounts;  // distance from refTare, either direction
@@ -64,7 +75,7 @@ class Sampler {
   uint16_t encCounts() const { return encCounts_.load(); }
   int32_t lastRaw() const { return lastRaw_.load(); }
   int32_t followingErrorMdeg() const { return ferrMdeg_.load(); }
-  uint32_t nextSeq() const { return seq_; }
+  uint32_t nextSeq() const { return seq_.load(); }
   // The sequence number of the first sample. Call once at initialization,
   // with the log's nextSeq(): after a restart the ring still holds samples,
   // and it refuses a sequence number that goes back.
@@ -87,32 +98,37 @@ class Sampler {
   Lockable& lock_;
   FaultSink* sink_ = nullptr;
   SamplerLimits lim_{};
-  bool configured_ = false;
 
-  // Encoder side
+  // Under the lock: the time of each task's newest sample, the newest
+  // encoder samples and the reference of the following error.
+  int64_t lastEncUs_ = 0;
+  int64_t lastLcUs_ = 0;
   EncSample ring_[kRing]{};
   int ringHead_ = 0;  // index of the newest entry
   int ringCount_ = 0;
-  bool haveEnc_ = false;
-  uint16_t lastCounts_ = 0;
-  int64_t cumCounts_ = 0;
-  int64_t lastEncUs_ = 0;
   int32_t syncPulse_ = 0;
   int32_t syncMdeg_ = 0;
-  int32_t reversalMdeg_ = 0;
-  std::atomic<bool> reversal_{false};
-  std::atomic<int32_t> angleMdeg_{0};
-  std::atomic<uint16_t> encCounts_{0};
-  std::atomic<int32_t> ferrMdeg_{0};
-
-  // Load cell side
-  bool pending_ = false;
-  Sample pendingSample_{};
-  int64_t lastLcUs_ = 0;
+  bool haveEnc_ = false;
   bool haveLc_ = false;
+
+  // The Load cell task's own
+  bool pending_ = false;
   int32_t badRun_ = 0;
-  uint32_t seq_ = 0;
+  Sample pendingSample_{};
+
+  // The Encoder task's own
+  int64_t cumCounts_ = 0;
+  uint16_t lastCounts_ = 0;
+
+  // Atomics of one machine word or less, for any task
+  std::atomic<uint16_t> encCounts_{0};
+  std::atomic<int32_t> angleMdeg_{0};
+  std::atomic<int32_t> ferrMdeg_{0};
+  std::atomic<int32_t> reversalMdeg_{0};
   std::atomic<int32_t> lastRaw_{0};
+  std::atomic<uint32_t> seq_{0};
+  std::atomic<bool> configured_{false};
+  std::atomic<bool> reversal_{false};
   std::atomic<bool> flashBusy_{false};
   std::atomic<bool> gap_{false};
 };
