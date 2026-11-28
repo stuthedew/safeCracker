@@ -407,7 +407,7 @@ PackML groups states into unit modes: "a manual mode may be used when the unit i
 
 - Where they agree: no source lets a jog run during a program, and the firmware accepts jog only in Manual mode. A mode change alone starts nothing: the firmware changes mode only in Stopped, and motion needs Reset and Start after it, which meets NFPA 79 9.2.3.2.
 - Where they differ: Grbl and LinuxCNC start a jog from their idle state with no mode change. PackML, the CNC mode switch and the Axelent guidance put manual motion in a mode of its own. The difference follows from what idle means. Grbl may keep its motors powered in Idle ("you can keep all axes always enabled by setting `$1=255`", [Grbl settings](https://github.com/gnea/grbl/blob/master/doc/markdown/settings.md)). In this firmware Idle always has the driver disabled (States table), so a jog from Idle would break that rule.
-- Decision: kept as designed. The cost is that the dashboard sends Stop, the mode change, Reset and Start before the first jog, which it does without your input.
+- Decision: kept as designed. It has no real-world downside found: the dashboard sends Stop, the mode change, Reset and Start before the first jog by itself, so you see one Jog control either way.
 
 The first version of this document put jog and Set zero in Idle, which left Idle with the driver sometimes enabled. A note goes to the dashboard work: before the first jog the dashboard now sends Stop, the mode change, Reset and Start, and the reverse before a run. What you see on the screen does not have to change.
 
