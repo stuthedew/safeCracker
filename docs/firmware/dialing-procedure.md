@@ -101,20 +101,19 @@ The baseline is the mean load over the first degree of watched travel past the r
 
 The sources agree on the direction and on where the number comes from. They leave the value before any opening is logged open.
 
-**Calculation: how much room the torque limit needs (my arithmetic).** The torque limit is checked on every sample before anything else, so an opening ends as a fault when the load passes the limit in the same sample that passes the stop rise. At 0.75 number/s the dial turns 2.7°/s × 12.5 ms = 0.034° per sample. The design assumes a coupling stiffness of 63 to 1,000 N·m/rad (dial speeds document, limit 4), which is 1.1 to 17.5 N·m/°: at the stop the load rises 37 to 590 mN·m per sample. With the model's baseline of 30 mN·m and torque limit of 300 mN·m:
+**Calculation: how fast the load rises at the stop (my arithmetic).** The torque limit is checked on every sample before anything else, so an opening would end as a fault if the load passed the limit in the same sample as the stop rise. At the feed rate it cannot, because the stepper motor is itself a spring between the commanded angle and the dial.
 
-| Stop rise | Room below the torque limit | Opening is seen before the limit trips up to a stiffness of |
-| --- | --- | --- |
-| 20 mN·m | 250 mN·m | 424 N·m/rad |
-| 135 mN·m, half the room | 135 mN·m | 229 N·m/rad |
-| The first code: 225 mN·m from the reference tare value | 75 mN·m | 127 N·m/rad |
+- The motor's torque follows "T = - h sin ( ((π / 2) / S) θ )", with h the holding torque and S the step angle ([Jones, Stepping Motor Physics](https://homepage.cs.uiowa.edu/~dwjones/step/physics.html)). At small angles that is a stiffness of (π/2)(h/S). With h = 0.44 N·m at the rated current (motor data sheet, `motor_model.h`) and S = 1.8°: 22 N·m/rad, or 0.38 N·m/°. The design document uses the same formula.
+- The motor is in series with the coupling, so the chain is never stiffer than the motor. With the design's assumed coupling stiffness of 63 to 1,000 N·m/rad the chain is 16 to 22 N·m/rad.
+- At 0.75 number/s the commanded angle advances 2.7°/s × 12.5 ms = 0.034° per sample. The load at the stop rises at most 0.38 N·m/° × 0.034° = 13 mN·m per sample. A lower run current lowers it in proportion.
+- With the model's baseline of 30 mN·m and torque limit of 300 mN·m, a stop rise of half the room leaves 135 mN·m: 10 samples between the stop rise and the limit. A stop rise of 20 mN·m leaves 250 mN·m: 19 samples.
 
-Above 424 N·m/rad no stop rise works at this speed. The watch speed has to come down, or a torque limit trip inside the watch zone has to be read as opened (option B as a fallback). The Integration thread has this. The model's hard stop is softer than the assumed range, 200 mN·m/° or 11.5 N·m/rad, so the simulator does not show the effect.
+The same figures bound a faster watch speed: speed ≤ room ÷ (0.38 N·m/° × (12.5 ms + the load cell's latency)). With 135 mN·m of room that is 7.8 number/s with no latency and 1.6 number/s with 50 ms, the example value of `../firmware-architecture.md`, "Torque limit". The dial speeds document's impact ceiling applies as well.
 
 **What is coded.**
 
 - `fin_stop_unm` set: that rise ends the turn.
-- Not set: half the room between the baseline and the torque limit. The half is preliminary and has no source. It is kept as the starting value because the two ways of being wrong differ. Too high, and an opening on a stiff coupling ends as a torque limit fault with the lock open: the error is visible at once. Too low, and the load of the nose climbing out of the cam gate, or of the bolt sliding, ends the turn early: the robot reports opened when the lock is not, or reports the stop short of where the bolt is fully back.
+- Not set: half the room between the baseline and the torque limit. The half is preliminary and has no source. It is kept as the starting value because the two ways of being wrong differ. Too high, and every opening puts more load on the lock and the gripper, and less room is left for a faster watch speed; the opening is still seen. Too low, and the load of the nose climbing out of the cam gate, or of the bolt sliding, ends the turn early: the robot reports opened when the lock is not, or reports the stop short of where the bolt is fully back.
 - The first logged opening with a known combination shows both loads, and `fin_stop_unm` is then set above them (on-target checks 3 and 4).
 - On the simulated robot the Final turn of the right combination ends at 165 mN·m with the dial at 1.93; the model's hard stop begins at 2.1. With a wrong combination the watched travel stays below 40 mN·m (`trial_test.cpp`, `procedure_test.cpp`).
 
