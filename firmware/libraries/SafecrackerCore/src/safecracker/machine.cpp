@@ -1522,10 +1522,28 @@ void Machine::cmdTrial(const Message& m) {
   }
 }
 
+// Unhold with a wheel count: the answer to the hold with the cause
+// wheel_count, which offers the lock profile's count and the measured one.
+// Any other count, and any other hold, is refused and the hold stays.
+void Machine::cmdUnholdWheels(const Message& m) {
+  SAFECRACKER_ASSERT(m.command == Command::Unhold && m.wheels != 0);
+  if (state_ != State::Held) {
+    out_.ack(m.id, false, "wrong_state");
+  } else if (!proc_.chooseCount(m.wheels, lastSeq_)) {
+    out_.ack(m.id, false, "wheels_not_offered");
+  } else {
+    command(Command::Unhold, m.id, true);
+  }
+}
+
 void Machine::handleCommand(const Message& m) {
   switch (m.op) {
     case Op::Packml:
-      command(m.command, m.id, true);
+      if (m.command == Command::Unhold && m.wheels != 0) {
+        cmdUnholdWheels(m);
+      } else {
+        command(m.command, m.id, true);
+      }
       break;
     case Op::Mode:
       cmdMode(m);

@@ -177,6 +177,14 @@ class Procedure {
   // The wheel count the run goes on with: the lock profile's until phase 3
   // has measured one.
   int wheels() const { return wheels_; }
+  // The hold with the cause wheel_count offers two counts: the lock
+  // profile's and the measured one ("A measured value disagrees with your
+  // override: hold, and ask on the dashboard", design, U6). True when the
+  // run is held for that cause and `wheels` is one of the two: the run then
+  // goes on with it after resume(), and the `wheel_count` event is sent
+  // again with the count in use. Without this call, resume() goes on with
+  // the profile's count.
+  bool chooseCount(int wheels, uint32_t seq);
 
   // The number found for wheel `k`, 1 to the wheel count. Phases 6 and 7
   // will call it; until they are written only the tests do.
@@ -284,6 +292,12 @@ class Procedure {
   // The wheel count (phase 3). stage_ 0: the wheels are being parked; 1: the
   // six turns.
   WheelCount counter_;
+  // What the last wheel count gave, for the event chooseCount() sends.
+  int measuredWheels_ = 0;  // 0: no clear count
+  int32_t countParkMnum_ = 0;
+  int32_t countUnm_[kCountTurns] = {};
+  int32_t countPickMnum_[kMaxWheels] = {};
+  bool countPickFound_[kMaxWheels] = {};
   bool countStarted_ = false;  // the first sample of the turns has come
   int32_t countFromMdeg_ = 0;  // its dial angle
   int32_t countLeadMdeg_ = 0;  // and its travel from the parked number

@@ -50,6 +50,7 @@ struct Message {
   bool hasId;     // cmd: the id was readable, so the command can be refused
   Op op;
   Command command;  // Op::Packml
+  int32_t wheels;   // unhold: the wheel count to go on with; 0 = not given
   UnitMode mode;    // Op::Mode
   int32_t dir;      // jog, goto: +1 rising numbers, -1 falling, 0 shortest
   int32_t turns;    // goto: extra full turns

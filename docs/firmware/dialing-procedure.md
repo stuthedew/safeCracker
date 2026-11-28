@@ -207,7 +207,7 @@ The technician listens for the pickup. The robot measures torque, so it counts t
 - A rise from one turn to the next that reaches the smallest rise (`count_rise_unm`) is a pickup. The count is the number of rises on consecutive turns from the first.
 - Every turn after them must be level with the one before, and there is at least one: S&G's extra revolution. So six turns confirm 2, 3 or 4 wheels.
 - A fall, a rise after a level turn, fewer than 2 rises or more than 4 is not a clear count. The run then goes on with the lock profile's `wheels`, and the `wheel_count` event carries `"meas":null`, which is the flag the design asks for (U6).
-- With `count_wheels` 0 the run goes on with the profile's `wheels` whatever the turns show, and holds with the cause `wheel_count` when they clearly show another count: "A measured value disagrees with your override: hold, and ask on the dashboard" (design, U6). Resume goes on with the profile's count.
+- With `count_wheels` 0 the run goes on with the profile's `wheels` whatever the turns show, and holds with the cause `wheel_count` when they clearly show another count: "A measured value disagrees with your override: hold, and ask on the dashboard" (design, U6). Resume goes on with the profile's count. The dashboard's answer can also be the measured count: `unhold` with `"wheels"` set to it (`Procedure::chooseCount`). Only the hold's two counts are accepted, and the `wheel_count` event is sent again with the count in use, so the run's log holds the choice.
 
 **Where each wheel was picked up.**
 
@@ -344,7 +344,12 @@ None of these can be done before a board and a lock exist.
 
 ## Pull requests
 
-One step each: the four moves (merged, PR #62); phases 1 and 8 (merged, PR #74); phase 3 (merged, PR #87); phases 4 and 5 (this step); phases 6 and 7; the decided items.
+One step each: the four moves (merged, PR #62); phases 1 and 8 (merged, PR #74); phase 3 (merged, PR #87); phases 4 and 5 (merged, PR #90); the wheel count named on Unhold (this step); phases 6 and 7; the decided items.
+
+What the wheel count on Unhold changed outside the package's own files:
+
+- `protocol.h` and `.cpp`: `unhold` can carry `wheels`, 2 to 4 (`Message::wheels`).
+- `machine.h` and `.cpp`: `cmdUnholdWheels`, called for an `unhold` that names a count. It is refused with `wrong_state` outside Held and with `wheels_not_offered` in a hold with another cause or for a count that is neither of the hold's two.
 
 What phases 4 and 5 changed outside the package's own files:
 

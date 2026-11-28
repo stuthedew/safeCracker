@@ -631,26 +631,43 @@ void Procedure::endCount(uint32_t seq) {
   const int profile = settings_.get(Key::Wheels);
   wheels_ = r.clear && measure ? r.wheels : profile;
 
-  int32_t unm[kCountTurns];
+  measuredWheels_ = r.clear ? r.wheels : 0;
   for (int t = 0; t < kCountTurns; ++t) {
     const int32_t c = r.level[t];
-    unm[t] = c < 0 ? -torque_.countsToUnm(-static_cast<int64_t>(c))
-                   : torque_.countsToUnm(c);
+    countUnm_[t] = c < 0 ? -torque_.countsToUnm(-static_cast<int64_t>(c))
+                         : torque_.countsToUnm(c);
   }
-  int32_t pick[kMaxWheels] = {};
-  const int32_t park = countParkMnum(dial);
-  for (int i = 0; i < r.wheels; ++i) {
+  countParkMnum_ = countParkMnum(dial);
+  for (int i = 0; i < kMaxWheels; ++i) {
     // Hundredths of a turn against the opening direction, as a dial number.
     const int64_t off =
         static_cast<int64_t>(r.pickupCturn[i]) * (dial.fullMnum() / kCountBins);
-    pick[i] = dial.wrap(park - dial.openDir() * off);
+    countPickMnum_[i] = dial.wrap(countParkMnum_ - dial.openDir() * off);
+    countPickFound_[i] = r.pickupFound[i];
   }
-  out_.wheelCount(wheels_, r.clear ? r.wheels : 0, park, unm, kCountTurns, pick,
-                  r.pickupFound, seq);
+  out_.wheelCount(wheels_, measuredWheels_, countParkMnum_, countUnm_,
+                  kCountTurns, countPickMnum_, countPickFound_, seq);
   afterCount();
   if (r.clear && !measure && r.wheels != profile) {
     hold_ = kHoldWheelCount;
   }
+}
+
+bool Procedure::chooseCount(int wheels, uint32_t seq) {
+  if (hold_ != kHoldWheelCount) {
+    return false;
+  }
+  SAFECRACKER_ASSERT(measuredWheels_ >= kMinWheels);
+  if (wheels != measuredWheels_ && wheels != settings_.get(Key::Wheels)) {
+    return false;
+  }
+  wheels_ = wheels;
+  // The phase after the count was entered with the profile's count: its
+  // moves are worked out again for the count in use.
+  afterCount();
+  out_.wheelCount(wheels_, measuredWheels_, countParkMnum_, countUnm_,
+                  kCountTurns, countPickMnum_, countPickFound_, seq);
+  return true;
 }
 
 // On to the next phase. The last number is searched once every other number

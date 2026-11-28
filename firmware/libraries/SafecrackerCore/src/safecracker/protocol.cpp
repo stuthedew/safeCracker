@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "safecracker/assert.h"
+#include "safecracker/moves.h"
 
 namespace safecracker {
 
@@ -134,7 +135,11 @@ bool parseCmd(JsonObjectConst o, Message& m) {
   const char* op = o["op"] | "";
   if (parseCommand(op, m.command)) {
     m.op = Op::Packml;
-    return true;
+    // Unhold can name the wheel count the run goes on with (the hold with
+    // the cause wheel_count).
+    return m.command != Command::Unhold || o["wheels"].isNull() ||
+           (readInt(o, "wheels", m.wheels, true) && m.wheels >= kMinWheels &&
+            m.wheels <= kMaxWheels);
   }
   if (strcmp(op, "mode") == 0) {
     m.op = Op::Mode;
