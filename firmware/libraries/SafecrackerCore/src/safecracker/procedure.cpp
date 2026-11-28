@@ -1,6 +1,7 @@
 #include "safecracker/procedure.h"
 
 #include "safecracker/assert.h"
+#include "safecracker/sampler.h"
 
 namespace safecracker {
 
@@ -77,6 +78,10 @@ const char* Procedure::startRefusal() const {
           static_cast<int64_t>(settings_.get(Key::MaxSpeedMrps)) * grad) {
     return "over_limit:fin_mnps";
   }
+  const int32_t backoff = settings_.get(Key::ReadBackoffMdeg);
+  if (backoff > 0 && backoff < kMinBackoffMdeg) {
+    return "under_limit:rd_bo_mdeg";
+  }
   return nullptr;
 }
 
@@ -95,6 +100,8 @@ void Procedure::start() {
   hold_ = nullptr;
   regionKnown_ = false;
   gateKnown_ = false;
+  expectKnown_[0] = false;
+  expectKnown_[1] = false;
   for (int i = 0; i < kMaxCombination; ++i) {
     isKnown_[i] = false;
   }
@@ -111,12 +118,17 @@ void Procedure::resume() {
     stage_ = 0;
   } else if (atPositions()) {
     // The wheels are dialed again unless the dial was already in the
-    // contact region, where no reading moves a wheel. The interrupted
-    // reading starts again from the middle of the region.
+    // contact region, where no reading moves a wheel. The interrupted side
+    // starts again from the middle of the region, with a locating reading
+    // when the back-off is short: where the dial and the load stood during
+    // the hold is not known. The readings the side already has are kept.
     if (!entered_) {
       stage_ = 0;
     }
-    atMid_ = false;
+    atStart_ = false;
+    expectKnown_[0] = false;
+    expectKnown_[1] = false;
+    locating_ = backoffMdeg() > 0;
   }
 }
 
@@ -298,15 +310,75 @@ void Procedure::beginPosition() {
   }
   stage_ = 0;
   entered_ = false;
-  atMid_ = false;
+  atStart_ = false;
   side_ = 0;
   index_ = 0;
   repeats_ = 0;
+  locating_ = backoffMdeg() > 0;
 }
 
-// The wheels are dialed, the dial turns into the contact region, and each
-// reading then starts from the middle of the region and turns toward one
-// side of it (dialing-procedure.md, "The four moves").
+// The free-running line of this position's repeated readings, in 0.001
+// degree: the setting, or one of the cycle of variants. 0: every reading
+// starts from the middle of the region.
+//
+// The variants follow Box's Evolutionary Operation: run "the best conditions
+// of operation known at the time" with "a carefully planned cycle of minor
+// variants" (Box 1957, Applied Statistics 6(2)). The positions of a Mapping
+// or a Narrowing take the shorter line, the setting and the longer line in
+// turn; the one position of phase 2 takes the setting.
+int32_t Procedure::backoffMdeg() const {
+  SAFECRACKER_ASSERT(atPositions());
+  const int32_t set = settings_.get(Key::ReadBackoffMdeg);
+  if (set == 0 || phase_ == Phase::ContactRegion ||
+      settings_.get(Key::ReadBackoffCycle) == 0) {
+    return set;
+  }
+  const int variant = posIndex_ % 3;
+  return variant == 1 ? set
+                      : settings_.get(variant == 0 ? Key::ReadBackoffLoMdeg
+                                                   : Key::ReadBackoffHiMdeg);
+}
+
+// Where the next reading starts, and its travel from there to the same end
+// as a reading from the middle: `cr_span_mnum` from the middle.
+//
+// With the short back-off a repeated reading starts the reversal zone plus
+// the free-running line before the contact point the locating reading found,
+// and the locating reading one hundredth of a turn more before the last
+// position's contact point. Dial speeds document, stage 5: "Start 4 deg
+// before the known contact point (1 deg reversal zone + 3 deg free-running
+// line); first reading at a position starts 1 number earlier", "because the
+// contact point is predicted from the previous position". A reading starts
+// from the middle when the contact point is not known, or when it lies
+// nearer the middle than that lead.
+int32_t Procedure::readingStart(const DialSequence& seq,
+                                int32_t& travelMnum) const {
+  SAFECRACKER_ASSERT(side_ == 0 || side_ == 1);
+  const int32_t mid = middle(seq);
+  const int32_t span = settings_.get(Key::CrSpanMnum);
+  const int32_t dir = side_ == 0 ? -1 : 1;
+  const int32_t backoff = backoffMdeg();
+  int32_t fromMid = 0;
+  if (backoff > 0 && expectKnown_[side_]) {
+    const int32_t full = seq.fullMnum();
+    int64_t lead = (int64_t{kReversalMdeg} + backoff) * full / 360000;
+    if (locating_) {
+      lead += full / 100;
+    }
+    // How far from the middle the contact point lies, the reading's way.
+    const int32_t toContact =
+        seq.wrap(int64_t{dir} * (expectMnum_[side_] - mid));
+    if (toContact < span && lead < toContact) {
+      fromMid = static_cast<int32_t>(toContact - lead);
+    }
+  }
+  travelMnum = dir * (span - fromMid);
+  return seq.wrap(mid + int64_t{dir} * fromMid);
+}
+
+// The wheels are dialed, the dial turns into the middle of the contact
+// region, and each reading then turns from its start toward one side of the
+// region (dialing-procedure.md, "The four moves" and "Short back-off").
 ProcStep Procedure::positionStep() const {
   SAFECRACKER_ASSERT(side_ >= 0 && side_ <= 1);
   SAFECRACKER_ASSERT(stage_ >= 0 && stage_ <= moveCount_);
@@ -315,16 +387,18 @@ ProcStep Procedure::positionStep() const {
   if (stage_ < moveCount_) {
     return goTo(moves_[stage_]);
   }
-  if (!atMid_) {
-    // The first turn into the region goes the opening way. Later returns
-    // are shorter than the reading's travel and take the shorter way.
-    return goTo(entered_ ? DialMove{mid, 0, 0} : seq.toContactRegion(mid));
+  if (!entered_) {
+    // The first turn into the region goes the opening way.
+    return goTo(seq.toContactRegion(mid));
   }
-  const int32_t span = settings_.get(Key::CrSpanMnum);
   ProcStep st{};
+  const int32_t start = readingStart(seq, st.travelMnum);
+  if (!atStart_) {
+    // Shorter than the reading's travel: the shorter way.
+    return goTo(DialMove{start, 0, 0});
+  }
   st.kind = ProcStep::Kind::Reading;
   st.side = side_;
-  st.travelMnum = side_ == 0 ? -span : span;
   return st;
 }
 
@@ -355,12 +429,18 @@ ProcStep Procedure::step() const {
 void Procedure::moveDone() {
   SAFECRACKER_ASSERT(phase_ != Phase::Done && hold_ == nullptr);
   if (atPositions()) {
-    SAFECRACKER_ASSERT(!atMid_);
+    SAFECRACKER_ASSERT(!atStart_);
     if (stage_ < moveCount_) {
       ++stage_;
-    } else {
+    } else if (!entered_) {
+      // At the middle of the region, which is where a reading starts unless
+      // the back-off is short and the contact point is known.
+      const DialSequence seq = sequence();
+      int32_t travel = 0;
       entered_ = true;
-      atMid_ = true;
+      atStart_ = readingStart(seq, travel) == middle(seq);
+    } else {
+      atStart_ = true;
     }
     return;
   }
@@ -447,13 +527,25 @@ void Procedure::know(int k, int32_t mnum) {
 
 void Procedure::readingDone(const ReadingOutcome& o) {
   const int n = settings_.get(Key::ReadingsPerPoint);
-  SAFECRACKER_ASSERT(atPositions() && atMid_);
+  SAFECRACKER_ASSERT(atPositions() && atStart_);
   SAFECRACKER_ASSERT(side_ == 0 || side_ == 1);
   SAFECRACKER_ASSERT(index_ >= 0 && index_ < kMaxReadings);
   SAFECRACKER_ASSERT(n >= 1 && n <= kMaxReadings);
-  out_.reading(side_, index_, o.fit, o.ok,
-               o.ok ? units_.mdegToMnum(o.breakpointMdeg) : 0, o.seq);
-  atMid_ = false;
+  const int32_t cpMnum = o.ok ? units_.mdegToMnum(o.breakpointMdeg) : 0;
+  out_.reading(side_, index_, o.fit, o.ok, cpMnum, backoffMdeg(), locating_,
+               o.firstSeq, o.seq);
+  atStart_ = false;
+  if (o.ok && locating_) {
+    // The locating reading says where the repeats start. It is not one of
+    // the readings of the median: those all run one procedure, which is what
+    // makes them repeats of one measurement ("the same measurement
+    // procedure", VIM 2.20, repeatability condition).
+    locating_ = false;
+    expectKnown_[side_] = true;
+    expectMnum_[side_] = cpMnum;
+    repeats_ = 0;
+    return;
+  }
   if (o.ok) {
     cp_[side_][index_++] = o.breakpointMdeg;
     repeats_ = 0;
@@ -467,10 +559,17 @@ void Procedure::readingDone(const ReadingOutcome& o) {
     out_.event("reading_rejected", o.seq);
     hold_ = kHoldReadingRejected;
     return;
+  } else if (locating_) {
+    // The load may already have been rising where this reading started: "A
+    // reading that meets the contact inside its free-running line is
+    // rejected and repeated" (dial speeds document, stage 5). The repeat
+    // starts from the middle.
+    expectKnown_[side_] = false;
   }
   if (index_ >= n) {
     index_ = 0;
     ++side_;
+    locating_ = backoffMdeg() > 0;
   }
   if (side_ < 2) {
     return;
@@ -486,6 +585,11 @@ void Procedure::positionDone(int32_t leftMnum, int32_t rightMnum,
                              uint32_t seq) {
   SAFECRACKER_ASSERT(atPositions());
   const DialSequence dial = sequence();
+  // The next position's locating readings start before these.
+  expectKnown_[0] = true;
+  expectKnown_[1] = true;
+  expectMnum_[0] = leftMnum;
+  expectMnum_[1] = rightMnum;
   if (phase_ == Phase::ContactRegion) {
     leftMnum_ = leftMnum;
     rightMnum_ = rightMnum;

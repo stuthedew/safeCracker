@@ -80,7 +80,7 @@ A wheel is carried only after the part behind it has turned far enough to meet i
 | --- | --- | --- |
 | Reset | Wheel count + 1 full turns, then on to the number. Ends with every wheel parked on the number. Direction: the first number's direction when a combination follows; against the opening direction when all wheels are read on one number, so that the turn to the contact region moves no wheel | Sparrows p. 1: "Reset the dial by turning it CCW at least four complete turns", then on to the first number. The lock makers count arrivals instead (table above), which is between N and N + 1 turns. The design's rule is the Sparrows one and is never shorter. Blaze maps a three-wheel lock "by rotating all wheels to the left four times" (p. 28), which is against the opening direction |
 | Go to number | Direction from rule 2. Travel: N − k + 1 full turns plus the part turn to the number. A number equal to the one already under the index needs the full turns only | Rule 3 and "Why the sequence works" |
-| Reading | Unchanged: `../firmware-architecture.md`, "One reading". The dial reaches the middle of the contact region by turning in the opening direction, less than one turn, so no wheel moves | Blaze p. 28: "measuring the relative fence depth by returning to the contact region" |
+| Reading | `../firmware-architecture.md`, "One reading", with the start of each reading as "Short back-off" below sets it. The dial reaches the middle of the contact region by turning in the opening direction, less than one turn, so no wheel moves | Blaze p. 28: "measuring the relative fence depth by returning to the contact region" |
 | Final turn | Rapid speed in the opening direction to the watch margin (1 number) before the contact region, then the watch speed through the watch zone. A hard stop in the zone means opened. The end of the zone without one means not opened. A last number in the contact region is handled as "Where the Final turn starts and where it must end" says | Dial speeds document, stage 6. "Turn the dial slowly to the right until it comes to a positive stop, indicating the bolt has retracted" (S&G four-wheel). Kaba-Mas relies on the same stop: "the lock had opened and the bolt was retracted preventing further movement of the lock dial" |
 
 ### How the Final turn sees the hard stop
@@ -169,6 +169,41 @@ The Final turn starts from the last number, which can lie anywhere on the dial.
 - **The whole Final turn stays 2 numbers short of one turn from the last number.** One turn after the last number the drive cam picks the last wheel up again, and the load steps up by that wheel's running torque: 40 mN·m on the model, more than a low stop rise. The 2 numbers are S&G's pickup tolerance (S&G guide p. 11).
 - A lock whose last number obeys its maker's rule stops the dial before that point. The rule keeps the last number out of the part of the dial past the contact region: "the range of numbers allowable for the last combination is restricted, avoiding those that would position the last wheel gate too close to the cam gate. This region of the dial is usually called the forbidden zone" (Blaze p. 15); "Never select 0 - 20 for the final number" (Sparrows p. 11). On-target check 8.
 - With a zone of a whole turn this rule sets the watched length: from the start of the zone round to 2 numbers before the last number. Over the 40 last numbers of phase 8 that is 56 numbers on average, not 100 (my arithmetic, a contact region 8 numbers wide).
+
+### Short back-off
+
+**Written.** Decided by Stuart on 28 Nov in the [short back-off review](https://claude.ai/artifact/A9twsrgBMPyrWmCYFax1xD), "Decided", items 1, 3 and 6. Before this step every reading started from the middle of the contact region.
+
+**Where a reading starts.**
+
+| Reading | Start | Source |
+| --- | --- | --- |
+| Repeat (kept for the median) | The reversal zone (1°) plus the free-running line before the contact point that this side's locating reading found | Dial speeds document, stage 5: "Start 4° before the known contact point (1° reversal zone + 3° free-running line)". The line is 5° to start with: "Phase 1 starts with a 5° free-running line, the preliminary value" (review, item 1) |
+| Locating (first on each side of a position) | One hundredth of a turn more than a repeat, before the last position's contact point on that side | Dial speeds document, stage 5: "The first reading at a position starts 1 number (3.6°) earlier, because the contact point is predicted from the previous position" |
+| Locating, when no contact point is known | The middle of the contact region | Blaze p. 26: "The contact point is determined by dialing from within the contact region outward" |
+
+- No contact point is known at the first position of a run, after a hold, and after a locating reading whose fit was rejected. The last case covers a position whose contact region is so much narrower than the last one's that the load was already rising where the locating reading started: "A reading that meets the contact inside its free-running line is rejected and repeated" (dial speeds document, stage 5).
+- A reading also starts from the middle when its lead is longer than the way from the middle to the contact point.
+- Every reading ends at the same place as before: `cr_span_mnum` from the middle, or the stop rise.
+- The locating reading is not one of the readings of the median. The review's item 3: "Every reading that goes into a median runs the same procedure. With the short back-off, the first, locating reading is discarded". A side therefore takes `n_read` + 1 readings.
+- After a hold the side that was being read keeps its readings and takes a new locating reading from the middle.
+
+**The cycle of variants.** The positions of a Mapping or a Narrowing take three lines in turn, by position: 3°, 5° and 8° (`rd_bo_lo_mdeg`, `rd_bo_mdeg`, `rd_bo_hi_mdeg`). This is Box's Evolutionary Operation: run "the best conditions of operation known at the time" with "a carefully planned cycle of minor variants" ([Box 1957](https://www.gwern.net/doc/statistics/decision/1957-box.pdf); review, item 6). `rd_bo_cycle` 0 turns the cycle off. The one position of phase 2 takes `rd_bo_mdeg`. Which line gives the smallest variance × time is worked out on the laptop from the logged readings.
+
+**Run settings.** `rd_bo_mdeg` 5000 (0.001°), `rd_bo_lo_mdeg` 3000, `rd_bo_hi_mdeg` 8000, `rd_bo_cycle` 1. `rd_bo_mdeg` 0 is the long approach: every reading from the middle and no locating reading, which test T3 needs for its 10 long approaches a side. The shortest line is 1.5°, the shortest one the review refits a logged reading with; Start is refused below it (`under_limit:rd_bo_mdeg`).
+
+**The `reading` event** gains `s0`, the first sample of the reading's move (asked for by the dashboard); `bo`, the position's line in degrees; and `"loc":true` on a locating reading.
+
+**On the simulated robot** (`machine_test.cpp`, `mapping_run_test.cpp`). Each repeat starts 6° before its contact point and the locating readings start from the middle; every reading is within 0.125 of a number. A whole run with the three lines in turn finds the gate at 53 as before. Time for one Mapping position on the model, whose contact region is 7 numbers wide, at 1 number/s and 1 rev/s (measured in the simulation):
+
+| Readings kept per side | Long approach | Short back-off, cycle on |
+| --- | --- | --- |
+| 3 | 36.7 s | 34.7 s |
+| 5 | 56.7 s | 47.6 s |
+
+The saving is smaller than the review's 88 s to 45 s, which is for a contact region 10 numbers wide, where the long approach is 18°, and does not count the locating reading.
+
+**A failure this adds.** The move to a locating reading's start is at the rapid speed and ends 1 number plus the lead before the last position's contact point. A contact region that is narrower than the last position's by more than that on one side would be met at the rapid speed. With the 3° line that is 2.1 numbers on a side. On the model a gate narrows the whole region by 0.75 of a number. On the vault this is on-target check 10.
 
 ## Phases
 
@@ -322,7 +357,7 @@ These were decided on 28 Nov and are not reopened here ([short back-off review](
 
 - False-contact checks as run settings: confirmation travel 0.5°, line check (RMS no more than 2.0 × noise), slope check (0.91 to 1.11 × the earlier slope), each with its own rejection reason.
 - Defer, a run setting, off by default: a failed reading is skipped and redone at the end of the phase; the robot holds after 3 in a row or a failed redo. The contact region reading always holds at once.
-- Short back-off, a run setting, default 5°, with the long approach kept for test T3.
+- Short back-off, a run setting, default 5°, with the long approach kept for test T3. **Written**: "Short back-off" above.
 
 ## What a checkpoint must hold
 
@@ -341,10 +376,19 @@ None of these can be done before a board and a lock exist.
 7. The vault with lever #1: the run notices the opening during phase 7.
 8. A known combination whose last number lies just outside the maker's forbidden zone (on the vault, 21): the dial goes round to the contact region at the rapid speed and meets nothing on the way, and the Final turn ends at the hard stop before the dial is back within 2 numbers of the last number. Record where it stops.
 9. A Mapping and a Narrowing on the vault with its combination known: the 40 widths, their median and their median absolute deviation, how much narrower the region is at the gate, and whether the gate number found is the wheel's number. This gives the modified Z-score of a real gate on this lock, to compare with the 3.5 of the rule.
+10. Short back-off on the vault: the left and the right contact point of every Mapping position, to see how much either one moves from one position to the next. The locating reading allows 1 number plus its lead. Also the first degree of each repeat's free-running line after the reversal zone: level, or still settling.
 
 ## Pull requests
 
-One step each: the four moves (merged, PR #62); phases 1 and 8 (merged, PR #74); phase 3 (merged, PR #87); phases 4 and 5 (merged, PR #90); the wheel count named on Unhold (this step); phases 6 and 7; the decided items.
+One step each: the four moves (merged, PR #62); phases 1 and 8 (merged, PR #74); phase 3 (merged, PR #87); phases 4 and 5 (merged, PR #90); the wheel count named on Unhold (merged, PR #92); the decided items, one step each: the short back-off (this step), the false-contact checks with the fit details, Defer; phases 6 and 7.
+
+What the short back-off changed outside the package's own files:
+
+- `settings.h` and `.cpp`: four run settings, `rd_bo_mdeg`, `rd_bo_lo_mdeg`, `rd_bo_hi_mdeg`, `rd_bo_cycle`.
+- `protocol.h` and `.cpp`: `Reporter::reading` takes the line, the locating flag and the move's first sample; the `reading` event gains `s0`, `bo` and `loc`.
+- `machine.cpp`, `procFinishReading`: one line, the move's first sample into the outcome.
+- `machine_test.cpp`, `Production.OnePositionGivesBothContactPoints`: 8 readings instead of 6, and where each one started.
+- `../firmware-architecture.md`, "One reading", step 4.
 
 What the wheel count on Unhold changed outside the package's own files:
 

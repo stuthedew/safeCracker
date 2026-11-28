@@ -150,7 +150,8 @@ TEST(Reporter, EveryMessageIsValidAndFits) {
   r.eventText("assert", 4294967295u, "at",
               "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn:2147483647");
   r.selfTest(false, false, false, 16777215, 4294967295u);
-  r.reading(1, 8, "too_few_points", true, 99999, 4294967295u);
+  r.reading(1, 8, "too_few_points", true, 99999, 90000, true, 4294967295u,
+            4294967295u);
   const int32_t four[4] = {99999, 99999, 99999, 99999};
   r.position(5, 99999, four, 4, 99999, 99999, 4294967295u);
   r.lowPoint(5, true, 99999, 99999, 99999, 4294967295u);
@@ -160,12 +161,14 @@ TEST(Reporter, EveryMessageIsValidAndFits) {
   r.wheelCount(4, 4, 99999, turns, 6, four, found, 4294967295u);
   r.pong(88);
   r.driverReg(4294967295u, 127, 4294967295u);
+  r.dialZero(4294967295u, true, -2147483647);
+  r.dialZero(4294967295u, false, 0);
   for (size_t i = 0; i < safecracker::kKeyCount; ++i) {
     r.setting(safecracker::Settings::def(static_cast<safecracker::Key>(i)),
               i % 2 == 0, -2147483647);
   }
   EXPECT_EQ(r.dropped(), 0u);
-  ASSERT_EQ(link.lines.size(), 18u + safecracker::kKeyCount);
+  ASSERT_EQ(link.lines.size(), 20u + safecracker::kKeyCount);
   for (const std::string& line : link.lines) {
     EXPECT_LE(line.size(), safecracker::kMaxLine) << line;
     EXPECT_EQ(line.rfind("{\"t\":\"", 0), 0u) << line;
@@ -191,6 +194,13 @@ TEST(Reporter, UnsetSettingReportsNull) {
   ASSERT_EQ(deserializeJson(d, link.lines[0]), DeserializationError::Ok);
   EXPECT_TRUE(d["v"].isNull());
   EXPECT_EQ(d["k"], "torque_lim_unm");
+}
+
+TEST(Protocol, JogStopParses) {
+  safecracker::Message m{};
+  ASSERT_EQ(parse(R"({"t":"cmd","id":3,"op":"jog_stop"})", m),
+            safecracker::ParseResult::Ok);
+  EXPECT_EQ(m.op, safecracker::Op::JogStop);
 }
 
 TEST(Protocol, DriverRegisterReadNamesAnAddressOfSevenBits) {

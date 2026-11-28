@@ -55,6 +55,9 @@ struct ProcRig {
     set(Key::LcRefTare, kTare);
     // S&G's largest figure. A run that sets none watches a whole turn.
     set(Key::FinalPastMnum, 26000);
+    // Every reading from the middle of the region. The tests of the short
+    // back-off set it (Backoff.*).
+    set(Key::ReadBackoffMdeg, 0);
   }
   void set(Key k, int32_t v) {
     EXPECT_EQ(settings.set(k, v), safecracker::Status::Ok);
@@ -974,6 +977,280 @@ TEST(Procedure, AContactRegionAcrossZeroHasItsWidthMeasuredUpTheDial) {
     (void)r.position(low ? 97250 : 97000, low ? 3750 : 4000);
   }
   EXPECT_TRUE(r.sent(R"("ph":4,"n":50,"w":6.5,"high":7})"));
+}
+
+// --------------------------------------------------------- short back-off
+
+// The rig's dial: 1 degree is 0.277 of a number. The reversal zone of 1
+// degree and a free-running line of 5 degrees are 1.666 numbers, of 3
+// degrees 1.111, and of 8 degrees 2.5.
+struct BackoffRig : ProcRig {
+  BackoffRig() { set(Key::ReadBackoffMdeg, 5000); }
+  // Carries out the move to the reading's start, when one is due, and
+  // returns the reading. `startMnum` is where that move went, or -1.
+  ProcStep toReading(int32_t* startMnum = nullptr) {
+    ProcStep st = proc.step();
+    if (startMnum != nullptr) {
+      *startMnum = st.kind == ProcStep::Kind::GoToNumber ? st.mnum : -1;
+    }
+    if (st.kind == ProcStep::Kind::GoToNumber) {
+      EXPECT_EQ(st.dir, 0);
+      EXPECT_EQ(st.turns, 0);
+      proc.moveDone();
+      st = proc.step();
+    }
+    EXPECT_EQ(st.kind, ProcStep::Kind::Reading);
+    return st;
+  }
+  void done(int32_t mnum) {
+    proc.readingDone({true, true, "ok", mnum * 36 / 10, ++seq});
+  }
+  // One whole position with every reading at its side's contact point.
+  // Returns the readings' steps.
+  std::vector<ProcStep> readPosition(int32_t leftMnum, int32_t rightMnum) {
+    std::vector<ProcStep> readings;
+    const size_t before = count(R"("code":"position")");
+    for (int i = 0; i < 40 && count(R"("code":"position")") == before; ++i) {
+      const ProcStep st = proc.step();
+      if (st.kind == ProcStep::Kind::GoToNumber) {
+        proc.moveDone();
+      } else if (st.kind == ProcStep::Kind::Reading) {
+        readings.push_back(st);
+        done(st.side == 0 ? leftMnum : rightMnum);
+      } else {
+        ADD_FAILURE() << "a step that is neither a move nor a reading";
+        break;
+      }
+    }
+    return readings;
+  }
+  size_t count(const std::string& text) const {
+    size_t n = 0;
+    for (const std::string& line : link.lines) {
+      n += line.find(text) != std::string::npos ? 1 : 0;
+    }
+    return n;
+  }
+  // Phase 2 with the contact points at 10 and 20, then the wheel count: the
+  // run is at the first position of the Mapping.
+  void toMapping() {
+    startParked();
+    (void)readPosition(10000, 20000);
+    countThree();
+  }
+};
+
+TEST(Backoff, TheFirstReadingOfASideLocatesAndTheRepeatsStartShortOfIt) {
+  BackoffRig r;
+  r.startParked();
+  r.toMiddle();
+  // No contact point is known yet: the locating reading starts from the
+  // middle, as every reading did before.
+  ProcStep st = r.proc.step();
+  ASSERT_EQ(st.kind, ProcStep::Kind::Reading);
+  EXPECT_EQ(st.side, 0);
+  EXPECT_EQ(st.travelMnum, -10000);
+  r.done(9000);
+  EXPECT_EQ(
+      r.last("reading"),
+      R"({"t":"evt","code":"reading","s":1,"s0":0,"side":"left","i":0,"fit":"ok","cp":9,"bo":5,"loc":true})");
+  // Each repeat starts 1.666 numbers before the contact point the locating
+  // reading found, and ends where a reading from the middle ends, at 5.
+  const int32_t left[3] = {10000, 10100, 10100};
+  for (int i = 0; i < 3; ++i) {
+    int32_t start = 0;
+    st = r.toReading(&start);
+    EXPECT_EQ(start, 10666) << i;
+    EXPECT_EQ(st.side, 0) << i;
+    EXPECT_EQ(st.travelMnum, -5666) << i;
+    r.done(left[i]);
+  }
+  EXPECT_EQ(
+      r.last("reading"),
+      R"({"t":"evt","code":"reading","s":4,"s0":0,"side":"left","i":2,"fit":"ok","cp":10.1,"bo":5})");
+  // The right side locates from the middle too, then starts short.
+  int32_t start = 0;
+  st = r.toReading(&start);
+  EXPECT_EQ(start, 15000);
+  EXPECT_EQ(st.side, 1);
+  EXPECT_EQ(st.travelMnum, 10000);
+  r.done(20000);
+  for (int i = 0; i < 3; ++i) {
+    st = r.toReading(&start);
+    EXPECT_EQ(start, 18334) << i;
+    EXPECT_EQ(st.travelMnum, 6666) << i;
+    r.done(20000);
+  }
+  // The median of the three repeats. With the locating reading at 9 among
+  // the first three, the left one would be 10.
+  EXPECT_TRUE(
+      r.sent(R"("ph":2,"pos":15,"n":[65,65,65],"left":10.1,"right":20)"));
+  EXPECT_EQ(r.count(R"("code":"reading")"), 8u);
+  EXPECT_EQ(r.count(R"("loc":true)"), 2u);
+}
+
+TEST(Backoff, TheNextPositionLocatesFromTheLastPositionsContactPoints) {
+  BackoffRig r;
+  r.toMapping();
+  // The first position of the Mapping takes the shorter line, 3 degrees:
+  // the repeats start 1.111 numbers before the contact point, and the
+  // locating reading one number more, before the contact points of phase 2.
+  const std::vector<ProcStep> readings = r.readPosition(10000, 20000);
+  ASSERT_EQ(readings.size(), 8u);
+  EXPECT_EQ(readings[0].travelMnum, -7111);  // from 12.111 to 5
+  EXPECT_EQ(readings[1].travelMnum, -6111);  // from 11.111
+  EXPECT_EQ(readings[3].travelMnum, -6111);
+  EXPECT_EQ(readings[4].travelMnum, 7111);  // from 17.889 to 25
+  EXPECT_EQ(readings[5].travelMnum, 6111);
+  EXPECT_TRUE(r.sent(R"("i":0,"fit":"ok","cp":10,"bo":3,"loc":true})"));
+}
+
+TEST(Backoff, ThePositionsOfAPhaseTakeTheThreeLinesInTurn) {
+  // Box's Evolutionary Operation: the best known setting and one step
+  // either side of it, in a cycle.
+  BackoffRig r;
+  r.toMapping();
+  const char* line[4] = {R"("bo":3})", R"("bo":5})", R"("bo":8})",
+                         R"("bo":3})"};
+  const int32_t repeat[4] = {-6111, -6666, -7500, -6111};
+  for (int i = 0; i < 4; ++i) {
+    const std::vector<ProcStep> readings = r.readPosition(10000, 20000);
+    ASSERT_EQ(readings.size(), 8u);
+    EXPECT_EQ(readings[1].travelMnum, repeat[i]) << i;
+    EXPECT_NE(r.last("reading").find(line[i]), std::string::npos) << i;
+  }
+  // The one position of phase 2 took the setting itself.
+  EXPECT_NE(r.link.lines[0].find(R"("bo":5,"loc":true})"), std::string::npos)
+      << r.link.lines[0];
+}
+
+TEST(Backoff, WithTheCycleOffEveryPositionTakesTheSetting) {
+  BackoffRig r;
+  r.set(Key::ReadBackoffCycle, 0);
+  r.set(Key::ReadBackoffMdeg, 4000);
+  r.toMapping();
+  for (int i = 0; i < 3; ++i) {
+    (void)r.readPosition(10000, 20000);
+    EXPECT_NE(r.last("reading").find(R"("bo":4})"), std::string::npos) << i;
+  }
+}
+
+TEST(Backoff, TheVariantsAreRunSettings) {
+  BackoffRig r;
+  r.set(Key::ReadBackoffLoMdeg, 2000);
+  r.set(Key::ReadBackoffHiMdeg, 12500);
+  r.toMapping();
+  (void)r.readPosition(10000, 20000);
+  EXPECT_NE(r.last("reading").find(R"("bo":2})"), std::string::npos);
+  (void)r.readPosition(10000, 20000);
+  (void)r.readPosition(10000, 20000);
+  EXPECT_NE(r.last("reading").find(R"("bo":12.5})"), std::string::npos);
+}
+
+TEST(Backoff, ARejectedLocatingReadingIsRepeatedFromTheMiddle) {
+  // Where the last position's contact point was, the load may already be
+  // rising at this one.
+  BackoffRig r;
+  r.toMapping();
+  (void)r.move();  // the Reset of the position
+  (void)r.move();  // the turn into the region
+  int32_t start = 0;
+  ProcStep st = r.toReading(&start);
+  EXPECT_EQ(start, 12111);
+  r.proc.readingDone({true, false, "out_of_range", 0, ++r.seq});
+  EXPECT_NE(
+      r.last("reading").find(R"("fit":"out_of_range","bo":3,"loc":true})"),
+      std::string::npos);
+  st = r.toReading(&start);
+  EXPECT_EQ(start, 15000);
+  EXPECT_EQ(st.travelMnum, -10000);
+  r.done(10000);
+  EXPECT_NE(r.last("reading").find(R"("loc":true})"), std::string::npos);
+  // The repeats start before the contact point that reading found.
+  st = r.toReading(&start);
+  EXPECT_EQ(start, 11111);
+}
+
+TEST(Backoff, AfterAHoldTheSideLocatesAgainFromTheMiddleAndKeepsItsReadings) {
+  BackoffRig r;
+  r.startParked();
+  r.toMiddle();
+  r.done(10000);  // locating
+  (void)r.toReading();
+  r.done(10000);  // the first of the three
+  (void)r.toReading();
+  r.proc.readingDone({false, false, "no_contact", 0, ++r.seq});
+  ASSERT_EQ(r.proc.step().kind, ProcStep::Kind::Hold);
+  r.proc.resume();
+  int32_t start = 0;
+  ProcStep st = r.toReading(&start);
+  EXPECT_EQ(start, 15000);
+  EXPECT_EQ(st.travelMnum, -10000);
+  r.done(10500);
+  EXPECT_NE(r.last("reading").find(
+                R"("i":1,"fit":"ok","cp":10.5,"bo":5,"loc":true})"),
+            std::string::npos);
+  st = r.toReading(&start);
+  EXPECT_EQ(start, 12166);  // before the new locating reading's 10.5
+  r.done(10500);
+  EXPECT_NE(r.last("reading").find(R"("i":1,"fit":"ok","cp":10.5,"bo":5})"),
+            std::string::npos);
+}
+
+TEST(Backoff, ALineLongerThanTheWayFromTheMiddleStartsAtTheMiddle) {
+  // 31 degrees are 8.6 numbers, and the contact points are 5 from the
+  // middle: this is the long approach.
+  BackoffRig r;
+  r.set(Key::ReadBackoffMdeg, 30000);
+  r.startParked();
+  const std::vector<ProcStep> readings = r.readPosition(10000, 20000);
+  ASSERT_EQ(readings.size(), 8u);
+  for (const ProcStep& st : readings) {
+    EXPECT_EQ(st.travelMnum, st.side == 0 ? -10000 : 10000);
+  }
+}
+
+TEST(Backoff, AContactRegionAcrossZeroStartsItsRepeatsAcrossZeroToo) {
+  BackoffRig r;
+  r.set(Key::CrMidMnum, 500);
+  r.startParked();
+  r.toMiddle();
+  r.done(97000);  // locating: the left contact point is at 97
+  int32_t start = 0;
+  ProcStep st = r.toReading(&start);
+  EXPECT_EQ(start, 98666);          // 1.666 numbers above 97
+  EXPECT_EQ(st.travelMnum, -8166);  // to 90.5
+  for (int i = 0; i < 3; ++i) {
+    r.done(97000);
+    st = r.toReading(&start);
+  }
+  EXPECT_EQ(start, 500);  // the right side locates from the middle
+  r.done(4000);           // and finds its contact point at 4
+  st = r.toReading(&start);
+  EXPECT_EQ(start, 2334);
+  EXPECT_EQ(st.travelMnum, 8166);  // to 10.5
+}
+
+TEST(Backoff, WithTheSettingAtZeroEveryReadingStartsFromTheMiddle) {
+  ProcRig r;  // the rig sets 0
+  r.startParked();
+  r.good(36000);
+  r.good(36000);
+  r.good(36000);
+  EXPECT_EQ(
+      r.last("reading"),
+      R"({"t":"evt","code":"reading","s":3,"s0":0,"side":"left","i":2,"fit":"ok","cp":10})");
+  EXPECT_FALSE(r.sent(R"("loc")"));
+}
+
+TEST(Backoff, StartIsRefusedForALineShorterThanAReadingCanFit) {
+  ProcRig r;
+  r.set(Key::ReadBackoffMdeg, safecracker::kMinBackoffMdeg - 1);
+  EXPECT_STREQ(r.proc.startRefusal(), "under_limit:rd_bo_mdeg");
+  r.set(Key::ReadBackoffMdeg, safecracker::kMinBackoffMdeg);
+  EXPECT_EQ(r.proc.startRefusal(), nullptr);
+  r.set(Key::ReadBackoffMdeg, 0);
+  EXPECT_EQ(r.proc.startRefusal(), nullptr);
 }
 
 // ------------------------------------------- on the simulated wheel pack

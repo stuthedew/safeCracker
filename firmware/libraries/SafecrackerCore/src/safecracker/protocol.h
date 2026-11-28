@@ -28,9 +28,10 @@ enum class Op : uint8_t {
   Packml,  // reset, start, stop, hold, unhold, abort, clear
   Mode,    // unit mode change
   Jog,
-  Dial,  // set the dial position (Set zero is dial position 0)
-  Goto,  // go to number
-  Read,  // one reading
+  JogStop,  // the jog button was released
+  Dial,     // set the dial position (Set zero is dial position 0)
+  Goto,     // go to number
+  Read,     // one reading
   Set,
   Unset,
   Settings,     // report every setting
@@ -124,7 +125,13 @@ class Reporter {
   void updateStatus(uint32_t seq, const char* last, const char* keyId);
   void selfTest(bool driver, bool encoder, bool loadCell, int32_t noiseCounts,
                 uint32_t seq);
+  // One reading of a position. `backoffMdeg` is the free-running line of the
+  // position's repeated readings (0: every reading starts from the middle of
+  // the contact region); `locating`: this reading only located the contact
+  // point, and the median leaves it out. `firstSeq` is the first sample of
+  // the reading's move.
   void reading(int side, int index, const char* fit, bool hasCp, int32_t cpMnum,
+               int32_t backoffMdeg, bool locating, uint32_t firstSeq,
                uint32_t seq);
   // Both contact points of one position. `phase` is the design's number of
   // the phase, `posMnum` the number under test (in phase 2 the middle of the
@@ -152,6 +159,7 @@ class Reporter {
                   const int32_t* levelUnm, int turns, const int32_t* pickMnum,
                   const bool* pickFound, uint32_t seq);
   void driverReg(uint32_t seq, uint8_t reg, uint32_t value);
+  void dialZero(uint32_t seq, bool set, int32_t zeroMdeg);
   void pong(uint32_t n);
   void network(bool online, const char* ip, const char* host, uint16_t port,
                uint32_t seq);

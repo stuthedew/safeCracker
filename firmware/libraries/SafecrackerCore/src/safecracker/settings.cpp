@@ -105,6 +105,22 @@ const SettingDef kDefs[kKeyCount] = {
     //    (dialing-procedure.md, "3. Wheel count").
     {"count_wheels", "", N, true, 1, 0, 1},
     {"count_rise_unm", "uN.m", N, true, 2000, 1, kMax},
+    // Short back-off (dialing-procedure.md, "Short back-off"; decided by
+    // Stuart on 28 Nov in the short back-off review):
+    //  - rd_bo_mdeg 5000: "Phase 1 starts with a 5 deg free-running line,
+    //    the preliminary value". 0 is the long approach, every reading from
+    //    the middle of the contact region.
+    //  - rd_bo_lo_mdeg 3000, rd_bo_hi_mdeg 8000, rd_bo_cycle 1: "phase 1
+    //    positions cycle through 3 deg, 5 deg and 8 deg in turn, the current
+    //    setting plus one step either side" (Box 1957, Evolutionary
+    //    Operation).
+    //  - 1500 is the shortest line the review's re-evaluation refits. The
+    //    largest value is a quarter turn; a line longer than the way from
+    //    the middle of the region starts at the middle.
+    {"rd_bo_mdeg", "mdeg", N, true, 5000, 0, 90000},
+    {"rd_bo_lo_mdeg", "mdeg", N, true, 3000, 1500, 90000},
+    {"rd_bo_hi_mdeg", "mdeg", N, true, 8000, 1500, 90000},
+    {"rd_bo_cycle", "", N, true, 1, 0, 1},
 };
 
 }  // namespace
