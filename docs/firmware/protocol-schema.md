@@ -49,6 +49,8 @@ The test prints which messages the README and the logs exercised. Against a log 
 - Only in the README: `jog`, `settings` and `resend` commands, and the `assert` and `reading_rejected` events.
 - In neither: the `otpw` event and the update progress events (`start`, `receiving`, `written`, `failed`). The unit tests write both; see "Open" below.
 
+The test did its job before it was even in CTest: between writing the schema and the next merge of `main`, PR #24 added the events `rapid_limit`, `rapid_slowed` and `torque_margin`, and the test refused them until the schema had them.
+
 ### Differences found between the README and the code
 
 | Where | README | Code | Schema follows |
@@ -62,7 +64,7 @@ The Integration thread owns the README and has these.
 
 1. **The test in CTest.** `host/CMakeLists.txt` and `host/tests/sil_test.py` belong to the Integration thread. The test runs in `check.sh` once that thread adds a wire log to the simulator test and a CTest entry for this test. The exact change is in its message from this package.
 2. **Unit test lines.** The unit tests write the `otpw` and update events that the simulator test does not. A second wire log from `sim::CaptureLink` would cover them. That also needs the Integration thread, because `host/sim/sim.h` is its file.
-3. **Who owns the schema.** The dashboard document says the dashboard's message definitions write the schema. The dashboard has no code yet, so the hand-written file stays in `firmware/protocol/` until the thread "Design dashboard architecture" agrees where it lives and who edits it.
+3. **Who owns the schema.** Agreed with the thread "Design dashboard architecture" on 28 Nov 2026: the schema stays at `firmware/protocol/protocol.schema.json`, and the firmware threads edit it by hand until the dashboard's `protocol.py` exists. From then on `protocol.py` writes the same file, and a dashboard test fails when its result differs from the committed copy. The dashboard document records this in "One definition, two languages".
 
 ## Part 2: GitHub checks
 
@@ -72,7 +74,7 @@ The Integration thread owns the README and has these.
 
 | Decision | Source and why it fits |
 | --- | --- |
-| Asked Stuart before the first run | The brief, because a private repository's Actions use counts toward his account. GitHub Free includes $12 a month and Pro $18, and a Linux 2-core runner costs $0.006 a minute ([GitHub billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions)). Standard runners are free in public repositories (same page) |
+| The checks run on pull requests and pushes to `main` that change `firmware/` or the workflow file; doc-only changes skip them. On pull requests a first job, "Find firmware changes", decides, and the two check jobs are skipped by a job condition rather than by a `paths` filter, so that they can be required checks: "a skipped job will report its status as Success", while a workflow skipped by path filtering leaves required checks "Pending" and blocks merging ([Troubleshooting required status checks](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks)) | Stuart's choice, 28 Nov 2026, asked before the first run because a private repository's Actions use counts toward his account. GitHub Free includes $12 a month and Pro $18, and a Linux 2-core runner costs $0.006 a minute ([GitHub billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions)). Standard runners are free in public repositories (same page) |
 | Runner `ubuntu-24.04` | The image has clang-format and clang-tidy 18.1.3 ([runner image](https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2404-Readme.md)), the version `check.sh` is checked with (`firmware/README.md`, "Tools: … checked with LLVM 18"). The image also has 16 and 17, so the workflow puts the 18 tools first on the path. Formatting can differ between clang-format versions, so a different version could fail a file that passes on a laptop |
 | Every action pinned to a full commit SHA, with the version in a comment | GitHub's security guide: "Pin references to actions to a commit SHA in your workflow files" ([Secure use](https://docs.github.com/en/actions/reference/security/secure-use)) |
 | No secret, `contents: read` permission only | The brief: the update signing key never goes to GitHub. `build.sh` builds without a key when `update_key.py` exits with 3 (checked in this cloud session: "No update key on this computer", exit 3, then a complete build) |
@@ -84,4 +86,11 @@ The Integration thread owns the README and has these.
 
 ### Measured run time
 
-Measured in this cloud session (4 cores): `check.sh` from a clean build 150 s; `build.sh` with nothing installed 163 s, with the board package installed 42 s. GitHub's private-repository runner has 2 cores and its public-repository runner 4 ([runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)). The times on GitHub are added here after the first runs.
+First run on GitHub, PR #25, 28 Nov 2026 ([run 46163990636](https://github.com/stuthedew/safeCracker/actions/runs/46163990636)), both jobs green:
+
+| Job | Whole job | The command itself |
+| --- | --- | --- |
+| Host checks | 2 min 27 s | `check.sh` 2 min 12 s |
+| Robot build, nothing cached | 2 min 20 s | `build.sh` 1 min 45 s, then 22 s to save the cache |
+
+The two jobs run at the same time, so a run takes about 2.5 minutes and uses about 5 runner minutes. For comparison, this cloud session (4 cores) took 150 s for `check.sh` from a clean build, and 163 s for `build.sh` with nothing installed (42 s with the board package installed).

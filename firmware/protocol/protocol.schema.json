@@ -27,7 +27,10 @@
         { "$ref": "#/$defs/evt_assert" },
         { "$ref": "#/$defs/evt_update_status" },
         { "$ref": "#/$defs/evt_update" },
-        { "$ref": "#/$defs/evt_wifi" }
+        { "$ref": "#/$defs/evt_wifi" },
+        { "$ref": "#/$defs/evt_rapid_limit" },
+        { "$ref": "#/$defs/evt_rapid_slowed" },
+        { "$ref": "#/$defs/evt_torque_margin" }
       ]
     },
     "host_to_robot": {
@@ -392,6 +395,43 @@
       "if": { "properties": { "online": { "const": true } } },
       "then": { "required": ["ip"] },
       "else": { "not": { "required": ["ip"] } },
+      "additionalProperties": false
+    },
+
+    "evt_rapid_limit": {
+      "description": "Rapid speed at Max: the speed the logged running torque now allows",
+      "type": "object",
+      "properties": {
+        "t": { "const": "evt" },
+        "code": { "const": "rapid_limit" },
+        "s": { "$ref": "#/$defs/seq" },
+        "mrps": { "type": "integer", "minimum": 0, "maximum": 2147483647, "description": "0.001 rev/s" }
+      },
+      "required": ["t", "code", "s", "mrps"],
+      "additionalProperties": false
+    },
+    "evt_rapid_slowed": {
+      "description": "Warning: the running torque rose during a move at the rapid speed, and the move slowed to this speed",
+      "type": "object",
+      "properties": {
+        "t": { "const": "evt" },
+        "code": { "const": "rapid_slowed" },
+        "s": { "$ref": "#/$defs/seq" },
+        "mrps": { "type": "integer", "minimum": 0, "maximum": 2147483647, "description": "0.001 rev/s" }
+      },
+      "required": ["t", "code", "s", "mrps"],
+      "additionalProperties": false
+    },
+    "evt_torque_margin": {
+      "description": "Warning, once per run: the motor run current cannot give twice the running torque at any speed",
+      "type": "object",
+      "properties": {
+        "t": { "const": "evt" },
+        "code": { "const": "torque_margin" },
+        "s": { "$ref": "#/$defs/seq" },
+        "need_ma": { "type": "integer", "minimum": 0, "maximum": 2147483647, "description": "Run current that would, in mA" }
+      },
+      "required": ["t", "code", "s", "need_ma"],
       "additionalProperties": false
     },
 

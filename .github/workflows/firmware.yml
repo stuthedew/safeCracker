@@ -1,0 +1,116 @@
+# Firmware checks: the same two commands each thread runs before it merges
+# (firmware/README.md, "Working in parallel"). Decisions and sources:
+# docs/firmware/protocol-schema.md, "GitHub checks".
+#
+# No secret is used. The robot build runs without the update signing key:
+# build.sh then builds firmware that takes no update over Wi-Fi.
+name: Firmware checks
+
+# Pull requests: every pull request starts the workflow, and the two check
+# jobs run only when it changes firmware/ or this file (Stuart's choice,
+# 28 Nov 2026). They are skipped by a job condition, not by a `paths`
+# filter, because a skipped job reports success and a required check of a
+# workflow skipped by `paths` stays "Pending" and blocks the merge
+# (docs.github.com, "Troubleshooting required status checks").
+on:
+  pull_request:
+  push:
+    branches: [main]
+    paths:
+      - "firmware/**"
+      - ".github/workflows/firmware.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a pull request stops the run for the push before it.
+concurrency:
+  group: firmware-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  changes:
+    name: Find firmware changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      firmware: ${{ steps.diff.outputs.firmware }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: diff
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ "$EVENT" != pull_request ]; then
+            firmware=true  # push to main and manual runs: paths filtered above
+          elif git diff --name-only "origin/$BASE_REF...HEAD" |
+              grep -qE '^(firmware/|\.github/workflows/firmware\.yml$)'; then
+            firmware=true
+          else
+            firmware=false
+          fi
+          echo "firmware=$firmware" | tee -a "$GITHUB_OUTPUT"
+
+  host-checks:
+    name: Host checks (check.sh)
+    needs: changes
+    if: needs.changes.outputs.firmware == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install the Python packages of the tools and tests
+        run: pip install -r firmware/tools/requirements.txt -r firmware/protocol/requirements.txt
+      - name: Use clang-format and clang-tidy 18, the version check.sh is written for
+        run: |
+          mkdir -p "$RUNNER_TEMP/llvm18"
+          ln -s /usr/bin/clang-format-18 "$RUNNER_TEMP/llvm18/clang-format"
+          ln -s /usr/bin/clang-tidy-18 "$RUNNER_TEMP/llvm18/clang-tidy"
+          echo "$RUNNER_TEMP/llvm18" >> "$GITHUB_PATH"
+      - name: Run every host check
+        run: firmware/tools/check.sh 2>&1 | tee "$RUNNER_TEMP/check.log"
+      - name: Fail if a test was skipped
+        run: |
+          if grep -q "The following tests did not run" "$RUNNER_TEMP/check.log"; then
+            echo "A test was skipped here; every test must run on GitHub." >&2
+            exit 1
+          fi
+
+  robot-build:
+    name: Robot build (build.sh)
+    needs: changes
+    if: needs.changes.outputs.firmware == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install the Python packages of the tools
+        run: pip install -r firmware/tools/requirements.txt
+      - uses: arduino/setup-arduino-cli@b3cda96fddef6af6c56b4c5efb5c47e2357935db # v2.1.0
+        with:
+          version: "1.6.0"
+      # The board package and libraries that sketch.yaml pins, installed.
+      # The downloaded archives (staging) are left out: they are not needed
+      # once installed.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.arduino15
+            !~/.arduino15/staging
+          key: arduino-cli-1.6.0-${{ runner.os }}-${{ hashFiles('firmware/safecracker/sketch.yaml') }}
+      - name: Build the robot firmware
+        run: firmware/tools/build.sh
