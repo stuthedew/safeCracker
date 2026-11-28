@@ -71,6 +71,8 @@ constexpr uint32_t kMinSlots = 2 * kMaxLineSlots;
 // none of them stops the ring from working.
 struct RecoveryReport {
   bool formatted;         // no valid layout header: the ring was emptied
+  bool otherLayout;       // a valid header of another version or size:
+                          // open() refused and left the store as it was
   bool markLost;          // neither copy of the saved mark was valid
   bool tornRecord;        // an incomplete record at the head was cleared
   bool markAhead;         // the mark named records that are not there
@@ -89,7 +91,12 @@ class SampleRing : public SampleLog {
   // Checks the layout (formats the store if it has none), reads the saved
   // mark and finds the newest complete record. Clears an incomplete record
   // at the head, so that it is never returned and its slots are reused.
+  // Status::Refused, with report.otherLayout set, when the store holds a
+  // valid header of another format version or geometry. Its records may be
+  // unsaved, so the ring is not wiped; erase() does that on request.
   Status open(RecoveryReport& report);
+  // Empties the store and writes this version's layout. Call open() after.
+  Status erase();
   bool isOpen() const { return open_; }
 
   // SampleLog. capacity() and unsavedCount() count slots: a sample takes
