@@ -143,6 +143,8 @@ void writeBody(Writer& w, const Checkpoint& cp) {
   w.u8(cp.zeroSet ? 1 : 0);
   w.u32(static_cast<uint32_t>(cp.zeroMdeg));
   w.u32(static_cast<uint32_t>(cp.angleMdeg));
+  w.u16(cp.encCounts);
+  w.u16(cp.encCpr);
   w.u64(static_cast<uint64_t>(cp.savedUs));
   writeSettings(w, cp);
   SAFECRACKER_ASSERT(cp.procedure.len <= kProcedureBlockMax);
@@ -165,6 +167,9 @@ bool readBody(Reader& r, Checkpoint& cp) {
   ok = r.flag(cp.zeroSet) && ok;
   cp.zeroMdeg = static_cast<int32_t>(r.u32());
   cp.angleMdeg = static_cast<int32_t>(r.u32());
+  cp.encCounts = r.u16();
+  cp.encCpr = r.u16();
+  ok = ok && (cp.encCpr == 0 || cp.encCounts < cp.encCpr);
   cp.savedUs = static_cast<int64_t>(r.u64());
   ok = readSettings(r, cp) && ok;
   cp.procedure.version = r.u16();

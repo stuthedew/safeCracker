@@ -365,14 +365,13 @@ Status RunStore::writeText(ChunkType t, const char* text, size_t len) {
   return Status::Ok;
 }
 
-Status RunStore::openRun(uint32_t runId, uint32_t ringId, const char* info,
-                         size_t infoLen) {
+Status RunStore::openRun(uint32_t runId, const char* info, size_t infoLen) {
   if (d_.stepper.isRunning()) {
     return Status::Refused;
   }
   open_ = false;
   runId_ = runId;
-  ringId_ = ringId;
+  ringId_ = d_.log.ringId();
   runPath(runId, path_, sizeof path_);
   const uint32_t saved = d_.log.savedThrough() + 1;
   next_ = saved > d_.log.oldestNumber() ? saved : d_.log.oldestNumber();
@@ -422,7 +421,7 @@ Status RunStore::findFileEnd(const char* path, uint32_t size) {
   return Status::Invalid;  // no whole chunk: the file is damaged
 }
 
-Status RunStore::reopenRun(uint32_t runId, uint32_t ringId) {
+Status RunStore::reopenRun(uint32_t runId) {
   if (d_.stepper.isRunning()) {
     return Status::Refused;
   }
@@ -441,8 +440,10 @@ Status RunStore::reopenRun(uint32_t runId, uint32_t ringId) {
     return s;
   }
   const uint32_t fileRing = ringId_;
-  ringId_ = ringId;
-  if (fileRing == ringId && file_.lastRecord < d_.log.headNumber()) {
+  foundRing_ = fileRing;
+  foundLast_ = file_.lastRecord;
+  ringId_ = d_.log.ringId();
+  if (fileRing == ringId_ && file_.lastRecord < d_.log.headNumber()) {
     next_ = file_.lastRecord + 1;
   } else {
     // The ring was formatted since (a new numbering), or holds less than
@@ -457,6 +458,190 @@ Status RunStore::reopenRun(uint32_t runId, uint32_t ringId) {
   chunkOpen_ = false;
   open_ = true;
   return Status::Ok;
+}
+
+// ---- The save rule
+// -----------------------------------------------------------
+
+bool saveDue(const SampleLog& log) {
+  const uint64_t cap = log.capacity();
+  const uint64_t unsaved = log.unsavedCount();
+  SAFECRACKER_ASSERT(unsaved <= cap);  // the ring's own invariant
+  return cap > 0 && unsaved * 100 >= cap * kSaveDuePercent;
+}
+
+// ---- Resume ----------------------------------------------------------------
+
+const char* resumeWhyName(ResumeWhy w) {
+  SAFECRACKER_ASSERT(w <= ResumeWhy::SettingsInvalid);
+  switch (w) {
+    case ResumeWhy::Ok:
+      return "ok";
+    case ResumeWhy::NoCheckpoint:
+      return "no_checkpoint";
+    case ResumeWhy::CheckpointDamaged:
+      return "checkpoint_damaged";
+    case ResumeWhy::CheckpointVersion:
+      return "checkpoint_version";
+    case ResumeWhy::RunEnded:
+      return "run_ended";
+    case ResumeWhy::ZeroNotSet:
+      return "zero_not_set";
+    case ResumeWhy::SelfTest:
+      return "self_test";
+    case ResumeWhy::EncoderChanged:
+      return "encoder_changed";
+    case ResumeWhy::DialMoved:
+      return "dial_moved";
+    case ResumeWhy::MotorRunning:
+      return "motor_running";
+    case ResumeWhy::RunFileMissing:
+      return "run_file_missing";
+    case ResumeWhy::RunFileDamaged:
+      return "run_file_damaged";
+    case ResumeWhy::RunFileUnreadable:
+      return "run_file_unreadable";
+    case ResumeWhy::RunFileShort:
+      return "run_file_short";
+    case ResumeWhy::ProcedureRejected:
+      return "procedure_rejected";
+    case ResumeWhy::SettingsInvalid:
+      return "settings_invalid";
+  }
+  return "no_checkpoint";
+}
+
+namespace {
+
+ResumeWhy fromFound(CheckpointFound f) {
+  switch (f) {
+    case CheckpointFound::Valid:
+      return ResumeWhy::Ok;
+    case CheckpointFound::None:
+      return ResumeWhy::NoCheckpoint;
+    case CheckpointFound::Damaged:
+      return ResumeWhy::CheckpointDamaged;
+    case CheckpointFound::OtherVersion:
+      return ResumeWhy::CheckpointVersion;
+  }
+  return ResumeWhy::CheckpointDamaged;
+}
+
+// The shortest way round from one encoder reading to another, in 0.001
+// degrees: -180000 to 179999.
+int32_t shortestMdeg(uint16_t from, uint16_t to, uint16_t cpr) {
+  SAFECRACKER_ASSERT(cpr > 0);
+  SAFECRACKER_ASSERT(from < cpr && to < cpr);
+  int32_t d = static_cast<int32_t>(to) - static_cast<int32_t>(from);
+  if (d >= cpr / 2) {
+    d -= cpr;
+  } else if (d < -(cpr / 2)) {
+    d += cpr;
+  }
+  return static_cast<int32_t>(static_cast<int64_t>(d) * 360000 / cpr);
+}
+
+ResumeWhy fromReopen(Status s) {
+  switch (s) {
+    case Status::Ok:
+      return ResumeWhy::Ok;
+    case Status::Refused:
+      return ResumeWhy::MotorRunning;
+    case Status::NotReady:
+      return ResumeWhy::RunFileMissing;
+    case Status::Invalid:
+      return ResumeWhy::RunFileDamaged;
+    default:
+      return ResumeWhy::RunFileUnreadable;
+  }
+}
+
+}  // namespace
+
+namespace {
+
+// The checks of the record itself.
+ResumeWhy checkRecord(const Checkpoint& cp, const CheckpointReport& report) {
+  const ResumeWhy why = fromFound(report.found);
+  if (why != ResumeWhy::Ok) {
+    return why;
+  }
+  if (cp.status != RunStatus::InProgress) {
+    return ResumeWhy::RunEnded;
+  }
+  if (!cp.zeroSet) {
+    return ResumeWhy::ZeroNotSet;  // Start needs it, so a run has it
+  }
+  return ResumeWhy::Ok;
+}
+
+// The checkpoint's dial position holds only if the dial stood still while
+// the robot was off. Fills plan.movedMdeg.
+ResumeWhy checkDial(const Checkpoint& cp, const ResumeNow& now,
+                    ResumePlan& plan) {
+  if (now.encCpr == 0 || cp.encCpr != now.encCpr ||
+      now.encCounts >= now.encCpr) {
+    return ResumeWhy::EncoderChanged;
+  }
+  plan.movedMdeg = shortestMdeg(cp.encCounts, now.encCounts, now.encCpr);
+  const int32_t moved = plan.movedMdeg < 0 ? -plan.movedMdeg : plan.movedMdeg;
+  return moved > now.tolMdeg ? ResumeWhy::DialMoved : ResumeWhy::Ok;
+}
+
+// Opens the run's file again and checks that it holds what the checkpoint
+// says it does. Fills plan.ringChanged.
+ResumeWhy checkFile(const Checkpoint& cp, RunStore& store, ResumePlan& plan) {
+  const ResumeWhy why = fromReopen(store.reopenRun(cp.runId));
+  if (why != ResumeWhy::Ok) {
+    return why;
+  }
+  plan.ringChanged = cp.ringId != store.ringId();
+  if (store.foundRingId() == cp.ringId &&
+      store.foundLastRecord() < cp.lastRecord) {
+    return ResumeWhy::RunFileShort;
+  }
+  return ResumeWhy::Ok;
+}
+
+}  // namespace
+
+ResumePlan planResume(const Checkpoint& cp, const CheckpointReport& report,
+                      const ResumeNow& now, const ProcedureCheck& procedure,
+                      RunStore& store, Settings& settings) {
+  ResumePlan plan;
+  plan.rezeroed = now.zeroSet;
+  plan.why = checkRecord(cp, report);
+  if (plan.why == ResumeWhy::Ok && !now.selfTestOk) {
+    plan.why = ResumeWhy::SelfTest;
+  }
+  if (plan.why == ResumeWhy::Ok && !plan.rezeroed) {
+    plan.why = checkDial(cp, now, plan);
+  }
+  if (plan.why == ResumeWhy::Ok) {
+    plan.why = checkFile(cp, store, plan);
+  }
+  if (plan.why == ResumeWhy::Ok && !procedure.accepts(cp.procedure)) {
+    plan.why = ResumeWhy::ProcedureRejected;
+  }
+  size_t bad = 0;
+  if (plan.why == ResumeWhy::Ok &&
+      restoreRunSettings(cp, settings, bad) != Status::Ok) {
+    plan.why = ResumeWhy::SettingsInvalid;
+  }
+  if (plan.why != ResumeWhy::Ok) {
+    return plan;
+  }
+  if (plan.rezeroed) {
+    plan.zeroMdeg = now.zeroMdeg;
+  } else {
+    // The dial stood at cp.angleMdeg + movedMdeg in the old frame and stands
+    // at now.angleMdeg in this one; the offset moves by the difference.
+    const int64_t shift = static_cast<int64_t>(now.angleMdeg) -
+                          (static_cast<int64_t>(cp.angleMdeg) + plan.movedMdeg);
+    plan.zeroMdeg = static_cast<int32_t>(cp.zeroMdeg + shift);
+  }
+  plan.autoResume = settings.get(Key::AutoResume) == 1;
+  return plan;
 }
 
 }  // namespace safecracker

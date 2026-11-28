@@ -198,6 +198,22 @@ TEST(Update, AFailedUpdateLeavesTheRobotAsItWas) {
   EXPECT_TRUE(r.cmd("\"op\":\"start\"")) << r.lastWhy;
 }
 
+// While an image is written the flash mutex is held, and a robot setting is
+// saved under the same mutex: it is refused until the update has ended. A
+// run setting is kept in memory only and is still taken.
+TEST(Update, ARobotSettingWaitsForTheUpdateToEnd) {
+  Rig r;
+  r.toProductionIdle();
+  ASSERT_TRUE(r.m().updateBegin());
+  EXPECT_FALSE(r.cmd("\"op\":\"set\",\"k\":\"torque_lim_unm\",\"v\":45000"));
+  EXPECT_EQ(r.lastWhy, "updating");
+  EXPECT_EQ(r.w().store.values["torque_lim_unm"], 60000);
+  EXPECT_TRUE(r.cmd("\"op\":\"set\",\"k\":\"n_read\",\"v\":5"));
+  r.m().updateEnd(false, "receive");
+  EXPECT_TRUE(r.cmd("\"op\":\"set\",\"k\":\"torque_lim_unm\",\"v\":45000"));
+  EXPECT_EQ(r.w().store.values["torque_lim_unm"], 45000);
+}
+
 // The status event says whether the firmware checks a signature.
 TEST(Update, TheStatusNamesTheUpdateKey) {
   Rig r;

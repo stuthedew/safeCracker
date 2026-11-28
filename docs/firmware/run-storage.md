@@ -9,9 +9,9 @@ Status, step by step:
 | Step | What | State |
 | --- | --- | --- |
 | 1 | Checkpoint record, two copies, CRC-32 in the Core | Merged (PR #56) |
-| 2 | Run file in flash and the save sequence (ring, file, checkpoint, ring mark) | This pull request |
-| 3 | Resume decision with a named reason for every failure | Not written |
-| 4 | Save rule at 75% of the ring; update refused while records are unsaved | Not written |
+| 2 | Run file in flash and the save sequence (ring, file, checkpoint, ring mark) | Merged (PR #63) |
+| 3 | Resume decision with a named reason for every failure | Merged (PR #67). Dial moved during the cut: Set zero, then resume (Stuart, 28 Nov) |
+| 4 | Save rule at 75% of the ring; update refused while records are unsaved | This pull request |
 | 5 | Full flash: at Start, delete only runs the laptop has copied until a whole run fits, else refuse Start (Stuart, 28 Nov: "Delete copied runs"). The dashboard copies every uncopied run before it sends Start. If a run outgrows the room, the robot deletes copied runs at the next stop between positions, and holds only when none is left. "Copied" means the laptop has confirmed the whole run with a matching check value | Decided, not written |
 
 ## Summary
@@ -33,15 +33,15 @@ Status, step by step:
 
 ## The checkpoint record
 
-All numbers are little-endian. One copy is 1,757 bytes.
+All numbers are little-endian. One copy is 1,761 bytes. Format version 1 changed once before any board stored it: step 3 added the encoder reading (bytes 43 to 46).
 
 | Bytes | Content |
 | --- | --- |
 | 0 to 15 | Header: `SCCP`, format version (2), zero (2), length of the copy (4), generation count (4) |
-| 16 to 52 | Run status (1: in progress, 2: ended), run id, ring id, last ring record saved, a flag and the sequence number of the last sample saved, a flag and the dial position offset, the dial angle at the save (0.001°), the robot's time at the save (µs) |
-| 53 to 724 | Run settings: a count, then 32 entries of name (16), value (4) and set flag (1) |
-| 725 to 1752 | Procedure block: its version (2), its length (2), 1,024 bytes |
-| 1753 to 1756 | CRC-32 of bytes 0 to 1752 |
+| 16 to 56 | Run status (1: in progress, 2: ended), run id, ring id, last ring record saved, a flag and the sequence number of the last sample saved, a flag and the dial position offset, the dial angle at the save (0.001°), the encoder's own reading and its counts per turn (2 + 2), the robot's time at the save (µs) |
+| 57 to 728 | Run settings: a count, then 32 entries of name (16), value (4) and set flag (1) |
+| 729 to 1756 | Procedure block: its version (2), its length (2), 1,024 bytes |
+| 1757 to 1760 | CRC-32 of bytes 0 to 1756 |
 
 ### Procedure block
 
@@ -94,12 +94,63 @@ A cut after step 2 and before step 4 leaves records in the ring that the file al
 
 If a save fails, the mark stays where it was. The ring then refuses new records rather than overwrite ones the file lacks (`SampleRing` returns `Full`), and the next save copies them all.
 
+## The save rule
+
+`saveDue(log)` is true once the ring's unsaved slots reach 75% of its slots: about 77 s of samples on the 256 KB chip in phase 1 (firmware architecture, "Ring length"). The state machine checks it at the end of each reading. When it is true, the machine:
+
+1. holds, with `why` = `log_save`;
+2. commits;
+3. unholds by itself.
+
+This is item 5 of the design's "Data logging". The threshold works as a write-ahead log's size trigger does: "SQLite does a checkpoint automatically when the WAL file reaches a threshold size of 1000 pages" ([SQLite, write-ahead logging](https://www.sqlite.org/wal.html)). The commit at the end of each position remains the normal save. The 75% rule acts only in a position longer than about 77 s.
+
+`logSaved(log)` is true when the ring holds no unsaved record. A firmware update is accepted only then, and otherwise is refused with `log_unsaved`. The reason is data loss: a new firmware may use another ring layout, and the ring refuses a layout it does not know (`sample-log.md`, Decisions), so the records would never reach flash. The state machine saves the ring at power-up in Stopped (design, States table), so the refusal lasts only until that save has run.
+
+Until the run store is connected, `machine.cpp` releases ring records without saving them once half the ring is unsaved. That stopgap goes when `commit()` and `saveDue()` are called.
+
+## Resume
+
+`planResume()` runs these checks in order after a restart, in Resetting with the driver disabled, and stops at the first failure. Its name goes to the host.
+
+| Order | Check | Name on failure |
+| --- | --- | --- |
+| 1 | A valid checkpoint is stored | `no_checkpoint`, `checkpoint_damaged`, `checkpoint_version` |
+| 2 | It says the run is in progress | `run_ended` |
+| 3 | It holds a dial position (Start needs one, so only a firmware fault fails this) | `zero_not_set` |
+| 4 | The self-test passes (U16) | `self_test` |
+| 5 | The encoder is the same kind (counts per turn) | `encoder_changed` |
+| 6 | The dial stands within `resume_tol_mdeg` of where it stood at the save (U16) | `dial_moved` |
+| 7 | The motor is still | `motor_running` |
+| 8 | The run's file opens and ends in a whole chunk | `run_file_missing`, `run_file_damaged`, `run_file_unreadable` |
+| 9 | The file holds every record the checkpoint says it does | `run_file_short` |
+| 10 | The procedure accepts its block | `procedure_rejected` |
+| 11 | The run settings go back | `settings_invalid` |
+
+On success the file is open again, the run settings are back, and the plan gives:
+- the dial position offset for this start-up;
+- how far the dial moved while the robot was off;
+- whether the sample ring was formatted since the save;
+- the run's `auto_resume` setting.
+
+The procedure then continues at the first unfinished position (design, "Checkpoints and resume").
+
+**The dial angle across a restart.** The Sampler's angle counts from 0 at every start-up (`Sampler::unwrap`), so the angle alone cannot show where the dial stood. The encoder's own reading within one turn can, so the checkpoint keeps both. The difference between the two readings, taken the short way round, is how far the dial moved. The dial position offset then moves by the whole turns between the two start-ups' angles, which keeps the dial number of every position unchanged.
+
+**If the dial moved.** The analogs set the position reference again before they resume:
+- Duet's power-failure resume: "it is still best to home any axes that you can", with a dialog the operator confirms before the job continues ([Duet forum, resurrect-prologue.g](https://forum.duet3d.com/post/283591)).
+- A CNC mill's guide: "Find Home", then "Return to Home 0", re-enter Z=0 by hand, and restart the file ([Tworks wiki](https://tworks-wiki.gitbook.io/cnc-3-axis-turn-mill/tips-and-tricks/recovering-loss-of-power)).
+- Marlin homes X and Y before it resumes ([Marlin, Power-loss Recovery](https://marlinfw.org/docs/features/power_loss_recovery.html); read in summary, not word for word).
+
+For the robot that means Set zero. When the zero has been set since the restart, checks 5 and 6 are skipped and the new zero is used. Every other check still applies. Decided by Stuart, 28 Nov: "Set zero, then resume". The other option was to refuse and offer only End run. Its cost was losing the run's finished positions; this option's cost is that a wrongly entered number offsets later readings from earlier ones in the same run.
+
+**Order.** The checks that change nothing come first, and the run settings are restored last. A refused resume therefore leaves the settings as they were, and a later Start does not run with the old run's settings.
+
 ## Decisions
 
 | Decision | Reason and source |
 | --- | --- |
 | Two copies written in turn, a generation count, a check value on each | Three sources do the same job this way and agree. ESP-IDF keeps the ESP32's own boot record so: "The OTA data partition is two flash sectors (0x2000 bytes) in size, to prevent problems if there is a power failure while it is being written. Sectors are independently erased and written with matching data, and if they disagree a counter field is used to determine which sector was written more recently" ([ESP-IDF, Over The Air Updates](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/system/ota.html)). littlefs keeps its metadata in pairs of blocks for the same reason ([DESIGN.md](https://github.com/littlefs-project/littlefs/blob/master/DESIGN.md), "Metadata pairs"), and the sample ring keeps its saved mark that way (`sample-log.md`, Decisions). Marlin's power-loss recovery, the 3D printer firmware's version of this feature, keeps one copy with a sequence byte at each end, `valid_head` and `valid_foot`, and trusts it only when they match ([powerloss.h](https://github.com/MarlinFirmware/Marlin/blob/bugfix-2.1.x/Marlin/src/feature/powerloss.h)): that finds a torn write, but a cut then loses the previous checkpoint as well |
-| Two copies even though littlefs commits a file atomically | littlefs: "All POSIX operations, such as remove and rename, are atomic, even in event of power-loss. Additionally, file updates are not actually committed to the filesystem until sync or close is called on the file" ([README](https://github.com/littlefs-project/littlefs/blob/master/README.md)). One file would therefore survive a cut on its own. The second copy also covers a copy that becomes unreadable later, and lets the host tests check the worst case: a copy torn byte by byte, as on raw flash. The cost is 1,757 bytes of flash and one more file read at start-up |
+| Two copies even though littlefs commits a file atomically | littlefs: "All POSIX operations, such as remove and rename, are atomic, even in event of power-loss. Additionally, file updates are not actually committed to the filesystem until sync or close is called on the file" ([README](https://github.com/littlefs-project/littlefs/blob/master/README.md)). One file would therefore survive a cut on its own. The second copy also covers a copy that becomes unreadable later, and lets the host tests check the worst case: a copy torn byte by byte, as on raw flash. The cost is 1,761 bytes of flash and one more file read at start-up |
 | CRC-32/ISO-HDLC, the ring's CRC | The same CRC as the sample ring and littlefs (`sample-log.md`, Decisions, with Koopman's figures). A copy is 14,024 bits, past the 268 bits up to which this polynomial has Hamming distance 6, so the guarantee is the general one: every burst of up to 32 wrong bits, and all but about one in 4 × 10^9 other errors (Koopman, [CRC notes](https://users.ece.cmu.edu/~koopman/crc/notes.html)). The test `AnyChangedBitIsCaught` flips one bit in every byte |
 | Generation counts compared with serial number arithmetic | A wrap at 2^32 then does no harm. The same rule as the ring's saved mark ([RFC 1982](https://www.rfc-editor.org/rfc/rfc1982)) |
 | A copy of another format version is reported, not read | `CheckpointFound::OtherVersion` with the version seen. The sample ring refuses another layout in the same way, as SQLite and LevelDB do (`sample-log.md`, Decisions). The run cannot resume from it; the run file in flash still holds the run's data |
@@ -119,12 +170,13 @@ If a save fails, the mark stays where it was. The ring then refuses new records 
 These go to the Integration thread, and to the dialing thread for the procedure block.
 
 1. At start-up, after the settings are loaded and before the driver can be enabled: `Checkpoints::load()`. Report `checkpointFoundName(report.found)` and `report.otherDamaged` in the boot record.
-2. In Starting, before the driver is enabled: `RunStore::openRun(runId, ringId, info, infoLen)` with the run header as `key=value` lines. On a resume, `RunStore::reopenRun(runId, ringId)` instead; `Status::NotReady` means the run's file does not exist and `Status::Invalid` that it holds no whole chunk.
-3. While the motor turns, optionally: `RunStore::stage()`, which reads FRAM only, to shorten the next save.
-4. At each save point (end of a position, Holding, Stopping, Completing): fill a `Checkpoint` (run settings with `captureRunSettings()`, dial position offset, dial angle, procedure block from the procedure), then `RunStore::commit()`. It fills the ring id, last record and last sample and calls `Checkpoints::save()` itself. While the driver is enabled, set the Sampler's flash flag around the call (design, item 4 of the flash rule). `Status::Refused` means the motor still turns: a firmware error, since the save points are at standstill.
-5. When the run ends (Complete, or End run): commit with `RunStatus::Ended`.
+2. In Starting, before the driver is enabled: `RunStore::openRun(runId, info, infoLen)` with the run header as `key=value` lines.
+3. On a resume, in Resetting: `planResume(cp, report, now, procedure, runStore, settings)` instead of `openRun()`. It opens the file again itself. `now` holds the self-test result, the Sampler's angle, the encoder's own reading and counts per turn, `resume_tol_mdeg`, and whether Set zero was done since the restart (with its offset). On `ResumeWhy::Ok`, set the dial position offset to `plan.zeroMdeg`, restore the procedure from `cp.procedure`, and resume by itself only if `plan.autoResume` is set. Otherwise report `resumeWhyName(plan.why)` and offer End run.
+4. While the motor turns, optionally: `RunStore::stage()`, which reads FRAM only, to shorten the next save.
+5. At each save point (end of a position, Holding, Stopping, Completing): fill a `Checkpoint` (run settings with `captureRunSettings()`, dial position offset, dial angle, the encoder's own reading and counts per turn, procedure block from the procedure), then `RunStore::commit()`. It fills the ring id, last record and last sample and calls `Checkpoints::save()` itself. While the driver is enabled, set the Sampler's flash flag around the call (design, item 4 of the flash rule). `Status::Refused` means the motor still turns: a firmware error, since the save points are at standstill.
+6. When the run ends (Complete, or End run): commit with `RunStatus::Ended`.
 
-The ring id comes in as a parameter until `SampleLog` in `hal.h` has `ringId()` (asked of Integration).
+The run store takes the ring id from `SampleLog::ringId()`. The Sampler does not yet expose the encoder's own reading; the lines it needs went to Integration.
 
 ## Host tests
 
@@ -134,9 +186,10 @@ The ring id comes in as a parameter until `SampleLog` in `hal.h` has `ringId()` 
 | `Checkpoint.*` | Every field survives a round trip, at the edges of its range; a changed bit in any byte is caught; a short or long copy is damaged; another version is reported with its number; impossible values are damaged; run settings go back by name; an unknown name, a robot setting or a value out of range changes nothing |
 | `Checkpoints.*` | Nothing stored; saves alternate and the newest wins; the newest wins across the wrap of the generation count; one damaged copy falls back to the other, and the next save replaces the damaged one; both damaged or unreadable; another version, then replaced; refused while the motor turns and allowed at standstill with the driver enabled; every store access holds the flash mutex; a failed write keeps the newest copy |
 | `CheckpointPower.*` | Four saves with the power cut after every byte, for a copy written in place, a file truncated and rewritten, and a random byte at the cut. After each restart the robot finds the last record whose save returned Ok, unchanged, or none before the first; then it saves again and finds that one after another restart |
-
 | `RunStore.*` | A run without a cut keeps every record once; a small stage buffer still copies everything; refused while the motor turns with nothing written; a formatted ring starts a new segment; no file, a damaged file; the Format and Info chunks; a failed save keeps the records in the ring, which refuses new ones rather than overwrite them |
 | `RunStorePower.*` | Four positions of 20 samples and 2 protocol lines each, with the power cut before every write to flash or FRAM in turn. After each restart the robot reopens the run, carries on for 2 more positions and ends it. The file then holds every record the ring accepted, each once, in whole chunks, and the checkpoint names its last record and last sample. Once with a large stage buffer and once with one chunk's worth |
+| `SaveRule.*` | Not due one slot below 75%, due at 75%; a commit clears it and `logSaved()` turns true; the two protocol names |
+| `Resume.*` | A resume from the checkpoint keeps every dial number; a small move across the encoder's wrap is accepted; `auto_resume` follows the run setting; a formatted ring is reported and the run goes on; each of the 15 failures gives its name and leaves the settings unchanged; the tolerance is inclusive; names are distinct snake_case; Set zero after the restart replaces the angle check and keeps the rest |
 
 Deliberate faults caught: writing always to the same checkpoint copy, and no CRC check (`CheckpointPower`); resuming the copy from the ring's mark instead of the file (`RunStorePower`); moving the ring's mark before the file is written (`AFailedSaveKeepsTheRecordsInTheRing`).
 
@@ -149,3 +202,4 @@ Each needs a bare Nano ESP32 (the FRAM chip too for check 3); none needs the mot
 3. **Power cut during commits.** Commit a fake position once a second and cut all power 20 times. After each restart, `reopenRun()` succeeds and the file read on the laptop has every record number once, with no gap.
 4. **Unreadable copy.** Delete one copy's file by hand: the robot reports `otherDamaged` false and loads the other. Overwrite it with zeros: `otherDamaged` true.
 5. **Copy before Start.** Time the copy of one whole run (about 1.6 MB in phase 1) to the laptop over Wi-Fi and over USB, and time the delete of one run file. Both hold up Start. Espressif's best lab figure for ESP32-S3 TCP is 20 Mbit/s ([ESP-IDF, Wi-Fi throughput](https://docs.espressif.com/projects/esp-idf/en/v6.0/esp32s3/api-guides/wifi-driver/wifi-performance-and-power-save.html)).
+6. **Resume across a cut.** Set zero, save a checkpoint, cut the power. With the dial untouched, the resume is `ok` and the dial number read back matches the one before the cut. Turned by hand past `resume_tol_mdeg` while off, it is `dial_moved`. Record the move the encoder shows with the dial untouched: it sets a floor for `resume_tol_mdeg`.

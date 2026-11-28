@@ -1200,6 +1200,13 @@ void Machine::cmdSetting(const Message& m) {
     out_.ack(m.id, false, "wrong_state");
     return;
   }
+  // While an update image is written the flash mutex is held from
+  // updateBegin() to updateEnd(), and a robot setting is saved under the
+  // same mutex. The setting waits for the update to end.
+  if (robot && updating_) {
+    out_.ack(m.id, false, "updating");
+    return;
+  }
   // The driver's full-scale current is fixed by the board, so the table of
   // settings cannot hold it. A larger value is refused and not lowered to
   // full scale without a word, as Klipper does (tmc2130.py,

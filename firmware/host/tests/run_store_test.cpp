@@ -6,7 +6,9 @@
 #include <string.h>
 
 #include <map>
+#include <memory>
 #include <random>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -133,6 +135,8 @@ Checkpoint recordFor(uint32_t n) {
   cp.zeroSet = n % 2 == 0;
   cp.zeroMdeg = -123456 + static_cast<int32_t>(n);
   cp.angleMdeg = 7200000 + 31 * static_cast<int32_t>(n);
+  cp.encCounts = static_cast<uint16_t>((397 * n) % 4096);
+  cp.encCpr = 4096;
   cp.savedUs = int64_t{6000000000} + n;
   Settings s;
   (void)s.set(Key::Graduations, 100);
@@ -153,6 +157,7 @@ bool same(const Checkpoint& a, const Checkpoint& b) {
       a.lastRecord != b.lastRecord || a.hasSample != b.hasSample ||
       a.lastSeq != b.lastSeq || a.zeroSet != b.zeroSet ||
       a.zeroMdeg != b.zeroMdeg || a.angleMdeg != b.angleMdeg ||
+      a.encCounts != b.encCounts || a.encCpr != b.encCpr ||
       a.savedUs != b.savedUs || a.settingCount != b.settingCount ||
       a.procedure.version != b.procedure.version ||
       a.procedure.len != b.procedure.len) {
@@ -202,6 +207,7 @@ TEST(Checkpoint, ExtremeValuesSurvive) {
   Checkpoint cp = recordFor(1);
   cp.zeroMdeg = INT32_MIN;
   cp.angleMdeg = INT32_MAX;
+  cp.encCounts = 4095;
   cp.savedUs = INT64_MIN;
   cp.lastSeq = UINT32_MAX;
   cp.procedure.len = safecracker::kProcedureBlockMax;
@@ -268,10 +274,11 @@ TEST(Checkpoint, ImpossibleValuesAreDamaged) {
   safecracker::encodeCheckpoint(cp, good);
   const size_t statusAt = 16;
   const size_t hasSampleAt = 16 + 13;
-  for (size_t at : {statusAt, hasSampleAt}) {
+  const size_t encCountsHighAt = 16 + 28;  // a reading past counts per turn
+  for (size_t at : {statusAt, hasSampleAt, encCountsHighAt}) {
     uint8_t buf[kCheckpointBytes];
     memcpy(buf, good, sizeof buf);
-    buf[at] = 7;
+    buf[at] = at == encCountsHighAt ? 0xFF : 7;
     const uint32_t crc = safecracker::crc32(buf, kCheckpointBytes - 4);
     memcpy(buf + kCheckpointBytes - 4, &crc, 4);
     Checkpoint back{};
@@ -881,8 +888,7 @@ void runWithCut(size_t cutAt, uint32_t positions, size_t stageBytes,
     CheckpointReport crep{};
     r.cps.load(cp, crep);
     power.budget = cutAt;
-    bool alive = r.store.openRun(kRunId, r.ring.ringId(), kInfo,
-                                 sizeof kInfo - 1) == Status::Ok;
+    bool alive = r.store.openRun(kRunId, kInfo, sizeof kInfo - 1) == Status::Ok;
     for (uint32_t n = 1; alive && n <= positions; ++n) {
       alive = position(r, taken, n);
     }
@@ -900,9 +906,9 @@ void runWithCut(size_t cutAt, uint32_t positions, size_t stageBytes,
     EXPECT_EQ(cp.runId, kRunId);
     EXPECT_EQ(cp.ringId, r.ring.ringId());
   }
-  Status s = r.store.reopenRun(kRunId, r.ring.ringId());
+  Status s = r.store.reopenRun(kRunId);
   if (s == Status::NotReady) {
-    s = r.store.openRun(kRunId, r.ring.ringId(), kInfo, sizeof kInfo - 1);
+    s = r.store.openRun(kRunId, kInfo, sizeof kInfo - 1);
   }
   ASSERT_EQ(s, Status::Ok) << "cut " << cutAt;
   // The run goes on after the restart, as a resumed run does.
@@ -962,7 +968,7 @@ TEST(RunStore, RefusedWhileTheMotorTurns) {
   Checkpoint cp{};
   CheckpointReport crep{};
   r.cps.load(cp, crep);
-  ASSERT_EQ(r.store.openRun(kRunId, r.ring.ringId(), kInfo, 4), Status::Ok);
+  ASSERT_EQ(r.store.openRun(kRunId, kInfo, 4), Status::Ok);
   Taken t;
   ASSERT_TRUE(appendSample(r, t));
   ASSERT_EQ(r.stepper.enable(), Status::Ok);
@@ -970,8 +976,7 @@ TEST(RunStore, RefusedWhileTheMotorTurns) {
   const size_t before = power.ops;
   EXPECT_EQ(r.store.stage(), Status::Ok);  // FRAM only: allowed
   EXPECT_EQ(r.store.commit(cp), Status::Refused);
-  EXPECT_EQ(r.store.openRun(kRunId + 1, r.ring.ringId(), kInfo, 4),
-            Status::Refused);
+  EXPECT_EQ(r.store.openRun(kRunId + 1, kInfo, 4), Status::Refused);
   EXPECT_EQ(power.ops, before);
   EXPECT_EQ(fs.files.size(), 1u);
   r.stepper.forceStop();
@@ -999,7 +1004,7 @@ TEST(RunStore, ANewRingNumberingStartsANewSegment) {
     CheckpointReport crep{};
     r.cps.load(cp, crep);
     firstRing = r.ring.ringId();
-    ASSERT_EQ(r.store.openRun(kRunId, firstRing, kInfo, 4), Status::Ok);
+    ASSERT_EQ(r.store.openRun(kRunId, kInfo, 4), Status::Ok);
     ASSERT_TRUE(position(r, t, 1));
     ASSERT_EQ(r.ring.erase(), Status::Ok);  // e.g. a new FRAM layout
   }
@@ -1010,7 +1015,7 @@ TEST(RunStore, ANewRingNumberingStartsANewSegment) {
   Checkpoint cp{};
   CheckpointReport crep{};
   r.cps.load(cp, crep);
-  ASSERT_EQ(r.store.reopenRun(kRunId, r.ring.ringId()), Status::Ok);
+  ASSERT_EQ(r.store.reopenRun(kRunId), Status::Ok);
   const uint32_t before = static_cast<uint32_t>(t.records.size());
   Taken t2;
   t2.nextSeq = t.nextSeq;
@@ -1036,7 +1041,7 @@ TEST(RunStore, ReopenWithoutAFileIsNotReady) {
   Robot r(power, fs, ringMem, 8192);
   safecracker::RecoveryReport rep{};
   ASSERT_EQ(r.ring.open(rep), Status::Ok);
-  EXPECT_EQ(r.store.reopenRun(7, r.ring.ringId()), Status::NotReady);
+  EXPECT_EQ(r.store.reopenRun(7), Status::NotReady);
   EXPECT_FALSE(r.store.isOpen());
   Checkpoint cp{};
   EXPECT_EQ(r.store.commit(cp), Status::NotReady);
@@ -1053,7 +1058,7 @@ TEST(RunStore, ADamagedFileIsRefused) {
   char path[safecracker::kRunPathBytes];
   safecracker::runPath(7, path, sizeof path);
   fs.files[path] = std::vector<uint8_t>(500, 0x5A);
-  EXPECT_EQ(r.store.reopenRun(7, r.ring.ringId()), Status::Invalid);
+  EXPECT_EQ(r.store.reopenRun(7), Status::Invalid);
 }
 
 TEST(RunStore, TheFileDescribesItself) {
@@ -1065,8 +1070,7 @@ TEST(RunStore, TheFileDescribesItself) {
   safecracker::RecoveryReport rep{};
   ASSERT_EQ(r.ring.open(rep), Status::Ok);
   std::string info(5000, 'x');  // longer than one chunk
-  ASSERT_EQ(r.store.openRun(3, r.ring.ringId(), info.data(), info.size()),
-            Status::Ok);
+  ASSERT_EQ(r.store.openRun(3, info.data(), info.size()), Status::Ok);
   char path[safecracker::kRunPathBytes];
   safecracker::runPath(3, path, sizeof path);
   EXPECT_STREQ(path, "/run_00000003.scr");
@@ -1092,7 +1096,7 @@ TEST(RunStore, AFailedSaveKeepsTheRecordsInTheRing) {
   Checkpoint cp{};
   CheckpointReport crep{};
   r.cps.load(cp, crep);
-  ASSERT_EQ(r.store.openRun(kRunId, r.ring.ringId(), kInfo, 4), Status::Ok);
+  ASSERT_EQ(r.store.openRun(kRunId, kInfo, 4), Status::Ok);
   Taken t;
   for (int i = 0; i < 30; ++i) ASSERT_TRUE(appendSample(r, t));
   fs.failOpens = 1;
@@ -1135,3 +1139,248 @@ TEST(RunStorePower, CutBeforeEveryWriteWithASmallStageBuffer) {
 }
 
 }  // namespace
+
+// ------------------------------------------------------------ resume
+
+namespace {
+
+using safecracker::ResumeNow;
+using safecracker::ResumePlan;
+using safecracker::ResumeWhy;
+
+struct Procedure : safecracker::ProcedureCheck {
+  bool ok = true;
+  bool accepts(const safecracker::ProcedureBlock& b) const override {
+    return ok && b.version == 1;
+  }
+};
+
+// A run saved once, at a dial angle 20 turns from where the encoder was at
+// start-up, then a restart: what planResume() sees.
+struct Resume {
+  Power power;
+  MemFs fs{power};
+  CutRingStore ringMem{
+      power, safecracker::kRingBase + kRingSlots* safecracker::kSlotBytes};
+  std::unique_ptr<Robot> r;
+  Checkpoint cp{};
+  CheckpointReport report{};
+  Settings settings;
+  Procedure procedure;
+  ResumeNow now{true, 0, 1010, 4096, 2000, false, 0};
+
+  Resume() {
+    r = std::make_unique<Robot>(power, fs, ringMem, 8192);
+    safecracker::RecoveryReport rep{};
+    EXPECT_EQ(r->ring.open(rep), Status::Ok);
+    r->cps.load(cp, report);
+    EXPECT_EQ(r->store.openRun(kRunId, kInfo, 4), Status::Ok);
+    Taken t;
+    for (int i = 0; i < 10; ++i) EXPECT_TRUE(appendSample(*r, t));
+    Settings run;
+    EXPECT_EQ(run.set(Key::Graduations, 100), Status::Ok);
+    EXPECT_EQ(run.set(Key::AutoResume, 1), Status::Ok);
+    Checkpoint save{};
+    save.status = RunStatus::InProgress;
+    save.runId = kRunId;
+    save.zeroSet = true;
+    save.zeroMdeg = 1000000;
+    save.angleMdeg = 7200000;
+    save.encCounts = 1000;
+    save.encCpr = 4096;
+    safecracker::captureRunSettings(run, save);
+    save.procedure.version = 1;
+    save.procedure.len = 4;
+    EXPECT_EQ(r->store.commit(save), Status::Ok);
+    restart();
+  }
+  void restart() {
+    power.restart();
+    fs.restart();
+    r = std::make_unique<Robot>(power, fs, ringMem, 8192);
+    safecracker::RecoveryReport rep{};
+    EXPECT_EQ(r->ring.open(rep), Status::Ok);
+    r->cps.load(cp, report);
+  }
+  ResumePlan plan() {
+    return safecracker::planResume(cp, report, now, procedure, r->store,
+                                   settings);
+  }
+  std::string path() const {
+    char p[safecracker::kRunPathBytes];
+    safecracker::runPath(kRunId, p, sizeof p);
+    return p;
+  }
+};
+
+}  // namespace
+
+TEST(Resume, ContinuesFromTheCheckpoint) {
+  Resume x;
+  const ResumePlan p = x.plan();
+  ASSERT_EQ(p.why, ResumeWhy::Ok);
+  EXPECT_STREQ(safecracker::resumeWhyName(p.why), "ok");
+  EXPECT_EQ(p.movedMdeg, 10 * 360000 / 4096);  // 10 counts
+  // The dial number is where the dial stands: the old distance from the
+  // zero plus the small move while the robot was off.
+  EXPECT_EQ(int64_t{x.now.angleMdeg} - p.zeroMdeg,
+            int64_t{7200000} - 1000000 + p.movedMdeg);
+  EXPECT_FALSE(p.ringChanged);
+  EXPECT_TRUE(p.autoResume);
+  EXPECT_EQ(x.settings.get(Key::Graduations), 100);
+  EXPECT_TRUE(x.r->store.isOpen());
+  EXPECT_EQ(x.r->store.fileLastRecord(), x.cp.lastRecord);
+}
+
+TEST(Resume, ASmallMoveAcrossTheEncoderWrapIsAccepted) {
+  Resume x;
+  x.cp.encCounts = 4090;
+  x.now.encCounts = 5;
+  const ResumePlan p = x.plan();
+  ASSERT_EQ(p.why, ResumeWhy::Ok);
+  EXPECT_EQ(p.movedMdeg, 11 * 360000 / 4096);
+}
+
+TEST(Resume, AutoResumeFollowsTheRunSetting) {
+  Resume x;
+  Settings off;
+  ASSERT_EQ(off.set(Key::Graduations, 100), Status::Ok);
+  safecracker::captureRunSettings(off, x.cp);
+  EXPECT_EQ(x.plan().why, ResumeWhy::Ok);
+  EXPECT_FALSE(x.plan().autoResume);
+}
+
+TEST(Resume, AFormattedRingIsReportedAndTheRunGoesOn) {
+  Resume x;
+  ASSERT_EQ(x.r->ring.erase(), Status::Ok);
+  x.restart();
+  const ResumePlan p = x.plan();
+  EXPECT_EQ(p.why, ResumeWhy::Ok);
+  EXPECT_TRUE(p.ringChanged);
+}
+
+// Every way a resume can fail, each with its name, and none of them
+// changes the settings.
+TEST(Resume, EveryFailureHasItsName) {
+  struct Case {
+    const char* name;
+    void (*spoil)(Resume&);
+  };
+  const Case cases[] = {
+      {"no_checkpoint",
+       [](Resume& x) { x.report.found = CheckpointFound::None; }},
+      {"checkpoint_damaged",
+       [](Resume& x) { x.report.found = CheckpointFound::Damaged; }},
+      {"checkpoint_version",
+       [](Resume& x) { x.report.found = CheckpointFound::OtherVersion; }},
+      {"run_ended", [](Resume& x) { x.cp.status = RunStatus::Ended; }},
+      {"zero_not_set", [](Resume& x) { x.cp.zeroSet = false; }},
+      {"self_test", [](Resume& x) { x.now.selfTestOk = false; }},
+      {"encoder_changed", [](Resume& x) { x.now.encCpr = 16384; }},
+      {"dial_moved", [](Resume& x) { x.now.encCounts = 1000 + 2048; }},
+      {"dial_moved", [](Resume& x) { x.now.encCounts = 1000 - 24; }},
+      {"motor_running",
+       [](Resume& x) {
+         ASSERT_EQ(x.r->stepper.enable(), Status::Ok);
+         ASSERT_EQ(x.r->stepper.runForward(), Status::Ok);
+       }},
+      {"run_file_missing", [](Resume& x) { x.fs.files.erase(x.path()); }},
+      {"run_file_damaged",
+       [](Resume& x) { x.fs.files[x.path()].assign(300, 0x5A); }},
+      {"run_file_short",
+       [](Resume& x) {
+         // The checkpoint names records past the file's end.
+         x.cp.lastRecord += 5;
+       }},
+      {"procedure_rejected", [](Resume& x) { x.procedure.ok = false; }},
+      {"settings_invalid",
+       [](Resume& x) { strcpy(x.cp.settings[0].name, "no_such_key"); }},
+  };
+  for (const Case& c : cases) {
+    Resume x;
+    c.spoil(x);
+    const ResumePlan p = x.plan();
+    EXPECT_STREQ(safecracker::resumeWhyName(p.why), c.name);
+    EXPECT_FALSE(x.settings.isSet(Key::Graduations)) << c.name;
+    EXPECT_FALSE(p.autoResume) << c.name;
+  }
+}
+
+TEST(Resume, TheToleranceIsInclusive) {
+  Resume x;
+  x.now.encCounts = 1000;
+  x.now.tolMdeg = 0;
+  EXPECT_EQ(x.plan().why, ResumeWhy::Ok);
+  Resume y;
+  y.now.encCounts = 1001;
+  y.now.tolMdeg = 360000 / 4096 - 1;
+  EXPECT_EQ(y.plan().why, ResumeWhy::DialMoved);
+}
+
+TEST(Resume, NamesAreDistinct) {
+  std::set<std::string> names;
+  const auto last = static_cast<int>(ResumeWhy::SettingsInvalid);
+  for (int i = 0; i <= last; ++i) {
+    const std::string n = safecracker::resumeWhyName(static_cast<ResumeWhy>(i));
+    EXPECT_EQ(n.find_first_not_of("abcdefghijklmnopqrstuvwxyz_"),
+              std::string::npos)
+        << n;
+    names.insert(n);
+  }
+  EXPECT_EQ(names.size(), static_cast<size_t>(last + 1));
+}
+
+// After Set zero since the restart, the dial may have moved any distance
+// and the zero you entered is the one used.
+TEST(Resume, SetZeroAfterTheRestartReplacesTheAngleCheck) {
+  Resume x;
+  x.now.encCounts = 1000 + 2048;  // half a turn: dial_moved without it
+  x.now.encCpr = 16384;           // and another encoder
+  x.now.zeroSet = true;
+  x.now.zeroMdeg = -4321;
+  const ResumePlan p = x.plan();
+  ASSERT_EQ(p.why, ResumeWhy::Ok);
+  EXPECT_TRUE(p.rezeroed);
+  EXPECT_EQ(p.zeroMdeg, -4321);
+  EXPECT_EQ(p.movedMdeg, 0);
+  // The other checks still apply.
+  Resume y;
+  y.now.zeroSet = true;
+  y.now.selfTestOk = false;
+  EXPECT_EQ(y.plan().why, ResumeWhy::SelfTest);
+}
+
+// ------------------------------------------------------------ save rule
+
+TEST(SaveRule, DueAtThreeQuartersOfTheRing) {
+  Power power;
+  MemFs fs(power);
+  CutRingStore ringMem(
+      power, safecracker::kRingBase + kRingSlots * safecracker::kSlotBytes);
+  Robot r(power, fs, ringMem, 64 * 1024);
+  safecracker::RecoveryReport rep{};
+  ASSERT_EQ(r.ring.open(rep), Status::Ok);
+  Checkpoint cp{};
+  CheckpointReport crep{};
+  r.cps.load(cp, crep);
+  ASSERT_EQ(r.store.openRun(kRunId, kInfo, 4), Status::Ok);
+  const uint32_t cap = r.ring.capacity();
+  const uint32_t due = (cap * 75 + 99) / 100;  // first count at 75% or more
+  EXPECT_TRUE(safecracker::logSaved(r.ring));
+  Taken t;
+  while (r.ring.unsavedCount() + 1 < due) ASSERT_TRUE(appendSample(r, t));
+  EXPECT_FALSE(safecracker::saveDue(r.ring));
+  EXPECT_FALSE(safecracker::logSaved(r.ring));
+  ASSERT_TRUE(appendSample(r, t));
+  EXPECT_TRUE(safecracker::saveDue(r.ring));
+  // The save clears it, and an update may go ahead.
+  cp.status = RunStatus::InProgress;
+  ASSERT_EQ(r.store.commit(cp), Status::Ok);
+  EXPECT_FALSE(safecracker::saveDue(r.ring));
+  EXPECT_TRUE(safecracker::logSaved(r.ring));
+}
+
+TEST(SaveRule, TheNamesAreTheProtocolValues) {
+  EXPECT_STREQ(safecracker::kHoldWhyLogSave, "log_save");
+  EXPECT_STREQ(safecracker::kUpdateWhyLogUnsaved, "log_unsaved");
+}

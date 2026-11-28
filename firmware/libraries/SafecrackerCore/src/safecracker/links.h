@@ -6,6 +6,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <atomic>
+
 #include "safecracker/hal.h"
 #include "safecracker/protocol.h"
 
@@ -53,14 +55,16 @@ class LinkSwitch : public HostLink {
   // Returns the link's number. The first link added starts as the active one.
   size_t add(HostLink& link);
   void select(size_t link);
-  size_t active() const { return active_; }
+  // Safe from any task: the Communication task reads it to choose which TCP
+  // client to drop, while the task that owns the state machine selects.
+  size_t active() const { return active_.load(); }
   size_t count() const { return count_; }
   void writeLine(const char* line, size_t len) override;
 
  private:
   HostLink* links_[kMaxLinks] = {};
   size_t count_ = 0;
-  size_t active_ = 0;
+  std::atomic<size_t> active_{0};
 };
 
 }  // namespace safecracker

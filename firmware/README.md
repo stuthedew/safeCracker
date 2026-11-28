@@ -196,7 +196,7 @@ Wi-Fi settings, scans and a new host name are refused while the motor driver is 
   - A new key reaches the robot with one install over USB. `update_key.py status` shows the key's fingerprint and age; `new --replace` destroys the key and makes another, which is due after three years or at once if the laptop is lost.
   - `build.sh` passes `safecracker/update_sign.h` to the compiler to switch on the Arduino core's signature check. That file explains why the core's documented switch (`build_opt.h` with `-DUPDATE_SIGN`) does not build for the Nano ESP32. The build stops if the check is not inside the image.
 - The robot listens for an update (ArduinoOTA, UDP port 3232) only in Idle, Stopped and Aborted, with Wi-Fi online and a key built in. In those states the motor driver is disabled. Aborted is included so that a robot kept there by a fault can still take the firmware that repairs it. It connects back to the host for the image, so the host's firewall must allow that connection.
-- Start is refused with `updating` while an image is written and with `update_pending` until a new image has confirmed itself. A new image confirms itself once its settings store opens and, if it arrived over Wi-Fi, it is back on Wi-Fi. After 60 s without that, the previous firmware returns and reports `rolled_back`. It reads that from the bootloader's record of the image that failed (`esp_ota_get_last_invalid_partition()`), so the report also follows a USB upload, and it stays until the next update.
+- Start is refused with `updating` while an image is written and with `update_pending` until a new image has confirmed itself. A `set` or `unset` of a robot setting is also refused with `updating` while an image is written, because both write flash; send it again after the update. A new image confirms itself once its settings store opens and, if it arrived over Wi-Fi, it is back on Wi-Fi. After 60 s without that, the previous firmware returns and reports `rolled_back`. It reads that from the bootloader's record of the image that failed (`esp_ota_get_last_invalid_partition()`), so the report also follows a USB upload, and it stays until the next update.
 
 ### On-target checks
 
@@ -248,6 +248,10 @@ The motor driver has 11 on-target checks in `docs/firmware/motor-driver.md`, "On
 
 The sample log has 8 on-target checks in `docs/firmware/sample-log.md`, "On-target checks": the chip's device ID, the times to open the ring and to append a sample, the clock line shared with the built-in LED on D13, 20 power cuts and 20 resets during appends, the power-off sequence on a scope, and the fall-back to the ring in memory with no chip.
 
+The dialing procedure has 7 on-target checks in `docs/firmware/dialing-procedure.md`, "On-target checks". They need the robot on the vault: the wheel count as torque steps, the pickup numbers in both directions, a known combination ending at a hard stop inside the watch zone and below the torque limit, a wrong combination passing the contact region without ending, the spread of the stopping position over 10 approaches, Mapping beside a parked wheel, and an opening noticed during phase 7.
+
+Run storage lists its on-target checks in `docs/firmware/run-storage.md`, "On-target checks". They need a bare Nano ESP32 and no motor. The lock simulator has none: it runs only on the laptop.
+
 Failed assertions have not run on a board either. With the same bare Nano ESP32:
 
 1. Build once with `SAFECRACKER_ASSERT(false);` as the first line of `loop()` and upload it. Expect the board to restart, `hello` to report `"reset":"panic"`, and an `evt` `assert` line that names `safecracker.ino` and the line. This shows that the record survives the restart.
@@ -265,7 +269,7 @@ Several threads write the firmware at the same time. Each has a work package wit
 | Sensors | `as5600.*` and `hx711.*` in the devices folder and in `host/tests/devices/`, `safecracker/target_as5600.*`, `safecracker/target_hx711.*` | `docs/firmware/sensors.md` |
 | Motor driver | `tmc2209*` in the devices folder and in `host/tests/devices/`, `safecracker/target_tmc2209.*` | `docs/firmware/motor-driver.md` |
 | Sample log | `fram*` and `sample_ring*` in the devices folder and in `host/tests/devices/`, `safecracker/target_fram.*` | `docs/firmware/sample-log.md` |
-| Dialing procedure | In the Core: `procedure.*` (what the run does next), `moves.*` (the dialing sequence and the Final turn) and `reading.*` (one reading). `host/tests/procedure_test.cpp`, `host/tests/moves_test.cpp`, `host/tests/trial_test.cpp`, `host/tests/reading_test.cpp` | `docs/firmware/dialing-procedure.md` |
+| Dialing procedure | In the Core: `procedure.*` (what the run does next), `reading.*` (one reading) and `moves.*` (the dialing sequence and the Final turn). `host/tests/procedure_test.cpp`, `host/tests/reading_test.cpp`, `host/tests/moves_test.cpp`, `host/tests/trial_test.cpp` | `docs/firmware/dialing-procedure.md` |
 | Lock simulator | `host/sim/lock_model.*`, `host/tests/lock_model_test.cpp` | `docs/firmware/lock-simulator.md` |
 | Run storage | In the Core: `checkpoint.*`, `run_store.*`, `crc32.*`. `host/tests/run_store_test.cpp`, `safecracker/target_run_store.*` | `docs/firmware/run-storage.md` |
 | Design document evidence | The passages of `docs/firmware-architecture.md` it is rewriting (its brief lists them) | The design document |
