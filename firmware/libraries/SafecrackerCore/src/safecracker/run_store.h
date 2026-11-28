@@ -102,12 +102,11 @@ class RunStore {
   // its Format chunk and the run header `info` (key=value lines), and
   // starts copying at the ring's oldest unsaved record. Refused while the
   // motor turns.
-  Status openRun(uint32_t runId, uint32_t ringId, const char* info,
-                 size_t infoLen);
+  Status openRun(uint32_t runId, const char* info, size_t infoLen);
   // After a restart: opens the run's file again and finds the last record
   // it holds, so that no record is stored twice. Status::NotReady: the file
   // does not exist.
-  Status reopenRun(uint32_t runId, uint32_t ringId);
+  Status reopenRun(uint32_t runId);
   // Copies unsaved ring records into the stage buffer. Allowed while the
   // motor turns. Status::Full: the buffer is full; commit() makes room.
   Status stage();
@@ -118,8 +117,13 @@ class RunStore {
 
   bool isOpen() const { return open_; }
   uint32_t runId() const { return runId_; }
+  uint32_t ringId() const { return ringId_; }
   // Last ring record number the file holds, 0 = none.
   uint32_t fileLastRecord() const { return fileLast_; }
+  // What reopenRun() found at the end of the file: the ring id and the last
+  // record number of its newest whole chunk.
+  uint32_t foundRingId() const { return foundRing_; }
+  uint32_t foundLastRecord() const { return foundLast_; }
   size_t stagedBytes() const { return used_ + (chunkOpen_ ? chunkLen() : 0); }
 
  private:
@@ -146,18 +150,89 @@ class RunStore {
   size_t stageBytes_;
   bool open_ = false;
   uint32_t runId_ = 0;
-  uint32_t ringId_ = 0;
+  uint32_t ringId_ = 0;  // the sample ring's id while the file is open
   char path_[kRunPathBytes] = {};
   uint32_t next_ = 1;      // next ring record to stage
   uint32_t fileLast_ = 0;  // last record committed to the file
-  Mark file_;              // what the file holds
-  Mark staged_;            // what the file will hold after commit()
-  size_t used_ = 0;        // sealed chunk bytes in the stage buffer
+  uint32_t foundRing_ = 0;
+  uint32_t foundLast_ = 0;
+  Mark file_;        // what the file holds
+  Mark staged_;      // what the file will hold after commit()
+  size_t used_ = 0;  // sealed chunk bytes in the stage buffer
   bool chunkOpen_ = false;
   size_t chunkAt_ = 0;                   // offset of the open chunk
   size_t payload_ = 0;                   // payload bytes of the open chunk
   Record rec_{};                         // a record being staged
   uint8_t scratch_[2 * kChunkMax] = {};  // text chunks, the file's tail
 };
+
+// ---- Resume ----------------------------------------------------------------
+//
+// After a restart, the checks before a run continues from its checkpoint
+// (design, "Checkpoints and resume", U16). Each failure has a name, which
+// goes to the host. The checks that change nothing come first; the run
+// settings are restored last, so a refused resume leaves them unchanged.
+enum class ResumeWhy : uint8_t {
+  Ok,
+  NoCheckpoint,       // no checkpoint copy is stored
+  CheckpointDamaged,  // both copies fail their check
+  CheckpointVersion,  // the newest copy is of another format version
+  RunEnded,           // the newest checkpoint says the run ended
+  ZeroNotSet,         // the checkpoint has no dial position (Set zero)
+  SelfTest,           // the self-test failed
+  EncoderChanged,     // counts per revolution differ from the checkpoint's
+  DialMoved,          // the dial angle differs by more than resume_tol_mdeg
+  MotorRunning,       // the motor turns, so flash may not be read
+  RunFileMissing,     // the run's file does not exist
+  RunFileDamaged,     // the run's file holds no whole chunk
+  RunFileUnreadable,  // the file system reported an error
+  RunFileShort,       // the file lacks records the checkpoint says it holds
+  ProcedureRejected,  // the procedure cannot continue from its block
+  SettingsInvalid,    // a stored run setting is unknown or out of range
+};
+const char* resumeWhyName(ResumeWhy w);
+
+// The procedure's check of its own block (version, contents). It must not
+// change anything; the state machine restores the procedure after Ok.
+class ProcedureCheck {
+ public:
+  virtual ~ProcedureCheck() = default;
+  virtual bool accepts(const ProcedureBlock& b) const = 0;
+};
+
+// The robot now, read in Resetting with the driver disabled.
+struct ResumeNow {
+  bool selfTestOk;
+  int32_t angleMdeg;   // the Sampler's cumulative angle
+  uint16_t encCounts;  // the encoder's own reading
+  uint16_t encCpr;
+  int32_t tolMdeg;  // resume_tol_mdeg
+  // Set zero since the restart: the dial position you entered replaces the
+  // checkpoint's, and the dial angle is not compared. Power-loss recovery
+  // in the analogs homes again what it can before it resumes (Duet
+  // resurrect-prologue.g; run-storage.md, "Resume").
+  bool zeroSet;
+  int32_t zeroMdeg;
+};
+
+struct ResumePlan {
+  ResumeWhy why = ResumeWhy::NoCheckpoint;
+  // The dial moved this far while the robot was off, within the tolerance.
+  int32_t movedMdeg = 0;
+  // The dial position offset in this start-up's angle frame: the
+  // checkpoint's offset moved by the whole turns between the two frames.
+  int32_t zeroMdeg = 0;
+  // The ring was formatted since the save: records after the file's last
+  // one are lost. The run resumes at the first unfinished position anyway.
+  bool ringChanged = false;
+  bool autoResume = false;  // the run's auto_resume setting, after restore
+  bool rezeroed = false;    // the zero comes from Set zero after the restart
+};
+
+// Runs the checks in order and stops at the first failure. On Ok the run's
+// file is open again in `store` and the run settings are in `settings`.
+ResumePlan planResume(const Checkpoint& cp, const CheckpointReport& report,
+                      const ResumeNow& now, const ProcedureCheck& procedure,
+                      RunStore& store, Settings& settings);
 
 }  // namespace safecracker
