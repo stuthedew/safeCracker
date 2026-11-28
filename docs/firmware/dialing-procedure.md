@@ -133,14 +133,14 @@ You asked what best practice is for a search like this (28 Nov). The sources agr
 - The autodialer patents test for an open after every combination and give no travel: "After dialing each combination, the lock is checked to see if the lock will open" (Kaba-Mas).
 - The dial speeds document assumed 4 numbers of bolt travel. It has no source for that figure.
 
-One difference from those machines counts here: they home once in a session, and the robot makes a Final turn on every trial combination, so a longer zone costs run time. That makes the default a trade-off for you (decision 1 below). Until you choose, the code follows the sources: with no opening stop position and no `fin_past_mnum`, the zone is just under one turn.
+One difference from those machines counts here: they home once in a session, and the robot makes a Final turn on every trial combination, so a longer zone costs run time. That made the default a trade-off for you. Decided 28 Nov (Stuart: "Whatever best practice is"): with no opening stop position and no `fin_past_mnum`, the zone is just under one turn. The options and their times are in "Decisions", item 1.
 
 Five run settings give the zone and the stop (`firmware/README.md`, "Host protocol"):
 
 | Setting | Meaning | Default and its source |
 | --- | --- | --- |
 | `fin_margin_mnum` | Final-turn watch margin: the zone starts this far before the contact region | 1 number. "The final turn runs fast to 1 number before the contact region" (dial speeds document, stage 6) |
-| `fin_past_mnum` | The zone ends this far past the contact region while no opening stop position is known | Not set, which means just under one turn. A lock profile for an S&G lock can set 26 numbers, the largest S&G figure above. Decision 1 |
+| `fin_past_mnum` | The zone ends this far past the contact region while no opening stop position is known | Not set, which means just under one turn (decided 28 Nov). A lock profile for an S&G lock can set 26 numbers, the largest S&G figure above |
 | `open_stop_mnum` | Opening stop position. With it, the zone ends the watch margin past it | Not set. The `trial` event of an opening gives it as `stop`, and the lock profile keeps it (dial speeds document: "The robot learns where the stop is the first time it opens the lock, and the lock profile keeps it"). The margin past the stop has no source: it is the same length as the margin before the region |
 | `fin_mnps` | Final-turn watch speed | Not set, which means the measurement feed rate (dial speeds document: "the default stays at the measurement feed rate until the gripper design gives a calculated stiffness") |
 | `fin_stop_unm` | Final-turn stop rise: the rise above the turn's own baseline that ends it | Not set, which means half the room between the baseline and the torque limit. Preliminary: "How the Final turn sees the hard stop" |
@@ -238,11 +238,11 @@ Each of these positions is dialed as a combination with the full sequence. Blaze
 
 Rule: in phases 4 to 7, when a reading on the opening side finds no contact point or is rejected, the robot makes a Final turn from there before it holds. A hard stop means opened. Otherwise the hold goes ahead as now. Kaba-Mas tests for an open at every position instead; that is decision 2 below.
 
-## Decisions for you
+## Decisions
 
-Both are setting defaults and can be changed later. The first option of each is what I will code unless you say otherwise.
+Both are setting defaults and can be changed later. The first is decided. The second is open, and its first option is what I will code unless you say otherwise.
 
-**1. Length of the watch zone before the stop position is known.** This is the default of the run setting `fin_past_mnum`. Times are for the 40 trial combinations of phase 8 at 0.75 number/s, the dial speeds document's feed rate, on a contact region 8 numbers wide (my arithmetic). They count the watched travel only; the dialing before it is the same for all three.
+**1. Length of the watch zone before the stop position is known. Decided 28 Nov: whole turn.** Stuart: "Whatever best practice is". This is the default of the run setting `fin_past_mnum`. Times are for the 40 trial combinations of phase 8 at 0.75 number/s, the dial speeds document's feed rate, on a contact region 8 numbers wide (my arithmetic). They count the watched travel only; the dialing before it is the same for all three.
 
 | Option | Gain | Cost |
 | --- | --- | --- |
