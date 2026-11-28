@@ -1,0 +1,545 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/stuthedew/safecracker/firmware/protocol/protocol.schema.json",
+  "title": "safeCracker host protocol, version 1",
+  "description": "One JSON object per line, at most 256 bytes. #/$defs/robot_to_host is every line the firmware writes; #/$defs/host_to_robot is every line the host may send. Lines for the simulator alone (\"t\":\"sim\") are not part of the protocol. Decisions and sources: docs/firmware/protocol-schema.md. Reference text: firmware/README.md, \"Host protocol\".",
+  "anyOf": [
+    { "$ref": "#/$defs/robot_to_host" },
+    { "$ref": "#/$defs/host_to_robot" }
+  ],
+  "$defs": {
+    "robot_to_host": {
+      "oneOf": [
+        { "$ref": "#/$defs/hello" },
+        { "$ref": "#/$defs/ack" },
+        { "$ref": "#/$defs/done" },
+        { "$ref": "#/$defs/d" },
+        { "$ref": "#/$defs/set" },
+        { "$ref": "#/$defs/pong" },
+        { "$ref": "#/$defs/evt_state" },
+        { "$ref": "#/$defs/evt_fault" },
+        { "$ref": "#/$defs/evt_self_test" },
+        { "$ref": "#/$defs/evt_tare" },
+        { "$ref": "#/$defs/evt_reading" },
+        { "$ref": "#/$defs/evt_position" },
+        { "$ref": "#/$defs/evt_reading_rejected" },
+        { "$ref": "#/$defs/evt_otpw" },
+        { "$ref": "#/$defs/evt_assert" },
+        { "$ref": "#/$defs/evt_update_status" },
+        { "$ref": "#/$defs/evt_update" },
+        { "$ref": "#/$defs/evt_wifi" }
+      ]
+    },
+    "host_to_robot": {
+      "oneOf": [
+        { "$ref": "#/$defs/host_hello" },
+        { "$ref": "#/$defs/ping" },
+        { "$ref": "#/$defs/resend" },
+        { "$ref": "#/$defs/cmd_packml" },
+        { "$ref": "#/$defs/cmd_mode" },
+        { "$ref": "#/$defs/cmd_set" },
+        { "$ref": "#/$defs/cmd_unset" },
+        { "$ref": "#/$defs/cmd_settings" },
+        { "$ref": "#/$defs/cmd_dial" },
+        { "$ref": "#/$defs/cmd_jog" },
+        { "$ref": "#/$defs/cmd_goto" },
+        { "$ref": "#/$defs/cmd_read" }
+      ]
+    },
+
+    "uint32": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+    "int32": { "type": "integer", "minimum": -2147483648, "maximum": 2147483647 },
+    "seq": {
+      "$ref": "#/$defs/uint32",
+      "description": "Sample sequence number at the time of the message"
+    },
+    "time_us": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Robot time in microseconds since start, 64 bits"
+    },
+    "angle_deg": {
+      "type": "number",
+      "description": "Dial angle in degrees, sent with 0.001 degree steps"
+    },
+    "load_counts": {
+      "$ref": "#/$defs/int32",
+      "description": "Load cell counts (HX711 output)"
+    },
+    "dial_number": {
+      "type": "number",
+      "description": "Position in dial numbers, sent with 0.001 number steps"
+    },
+    "state_name": {
+      "description": "PackML state name (ANSI/ISA-TR88.00.02); packml.cpp stateName()",
+      "enum": ["Clearing", "Stopped", "Starting", "Idle", "Suspended", "Execute",
+               "Stopping", "Aborting", "Aborted", "Holding", "Held", "Unholding",
+               "Suspending", "Unsuspending", "Resetting", "Completing", "Complete"]
+    },
+    "fit_result": {
+      "description": "Result of the contact point fit (README, done)",
+      "enum": ["ok", "no_contact", "too_few_points", "no_breakpoint", "out_of_range", "too_long"]
+    },
+    "setting_key": {
+      "description": "Every setting the firmware knows (settings.cpp kDefs)",
+      "enum": ["lc_cnt_per_mnm", "lc_ref_tare", "lc_tare_tol", "lc_latency_us",
+               "enc_latency_us", "enc_filter", "step_sign", "dial_sign",
+               "run_cur_ma", "hold_cur_ma", "chopper", "sc_toff", "sc_tbl",
+               "sc_hstrt", "sc_hend", "torque_lim_unm", "ferr_lim_mdeg",
+               "max_speed_mrps", "max_accel_mrps2", "lc_bad_max", "lc_age_ms",
+               "enc_age_ms", "move_margin_ms", "resume_tol_mdeg", "auto_resume",
+               "grad", "n_read", "cr_mid_mnum", "cr_span_mnum", "rd_stop_unm",
+               "feed_mnps", "rapid_mrps", "accel_mrps2"]
+    },
+
+    "hello": {
+      "description": "Robot's hello: firmware version, simulated or not, sensors, sample log, reset reason",
+      "type": "object",
+      "properties": {
+        "t": { "const": "hello" },
+        "proto": { "const": 1 },
+        "fw": { "type": "string", "minLength": 1 },
+        "sim": { "type": "boolean" },
+        "sensors": {
+          "type": "object",
+          "properties": {
+            "angle": { "$ref": "#/$defs/sensor" },
+            "load": { "$ref": "#/$defs/sensor" }
+          },
+          "required": ["angle", "load"],
+          "additionalProperties": false
+        },
+        "log": { "type": "string", "minLength": 1 },
+        "log_safe": { "type": "boolean" },
+        "reset": { "enum": ["power_on", "software", "watchdog", "panic", "brownout", "other"] }
+      },
+      "required": ["t", "proto", "fw", "sensors", "log", "log_safe", "reset"],
+      "additionalProperties": false
+    },
+    "sensor": {
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "res": { "type": "number", "exclusiveMinimum": 0, "description": "Resolution: degrees per count (angle) or counts (load)" },
+        "lat_us": { "$ref": "#/$defs/int32", "description": "Latency in microseconds" }
+      },
+      "required": ["name", "res", "lat_us"],
+      "additionalProperties": false
+    },
+    "ack": {
+      "description": "Every command is accepted or refused with a reason",
+      "type": "object",
+      "properties": {
+        "t": { "const": "ack" },
+        "id": { "$ref": "#/$defs/uint32" },
+        "ok": { "type": "boolean" },
+        "why": {
+          "anyOf": [
+            { "enum": ["wrong_state", "bad_command", "busy", "fault", "refused",
+                       "out_of_range", "store_failed", "unknown_key", "unknown_op",
+                       "too_fast", "dial_position_not_set", "stop_too_small",
+                       "updating", "update_pending"] },
+            { "type": "string", "pattern": "^(not_set|over_limit)(:[a-z0-9_]+)?$",
+              "description": "Start refused: a setting it needs has no value, or is above its machine limit" }
+          ]
+        }
+      },
+      "required": ["t", "id", "ok"],
+      "if": { "properties": { "ok": { "const": false } } },
+      "then": { "required": ["why"] },
+      "else": { "not": { "required": ["why"] } },
+      "additionalProperties": false
+    },
+    "done": {
+      "description": "A move ended. A reading adds fit; cp is always there when fit is ok",
+      "type": "object",
+      "properties": {
+        "t": { "const": "done" },
+        "id": { "$ref": "#/$defs/uint32" },
+        "why": { "enum": ["target", "torque_stop", "released", "heartbeat", "stopped", "held", "fault"] },
+        "s0": { "$ref": "#/$defs/seq" },
+        "s1": { "$ref": "#/$defs/seq" },
+        "fit": { "$ref": "#/$defs/fit_result" },
+        "cp": { "$ref": "#/$defs/dial_number", "description": "Contact point" }
+      },
+      "required": ["t", "id", "why", "s0", "s1"],
+      "dependentRequired": { "cp": ["fit"] },
+      "if": { "properties": { "fit": { "const": "ok" } }, "required": ["fit"] },
+      "then": { "required": ["cp"] },
+      "additionalProperties": false
+    },
+    "d": {
+      "description": "One sample",
+      "type": "object",
+      "properties": {
+        "t": { "const": "d" },
+        "s": { "$ref": "#/$defs/seq" },
+        "us": { "$ref": "#/$defs/time_us" },
+        "st": { "$ref": "#/$defs/int32", "description": "Step count" },
+        "a": { "$ref": "#/$defs/angle_deg" },
+        "raw": { "$ref": "#/$defs/load_counts" },
+        "f": { "type": "integer", "minimum": 0, "maximum": 31,
+               "description": "Flags: 1 not for fit, 2 late, 4 bad, 8 gap, 16 unpaired" }
+      },
+      "required": ["t", "s", "us", "st", "a", "raw", "f"],
+      "additionalProperties": false
+    },
+    "set": {
+      "description": "One setting; v null means not set",
+      "type": "object",
+      "properties": {
+        "t": { "const": "set" },
+        "k": { "$ref": "#/$defs/setting_key" },
+        "v": { "anyOf": [{ "$ref": "#/$defs/int32" }, { "type": "null" }] },
+        "u": { "enum": ["", "counts", "counts/mN.m", "uN.m", "us", "mA", "mdeg", "ms",
+                        "samples", "graduations", "readings", "0.001 number",
+                        "0.001 number/s", "0.001 rev/s", "0.001 rev/s2"] },
+        "layer": { "enum": ["robot", "run"] }
+      },
+      "required": ["t", "k", "v", "u", "layer"],
+      "additionalProperties": false
+    },
+    "pong": {
+      "type": "object",
+      "properties": {
+        "t": { "const": "pong" },
+        "n": { "$ref": "#/$defs/uint32" }
+      },
+      "required": ["t", "n"],
+      "additionalProperties": false
+    },
+
+    "evt_state": {
+      "description": "State change, with the PackML state value and the unit mode",
+      "type": "object",
+      "properties": {
+        "t": { "const": "evt" },
+        "code": { "const": "state" },
+        "name": { "$ref": "#/$defs/state_name" },
+        "sv": { "type": "integer", "minimum": 1, "maximum": 17 },
+        "mode": { "enum": ["Production", "Manual"] },
+        "s": { "$ref": "#/$defs/seq" }
+      },
+      "required": ["t", "code", "name", "sv", "mode", "s"],
+      "additionalProperties": false
+    },
+    "evt_fault": {
+      "description": "Fault record: first fault, all fault bits, state, sample number, time, angle, load cell counts",
+      "type": "object",
+      "properties": {
+        "t": { "const": "evt" },
+        "code": { "const": "fault" },
+        "fault": { "enum": ["torque_limit", "following_error", "load_cell_data", "encoder",
+                            "driver", "driver_comm", "sample_log", "motion_timeout",
+                            "stop_button", "reset_reason", "self_test", "tare"] },
+        "bits": { "$ref": "#/$defs/uint32", "description": "One bit per fault (faults.h faultBit)" },
+        "state": { "$ref": "#/$defs/state_name" },
+        "s": { "$ref": "#/$defs/seq" },
+        "us": { "$ref": "#/$defs/time_us" },
+        "a": { "$ref": "#/$defs/angle_deg" },
+        "raw": { "$ref": "#/$defs/load_counts" }
+      },
+      "required": ["t", "code", "fault", "bits", "state", "s", "us", "a", "raw"],
+      "additionalProperties": false
+    },
+    "evt_self_test": {
+      "type": "object",
+      "properties": {
+        "t": { "const": "evt" },
+        "code": { "const": "self_test" },
+        "s": { "$ref": "#/$defs/seq" },
+        "driver": { "type": "boolean" },
+        "encoder": { "type": "boolean" },
+        "load_cell": { "type": "boolean" },
+        "noise": { "$ref": "#/$defs/int32", "description": "Load cell noise in counts" }
+      },
+      "required": ["t", "code", "s", "driver", "encoder", "load_cell", "noise"],
+      "additionalProperties": false
+    },
+    "evt_tare": {
+      "type": "object",
+      "properties": {
+        "t": { "const": "evt" },
+        "code": { "const": "tare" },
+        "s": { "$ref": "#/$defs/seq" },
+        "counts": { "$ref": "#/$defs/load_counts" }
+      },
+      "required": ["t", "code", "s", "counts"],
+      "additionalProperties": false
+    },
+    "evt_reading": {
+      "description": "One reading of a run; left is the contact point reached turning toward falling numbers",
+      "type": "object",
+      "properties": {
+        "t": { "const": "evt" },
+        "code": { "const": "reading" },
+        "s": { "$ref": "#/$defs/seq" },
+        "side": { "enum": ["left", "right"] },
+        "i": { "type": "integer", "minimum": 0 },
+        "fit": { "$ref": "#/$defs/fit_result" },
+        "cp": { "$ref": "#/$defs/dial_number" }
+      },
+      "required": ["t", "code", "s", "side", "i", "fit"],
+      "if": { "properties": { "fit": { "const": "ok" } } },
+      "then": { "required": ["cp"] },
+      "additionalProperties": false
+    },
+    "evt_position": {
+      "description": "Both contact points at one position (median of the readings)",
+      "type": "object",
+      "properties": {
+        "t": { "const": "evt" },
+        "code": { "const": "position" },
+        "s": { "$ref": "#/$defs/seq" },
+        "pos": { "$ref": "#/$defs/dial_number" },
+        "left": { "$ref": "#/$defs/dial_number" },
+        "right": { "$ref": "#/$defs/dial_number" }
+      },
+      "required": ["t", "code", "s", "pos", "left", "right"],
+      "additionalProperties": false
+    },
+    "evt_reading_rejected": {
+      "description": "A reading failed four times in a row; the robot is holding",
+      "type": "object",
+      "properties": {
+        "t": { "const": "evt" },
+        "code": { "const": "reading_rejected" },
+        "s": { "$ref": "#/$defs/seq" }
+      },
+      "required": ["t", "code", "s"],
+      "additionalProperties": false
+    },
+    "evt_otpw": {
+      "description": "Motor driver overtemperature pre-warning (TMC2209 otpw flag); a warning only",
+      "type": "object",
+      "properties": {
+        "t": { "const": "evt" },
+        "code": { "const": "otpw" },
+        "s": { "$ref": "#/$defs/seq" }
+      },
+      "required": ["t", "code", "s"],
+      "additionalProperties": false
+    },
+    "evt_assert": {
+      "description": "The last restart followed a failed assertion at this file and line",
+      "type": "object",
+      "properties": {
+        "t": { "const": "evt" },
+        "code": { "const": "assert" },
+        "s": { "$ref": "#/$defs/seq" },
+        "at": { "type": "string", "pattern": "^[^:]+:[0-9]+$" }
+      },
+      "required": ["t", "code", "s", "at"],
+      "additionalProperties": false
+    },
+    "evt_update_status": {
+      "description": "Result of the last firmware update and the update key built in; follows each hello",
+      "type": "object",
+      "properties": {
+        "t": { "const": "evt" },
+        "code": { "const": "update" },
+        "s": { "$ref": "#/$defs/seq" },
+        "phase": { "const": "status" },
+        "last": { "enum": ["none", "pending", "confirmed", "rolled_back"] },
+        "key": { "type": "boolean" },
+        "key_id": { "type": "string", "pattern": "^[0-9a-f]{16}$" }
+      },
+      "required": ["t", "code", "s", "phase", "last", "key"],
+      "if": { "properties": { "key": { "const": true } } },
+      "then": { "required": ["key_id"] },
+      "else": { "not": { "required": ["key_id"] } },
+      "additionalProperties": false
+    },
+    "evt_update": {
+      "description": "A firmware update in course",
+      "type": "object",
+      "properties": {
+        "t": { "const": "evt" },
+        "code": { "const": "update" },
+        "s": { "$ref": "#/$defs/seq" },
+        "phase": { "enum": ["start", "receiving", "written", "failed"] },
+        "pct": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "why": { "enum": ["signature", "auth", "begin", "connect", "receive", "end", "unknown"] }
+      },
+      "required": ["t", "code", "s", "phase"],
+      "allOf": [
+        {
+          "if": { "properties": { "phase": { "const": "receiving" } } },
+          "then": { "required": ["pct"] },
+          "else": { "not": { "required": ["pct"] } }
+        },
+        {
+          "if": { "properties": { "phase": { "const": "failed" } } },
+          "then": { "required": ["why"] },
+          "else": { "not": { "required": ["why"] } }
+        }
+      ],
+      "additionalProperties": false
+    },
+    "evt_wifi": {
+      "description": "Where the robot is on the network; ip only while online",
+      "type": "object",
+      "properties": {
+        "t": { "const": "evt" },
+        "code": { "const": "wifi" },
+        "s": { "$ref": "#/$defs/seq" },
+        "online": { "type": "boolean" },
+        "ip": { "type": "string", "format": "ipv4" },
+        "host": { "type": "string", "minLength": 1 },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 }
+      },
+      "required": ["t", "code", "s", "online", "host", "port"],
+      "if": { "properties": { "online": { "const": true } } },
+      "then": { "required": ["ip"] },
+      "else": { "not": { "required": ["ip"] } },
+      "additionalProperties": false
+    },
+
+    "host_hello": {
+      "description": "Asks for the robot's hello, state and settings",
+      "type": "object",
+      "properties": {
+        "t": { "const": "hello" },
+        "proto": { "const": 1 }
+      },
+      "required": ["t", "proto"],
+      "additionalProperties": false
+    },
+    "ping": {
+      "description": "Host heartbeat",
+      "type": "object",
+      "properties": {
+        "t": { "const": "ping" },
+        "n": { "$ref": "#/$defs/uint32" }
+      },
+      "required": ["t", "n"],
+      "additionalProperties": false
+    },
+    "resend": {
+      "description": "Asks again for samples from this sequence number",
+      "type": "object",
+      "properties": {
+        "t": { "const": "resend" },
+        "from": { "$ref": "#/$defs/seq" }
+      },
+      "required": ["t", "from"],
+      "additionalProperties": false
+    },
+    "milli": {
+      "type": "number",
+      "minimum": 0,
+      "exclusiveMaximum": 2000000,
+      "description": "Read by the robot to 0.001 (protocol.cpp readMilli)"
+    },
+    "cmd_packml": {
+      "description": "PackML command",
+      "type": "object",
+      "properties": {
+        "t": { "const": "cmd" },
+        "id": { "$ref": "#/$defs/uint32" },
+        "op": { "enum": ["reset", "start", "stop", "hold", "unhold", "abort", "clear"] }
+      },
+      "required": ["t", "id", "op"],
+      "additionalProperties": false
+    },
+    "cmd_mode": {
+      "description": "Unit mode; accepted in Stopped only",
+      "type": "object",
+      "properties": {
+        "t": { "const": "cmd" },
+        "id": { "$ref": "#/$defs/uint32" },
+        "op": { "const": "mode" },
+        "mode": { "enum": ["production", "manual"] }
+      },
+      "required": ["t", "id", "op", "mode"],
+      "additionalProperties": false
+    },
+    "cmd_set": {
+      "type": "object",
+      "properties": {
+        "t": { "const": "cmd" },
+        "id": { "$ref": "#/$defs/uint32" },
+        "op": { "const": "set" },
+        "k": { "$ref": "#/$defs/setting_key" },
+        "v": { "$ref": "#/$defs/int32" }
+      },
+      "required": ["t", "id", "op", "k", "v"],
+      "additionalProperties": false
+    },
+    "cmd_unset": {
+      "type": "object",
+      "properties": {
+        "t": { "const": "cmd" },
+        "id": { "$ref": "#/$defs/uint32" },
+        "op": { "const": "unset" },
+        "k": { "$ref": "#/$defs/setting_key" }
+      },
+      "required": ["t", "id", "op", "k"],
+      "additionalProperties": false
+    },
+    "cmd_settings": {
+      "type": "object",
+      "properties": {
+        "t": { "const": "cmd" },
+        "id": { "$ref": "#/$defs/uint32" },
+        "op": { "const": "settings" }
+      },
+      "required": ["t", "id", "op"],
+      "additionalProperties": false
+    },
+    "cmd_dial": {
+      "description": "Dial position: the dial now shows number n (Set zero is n 0)",
+      "type": "object",
+      "properties": {
+        "t": { "const": "cmd" },
+        "id": { "$ref": "#/$defs/uint32" },
+        "op": { "const": "dial" },
+        "n": { "$ref": "#/$defs/milli" }
+      },
+      "required": ["t", "id", "op", "n"],
+      "additionalProperties": false
+    },
+    "cmd_jog": {
+      "description": "Hold-to-run jog; repeat within 0.5 s",
+      "type": "object",
+      "properties": {
+        "t": { "const": "cmd" },
+        "id": { "$ref": "#/$defs/uint32" },
+        "op": { "const": "jog" },
+        "dir": { "enum": [-1, 1] },
+        "nps": { "$ref": "#/$defs/milli", "description": "Numbers per second" }
+      },
+      "required": ["t", "id", "op", "dir"],
+      "additionalProperties": false
+    },
+    "cmd_goto": {
+      "description": "Go to number to; dir 0 is the shorter way; turns adds full turns",
+      "type": "object",
+      "properties": {
+        "t": { "const": "cmd" },
+        "id": { "$ref": "#/$defs/uint32" },
+        "op": { "const": "goto" },
+        "to": { "$ref": "#/$defs/milli" },
+        "dir": { "enum": [-1, 0, 1] },
+        "turns": { "type": "integer", "minimum": 0, "maximum": 100 }
+      },
+      "required": ["t", "id", "op", "to"],
+      "additionalProperties": false
+    },
+    "cmd_read": {
+      "description": "One reading; nps 0 and stop_mNm 0 use the settings",
+      "type": "object",
+      "properties": {
+        "t": { "const": "cmd" },
+        "id": { "$ref": "#/$defs/uint32" },
+        "op": { "const": "read" },
+        "to": { "$ref": "#/$defs/milli" },
+        "dir": { "enum": [-1, 1] },
+        "nps": { "$ref": "#/$defs/milli" },
+        "stop_mNm": { "$ref": "#/$defs/milli" }
+      },
+      "required": ["t", "id", "op", "to", "dir"],
+      "additionalProperties": false
+    }
+  }
+}
