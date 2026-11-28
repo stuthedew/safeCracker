@@ -108,9 +108,11 @@ Each item below is something a real lock does that the model does not. A procedu
 
 ## How the simulator uses it
 
-The model is header-only, like the rest of the Simulation layer (`sim.h`). The host build compiles only `sim/sim_main.cpp` and `sim/assert_host.cpp` from that folder, so a header needs no build change. The Integration thread connects it to `World` in `sim.h`. Each physics step asks the model for the torque at the next angle with `peekTorque()`, moves it with `turnTo()` only if the motor does not stall, and calls `relax()` when the driver is disabled.
+The model is header-only, like the rest of the Simulation layer (`sim.h`). The host build compiles only `sim/sim_main.cpp` and `sim/assert_host.cpp` from that folder, so a header needs no build change.
 
-The default drag, 150 mN·m with every wheel carried, is above the simulator's torque limit setting of 60 mN·m (`torque_lim_unm` in `presetSettings`). A run against the wheel pack needs the limit at about twice the running torque, 300 mN·m, the starting point of requirement R11 in the theory document.
+`World` in `sim.h` uses the model when `LockParams::wheelPack` is set (PR #64). Each physics step asks the model for the torque at the next angle with `peekTorque()`, moves it with `turnTo()` only if the motor does not stall, and calls `relax()` when the driver is disabled. The model's `noiseMnm` then replaces `LockParams::noiseMnm`. The simulator program takes `--wheel-pack` to use the model with its defaults.
+
+The default drag, 150 mN·m with every wheel carried, is above the simulator's usual torque limit setting of 60 mN·m. `presetSettings(store, true)` sets `torque_lim_unm` to 300 mN·m for wheel-pack runs, about twice the running torque, the starting point of requirement R11 in the theory document. Without the wheel pack the preset keeps 60 mN·m.
 
 ## On-target checks
 
