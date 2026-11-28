@@ -96,7 +96,8 @@ class Reporter {
   void doneReading(uint32_t id, const char* why, uint32_t s0, uint32_t s1,
                    const char* fit, bool hasCp, int32_t cpMnum);
   void sample(const Sample& s);
-  void state(State st, UnitMode mode, uint32_t seq);
+  // `why` is the cause of a hold, sent with Holding and Held, else nullptr.
+  void state(State st, UnitMode mode, uint32_t seq, const char* why);
   void fault(Fault f, uint32_t bits, State st, uint32_t seq, int64_t us,
              int32_t angleMdeg, int32_t raw);
   void event(const char* code, uint32_t seq);

@@ -97,7 +97,7 @@ void Machine::begin(ResetReason reason, const char* assertPlace) {
     state_ = State::Aborted;
   }
   stateT0_ = d_.clock.nowUs();
-  out_.state(state_, mode_, lastSeq_);
+  out_.state(state_, mode_, lastSeq_, holdWhy());
 }
 
 void Machine::faultRaised(Fault f) {
@@ -178,7 +178,16 @@ void Machine::enter(State s) {
   state_ = s;
   step_ = 0;
   stateT0_ = d_.clock.nowUs();
-  out_.state(s, mode_, lastSeq_);
+  out_.state(s, mode_, lastSeq_, holdWhy());
+}
+
+// The cause of the hold, for the state line of Holding and Held. PackML
+// keeps it as the stop reason: "the first event captured during an abort,
+// held, suspended or stop event" (OPC 30050, 6.3.4). An abort has its fault
+// record, and only the host stops the robot, so only a hold needs it.
+const char* Machine::holdWhy() const {
+  const bool holding = state_ == State::Holding || state_ == State::Held;
+  return holding ? holdWhy_ : nullptr;
 }
 
 void Machine::complete() {
@@ -305,6 +314,11 @@ void Machine::command(Command c, uint32_t id, bool fromHost) {
   if (fromHost) {
     out_.ack(id, true, nullptr);
   }
+  if (c == Command::Hold && fromHost) {
+    holdWhy_ = kHoldCommand;
+  }
+  // The firmware names the cause of its own hold before it issues one.
+  SAFECRACKER_ASSERT(c != Command::Hold || holdWhy_ != nullptr);
   if (c == Command::Abort) {
     d_.stepper.faultReaction();
     fault_ = Fault::None;
@@ -693,6 +707,7 @@ void Machine::procFinishReading() {
     // A reading whose fit is rejected is repeated first (kMaxRepeats).
     repeats_ = 0;
     out_.event("reading_rejected", lastSeq_);
+    holdWhy_ = kHoldReadingRejected;
     command(Command::Hold, 0, false);
     return;
   }
@@ -1138,7 +1153,7 @@ void Machine::handleLine(const char* line, size_t len, size_t link) {
   switch (m.type) {
     case MsgType::Hello:
       sendHello();
-      out_.state(state_, mode_, lastSeq_);
+      out_.state(state_, mode_, lastSeq_, holdWhy());
       if (faultBits_ != 0) {
         out_.fault(fault_, faultBits_, faultState_, lastSeq_, lastHostUs_,
                    d_.sampler.angleMdeg(), d_.sampler.lastRaw());
@@ -1169,7 +1184,7 @@ void Machine::cmdMode(const Message& m) {
   }
   mode_ = m.mode;
   out_.ack(m.id, true, nullptr);
-  out_.state(state_, mode_, lastSeq_);
+  out_.state(state_, mode_, lastSeq_, holdWhy());
 }
 
 void Machine::cmdSetting(const Message& m) {

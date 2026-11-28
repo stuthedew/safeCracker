@@ -83,6 +83,11 @@ constexpr int32_t kTareSamples = 80;
 // Klipper's own default is 0. A reading that found no contact point is not
 // repeated (procFinishReading).
 constexpr int32_t kMaxRepeats = 3;
+// Causes of a hold, sent as `why` with the Holding and Held state lines.
+// RepRapFirmware tells its host the cause of a pause the same way
+// (PrintPausedReason: user, gcode, stall, lowVoltage, driverError).
+constexpr char kHoldCommand[] = "command";  // the host's hold command
+constexpr char kHoldReadingRejected[] = "reading_rejected";
 constexpr size_t kResendSamples = 800;
 constexpr int kMaxReadings = 9;
 // A reading ends when the load has risen by the stop setting above that
@@ -193,6 +198,7 @@ class Machine : public FaultSink {
 
   // State machine
   void enter(State s);
+  const char* holdWhy() const;
   void complete();
   void command(Command c, uint32_t id, bool fromHost);
   void abortWith(uint32_t bits);
@@ -284,6 +290,7 @@ class Machine : public FaultSink {
   int64_t lastHostUs_ = 0;
   int64_t lastDriverPollUs_ = 0;
   bool otpwReported_ = false;
+  const char* holdWhy_ = nullptr;  // cause of the newest hold
   uint32_t badLines_ = 0;
   uint32_t ignoredLines_ = 0;
   NetworkInfo net_{false, "", "", 0};

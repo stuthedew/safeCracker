@@ -1016,6 +1016,9 @@ TEST(Production, AReadingWithoutAContactPointHoldsAtOnce) {
   EXPECT_TRUE(r.w().stepper.enabled());
   JsonDocument d;
   ASSERT_TRUE(r.last("evt", "reading_rejected", d));
+  ASSERT_TRUE(r.last("evt", "state", d));
+  EXPECT_EQ(d["name"], "Held");
+  EXPECT_EQ(d["why"], "reading_rejected");  // the cause of the robot's hold
   int readings = 0;
   for (const std::string& line : r.w().capture.lines) {
     if (deserializeJson(d, line) != DeserializationError::Ok ||
@@ -1048,10 +1051,16 @@ TEST(Production, HoldKeepsTheDriverEnabledAndUnholdResumes) {
   EXPECT_TRUE(r.w().stepper.enabled());  // stop category 2
   EXPECT_FALSE(r.w().stepper.isRunning());
   EXPECT_EQ(r.w().flash.depth, 0);
+  JsonDocument d;
+  ASSERT_TRUE(r.last("evt", "state", d));
+  EXPECT_EQ(d["name"], "Held");
+  EXPECT_EQ(d["why"], "command");  // the host asked for this hold
   r.w().runMs(5000);
   EXPECT_TRUE(r.cmd("\"op\":\"unhold\""));
+  ASSERT_TRUE(r.w().runUntil(State::Execute, 2000));
+  ASSERT_TRUE(r.last("evt", "state", d));
+  EXPECT_TRUE(d["why"].isNull()) << "only Holding and Held carry a cause";
   ASSERT_TRUE(r.w().runUntil(State::Complete, 120000));
-  JsonDocument d;
   ASSERT_TRUE(r.last("evt", "position", d));
   EXPECT_NEAR(d["right"].as<double>(), 20.0, 0.125);
 }
