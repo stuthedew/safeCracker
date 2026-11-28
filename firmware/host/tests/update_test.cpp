@@ -178,6 +178,41 @@ TEST(Update, AFailedUpdateLeavesTheRobotAsItWas) {
   EXPECT_TRUE(r.cmd("\"op\":\"start\"")) << r.lastWhy;
 }
 
+// A wrong password ends the attempt before the first write. The library
+
+// The status event says whether the firmware checks a signature.
+TEST(Update, TheStatusNamesTheUpdateKey) {
+  Rig r;
+  r.toProductionIdle();
+  r.m().onUpdateResult(UpdateResult::None);
+  JsonDocument d;
+  ASSERT_TRUE(r.last("evt", "update", d));
+  EXPECT_EQ(d["phase"], "status");
+  EXPECT_EQ(d["key"], false);
+  EXPECT_TRUE(d["key_id"].isNull());
+  r.m().setUpdateKey("cd52158354339fbe");
+  r.m().onUpdateResult(UpdateResult::None);
+  ASSERT_TRUE(r.last("evt", "update", d));
+  EXPECT_EQ(d["key"], true);
+  EXPECT_EQ(d["key_id"], "cd52158354339fbe");
+}
+
+// reports it, nothing is locked, and the host still hears of it.
+TEST(Update, AWrongPasswordIsReportedAndChangesNothing) {
+  Rig r;
+  r.toProductionIdle();
+  const int locksBefore = r.w().flash.locks;
+  r.m().updateEnd(false, "auth");
+  JsonDocument d;
+  ASSERT_TRUE(r.last("evt", "update", d));
+  EXPECT_EQ(d["phase"], "failed");
+  EXPECT_EQ(d["why"], "auth");
+  EXPECT_EQ(r.w().flash.locks, locksBefore);
+  EXPECT_EQ(r.w().flash.depth, 0);
+  EXPECT_TRUE(r.m().updateAllowed());
+  EXPECT_TRUE(r.cmd("\"op\":\"start\"")) << r.lastWhy;
+}
+
 TEST(Update, ProgressIsReportedOncePerTenPercent) {
   Rig r;
   r.toIdle();

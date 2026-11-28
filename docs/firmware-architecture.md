@@ -884,7 +884,7 @@ While an image is received, the library does not return to the firmware's main l
 
 #### The password checked against published practice (28 Nov)
 
-The password rules are met. The image itself is not signed, which is the stronger practice and an open decision.
+The password rules are met. The password does not check the image itself; the signature added on 28 Nov does (see Update signature).
 
 | Rule | Source | This design |
 | --- | --- | --- |
@@ -895,7 +895,7 @@ The password rules are met. The image itself is not signed, which is the stronge
 | Changing it | "a simple mechanism to change the authentication value used" (provision 5.1-4) | Met. One command, `update_password`, over USB |
 | Who may replace it | A store of update keys "shall be updated using an authenticated update mechanism, absent unambiguous physical presence through a secure local update". "Remote mechanisms, such as interacting with a device or system via a remote console, do not satisfy this requirement for physical presence" ([NIST SP 800-193](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-193.pdf), written for computer firmware and the keys that guard its updates). Devices use both routes. ESPHome replaces the password with an update that is sent under the old one ([ESPHome OTA](https://esphome.io/components/ota/esphome/)). A Bambu Lab printer shows its access code on its own screen: "the printer access core shown on the screen of your printer" ([Bambu Lab wiki](https://wiki.bambulab.com/en/knowledge-sharing/enable-lan-mode)). Improv "can optionally require physical authorization to allow pairing, like pressing a button" ([Improv Wi-Fi](https://www.improv-wifi.com/ble/)) | Met by the physical route: the command is obeyed on the USB cable only. The other route is not offered, because commands over Wi-Fi have no sign-in (U22) |
 | When to change it | "SHALL NOT require subscribers to change passwords periodically. However, verifiers SHALL force a change if there is evidence that the authenticator has been compromised" (NIST SP 800-63B-4) | No schedule. The dashboard sets a new one when its copy is lost or the laptop is replaced or lost (my reading) |
-| The update itself is checked | "The firmware image is authenticated and integrity protected" ([RFC 9019](https://www.rfc-editor.org/rfc/rfc9019.txt)). "The ability to verify and authenticate any update before installing it" ([NIST IR 8259A](https://nvlpubs.nist.gov/nistpubs/ir/2020/NIST.IR.8259A.pdf)). "The consumer IoT device should verify the authenticity and integrity of software updates" (provision 5.3-9) | Partly. See below |
+| The update itself is checked | "The firmware image is authenticated and integrity protected" ([RFC 9019](https://www.rfc-editor.org/rfc/rfc9019.txt)). "The ability to verify and authenticate any update before installing it" ([NIST IR 8259A](https://nvlpubs.nist.gov/nistpubs/ir/2020/NIST.IR.8259A.pdf)). "The consumer IoT device should verify the authenticity and integrity of software updates" (provision 5.3-9) | Met by the signature (see Update signature). The password alone does not cover it; see below |
 
 What the password does not cover:
 
@@ -903,7 +903,62 @@ What the password does not cover:
 - ETSI's minimum is still met. Provision 5.3-10 asks that the device "verify the authenticity and integrity of each update via a trust relationship", and its note lists as valid "presence on a network that requires the consumer IoT device to possess a critical security parameter or password to join" and "digital signature based verification of the update".
 - The closest analog has moved off the password. ESPHome's documentation now says of it: "Not recommended for new devices, use encryption instead", where encryption uses a pre-shared key that "also authenticates the uploader" ([ESPHome OTA](https://esphome.io/components/ota/esphome/)). Its reason is secrecy: "The image contains your Wi-Fi credentials". This firmware's image holds no credentials, because they live in NVS (F19), so secrecy of the image is not needed here (my reasoning).
 - The Arduino core can check a signature. With the build flag `UPDATE_SIGN`, `ArduinoOTA.setSignature()` makes the robot accept only an image signed with a private key, RSA or ECDSA, whose public half is compiled into the firmware (ArduinoOTA.cpp; [Signed\_OTA\_Update example](https://github.com/espressif/arduino-esp32/tree/master/libraries/Update/examples/Signed_OTA_Update)). "Code signing ensures that only firmware signed with your private key will be accepted by your devices" (the example's README).
-- Open decision, asked of Stuart on 28 Nov: add the signature check. It needs a key file made once on the laptop and kept out of the repository. If the file is lost, one update over USB installs a new public key.
+- Decided by Stuart on 28 Nov: the signature check is added. See Update signature below.
+
+### Update signature (28 Nov)
+
+The robot installs an image received over Wi-Fi only if it carries a signature made with a key on Stuart's laptop. Stuart agreed to this on 28 Nov. The update password stays. The code is written and tested on the laptop, and the robot's side compiles; none of it has run on a board.
+
+#### Why a signature and a password
+
+| Protection | What it checks | Source |
+| --- | --- | --- |
+| Signature | What is installed: only an image built and signed on the laptop | "The firmware image is authenticated and integrity protected" ([RFC 9019](https://www.rfc-editor.org/rfc/rfc9019.txt)). "The ability to verify and authenticate any update before installing it" ([NIST IR 8259A](https://nvlpubs.nist.gov/nistpubs/ir/2020/NIST.IR.8259A.pdf)) |
+| Password | Who may start an update. This also stops a device on the network from sending an older image that was signed earlier | A device "presented with an old but valid manifest and firmware must not be tricked into installing such firmware" (RFC 9019). Going back a version on purpose stays possible, as NIST IR 8259A asks: "The ability for authorized entities to roll back updated software to a previous version" |
+
+Espressif's own signed-update example pairs the two: "Optional Password Protection: Add password authentication in addition to signature verification" ([SignedOTA example](https://github.com/espressif/arduino-esp32/tree/master/libraries/ArduinoOTA/examples/SignedOTA)).
+
+#### How it works
+
+1. `firmware/tools/build.sh` signs the image. The signed file is the image followed by the signature, padded with zero bytes to 512 bytes. This is the format of the Arduino core's own tool, `bin_signing.py`, and the two tools verify each other's files (checked 28 Nov with core 3.3.13).
+2. The robot's firmware holds the public half of the key. `ArduinoOTA.setSignature()` hands the core's `UpdaterECDSAVerifier` to the update library, which hashes the image while it is written.
+3. After the last byte the library checks the signature. A failed check ends the update before the new image is made the one that starts: `_abort(UPDATE_ERROR_SIGN)` comes before `_verifyEnd()` in `UpdateClass::end()` (Updater.cpp, core 3.3.13).
+4. The host then gets the `update` event with phase `failed` and reason `signature`. The running firmware carries on.
+5. The `update` status event names the key the robot trusts: `key` is true or false, and `key_id` is the first 16 hex digits of the SHA-256 of the public key. With no key built in, the robot does not listen for updates.
+
+Two things the signature does not cover, both by design:
+
+- An install over the USB cable is not checked. It needs the robot in hand, which NIST SP 800-193 accepts in place of an authenticated update: "a process demonstrating unambiguous physical presence" ([SP 800-193](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-193.pdf), 3.5.3). It is also how a new key reaches the robot.
+- The image is not checked again at each start-up. That is Secure Boot, which this board does not use. Espressif describes the lighter arrangement as fitting "where the threat model does not include physical access or attackers writing to the bootloader or app partitions in flash" ([ESP-IDF](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/security/secure-boot-v2.html)).
+
+#### Key handling
+
+| Rule | Source | This design |
+| --- | --- | --- |
+| Strength | 128 bits of strength corresponds to an elliptic-curve key of 256 to 383 bits or an RSA key of 3,072 bits; RSA-2,048 gives 112 bits ([NIST SP 800-57 Part 1](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-57pt1r5.pdf), Table 2) | ECDSA P-256 with SHA-256. Espressif's example uses RSA-2,048 "for maximum compatibility" |
+| Where it is made | The private key "is kept at a secret place and is never accessed by the device". A generated key "will use the best random number source available to the OS" (ESP-IDF, Secure Boot v2) | `firmware/tools/update_key.py new`, run on the laptop. Never in the repository and never in a cloud session |
+| Where it is kept | "Keys should never be stored in plaintext format." Keys "should never be committed to source code repositories" and "should be stored in a dedicated secrets-management solution or key vault" ([OWASP Key Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Key_Management_Cheat_Sheet.html)) | The operating system's credential store, through the Python [keyring](https://keyring.readthedocs.io/en/latest/) package: Keychain on macOS, Credential Locker on Windows, Secret Service on Linux. Never a file. The core's `bin_signing.py` writes an unencrypted file, which is why the project has its own tool |
+| One use | "a single key shall be used for only one purpose" (NIST SP 800-57 Part 1, 5.2) | It signs this robot's update images only |
+| Backup | Private signature key: "No (in general)" (NIST SP 800-57 Part 1, Table 7) | None. A lost key is replaced: `update_key.py new`, then one install over USB |
+| Lifetime | "a maximum cryptoperiod of about one to three years is recommended", and "A private signature key shall be destroyed at the end of its cryptoperiod" (NIST SP 800-57 Part 1, 5.3.6) | The build warns when the key is three years old. `update_key.py new --replace` destroys it and makes another. The same at once if the laptop is lost or stolen |
+| Test keys | "Consider using separate keys for development and production" (Espressif, [Signed\_OTA\_Update example](https://github.com/espressif/arduino-esp32/tree/master/libraries/Update/examples/Signed_OTA_Update)) | Tests use a throwaway key in a file named by `SAFECRACKER_TEST_KEY_FILE`. A firmware built with one is marked and the build prints a warning |
+| The public half | "stored public security parameters only need adequate measures to prevent modification" ([ETSI EN 303 645](https://www.etsi.org/deliver/etsi_en/303600_303699/303645/03.01.03_60/en_303645v030103p.pdf), 5.4-1, note 1) | Written into the firmware at each build from the stored key. On the robot it changes only with the firmware |
+
+Not adopted: a hardware key or a separate signing computer. Espressif names a signing server for "production builds", and OWASP names hardware modules for "higher-assurance deployments". Without one, software that runs under Stuart's account on the laptop can use the key.
+
+#### How the check is switched on in the build
+
+Espressif's documented switch is a file `build_opt.h` in the sketch folder holding `-DUPDATE_SIGN` (their SignedOTA example ships it). On the Arduino Nano ESP32 that does not build. The board's own files compile a private copy of the update library for updates over USB ([dfu\_callbacks.cpp](https://github.com/espressif/arduino-esp32/blob/master/variants/arduino_nano_nora/dfu_callbacks.cpp)), and with the switch on that copy fails: "SHA2Builder.h: No such file or directory" (core 3.3.13, 28 Nov). The file is the same in the core's current development version.
+
+ESP-IDF's own signed-update option is not available either: the Arduino core's prebuilt libraries ship with "CONFIG\_SECURE\_SIGNED\_APPS\_NO\_SECURE\_BOOT is not set" (their `sdkconfig`), and Arduino CLI cannot change it.
+
+The build therefore gives the switch to the libraries and the sketch only, through the header `safecracker/update_sign.h`. This is a workaround of my own. I searched Espressif's examples and the web for this error on this board and found no report and no published fix. What keeps it safe:
+
+- It changes no library code. It only decides which source files get Espressif's switch.
+- If the switch does not reach the libraries, the build stops, because the sketch calls `ArduinoOTA.setSignature()`, which exists only with the switch.
+- After every build with a key, `build.sh` looks in the linker's map for the signature code and stops if it is missing.
+
+The proper fix belongs in the Arduino core.
 
 ### What an update keeps
 

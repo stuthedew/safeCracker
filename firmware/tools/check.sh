@@ -13,6 +13,7 @@ cd "$(dirname "$0")/.."
 echo "== 1/4 formatting"
 find libraries/SafecrackerCore host/sim host/tests safecracker \
   \( -name '*.h' -o -name '*.cpp' -o -name '*.ino' \) ! -name fw_version.h \
+  ! -name update_public_key.h ! -name build_opt.h ! -path 'safecracker/build/*' \
   -exec clang-format --dry-run --Werror {} +
 
 echo "== 2/4 build and tests"

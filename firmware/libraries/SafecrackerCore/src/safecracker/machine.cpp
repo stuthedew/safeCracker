@@ -1078,7 +1078,13 @@ void Machine::updateProgress(uint32_t done, uint32_t total) {
 
 void Machine::updateEnd(bool ok, const char* why) {
   if (!updating_) {
-    return;  // the image was refused before its first write
+    // Refused before the first write: a wrong password. The failure is
+    // still reported, as authentication failures always are (OWASP Logging
+    // Cheat Sheet).
+    if (!ok) {
+      out_.update(lastSeq_, "failed", -1, why != nullptr ? why : "unknown");
+    }
+    return;
   }
   SAFECRACKER_ASSERT(startHold_ != nullptr);  // set by updateBegin
   updating_ = false;
@@ -1098,7 +1104,8 @@ void Machine::onUpdateResult(UpdateResult r) {
 }
 
 void Machine::reportUpdateStatus() {
-  out_.updateStatus(lastSeq_, updateResultName(updateResult_), passwordSet_);
+  out_.updateStatus(lastSeq_, updateResultName(updateResult_), passwordSet_,
+                    updateKeyId_);
 }
 
 bool Machine::updatePasswordHash(char* out, size_t size) {

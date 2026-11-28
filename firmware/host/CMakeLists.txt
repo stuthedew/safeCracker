@@ -82,4 +82,9 @@ if(Python3_FOUND)
   add_test(NAME sil_protocol
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/sil_test.py
             $<TARGET_FILE:safecracker_simulator>)
+  # The tool that signs update images. Exit code 77: the Python package it
+  # needs is not installed here.
+  add_test(NAME update_key
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/update_key_test.py)
+  set_tests_properties(update_key PROPERTIES SKIP_RETURN_CODE 77)
 endif()
