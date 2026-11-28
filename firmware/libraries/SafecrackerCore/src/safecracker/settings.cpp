@@ -42,9 +42,8 @@ const SettingDef kDefs[kKeyCount] = {
     {"sc_hend", "", R, true, -1, -1, 255},
     {"torque_lim_unm", "uN.m", R, false, 0, 1, kMax},
     {"ferr_lim_mdeg", "mdeg", R, false, 0, 1, kMax},
-    {"feed_mnps", "0.001 number/s", R, false, 0, 1, kMax},
-    {"reset_mrps", "0.001 rev/s", R, false, 0, 1, kMax},
-    {"accel_sps2", "steps/s2", R, false, 0, 1, kMax},
+    {"max_speed_mrps", "0.001 rev/s", R, true, 4000, 1, kMax},
+    {"max_accel_mrps2", "0.001 rev/s2", R, true, 32000, 1, kMax},
     {"lc_bad_max", "samples", R, false, 0, 1, kMax},
     {"lc_age_ms", "ms", R, false, 0, 1, kMax},
     {"enc_age_ms", "ms", R, false, 0, 1, kMax},
@@ -56,6 +55,9 @@ const SettingDef kDefs[kKeyCount] = {
     {"cr_mid_mnum", "0.001 number", N, false, 0, 0, kMax},
     {"cr_span_mnum", "0.001 number", N, false, 0, 1, kMax},
     {"rd_stop_unm", "uN.m", N, false, 0, 1, kMax},
+    {"feed_mnps", "0.001 number/s", N, false, 0, 1, kMax},
+    {"rapid_mrps", "0.001 rev/s", N, false, 0, 1, kMax},
+    {"accel_mrps2", "0.001 rev/s2", N, false, 0, 1, kMax},
 };
 
 }  // namespace

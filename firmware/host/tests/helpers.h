@@ -47,6 +47,13 @@ struct Rig {
     ASSERT_TRUE(cmd("\"op\":\"set\",\"k\":\"cr_mid_mnum\",\"v\":15000"));
     ASSERT_TRUE(cmd("\"op\":\"set\",\"k\":\"cr_span_mnum\",\"v\":7000"));
     ASSERT_TRUE(cmd("\"op\":\"set\",\"k\":\"rd_stop_unm\",\"v\":2000"));
+    speedProfile();
+  }
+  // The speeds of the lock profile: 1 number/s, 1 rev/s and 2 rev/s2.
+  void speedProfile() {
+    ASSERT_TRUE(cmd("\"op\":\"set\",\"k\":\"feed_mnps\",\"v\":1000"));
+    ASSERT_TRUE(cmd("\"op\":\"set\",\"k\":\"rapid_mrps\",\"v\":1000"));
+    ASSERT_TRUE(cmd("\"op\":\"set\",\"k\":\"accel_mrps2\",\"v\":2000"));
   }
   // Idle, Manual mode, Execute, with the dial position set to the true one.
   void toManualExecute() {

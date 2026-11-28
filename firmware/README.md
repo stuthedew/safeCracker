@@ -54,7 +54,7 @@ The TCP stream stands for the robot's USB serial port, so it also answers Improv
 
 | Option | Meaning |
 | --- | --- |
-| `--preset` | Fills in the robot settings for the simulated rig, so Start is not refused. Without it every unknown input is not set, as on a new robot |
+| `--preset` | Fills in the robot settings for the simulated rig. Without it every unknown input is not set, as on a new robot. The run settings, `feed_mnps` among them, always come from the host |
 | `--speed N` | Runs N times faster than real time (1 to 100) |
 | `--port N` | TCP port (default 50505) |
 | `--left N`, `--right N` | Contact points of the simulated lock, in degrees (default 36 and 72, numbers 10 and 20 on a 100-graduation dial) |
@@ -85,6 +85,18 @@ Host to robot:
 | `{"t":"cmd","id":12,"op":"read","to":25,"dir":1,"nps":0,"stop_mNm":2.0}` | One reading: turn toward `to` at the measurement feed rate (`nps` 0 uses the setting) until the load has risen `stop_mNm` above the reading's own baseline (the first 1° of travel), then fit the contact point. `stop_mNm` 0 uses the setting `rd_stop_unm` |
 
 `dial`, `jog`, `goto` and `read` are accepted in Execute in Manual mode. Numbers in commands are in dial numbers and mN·m. Settings are whole numbers in the unit each `set` message names.
+
+Speeds are set in two layers (design, "Speeds and accelerations"):
+
+| Setting | Layer | Meaning |
+| --- | --- | --- |
+| `max_speed_mrps` | Robot | Maximum dial speed, in 0.001 rev/s. 4000 until you change it |
+| `max_accel_mrps2` | Robot | Maximum acceleration, in 0.001 rev/s². 32000 until you change it |
+| `feed_mnps` | Run | Measurement feed rate, in 0.001 number/s. Start is refused with `not_set:feed_mnps` without it, in both modes |
+| `rapid_mrps` | Run | Rapid speed, in 0.001 rev/s. `goto` and the fast moves of a run use it. Not set means Max: 2.4 rev/s, or the maximum dial speed if that is lower |
+| `accel_mrps2` | Run | Acceleration, in 0.001 rev/s². Not set means the ¼-turn rule: speed² ÷ 0.5 rev, at most the maximum acceleration |
+
+Start is refused with `over_limit:` and the setting's name when one of the three run values is above its machine limit. `jog` and `read` with a speed above the maximum dial speed are refused with `too_fast`. The run values are kept in memory only, so the host sends them again after the robot restarts.
 
 Robot to host:
 

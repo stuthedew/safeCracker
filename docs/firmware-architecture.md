@@ -58,6 +58,7 @@ Two other threads revised values this document inherits, and Stuart asked for th
 - Host heartbeat timeout: 0.5 s, was 1 s. Hold-to-run timeout: 0.5 s, was 300 ms. The dashboard sends a line at least every 125 ms. See Watchdog timers and timeouts.
 - Hardware Stop button: it now also cuts the motor driver's 12 V supply. The driver then stops answering and loses its settings, so the firmware names the button as the cause and writes the settings again. The circuit board gained a reading of the motor supply, so the firmware sees the button in every state. See Hardware Stop button.
 - Aborted now takes robot settings and firmware updates. A robot with the Stop button pressed, on USB power alone, or with no devices connected stays in Aborted, and could take neither before. See Settings storage and Update sequence.
+- Speeds: the robot settings keep two machine limits, maximum dial speed and maximum acceleration. Measurement feed rate, rapid speed and acceleration moved to the lock profile. See Speeds and accelerations.
 
 ### What is not decided here
 
@@ -258,12 +259,12 @@ The load cell amplifier (HX711) sets the pace at 80 samples/s. Each sample gets 
 - That call discards the library's step position. The dial angle always comes from the encoder, so nothing is lost.
 - Reaction time to a measured value is one sample period, 12.5 ms, plus the read. The dial travels 0.045° in that time at 1 dial number per second (my arithmetic). The amplifier's own response time comes on top (see load cell latency above): 50 ms would add 0.18° (my arithmetic).
 
-At 1 rev/s the dial travels 4.5° in one sample period, so the torque limit cannot protect a move at reset speed that meets a hard stop. Two faster protections cover those moves:
+At 1 rev/s the dial travels 4.5° in one sample period, and at 2.4 rev/s it travels 10.8°, so the torque limit cannot protect a move at the rapid speed that meets a hard stop. Two faster protections cover those moves:
 
 - Stall detection checks the following error every 1 ms (F7).
 - The driver's run current bounds the motor's torque ([circuit board document](https://claude.ai/artifact/TYr7gVWuGocac9M3DFAktv)).
 
-Neither of the two limits the first impact, which comes from the inertia of the moving parts (my reasoning). Speed is the only protection there, so the reset speed is a setting. Its upper bound comes from the first torque logs: the peak torque of a deliberate hard stop at rising speeds. The stiffness of the lock's stop is not known, so the peak cannot be calculated.
+Neither of the two limits the first impact, which comes from the inertia of the moving parts (my reasoning). Speed is the only protection there, so the maximum dial speed is a setting. The torque logs cannot give its upper bound: an impact lasts about 0.1 to 0.5 ms, and the load cell samples every 12.5 ms. The bound is calculated from the gripper's stiffness once the gripper is designed ([dial speeds document](https://claude.ai/artifact/PdmwYNfszf2C1TBCoD49bp), limit 4).
 
 Any move that is expected to end at a hard stop, such as the final turn of a trial combination, runs at the measurement feed rate. The speed of each phase is a setting.
 
@@ -282,7 +283,7 @@ Stall detection compares two positions every 1 ms: the commanded position and th
 | Encoder nonlinearity | ±1° |
 | Drive windup and gripper play | About 1.2° ([controller document](https://claude.ai/artifact/XL92GzR8sSubD2mMXdHnvf)) |
 
-The following error limit stays a setting. These terms give its floor at the reset speed: about 3.4°, or about 2.6° once the encoder latency is subtracted (my arithmetic). At the measurement feed rate the two speed-dependent terms are each below 0.01°, and the floor is about 2.2°.
+The following error limit stays a setting. These terms give its floor at 1 rev/s: about 3.4°, or about 2.6° once the encoder latency is subtracted (my arithmetic). The floor grows with speed, to 6.8° at 4 rev/s, or 3.6° with the latency subtracted. A stalled motor loses 7.2° ([dial speeds document](https://claude.ai/artifact/PdmwYNfszf2C1TBCoD49bp), limit 2). At the measurement feed rate the two speed-dependent terms are each below 0.01°, and the floor is about 2.2°.
 
 ### Backlash at reversals
 
@@ -451,8 +452,8 @@ Every phase is built from four moves.
 
 | Move | What it is | Speed |
 | --- | --- | --- |
-| Reset | Wheel count + 1 full turns in the reset direction, ending on a number, so that every wheel is parked there. On the Sparrows vault: "Reset the dial by turning it CCW at least four complete turns" (manual p. 3, quoted in the control-screen review) | Reset speed |
-| Go to number | A turn to a dial number, with a set direction and number of full turns | Reset speed |
+| Reset | Wheel count + 1 full turns in the reset direction, ending on a number, so that every wheel is parked there. On the Sparrows vault: "Reset the dial by turning it CCW at least four complete turns" (manual p. 3, quoted in the control-screen review) | Rapid speed |
+| Go to number | A turn to a dial number, with a set direction and number of full turns | Rapid speed |
 | Reading | One measurement of the left and right contact points (next heading) | Measurement feed rate |
 | Final turn | The last turn of a trial combination, watched for a hard stop | Measurement feed rate |
 
@@ -690,8 +691,8 @@ The six settings layers are those in the [control-screen review](https://claude.
 | Layer | Examples | Stored | Changed |
 | --- | --- | --- | --- |
 | Board configuration | Pin map, driver UART address | Compiled in, as one board header file | Rebuild, then firmware update |
-| Robot settings | Load cell calibration factor, reference tare value, capacity and latency. Encoder filter setting and latency. Motor run current and hold current. Chopper mode and SpreadCycle settings. Torque limit. Following error limit. Measurement feed rate. Reset speed. Wi-Fi credentials | NVS on the robot | From the host, in Idle |
-| Run defaults and Lock profile | Readings per contact point, dial graduations, default wheel count, logging | On the host (U20) | On the host |
+| Robot settings | Load cell calibration factor, reference tare value, capacity and latency. Encoder filter setting and latency. Motor run current and hold current. Chopper mode and SpreadCycle settings. Torque limit. Following error limit. Maximum dial speed and maximum acceleration. Wi-Fi credentials | NVS on the robot | From the host, in Idle or Aborted |
+| Run defaults and Lock profile | Readings per contact point, dial graduations, default wheel count, logging. Measurement feed rate, rapid speed and acceleration | On the host (U20) | On the host |
 | This run | The full copy of the lock profile and run defaults, and the trial combinations | Sent with Start. Saved with the run's data in the robot's flash file system | At Start |
 | During run | The settings that U13 lets you change in the middle of a run | With the run's data. Each change is logged | In Held |
 | After run | Analysis settings | On the host | On the host |
@@ -717,6 +718,28 @@ FluidNC handles the pin map the other way: "There is no need to compile the firm
 The Nano ESP32's NVS partition is 20 kB ([partition table](https://github.com/espressif/arduino-esp32/blob/master/tools/partitions/app3M_fat9M_fact512k_16MB.csv)).
 
 The settings with no default are listed in Unknown inputs, premortem and next steps.
+
+### Speeds and accelerations (28 Nov)
+
+The speeds are set in two layers, as on a 3D printer. Stuart asked for this on 28 Nov: "Make these speeds and accelerations adjustable in settings. Won't be used often but should be adjustable like a 3d printer and savable to a profile". The values and the reasons for them are in the [dial speeds document](https://claude.ai/artifact/PdmwYNfszf2C1TBCoD49bp).
+
+| Setting | Key | Unit | Layer | Value until you change it |
+| --- | --- | --- | --- | --- |
+| Maximum dial speed | `max_speed_mrps` | 0.001 rev/s | Robot setting (machine limit) | 4000, which is 4 rev/s |
+| Maximum acceleration | `max_accel_mrps2` | 0.001 rev/s² | Robot setting (machine limit) | 32000, which is 32 rev/s² |
+| Measurement feed rate | `feed_mnps` | 0.001 number/s | Lock profile | None. Start is refused without it |
+| Rapid speed | `rapid_mrps` | 0.001 rev/s | Lock profile | Not set, which means Max |
+| Acceleration | `accel_mrps2` | 0.001 rev/s² | Lock profile | Not set, which means the ¼-turn rule |
+
+- The two layers are Klipper's. Its machine limits `max_velocity` and `max_accel` are in the printer configuration, and the speed of each kind of move is in a profile ([dial speeds document](https://claude.ai/artifact/PdmwYNfszf2C1TBCoD49bp), Settings).
+- The machine limits come from the robot's skipped-step test. Grbl's manual describes the same test for its maximum rate: "You'll know you've hit the max rate threshold when your steppers stall", then "Enter a setting a 10-20% below this value" ([Grbl settings](https://github.com/gnea/grbl/blob/master/doc/markdown/settings.md)). Until the test has run the limits are 4 rev/s and 32 rev/s² (dial speeds document).
+- Start is refused when a profile value is above a machine limit. The `ack` names the setting, for example `over_limit:rapid_mrps` (dial speeds document, Settings). A manual move faster than the maximum dial speed is refused with `too_fast`.
+- Rapid speed not set means Max. A CNC controller's rapid rate is the machine's maximum and not a value in the program. Grbl: "This max rate setting also sets the G0 seek rates" (Grbl settings). LinuxCNC: "The MAX_VELOCITY setting in the INI file [TRAJ] section defines the maximum rapid traverse rate" ([LinuxCNC G-code](https://linuxcnc.org/docs/html/gcode/g-code.html)).
+- Max is limited by the motor's torque (dial speeds document, Torque-limited speed). This step uses that document's value for a run that has logged no running torque yet: 2.4 rev/s, or the maximum dial speed if that is lower. Following the logged torque is a later step.
+- Acceleration not set follows the rapid speed, so that a fast move slows down over its last ¼ turn: acceleration = speed² ÷ (2 × ¼ turn). That is 11.5 rev/s² at 2.4 rev/s (dial speeds document, Acceleration). It is never above the maximum acceleration.
+- The three profile values were robot settings before. `reset_mrps` is now `rapid_mrps`, after the CNC term rapid traverse, and `accel_sps2` is now `accel_mrps2`, in the unit of its limit.
+- The robot keeps the profile values in memory only. The lock profile on the laptop stores them and sends them before Start.
+- The profile's other lengths (reversal zone, free-running line, extra lead, final-turn watch margin and speed, opening stop position) belong to procedure phases that are not written yet.
 
 ## Data logging
 
@@ -1210,8 +1233,8 @@ Some values are not known yet. Each stays a setting with no default, and the fir
 | Motor run current and hold current | Robot settings | The motor is rated 1.68 A (design document). The driver's maker advises a fan above 1.2 A (circuit board document). The first torque logs set the value, inside Trinamic's guideline (see SpreadCycle settings and motor current) |
 | Chopper mode, SpreadCycle settings and tuning move | Robot settings | The first torque logs (see StealthChop automatic tuning and speed). SpreadCycle settings start at the driver's defaults and are tuned by application note AN001 |
 | Torque limit | Robot setting | R11 in the design document: "start at 2× measured running torque", well below 0.575 N·m |
-| Following error limit | Robot setting | Above the floor in Following error: about 2.2° at the measurement feed rate and 2.6° to 3.4° at the reset speed. Test T9 measures the drive windup and gripper play |
-| Reset speed upper bound | Robot setting | The first torque logs: peak torque of a deliberate hard stop at rising speeds |
+| Following error limit | Robot setting | Above the floor in Following error: about 2.2° at the measurement feed rate and 2.6° to 3.4° at 1 rev/s. It grows with the rapid speed (see Following error). Test T9 measures the drive windup and gripper play |
+| Maximum dial speed and maximum acceleration | Robot settings, 4 rev/s and 32 rev/s² until tested | The robot's skipped-step test, then a value below it. The fault-impact ceiling comes from the gripper's calculated stiffness ([dial speeds document](https://claude.ai/artifact/PdmwYNfszf2C1TBCoD49bp)) |
 | Reading rejection thresholds | Run defaults, sent with Start | Bench tests T3, repeatability, and T4, contact slope |
 | Stop rise of a reading | Run default, sent with Start. Starting value 2 mN·m (see What ends a reading) | Bench tests T3, repeatability, and T5, drag ripple |
 | Timeouts, sample age limits and repeat counts | Robot settings. The task watchdog timeout and the I²C timeout are firmware constants | Set at implementation, from measured task, read and move times |
@@ -1249,7 +1272,7 @@ The order follows two bring-up procedures for motor controllers.
 2. Bring-up firmware, motor unplugged: the board runs, reports its firmware version, and answers over USB and then over Wi-Fi. Then OTA update and the rollback test, which need only the bare board.
 3. Sensors: load cell samples at 80 per second and dial angle at 1,000 per second, logged to the host.
 4. Stops and faults: Abort, the hardware Stop button and each fault, with the driver's enable line checked.
-5. Motion: jog, then moves at the reset speed and at the measurement feed rate. Step count and step timing checks. SpreadCycle tuning by AN001, if the torque logs choose that mode.
+5. Motion: jog, then moves at the rapid speed and at the measurement feed rate. Step count and step timing checks. SpreadCycle tuning by AN001, if the torque logs choose that mode.
 6. Readings on the Sparrows practice vault. Tests T3, T4 and T9 supply the unknown inputs.
 7. The procedure phases. OTA update moved from here to step 2 on 28 Nov: you asked why it waited until the end, and nothing in it needs the motor, the sensors or the circuit board.
 
@@ -1543,3 +1566,5 @@ Every link used in this document, by group. The Sparrows practice vault manual i
 - [OctoPrint, virtual printer](https://docs.octoprint.org/en/master/development/virtual_printer.html)
 - [grblHAL core, system.c](https://github.com/grblHAL/core/blob/master/system.c), [alarms.c](https://github.com/grblHAL/core/blob/master/alarms.c), [errors.c](https://github.com/grblHAL/core/blob/master/errors.c)
 - [Grbl, system.c](https://github.com/gnea/grbl/blob/master/grbl/system.c)
+- [Dial speeds by stage](https://claude.ai/artifact/PdmwYNfszf2C1TBCoD49bp)
+- [LinuxCNC, G-codes](https://linuxcnc.org/docs/html/gcode/g-code.html)

@@ -199,6 +199,20 @@ def stop_button(r):
     assert r.wait(lambda m: m["t"] == "sim", 2, "reply")["ok"] is False
 
 
+def speed_limits(r):
+    """In Idle: a profile speed above a machine limit refuses Start."""
+    limits = {m["k"]: m["v"] for m in r.msgs
+              if m["t"] == "set" and m["k"].startswith("max_")}
+    assert limits == {"max_speed_mrps": 4000, "max_accel_mrps2": 32000}, limits
+    for key, value in [("rapid_mrps", 4001), ("accel_mrps2", 32001)]:
+        r.cmd("set", k=key, v=value)
+        r.send({"t": "cmd", "id": 9000, "op": "start"})
+        ack = r.wait(lambda m: m["t"] == "ack" and m["id"] == 9000, 2, "ack")
+        assert not ack["ok"] and ack["why"] == "over_limit:" + key, ack
+        r.msgs.remove(ack)
+        r.cmd("unset", k=key)
+
+
 def main():
     sim = sys.argv[1]
     with socket.socket() as s:  # a free port
@@ -214,14 +228,17 @@ def main():
         assert {"angle", "load"} <= set(hello["sensors"]), hello
         r.wait_state("Idle", 3)
         wifi_setup(r, port)
+        # The lock profile. Rapid speed and acceleration stay at "Max".
         for key, value in [("grad", 100), ("n_read", 3), ("cr_mid_mnum", 15000),
-                           ("cr_span_mnum", 7000), ("rd_stop_unm", 2000)]:
+                           ("cr_span_mnum", 7000), ("rd_stop_unm", 2000),
+                           ("feed_mnps", 1000)]:
             r.cmd("set", k=key, v=value)
 
         # Manual mode: Stop, mode change, Reset, Start, then the dial position.
         r.cmd("stop"); r.wait_state("Stopped", 2)
         r.cmd("mode", mode="manual")
         r.cmd("reset"); r.wait_state("Idle", 3)
+        speed_limits(r)
         r.cmd("start"); r.wait_state("Execute", 3)
         # With the driver enabled, Wi-Fi setup is unavailable (state 0).
         r.rpc(0x02)
