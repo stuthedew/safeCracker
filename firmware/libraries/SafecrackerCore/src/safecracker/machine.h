@@ -51,7 +51,11 @@ struct NetworkInfo {
 // Fixed by the design documents.
 constexpr int64_t kHeartbeatTimeoutUs = 500000;  // host heartbeat timeout
 constexpr int64_t kHoldToRunUs = 500000;         // hold-to-run timeout
-constexpr int64_t kDriverPollUs = 1000000;       // driver status poll, 1 s
+// Rapid speed when the profile leaves it at "Max" and the run has logged no
+// running torque yet: the motor then has twice the heaviest running torque
+// FF-L-2937 allows (dial speeds document, "Torque-limited speed").
+constexpr int32_t kRapidBeforeTorqueLogMrps = 2400;
+constexpr int64_t kDriverPollUs = 1000000;  // driver status poll, 1 s
 // Not fixed by a source (my judgment): 250 ms of load cell samples in the
 // self-test, 80 samples (1 s) for the tare, 3 repeats of a rejected reading
 // before the robot holds and asks, and 10 s of samples for `resend`.
@@ -180,8 +184,16 @@ class Machine : public FaultSink {
   const char* cmdDial(const Message& m);
   const char* cmdJog(const Message& m, int64_t now, Status& s);
   const char* cmdGotoOrRead(const Message& m, Status& s);
-  uint32_t resetMHz() const;
-  bool startAllowed(Key& missing, const char*& why) const;
+  // Why Start is refused. With a key, the reason sent is `why:name`.
+  struct StartRefusal {
+    const char* why = nullptr;
+    Key key = Key::Count;
+  };
+  bool startAllowed(StartRefusal& r) const;
+  bool speedsAllowed(StartRefusal& r) const;
+  uint32_t maxSpeedMHz() const;
+  uint32_t rapidMHz() const;
+  uint32_t accelSps2() const;
 
   // State activities
   void tickResetting(int64_t now);

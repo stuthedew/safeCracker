@@ -17,8 +17,8 @@ TEST(Settings, UnknownInputsHaveNoDefault) {
   // F20: values the design does not know read as not set.
   for (Key k : {Key::LcCountsPerMnm, Key::LcRefTare, Key::RunCurrentMa,
                 Key::HoldCurrentMa, Key::Chopper, Key::TorqueLimitUnm,
-                Key::FerrLimitMdeg, Key::FeedMnps, Key::ResetSpeedMrps,
-                Key::Graduations, Key::ReadStopUnm}) {
+                Key::FerrLimitMdeg, Key::FeedMnps, Key::RapidMrps,
+                Key::AccelMrps2, Key::Graduations, Key::ReadStopUnm}) {
     EXPECT_FALSE(s.isSet(k)) << safecracker::Settings::def(k).name;
   }
   // Defaults the design fixes.
@@ -26,6 +26,13 @@ TEST(Settings, UnknownInputsHaveNoDefault) {
   EXPECT_EQ(s.get(Key::EncLatencyUs), 2200);
   EXPECT_EQ(s.get(Key::ScToff), -1);  // -1 keeps the driver's own default
   EXPECT_EQ(s.get(Key::AutoResume), 0);
+  // Machine limits before the skipped-step test (dial speeds document).
+  EXPECT_EQ(s.get(Key::MaxSpeedMrps), 4000);
+  EXPECT_EQ(s.get(Key::MaxAccelMrps2), 32000);
+  EXPECT_EQ(safecracker::Settings::def(Key::MaxSpeedMrps).layer,
+            safecracker::Layer::Robot);
+  EXPECT_EQ(safecracker::Settings::def(Key::RapidMrps).layer,
+            safecracker::Layer::Run);
 }
 
 TEST(Settings, NamesFitTheNvsKeyLimitAndAreUnique) {
@@ -68,10 +75,10 @@ TEST(Settings, PersistAcrossRestartAndUnsetRemoves) {
 TEST(Settings, RequireNamesTheFirstMissingKey) {
   safecracker::Settings s;
   ASSERT_EQ(s.set(Key::FeedMnps, 1000), safecracker::Status::Ok);
-  const Key keys[] = {Key::FeedMnps, Key::AccelSps2, Key::Chopper};
+  const Key keys[] = {Key::FeedMnps, Key::AccelMrps2, Key::Chopper};
   Key missing = Key::Count;
   EXPECT_FALSE(s.require(keys, 3, missing));
-  EXPECT_EQ(missing, Key::AccelSps2);
+  EXPECT_EQ(missing, Key::AccelMrps2);
 }
 
 // A reading with a known contact point: flat, then a rise, with noise.

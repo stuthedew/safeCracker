@@ -12,15 +12,15 @@ namespace {
 
 int64_t iabs(int64_t v) { return v < 0 ? -v : v; }
 
+// What the driver's registers are written from.
+const Key kDriverKeys[] = {Key::RunCurrentMa, Key::HoldCurrentMa, Key::Chopper};
 // Settings every enable of the driver needs: the protections and the motion
 // values. None has a default (F20).
-const Key kRobotKeys[] = {
-    Key::LcCountsPerMnm, Key::LcRefTare,    Key::LcTareTol,
-    Key::StepSign,       Key::DialSign,     Key::RunCurrentMa,
-    Key::HoldCurrentMa,  Key::Chopper,      Key::TorqueLimitUnm,
-    Key::FerrLimitMdeg,  Key::FeedMnps,     Key::ResetSpeedMrps,
-    Key::AccelSps2,      Key::LcBadMax,     Key::LcAgeMs,
-    Key::EncAgeMs,       Key::MoveMarginMs, Key::Graduations,
+const Key kEnableKeys[] = {
+    Key::LcCountsPerMnm, Key::LcRefTare,     Key::LcTareTol,     Key::StepSign,
+    Key::DialSign,       Key::RunCurrentMa,  Key::HoldCurrentMa, Key::Chopper,
+    Key::TorqueLimitUnm, Key::FerrLimitMdeg, Key::LcBadMax,      Key::LcAgeMs,
+    Key::EncAgeMs,       Key::MoveMarginMs,  Key::Graduations,   Key::FeedMnps,
 };
 // Added for a run (Production mode).
 const Key kRunKeys[] = {
@@ -199,27 +199,53 @@ void Machine::fail(Fault f) {
   abortWith(faultBit(f));
 }
 
-bool Machine::startAllowed(Key& missing, const char*& why) const {
-  why = startHold_;
-  if (why != nullptr) {
-    return false;  // an update is being written or awaits confirmation
+// A speed of the lock profile above a machine limit refuses Start, as
+// too_fast refuses a manual move (dial speeds document, "Settings").
+bool Machine::speedsAllowed(StartRefusal& r) const {
+  SAFECRACKER_ASSERT(settings_.isSet(Key::FeedMnps));
+  r.why = "over_limit";
+  if (feedMHz(settings_.get(Key::FeedMnps)) > maxSpeedMHz()) {
+    r.key = Key::FeedMnps;
+  } else if (settings_.isSet(Key::RapidMrps) &&
+             settings_.get(Key::RapidMrps) > settings_.get(Key::MaxSpeedMrps)) {
+    r.key = Key::RapidMrps;
+  } else if (settings_.isSet(Key::AccelMrps2) &&
+             settings_.get(Key::AccelMrps2) >
+                 settings_.get(Key::MaxAccelMrps2)) {
+    r.key = Key::AccelMrps2;
+  } else {
+    r.why = nullptr;
   }
-  if (!settings_.require(kRobotKeys, sizeof(kRobotKeys) / sizeof(kRobotKeys[0]),
-                         missing)) {
+  return r.why == nullptr;
+}
+
+bool Machine::startAllowed(StartRefusal& r) const {
+  r = StartRefusal{};
+  if (startHold_ != nullptr) {
+    r.why = startHold_;  // an update is being written or awaits confirmation
+    return false;
+  }
+  r.why = "not_set";
+  if (!settings_.require(kEnableKeys,
+                         sizeof(kEnableKeys) / sizeof(kEnableKeys[0]), r.key)) {
+    return false;
+  }
+  if (mode_ == UnitMode::Production &&
+      !settings_.require(kRunKeys, sizeof(kRunKeys) / sizeof(kRunKeys[0]),
+                         r.key)) {
+    return false;
+  }
+  if (!speedsAllowed(r)) {
     return false;
   }
   if (mode_ == UnitMode::Production) {
-    if (!settings_.require(kRunKeys, sizeof(kRunKeys) / sizeof(kRunKeys[0]),
-                           missing)) {
-      return false;
-    }
     if (!zeroSet_) {
-      why = "dial_position_not_set";
+      r.why = "dial_position_not_set";
       return false;
     }
     // A stop rise below one load cell count could never be reached.
     if (unmToCounts(settings_.get(Key::ReadStopUnm)) < 1) {
-      why = "stop_too_small";
+      r.why = "stop_too_small";
       return false;
     }
   }
@@ -246,14 +272,14 @@ void Machine::command(Command c, uint32_t id, bool fromHost) {
     return;
   }
   if (c == Command::Start) {
-    Key missing = Key::Count;
-    const char* why = nullptr;
-    if (!startAllowed(missing, why)) {
+    StartRefusal r;
+    if (!startAllowed(r)) {
       char text[40];
-      if (why == nullptr) {
-        const int n = snprintf(text, sizeof(text), "not_set:%s",
-                               Settings::def(missing).name);
-        why = (n > 0 && n < static_cast<int>(sizeof(text))) ? text : "not_set";
+      const char* why = r.why;
+      if (r.key != Key::Count) {  // the reason names the setting
+        const int n = snprintf(text, sizeof(text), "%s:%s", r.why,
+                               Settings::def(r.key).name);
+        why = (n > 0 && n < static_cast<int>(sizeof(text))) ? text : r.why;
       }
       if (fromHost) {
         out_.ack(id, false, why);
@@ -332,7 +358,7 @@ Status Machine::beginMove(MoveKind kind, uint32_t id, int32_t deltaMdeg,
       static_cast<int32_t>((num + (num >= 0 ? 180000 : -180000)) / 360000);
   const int32_t dir = deltaMdeg > 0 ? 1 : (deltaMdeg < 0 ? -1 : 0);
   const uint32_t feed = feedMHz(settings_.get(Key::FeedMnps));
-  const uint32_t accel = static_cast<uint32_t>(settings_.get(Key::AccelSps2));
+  const uint32_t accel = accelSps2();
 
   move_ = Move{};
   move_.kind = kind;
@@ -647,7 +673,7 @@ void Machine::tickProcedure(int64_t now) {
     case 0:  // go to the middle of the contact region
       s = beginMove(MoveKind::Goto, 0,
                     deltaToNumber(settings_.get(Key::CrMidMnum), 0, 0),
-                    resetMHz());
+                    rapidMHz());
       procStep_ = 1;
       break;
     case 1:
@@ -706,8 +732,8 @@ void Machine::tickClearing() {
 // Without the robot settings there is nothing to write yet.
 bool Machine::rewriteDriver() {
   Key missing = Key::Count;
-  if (!settings_.require(kRobotKeys, sizeof(kRobotKeys) / sizeof(kRobotKeys[0]),
-                         missing)) {
+  if (!settings_.require(
+          kDriverKeys, sizeof(kDriverKeys) / sizeof(kDriverKeys[0]), missing)) {
     return true;
   }
   DriverConfig dc{};
@@ -1109,10 +1135,44 @@ void Machine::reportUpdateStatus() {
   out_.updateStatus(lastSeq_, updateResultName(updateResult_), updateKeyId_);
 }
 
-uint32_t Machine::resetMHz() const {
-  const int64_t mHz = static_cast<int64_t>(settings_.get(Key::ResetSpeedMrps)) *
-                      cfg_.stepsPerRev;
+// Speeds are in thousandths of a step per second, as the HAL takes them.
+uint32_t Machine::maxSpeedMHz() const {
+  const int64_t mHz =
+      static_cast<int64_t>(settings_.get(Key::MaxSpeedMrps)) * cfg_.stepsPerRev;
   return mHz > UINT32_MAX ? UINT32_MAX : static_cast<uint32_t>(mHz);
+}
+
+// The rapid speed of the lock profile. Not set is "Max": the machine's
+// maximum, as a CNC controller's rapid rate is its maximum rate and not a
+// value in the program (Grbl: "This max rate setting also sets the G0 seek
+// rates"). The torque limit of the dial speeds document lowers it.
+uint32_t Machine::rapidMHz() const {
+  const int32_t max = settings_.get(Key::MaxSpeedMrps);
+  int32_t mrps = settings_.isSet(Key::RapidMrps) ? settings_.get(Key::RapidMrps)
+                                                 : kRapidBeforeTorqueLogMrps;
+  mrps = mrps > max ? max : mrps;
+  SAFECRACKER_ASSERT(mrps >= 1);  // both settings have a minimum of 1
+  const int64_t mHz = static_cast<int64_t>(mrps) * cfg_.stepsPerRev;
+  return mHz > UINT32_MAX ? UINT32_MAX : static_cast<uint32_t>(mHz);
+}
+
+// Acceleration in steps/s2. Not set, a move at the rapid speed slows down
+// over its last quarter turn: a = v x v / (2 x 0.25 rev) (US 4,905,490:
+// "linearly slower rotation within one-quarter turn of the requested
+// position"). Never above the machine limit.
+uint32_t Machine::accelSps2() const {
+  const int64_t spr = cfg_.stepsPerRev;
+  SAFECRACKER_ASSERT(spr > 0);  // a divisor below
+  const int64_t max = settings_.get(Key::MaxAccelMrps2) * spr / 1000;
+  int64_t a = 0;
+  if (settings_.isSet(Key::AccelMrps2)) {
+    a = settings_.get(Key::AccelMrps2) * spr / 1000;
+  } else {
+    const int64_t v = rapidMHz() / 1000;  // steps/s
+    a = v * v * 2 / spr;
+  }
+  a = a > max ? max : a;
+  return a < 1 ? 1 : static_cast<uint32_t>(a);
 }
 
 // cmdDial, cmdJog and cmdGotoOrRead return the reason the command is
@@ -1133,7 +1193,7 @@ const char* Machine::cmdJog(const Message& m, int64_t now, Status& s) {
   SAFECRACKER_ASSERT(m.dir == 1 || m.dir == -1);
   const uint32_t speed =
       m.mnps > 0 ? feedMHz(m.mnps) : feedMHz(settings_.get(Key::FeedMnps));
-  if (speed > resetMHz()) {
+  if (speed > maxSpeedMHz()) {
     return "too_fast";
   }
   s = beginMove(MoveKind::Jog, m.id, m.dir * settings_.get(Key::DialSign),
@@ -1152,7 +1212,7 @@ const char* Machine::cmdGotoOrRead(const Message& m, Status& s) {
   }
   if (m.op == Op::Goto) {
     s = beginMove(MoveKind::Goto, m.id, deltaToNumber(m.toMnum, m.dir, m.turns),
-                  resetMHz());
+                  rapidMHz());
     return nullptr;
   }
   if (m.stopUnm == 0 && !settings_.isSet(Key::ReadStopUnm)) {
@@ -1160,7 +1220,7 @@ const char* Machine::cmdGotoOrRead(const Message& m, Status& s) {
   }
   const uint32_t speed =
       m.mnps > 0 ? feedMHz(m.mnps) : feedMHz(settings_.get(Key::FeedMnps));
-  if (speed > resetMHz()) {
+  if (speed > maxSpeedMHz()) {
     return "too_fast";
   }
   const int32_t stopCounts =

@@ -197,6 +197,115 @@ TEST(Manual, JogStopsWhenTheButtonIsReleased) {
   EXPECT_EQ(r.lastWhy, "too_fast");
 }
 
+// Speeds: two machine limits in the robot settings, and the speeds of the
+// lock profile in the run settings (dial speeds document, "Settings").
+struct SpeedRig : Rig {
+  // Idle in Manual mode, with the settings of a run but no speeds.
+  void toManualIdle() {
+    toIdle();
+    ASSERT_TRUE(cmd("\"op\":\"set\",\"k\":\"grad\",\"v\":100"));
+    ASSERT_TRUE(cmd("\"op\":\"stop\""));
+    ASSERT_TRUE(w().runUntil(State::Stopped, 1000));
+    ASSERT_TRUE(cmd("\"op\":\"mode\",\"mode\":\"manual\""));
+    ASSERT_TRUE(cmd("\"op\":\"reset\""));
+    ASSERT_TRUE(w().runUntil(State::Idle, 2000));
+  }
+  bool set(const char* key, int value) {
+    return cmd(std::string("\"op\":\"set\",\"k\":\"") + key +
+               "\",\"v\":" + std::to_string(value));
+  }
+  // Starts, sets the dial position and commands a move of half a turn.
+  void startAndGoto() {
+    ASSERT_TRUE(cmd("\"op\":\"start\"")) << lastWhy;
+    ASSERT_TRUE(w().runUntil(State::Execute, 3000));
+    ASSERT_TRUE(cmd("\"op\":\"dial\",\"n\":0"));
+    ASSERT_TRUE(cmd("\"op\":\"goto\",\"to\":50,\"dir\":1"));
+    keepAlive(600);  // past the reversal zone, at the speed of the move
+  }
+};
+
+TEST(Speeds, StartNeedsTheMeasurementFeedRate) {
+  SpeedRig r;
+  r.toManualIdle();
+  EXPECT_FALSE(r.cmd("\"op\":\"start\""));
+  EXPECT_EQ(r.lastWhy, "not_set:feed_mnps");
+  ASSERT_TRUE(r.set("feed_mnps", 1000));
+  EXPECT_TRUE(r.cmd("\"op\":\"start\"")) << r.lastWhy;
+}
+
+TEST(Speeds, StartIsRefusedAboveAMachineLimit) {
+  SpeedRig r;
+  r.toManualIdle();
+  ASSERT_TRUE(r.set("max_speed_mrps", 2000));
+  ASSERT_TRUE(r.set("max_accel_mrps2", 8000));
+  ASSERT_TRUE(r.set("feed_mnps", 200001));  // 2.00001 rev/s on 100 numbers
+  EXPECT_FALSE(r.cmd("\"op\":\"start\""));
+  EXPECT_EQ(r.lastWhy, "over_limit:feed_mnps");
+  ASSERT_TRUE(r.set("feed_mnps", 1000));
+  ASSERT_TRUE(r.set("rapid_mrps", 2001));
+  EXPECT_FALSE(r.cmd("\"op\":\"start\""));
+  EXPECT_EQ(r.lastWhy, "over_limit:rapid_mrps");
+  ASSERT_TRUE(r.set("rapid_mrps", 2000));  // at the limit is allowed
+  ASSERT_TRUE(r.set("accel_mrps2", 8001));
+  EXPECT_FALSE(r.cmd("\"op\":\"start\""));
+  EXPECT_EQ(r.lastWhy, "over_limit:accel_mrps2");
+  ASSERT_TRUE(r.set("accel_mrps2", 8000));
+  EXPECT_TRUE(r.cmd("\"op\":\"start\"")) << r.lastWhy;
+  EXPECT_EQ(r.m().state(), State::Starting);
+}
+
+TEST(Speeds, ASetRapidSpeedAndAccelerationAreUsed) {
+  SpeedRig r;
+  r.toManualIdle();
+  ASSERT_TRUE(r.set("feed_mnps", 1000));
+  ASSERT_TRUE(r.set("rapid_mrps", 1500));
+  ASSERT_TRUE(r.set("accel_mrps2", 5000));
+  r.startAndGoto();
+  EXPECT_DOUBLE_EQ(r.w().stepper.speedSps(), 1.5 * 3200);
+  EXPECT_DOUBLE_EQ(r.w().stepper.accelSps2(), 5.0 * 3200);
+}
+
+// Rapid speed not set is "Max". Until the run has logged a running torque
+// that is 2.4 rev/s, and the acceleration stops the move in a quarter turn.
+TEST(Speeds, NotSetMeansMaxAndTheQuarterTurnRule) {
+  SpeedRig r;
+  r.toManualIdle();
+  ASSERT_TRUE(r.set("feed_mnps", 1000));
+  r.startAndGoto();
+  EXPECT_DOUBLE_EQ(r.w().stepper.speedSps(), 2.4 * 3200);
+  EXPECT_DOUBLE_EQ(r.w().stepper.accelSps2(), 11.52 * 3200);
+  r.keepAlive(1000);
+  EXPECT_EQ(r.m().state(), State::Execute);  // no following error fault
+  JsonDocument d;
+  ASSERT_TRUE(r.last("done", nullptr, d));
+  EXPECT_STREQ(d["why"], "target");
+}
+
+TEST(Speeds, MaxIsNeverAboveTheMachineLimits) {
+  SpeedRig r;
+  r.toManualIdle();
+  ASSERT_TRUE(r.set("max_speed_mrps", 2000));
+  ASSERT_TRUE(r.set("max_accel_mrps2", 6000));
+  ASSERT_TRUE(r.set("feed_mnps", 1000));
+  r.startAndGoto();
+  EXPECT_DOUBLE_EQ(r.w().stepper.speedSps(), 2.0 * 3200);
+  EXPECT_DOUBLE_EQ(r.w().stepper.accelSps2(), 6.0 * 3200);  // rule: 8 rev/s2
+}
+
+TEST(Speeds, AManualMoveAboveTheMaximumDialSpeedIsRefused) {
+  SpeedRig r;
+  r.toManualIdle();
+  ASSERT_TRUE(r.set("max_speed_mrps", 1000));
+  ASSERT_TRUE(r.set("feed_mnps", 1000));
+  ASSERT_TRUE(r.cmd("\"op\":\"start\"")) << r.lastWhy;
+  ASSERT_TRUE(r.w().runUntil(State::Execute, 3000));
+  EXPECT_TRUE(r.cmd("\"op\":\"jog\",\"dir\":1,\"nps\":100"));  // 1 rev/s
+  r.keepAlive(1500);  // the jog ends when it is not repeated
+  ASSERT_FALSE(r.w().stepper.isRunning());
+  EXPECT_FALSE(r.cmd("\"op\":\"jog\",\"dir\":1,\"nps\":101"));
+  EXPECT_EQ(r.lastWhy, "too_fast");
+}
+
 TEST(Manual, HostHeartbeatTimeoutStopsHostCommandedMotion) {
   Rig r;
   r.toManualExecute();

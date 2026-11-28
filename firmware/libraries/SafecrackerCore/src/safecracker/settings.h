@@ -33,11 +33,10 @@ enum class Key : uint8_t {
   ScHend,
   TorqueLimitUnm,
   FerrLimitMdeg,  // following error limit
-  FeedMnps,       // measurement feed rate
-  ResetSpeedMrps,
-  AccelSps2,
-  LcBadMax,  // consecutive bad samples that make a fault
-  LcAgeMs,   // newest load cell sample older than this is a fault
+  MaxSpeedMrps,   // machine limit: maximum dial speed
+  MaxAccelMrps2,  // machine limit: maximum acceleration
+  LcBadMax,       // consecutive bad samples that make a fault
+  LcAgeMs,        // newest load cell sample older than this is a fault
   EncAgeMs,
   MoveMarginMs,   // motion timeout margin
   ResumeTolMdeg,  // dial angle tolerance when a held run resumes
@@ -48,6 +47,9 @@ enum class Key : uint8_t {
   CrMidMnum,    // middle of the contact region
   CrSpanMnum,   // farthest travel from the middle in one reading
   ReadStopUnm,  // torque rise above a reading's baseline that ends it
+  FeedMnps,     // measurement feed rate
+  RapidMrps,    // rapid speed; not set means the maximum
+  AccelMrps2,   // not set means the quarter-turn rule
   Count
 };
 constexpr size_t kKeyCount = static_cast<size_t>(Key::Count);

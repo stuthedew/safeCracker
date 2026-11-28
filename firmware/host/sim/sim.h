@@ -122,6 +122,8 @@ class SimStepper : public safecracker::StepperDriver {
     pos_ = next;
   }
   double position() const { return pos_; }
+  double speedSps() const { return speed_; }  // commanded, steps/s
+  double accelSps2() const { return accel_; }
 
   // The hardware Stop button: a latching button that opens the enable line
   // and the driver's motor supply. Without that supply the driver does not
@@ -489,10 +491,9 @@ inline void presetSettings(MemStore& store) {
       {"dial_sign", 1},          {"run_cur_ma", 900},
       {"hold_cur_ma", 450},      {"chopper", 0},
       {"torque_lim_unm", 60000}, {"ferr_lim_mdeg", 3400},
-      {"feed_mnps", 1000},       {"reset_mrps", 1000},
-      {"accel_sps2", 6400},      {"lc_bad_max", 3},
-      {"lc_age_ms", 50},         {"enc_age_ms", 10},
-      {"move_margin_ms", 2000},  {"resume_tol_mdeg", 500},
+      {"lc_bad_max", 3},         {"lc_age_ms", 50},
+      {"enc_age_ms", 10},        {"move_margin_ms", 2000},
+      {"resume_tol_mdeg", 500},
   };
 }
 
