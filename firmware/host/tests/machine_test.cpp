@@ -661,6 +661,39 @@ TEST(Faults, ADriverThatRefusesItsSettingsIsItsOwnFault) {
   EXPECT_TRUE(r.w().runUntil(State::Stopped, 100));
 }
 
+// The step pulse generator is not the driver's UART: a generator that did
+// not start, or that refuses a move or a speed, has its own fault.
+TEST(Faults, AStepGeneratorThatDidNotStartIsItsOwnFault) {
+  Rig r;
+  r.toManualExecute();
+  ASSERT_TRUE(r.cmd("\"op\":\"stop\""));
+  ASSERT_TRUE(r.w().runUntil(State::Stopped, 1000));
+  ASSERT_TRUE(r.cmd("\"op\":\"reset\""));
+  ASSERT_TRUE(r.w().runUntil(State::Idle, 2000));
+  r.w().stepper.enableResult = safecracker::Status::IoError;
+  EXPECT_TRUE(r.cmd("\"op\":\"start\""));
+  expectAborted(r, Fault::StepGenerator);
+}
+
+TEST(Faults, AStepGeneratorThatRefusesAMoveOrASpeed) {
+  {
+    Rig r;  // the first move of the procedure
+    r.toProductionIdle();
+    r.w().stepper.moveResult = safecracker::Status::IoError;
+    EXPECT_TRUE(r.cmd("\"op\":\"start\"")) << r.lastWhy;
+    ASSERT_TRUE(r.w().runUntil(State::Aborted, 5000));  // after the tare
+    expectAborted(r, Fault::StepGenerator);
+  }
+  {
+    Rig r;  // the speed of the move, at the end of the reversal zone
+    r.toManualExecute();
+    ASSERT_TRUE(r.cmd("\"op\":\"goto\",\"to\":50,\"dir\":1"));
+    r.w().stepper.speedResult = safecracker::Status::IoError;
+    r.keepAlive(600);
+    expectAborted(r, Fault::StepGenerator);
+  }
+}
+
 TEST(Faults, DriverResetIsRewrittenInClearing) {
   Rig r;
   r.toManualExecute();

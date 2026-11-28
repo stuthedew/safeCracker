@@ -416,7 +416,7 @@ bool Machine::moveFinished(int64_t now) {
     move_.slowStart = false;
     const Status s = d_.stepper.setSpeedInMilliHz(move_.speedMHz);
     if (s != Status::Ok && s != Status::Latched) {
-      fail(Fault::DriverComm);
+      fail(Fault::StepGenerator);
       return false;
     }
   }
@@ -569,8 +569,14 @@ Fault Machine::enableDriver() {
   if (configured != Status::Ok) {
     return configureFault(configured);
   }
-  if (d_.stepper.enable() != Status::Ok) {
-    return silentDriverFault();
+  // The configuration was just confirmed over UART, so the driver answers.
+  // A refused enable is the step pulse generator that did not start
+  // (docs/firmware/motor-driver.md, "What the tasks must do", item 1). A
+  // latch means another task raised a fault in between.
+  const Status enabled = d_.stepper.enable();
+  if (enabled != Status::Ok) {
+    return enabled == Status::Latched ? silentDriverFault()
+                                      : Fault::StepGenerator;
   }
   d_.sampler.syncFollowing();
   lastDriverPollUs_ = d_.clock.nowUs();
@@ -726,8 +732,10 @@ void Machine::tickProcedure(int64_t now) {
       procStep_ = 0;
       break;
   }
+  // The driver check before the move has passed (a failed check has left
+  // Execute), so what refused the move is the step pulse generator.
   if (s != Status::Ok && state_ == State::Execute) {
-    fail(Fault::DriverComm);
+    fail(Fault::StepGenerator);
   }
 }
 
@@ -992,7 +1000,7 @@ void Machine::slowRapidMove() {
   if (!move_.slowStart) {  // still in the reversal zone: applied at its end
     const Status st = d_.stepper.setSpeedInMilliHz(mHz);
     if (st != Status::Ok && st != Status::Latched) {
-      fail(Fault::DriverComm);
+      fail(Fault::StepGenerator);
       return;
     }
   }
