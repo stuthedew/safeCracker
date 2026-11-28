@@ -1081,7 +1081,8 @@ The firmware's logic is plain C++ that reaches hardware only through a hardware 
 | --- | --- | --- |
 | Core | State machine, procedure, fit, fault logic, settings, protocol | Robot and host |
 | HAL | Interfaces only: AngleSensor, LoadCellAdc, StepperDriver (F17), SampleLog, and interfaces for time, storage and the host link | Robot and host |
-| Target | ESP32 implementations of the HAL (AS5600, HX711, TMC2209 with FastAccelStepper, FramLog, NVS, LittleFS, Wi-Fi, USB) and the FreeRTOS tasks | Robot |
+| Devices (added 28 Nov) | The device drivers' own logic: register maps, message framing, checksums and conversions. Each driver implements a HAL interface and reaches its chip through a small transport interface | Robot and host |
+| Target | ESP32 implementations of the HAL (NVS, LittleFS, Wi-Fi, USB), the device drivers' transports on the Arduino core (I²C, SPI, UART, pins, FastAccelStepper) and the FreeRTOS tasks | Robot |
 | Simulation | Host implementations of the HAL: a simulated lock and dial, RamLog, files, a TCP socket | Host |
 
 Sources for the layering:
@@ -1091,7 +1092,7 @@ Sources for the layering:
 - FluidNC lists "Hardware abstraction for machine features like spindles, motors, and stepper drivers" in its architecture ([FluidNC](https://github.com/bdring/FluidNC)) and builds its source for Windows, macOS and Linux hosts ([platformio.ini](https://github.com/bdring/FluidNC/blob/main/platformio.ini)).
 - Espressif: "A large number of ESP-IDF components depend on chip-specific hardware. These hardware dependencies must be mocked or simulated when running on host" ([ESP-IDF host apps](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-guides/host-apps.html)).
 
-Core code includes no Arduino, ESP-IDF or FreeRTOS header, so that it compiles on the host unchanged (my reasoning from the sources above). The tasks live in the Target layer and call the Core's event handlers (see Tasks and cores).
+Core code includes no Arduino, ESP-IDF or FreeRTOS header, so that it compiles on the host unchanged (my reasoning from the sources above). The Devices layer follows the same rule, so that each driver is tested on the host against a simulated chip before a board exists. That is the Espressif advice quoted above applied to drivers: their hardware dependencies are "mocked or simulated when running on host". The tasks live in the Target layer and call the Core's event handlers (see Tasks and cores).
 
 ### Test levels
 

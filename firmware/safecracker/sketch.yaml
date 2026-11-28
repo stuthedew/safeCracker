@@ -16,4 +16,5 @@ profiles:
       - ArduinoJson (7.4.2)
       - dir: ../libraries/Improv
       - dir: ../libraries/SafecrackerCore
+      - dir: ../libraries/SafecrackerDevices
 default_profile: nano_esp32
