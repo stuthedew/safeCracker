@@ -145,9 +145,10 @@ class OtaUpdate {
   // On every pass of the Communication task. While an image is received
   // this call does not return; the Procedure task carries on.
   // `updateAllowed` is the Machine's updateAllowed() as the Procedure task
-  // last saw it, and `procedureRan` says that task has made a full pass.
-  void service(bool wifiOnline, bool updateAllowed, bool procedureRan) {
-    confirmOrRollBack(wifiOnline, procedureRan);
+  // last saw it, and `tasksRan` says that the Procedure, Encoder and Load
+  // cell tasks have each made a full pass.
+  void service(bool wifiOnline, bool updateAllowed, bool tasksRan) {
+    confirmOrRollBack(wifiOnline, tasksRan);
     // The update service exists only while an update may begin. Outside
     // Idle, Stopped and Aborted its port is closed, so an invitation is not
     // kept for later.
@@ -170,11 +171,11 @@ class OtaUpdate {
     }
   }
 
-  void confirmOrRollBack(bool wifiOnline, bool procedureRan) {
+  void confirmOrRollBack(bool wifiOnline, bool tasksRan) {
     // "Every task has run": this call is the Communication task running,
     // and the Procedure task reports its first full pass. The Encoder and
     // Load cell tasks will report in when they exist.
-    const safecracker::UpdateChecks checks{settingsReadable_, procedureRan,
+    const safecracker::UpdateChecks checks{settingsReadable_, tasksRan,
                                            wifiOnline};
     const safecracker::UpdateVerdict verdict = guard_.tick(checks);
     if (verdict == safecracker::UpdateVerdict::Confirm) {

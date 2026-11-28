@@ -2,20 +2,30 @@
 // Design: docs/firmware-architecture.md. Build: firmware/README.md.
 //
 // This sketch is the Target layer. The logic is in the SafecrackerCore
-// library, which also builds for the host. Two FreeRTOS tasks run it
-// (target_tasks.h): the Procedure task owns the state machine, and the
-// Communication task serves USB and Wi-Fi. A stalled TCP client can hold
-// the Communication task for up to 10 s (NetworkClient::write retries 10
-// times with a 1 s wait each); the Procedure task does not wait for it. The
-// Encoder, Load cell and Storage tasks arrive with the device drivers.
+// library, which also builds for the host. Four FreeRTOS tasks run it
+// (target_tasks.h, target_sensors.h): the Encoder task reads the dial angle
+// every 1 ms, the Load cell task reads each load cell sample, the Procedure
+// task owns the state machine, and the Communication task serves USB and
+// Wi-Fi. A stalled TCP client can hold the Communication task for up to
+// 10 s (NetworkClient::write retries 10 times with a 1 s wait each); the
+// other tasks do not wait for it. The motor driver is still a stand-in, so
+// the robot cannot enable it; the Storage task arrives with run storage.
 #include <SafecrackerCore.h>
 #include <SafecrackerDevices.h>
+#include <Wire.h>
+#include <safecracker/devices/as5600.h>
+#include <safecracker/devices/fram.h>
+#include <safecracker/devices/hx711.h>
 #include <safecracker/devices/sample_ring.h>
 #include <safecracker/devices/tmc2209.h>
 
+#include "target_as5600.h"
 #include "target_bringup.h"
+#include "target_fram.h"
+#include "target_hx711.h"
 #include "target_net.h"
 #include "target_ota.h"
+#include "target_sensors.h"
 #include "target_tasks.h"
 
 #if __has_include("fw_version.h")
@@ -26,16 +36,17 @@
 
 namespace {
 
-// The sample ring in RAM, 512 slots, until the FRAM chip is connected with
-// the FreeRTOS tasks (docs/firmware/sample-log.md).
-constexpr uint32_t kLogSlots = 512;
-
 target::EspClock espClock;
-target::NoLock spinlock;  // the Sampler's: one task uses it until the sensor
-target::NoLock logLock;   // tasks exist, and so with the ring's lock
+target::SpinLock spinlock;  // the Sampler's
+// The sample ring's write lock. Two tasks write: the Load cell task
+// (samples) and the Procedure task (lines). A mutex and not a spinlock: an
+// append holds it for a whole SPI transfer (docs/firmware/sample-log.md,
+// "What the tasks must do").
+target::Mutex logLock;
 target::Mutex flashMutex;
 target::ProcedureCalls procedureCalls;
 target::OutboundLines outbound;
+target::SampleQueue sampleQueue;
 target::NvsStore store;
 target::NvsCredentials credentials;
 target::HostNames names;
@@ -43,13 +54,20 @@ target::UsbPort usb;
 target::EspWifi wifi;
 target::TcpServer tcp;
 target::NetworkWatch network;
-target::NoAngleSensor angleSensor;
-target::NoLoadCell loadCell;
+target::WireAs5600Bus angleBus(Wire);
+safecracker::As5600 angleSensor(angleBus);
+target::GpioHx711Pins loadCellPins;
+safecracker::Hx711 loadCell(loadCellPins);
 target::NoStepper stepper;
 safecracker::LinkSwitch links;
-uint8_t logBuffer[safecracker::kRingBase + kLogSlots * safecracker::kSlotBytes];
-safecracker::MemoryStore logStore(logBuffer, sizeof(logBuffer));
-safecracker::SampleRing sampleLog(logStore, logLock, "ram", false);
+// The sample ring: on the FRAM chip when one answers, in RAM otherwise.
+// setup() chooses.
+target::SpiFramBus framBus;
+safecracker::FramChip framChip(framBus);
+safecracker::FramLog framLog(framChip, logLock, target::ringId);
+target::RamRingStore ramStore;
+safecracker::SampleRing ramLog(ramStore, logLock, "ram", false);
+target::LogSwitch sampleLog(ramLog);
 safecracker::Sampler sampler(stepper, angleSensor, sampleLog, spinlock);
 safecracker::Machine machine(
     safecracker::Machine::Deps{espClock, stepper, angleSensor, loadCell,
@@ -64,6 +82,11 @@ safecracker::ImprovSerial wifiSetup(
                                     flashMutex, hostName},
     safecracker::DeviceInfo{"safeCracker", SAFECRACKER_FW_VERSION,
                             "Arduino Nano ESP32", hostName.name()});
+// A fault that a sensor task finds reaches the state machine through this,
+// which also wakes the Procedure task.
+target::FaultNotifier faultNotifier(machine);
+target::EncoderTask encoder(angleSensor, sampler);
+target::LoadCellTask loadCellReader(loadCell, sampler, sampleQueue);
 target::MachineCalls machineCalls(machine, procedureCalls, outbound);
 safecracker::UpdateGuard updateGuard(espClock, store);
 target::OtaUpdate otaUpdate(machineCalls, updateGuard, flashMutex);
@@ -76,15 +99,24 @@ std::atomic<bool> updateAllowed{false};
 
 StackType_t procedureStack[target::kTaskStackBytes];
 StackType_t communicationStack[target::kTaskStackBytes];
+StackType_t encoderStack[target::kTaskStackBytes];
+StackType_t loadCellStack[target::kTaskStackBytes];
 StaticTask_t procedureControl;
 StaticTask_t communicationControl;
-TaskHandle_t procedureHandle = nullptr;  // set before the other task exists
+StaticTask_t encoderControl;
+StaticTask_t loadCellControl;
+// Set before the Communication task exists, which reads them.
+TaskHandle_t procedureHandle = nullptr;
+TaskHandle_t encoderHandle = nullptr;
+TaskHandle_t loadCellHandle = nullptr;
 
 // For the on-target check of the tasks (firmware/README.md). In a build
 // with the core's debug level at Info it logs, every 10 s, the least stack
-// each task has had free, in bytes (portSTACK_TYPE is uint8_t here), and
-// how full the queue of lines for the host has been. An ordinary build
-// compiles it to nothing.
+// each task has had free, in bytes (portSTACK_TYPE is uint8_t here), how
+// full the queue of lines for the host has been, how many samples found the
+// queue to the state machine full, and the core the load cell's data-ready
+// interrupt runs on (-1 before the first one). An ordinary build compiles
+// it to nothing.
 void logTaskMargins() {
 #if ARDUHAL_LOG_LEVEL >= ARDUHAL_LOG_LEVEL_INFO
   static int64_t nextUs = 10000000;
@@ -93,28 +125,76 @@ void logTaskMargins() {
   }
   nextUs += 10000000;
   log_i(
-      "stack free: procedure %u, communication %u; queue: most %u of %u "
-      "bytes, %u lines dropped",
+      "stack free: procedure %u, communication %u, encoder %u, load cell %u; "
+      "queue: most %u of %u bytes, %u lines dropped; samples dropped %u; "
+      "data-ready interrupt on core %d",
       static_cast<unsigned>(uxTaskGetStackHighWaterMark(procedureHandle)),
       // nullptr is the calling task, the Communication task.
       static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)),
+      static_cast<unsigned>(uxTaskGetStackHighWaterMark(encoderHandle)),
+      static_cast<unsigned>(uxTaskGetStackHighWaterMark(loadCellHandle)),
       static_cast<unsigned>(outbound.highWater()),
       static_cast<unsigned>(safecracker::kOutboundQueueBytes),
-      static_cast<unsigned>(outbound.dropped()));
+      static_cast<unsigned>(outbound.dropped()),
+      static_cast<unsigned>(sampleQueue.dropped()),
+      loadCellReader.interruptCore());
 #endif
 }
 
-// Owns the state machine: runs one call from another task, then one tick.
-// tick() must run at least every 10 ms (machine.h); it runs every tick of
-// the scheduler, 1 ms (CONFIG_FREERTOS_HZ is 1000), as it ran every 1 ms in
-// the loop before the tasks existed.
+// Owns the state machine. Each pass waits for a call, a sample or a fault,
+// at most one tick of the scheduler, 1 ms (CONFIG_FREERTOS_HZ is 1000).
+// Then it runs the call that waits, takes the samples that wait, and runs
+// one tick of the state machine. tick() must run at least every 10 ms
+// (machine.h). A pass takes at most as many samples as the queue holds, so
+// a tick always follows.
 void procedureTask(void*) {
   for (;;) {
     procedureCalls.serve(1);
+    safecracker::Sample s{};
+    for (size_t n = 0; n < target::kSampleQueueLength && sampleQueue.take(s);
+         ++n) {
+      machine.onSample(s);
+    }
     machine.tick();
     updateAllowed.store(machine.updateAllowed());
     procedureRan.store(true);
   }
+}
+
+void encoderTask(void*) { encoder.run(); }
+void loadCellTask(void*) { loadCellReader.run(); }
+
+// Chooses the sample ring, before any task exists: the FRAM chip's when
+// the chip answers and its ring opens, the ring in RAM otherwise. A chip
+// whose ring has another layout is left as it is, because its records may
+// not be saved yet (docs/firmware/sample-log.md, Decisions).
+void openSampleLog() {
+  safecracker::RecoveryReport report{};
+  framBus.begin();
+  const safecracker::Status chip = framChip.begin();
+  const safecracker::Status ring = chip == safecracker::Status::Ok
+                                       ? framLog.open(report)
+                                       : safecracker::Status::IoError;
+  if (ring == safecracker::Status::Ok) {
+    sampleLog.use(framLog);
+  } else {
+    log_w("no FRAM ring (chip status %d, ring status %d): the ring is in RAM",
+          static_cast<int>(chip), static_cast<int>(ring));
+    report = safecracker::RecoveryReport{};
+    ramStore.begin();
+    if (!ramStore.inPsram()) {
+      log_w("no PSRAM block: the ring in RAM holds %u slots",
+            static_cast<unsigned>(target::kSmallRingSlots));
+    }
+    if (ramLog.open(report) != safecracker::Status::Ok) {
+      log_e("the sample ring did not open");  // every append is then refused
+    }
+  }
+  log_i("sample ring %s: %u slots, %u records, %u unsaved, formatted %d",
+        sampleLog.name(), static_cast<unsigned>(sampleLog.capacity()),
+        static_cast<unsigned>(report.records),
+        static_cast<unsigned>(report.unsaved),
+        static_cast<int>(report.formatted));
 }
 
 // Everything that can wait for a host. vTaskDelay(1) lets the idle task of
@@ -126,7 +206,11 @@ void communicationTask(void*) {
     wifiSetup.tick();
     (void)hostName.tick();
     network.service(wifi, tcp, machineCalls, hostName.name());
-    otaUpdate.service(wifi.online(), updateAllowed.load(), procedureRan.load());
+    // A new image is confirmed only when every task of this firmware has
+    // made a full pass (design, "Firmware update", step 6).
+    otaUpdate.service(
+        wifi.online(), updateAllowed.load(),
+        procedureRan.load() && encoder.ran() && loadCellReader.ran());
     outbound.drain();
     logTaskMargins();
     vTaskDelay(1);
@@ -165,8 +249,10 @@ void setup() {
   Serial.begin(115200);
   // Without the store every setting reads as not set.
   flashMutex.begin();
+  logLock.begin();
   procedureCalls.begin();
   outbound.begin();
+  sampleQueue.begin();
   const bool settingsReadable = store.begin();
   // Every link sits behind the queue of lines for the host. The first link
   // is the active one until a hello.
@@ -180,10 +266,16 @@ void setup() {
       reason == safecracker::ResetReason::Panic &&
       safecracker::assertPlace(assertRecord, place, sizeof(place));
   safecracker::clearAssert(assertRecord);
-  safecracker::RecoveryReport logReport{};
-  if (sampleLog.open(logReport) != safecracker::Status::Ok) {
-    log_e("the sample ring did not open");  // every append is then refused
+  openSampleLog();
+  // The sensors. Their tasks start at the end of setup().
+  target::waitForSensorPowerUp();
+  if (!angleBus.begin()) {
+    log_e("the I2C bus did not start");  // every angle read then fails
   }
+  loadCellPins.begin();
+  loadCell.restart();
+  // In place of the state machine itself, which its constructor put there.
+  sampler.setFaultSink(&faultNotifier);
   machine.begin(reason, asserted ? place : nullptr);
   otaUpdate.begin(settingsReadable);
   // A robot that cannot start Wi-Fi still answers over USB (F11: USB is the
@@ -205,6 +297,14 @@ void setup() {
       procedureTask, "procedure", target::kProcedurePriority,
       target::kProcedureCore, procedureStack, &procedureControl);
   procedureCalls.attach(procedureHandle);
+  sampleQueue.attach(procedureHandle);
+  faultNotifier.attach(procedureHandle);
+  encoderHandle =
+      target::startTask(encoderTask, "encoder", target::kEncoderPriority,
+                        target::kSensorCore, encoderStack, &encoderControl);
+  loadCellHandle =
+      target::startTask(loadCellTask, "load cell", target::kLoadCellPriority,
+                        target::kSensorCore, loadCellStack, &loadCellControl);
   (void)target::startTask(
       communicationTask, "communication", target::kCommunicationPriority,
       target::kCommunicationCore, communicationStack, &communicationControl);
