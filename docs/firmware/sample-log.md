@@ -105,10 +105,20 @@ Checked 28 Nov 2026, standards first, then analogs that agree with each other.
 | Stale data from an earlier lap | SQLite WAL: salt values that change at each checkpoint, so old frames fail; littlefs: revision counts compared "using sequence arithmetic" | Record numbers that never repeat, checked against the slot index. Agrees |
 | Recovery | SQLite WAL: frames up to the last valid commit count, later ones are ignored. LevelDB: skip a corrupt block | Newest complete record kept, an incomplete one cleared. Agrees |
 | Byte order and time | PX4 ULog: little-endian, `uint64_t` timestamps in µs since start | Little-endian; time in µs since start, 48 bits. Agrees; 48 bits covers 8.9 years |
+| Record size | PX4 ULog and ArduPilot write whole records with full timestamps. CCSDS 121.0-B-3 and Cleanflight Blackbox store changes, with a whole record at intervals, when room is short (researched by the Integration thread, firmware architecture, "Ring length") | Whole 32-byte records. Agrees with the first group; the 512 KB chip, then change-based records, if the ring proves short on the bench |
 | Self-describing format | PX4 ULog ("the format is self-describing"), ArduPilot FMT messages | Not self-describing: one version number. Acceptable for a buffer that only this firmware reads; the run files in flash, which the laptop reads, should be self-describing (sent to the Integration thread) |
 | Unknown format version | SQLite and LevelDB keep or skip what they do not understand | Refused, not wiped (fixed 28 Nov, see Decisions) |
 
-Manufacturer guidance on F-RAM data integrity beyond the datasheet, Infineon AN302 "F-RAM SPI read and write internal operation and data integrity", is behind a sign-in and was not read. The RAMXEED datasheet's write and power-off rules are followed.
+Manufacturer guidance beyond the datasheet: Infineon (Cypress) AN302, "F-RAM SPI Read and Write Internal Operation and Data Protection", Rev. *E, 2017 ([PDF](https://www.infineon.com/assets/row/public/documents/10/42/infineon-f-ram-tm-spi-read-and-write-internal-operation-and-data-protection-applicationnotes-en.pdf)). It is written for Cypress parts and marked obsolete; the chip here is RAMXEED's. Checked against the design 28 Nov:
+
+| AN302 says | Design | Result |
+| --- | --- | --- |
+| "Writes to the memory occur after each data byte is clocked-in"; with chip select raised "before the eighth clock of the data byte, the write operation is aborted" (pp. 2, 4) | The simulated chip cuts between bytes, each byte old or new | Agrees; same as the RAMXEED datasheet (p. 8) |
+| The write enable latch "is internally reset after the write cycle terminates" (p. 3) | WREN before every WRITE | Agrees. Cypress parts clear the latch after a write and RAMXEED parts keep it (p. 5); sending WREN each time works on both |
+| Hold chip select high "as VDD powers up and powers down", with a pull-up of "5 kΩ to 10 kΩ" (p. 1) | 10 kΩ pull-up on chip select | Agrees; on-target check 6 measures it |
+| "Not all microcontrollers will be HI-Z at voltages below their normal operating range"; then a reset chip and a tri-stateable buffer (a 1G126) keep chip select high (p. 2) | Not fitted | The remedy if on-target check 6 fails |
+
+No conflict between AN302 and the RAMXEED datasheet.
 
 ## What the tasks must do
 
@@ -169,6 +179,6 @@ Each needs the carrier board, or a bare Nano ESP32 with the Adafruit 4718 breako
 3. **Append time.** Time 1,000 appends with `esp_timer_get_time()`. Expect about 80 to 100 µs each.
 4. **Clock line.** D13 is also the Nano's built-in LED (`LED_BUILTIN = D13`, `variants/arduino_nano_nora/pins_arduino.h`), so the LED loads the SPI clock. Look at SCK at the chip with a scope at 8 MHz: clean edges, and no read-back failures over a 10-minute run of appends.
 5. **Power cut during appends.** Append samples at 80 per second (motor off) and cut all power (12 V and USB) 20 times. After each restart: `open()` returns Ok, `nextSeq()` is one above the last sequence number the host saw or one more, and no sequence number below it is missing from the ring.
-6. **Power-off sequence.** On a scope during a power cut: chip select stays above 0.7 × VDD while VDD falls, and VDD falls no faster than 0.1 ms/V (FRAM datasheet p. 17, tpd and tf). The 10 kΩ pull-up on chip select holds it high once the ESP32 stops driving it. If either fails, memory data "can not be guaranteed" (p. 17); the CRC still catches a damaged record, but record it here.
+6. **Power-off sequence.** On a scope during a power cut: chip select stays above 0.7 × VDD while VDD falls, and VDD falls no faster than 0.1 ms/V (FRAM datasheet p. 17, tpd and tf). The 10 kΩ pull-up on chip select holds it high once the ESP32 stops driving it. If either fails, memory data "can not be guaranteed" (p. 17); the CRC still catches a damaged record, but record it here. If chip select sags while VDD falls, AN302's fix is a reset chip driving the enable of a tri-stateable buffer (a 1G126) on the chip select line, so the pull-up holds it high (AN302 p. 2).
 7. **Reset during appends.** Press the Nano's reset button 20 times during appends. Expect the same as check 5.
 8. **No chip.** With the FRAM removed (bare Nano), `begin()` returns IoError and the robot uses the ring in RAM; `hello` shows `"log":"ram"`.
