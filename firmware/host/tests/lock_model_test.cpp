@@ -342,3 +342,47 @@ TEST(LockModel, TheHardStopIsWhereTheBoltEnds) {
 }
 
 }  // namespace
+
+namespace {
+
+// The nose seats in the cam gate only when the gate comes under it, so the
+// final turn must reach the contact region before the bolt retracts (Blaze
+// pp. 9-10). A last number far from the contact region on the opening side
+// must still open there, not where the final turn starts. The last numbers
+// lie 5.6 to 50 numbers past the open-side contact point, where an earlier
+// version stopped at once, and close enough to the stop that the final turn
+// stays under one full turn.
+TEST(LockModel, TheFinalTurnReachesTheContactRegionBeforeTheBoltRetracts) {
+  LockModelParams p;
+  p.wheels[1].gateNum = 53;
+  p.wheels[2].gateNum = 80;
+  for (double last : {60.0, 80.0, 95.0}) {
+    p.wheels[2].gateNum = last;
+    LockModel m{p};
+    dialTo(m, 1, 4, 35);
+    dialTo(m, -1, 3, 53);
+    dialTo(m, 1, 2, last);
+    ASSERT_TRUE(m.gatesAligned());
+    EXPECT_FALSE(m.noseSeated());
+    // The first steps of the final turn meet only the cam's drag.
+    EXPECT_NEAR(m.turnTo(m.dialDeg() - 1.0), -30, 1e-9) << last;
+    EXPECT_TRUE(turnNumbers(m, -1, 100, kFineDeg, kStallMnm) > kStallMnm);
+    const double intoStopDeg = (kStallMnm - 41) / 200;
+    const double stopNum = m.lowContactNum() - (20 + intoStopDeg) / 3.6;
+    EXPECT_NEAR(m.dialNum(), stopNum, 0.01) << last;
+    EXPECT_TRUE(m.noseSeated());
+  }
+}
+
+// Turning back out over the other wall lifts the nose out again; the next
+// final turn must reach the contact region again.
+TEST(LockModel, TurningBackOutLiftsTheNose) {
+  LockModel m{LockModelParams()};
+  ASSERT_TRUE(dialCombination(m, {35, 80, 53}));
+  ASSERT_TRUE(m.noseSeated());
+  (void)turnNumbers(m, 1, 10, kFineDeg);
+  EXPECT_FALSE(m.noseSeated());
+  EXPECT_TRUE(m.gatesAligned());
+}
+
+}  // namespace
