@@ -14,6 +14,7 @@
 #include "safecracker/fit.h"
 #include "safecracker/hal.h"
 #include "safecracker/links.h"
+#include "safecracker/motor_model.h"
 #include "safecracker/packml.h"
 #include "safecracker/protocol.h"
 #include "safecracker/sampler.h"
@@ -26,6 +27,7 @@ struct MachineConfig {
   int32_t stepsPerRev;    // motor full steps x microsteps
   const char* fwVersion;  // `git describe --dirty`, compiled in (F18)
   bool simulated;         // true in the software-in-the-loop simulator
+  MotorModel motor;       // motor, driver and supply, for the rapid speed
 };
 
 enum class ResetReason : uint8_t {
@@ -55,6 +57,13 @@ constexpr int64_t kHoldToRunUs = 500000;         // hold-to-run timeout
 // running torque yet: the motor then has twice the heaviest running torque
 // FF-L-2937 allows (dial speeds document, "Torque-limited speed").
 constexpr int32_t kRapidBeforeTorqueLogMrps = 2400;
+// The motor has this many times the highest running torque logged in the
+// run (design document R3, from Oriental Motor's safety factor of 2).
+constexpr int32_t kTorqueSafetyFactor = 2;
+// The torque-limited rapid speed is rounded to 0.1 rev/s, as the dial speeds
+// document rounds its limits (2.4 and 3.6 rev/s), so that noise on the
+// highest torque does not change the speed again and again (my judgment).
+constexpr int32_t kRapidStepMrps = 100;
 constexpr int64_t kDriverPollUs = 1000000;  // driver status poll, 1 s
 // Not fixed by a source (my judgment): 250 ms of load cell samples in the
 // self-test, 80 samples (1 s) for the tare, 3 repeats of a rejected reading
@@ -153,6 +162,7 @@ class Machine : public FaultSink {
     int64_t deadlineUs = 0;   // motion timeout
     int64_t holdUntilUs = 0;  // jog: hold-to-run deadline
     int32_t startMdeg = 0;
+    int32_t endSteps = 0;  // pulse counter position at the target
     int32_t dir = 0;
     uint32_t speedMHz = 0;
     bool slowStart = false;   // reversal: starts at the measurement feed rate
@@ -194,6 +204,8 @@ class Machine : public FaultSink {
   uint32_t maxSpeedMHz() const;
   uint32_t rapidMHz() const;
   uint32_t accelSps2() const;
+  void runningTorqueSample(const Sample& s);
+  void slowRapidMove();
 
   // State activities
   void tickResetting(int64_t now);
@@ -231,6 +243,7 @@ class Machine : public FaultSink {
   int32_t mdegToMnum(int32_t mdeg) const;
   uint32_t feedMHz(int32_t mnps) const;
   int32_t unmToCounts(int64_t unm) const;
+  int32_t countsToUnm(int64_t counts) const;
 
   void reportSettings();
   void sendHello();
@@ -285,6 +298,12 @@ class Machine : public FaultSink {
   int32_t tareN_ = 0;
   int32_t runTare_ = 0;
   int32_t holdMdeg_ = 0;
+
+  // Torque-limited rapid speed: the highest running torque logged in this
+  // run, and the rapid speed it allows (0: nothing logged yet).
+  int32_t runTorqueUnm_ = 0;
+  int32_t torqueRapidMrps_ = 0;
+  bool marginWarned_ = false;
 
   // Procedure: readings at one position
   int procStep_ = 0;

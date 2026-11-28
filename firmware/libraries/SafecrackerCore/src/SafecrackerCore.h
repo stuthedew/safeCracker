@@ -10,6 +10,7 @@
 #include "safecracker/improv_serial.h"
 #include "safecracker/links.h"
 #include "safecracker/machine.h"
+#include "safecracker/motor_model.h"
 #include "safecracker/packml.h"
 #include "safecracker/protocol.h"
 #include "safecracker/sampler.h"

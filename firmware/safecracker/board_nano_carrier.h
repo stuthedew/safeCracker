@@ -5,6 +5,7 @@
 // driver that uses them.
 #pragma once
 #include <Arduino.h>
+#include <SafecrackerCore.h>
 
 namespace board {
 
@@ -26,5 +27,8 @@ constexpr uint8_t kDriverUartAddress = 3;
 constexpr int32_t kMotorFullSteps = 200;
 constexpr int32_t kMicrosteps = 16;
 constexpr int32_t kStepsPerRev = kMotorFullSteps * kMicrosteps;
+// The motor, the driver and the supply at the driver, for the torque-limited
+// rapid speed (dial speeds document).
+constexpr safecracker::MotorModel kMotor = safecracker::kMotor17Hs19OnTmc2209;
 
 }  // namespace board
