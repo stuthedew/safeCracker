@@ -145,10 +145,15 @@ void copiedRunPath(uint32_t runId, char* out, size_t size);
 inline constexpr char kWhyFlashFull[] = "flash_full";
 // markCopied's refusal when the laptop's CRC or size differs from the file.
 inline constexpr char kWhyCopyMismatch[] = "copy_mismatch";
-// Free bytes kept beyond what is written, for littlefs's own copy-on-write
-// blocks. 16 blocks of 4 KB: an estimate, checked on the first board
-// (run-storage.md, on-target checks).
-constexpr uint32_t kFlashMarginBytes = 64 * 1024;
+// Free bytes kept beyond what a save writes, for the blocks littlefs takes
+// itself during that save (run-storage.md, "Margin"): the copy of the
+// file's incomplete last block (lfs_ctz_extend: "just copy out the last
+// block if it is incomplete"), the checkpoint copy's block, and a new
+// metadata pair (lfs_dir_alloc: "allocate pair of dir blocks") for each of
+// the two commits. Six blocks of 4,096 bytes, the ESP32's only block size
+// in esp_littlefs.
+constexpr uint32_t kLfsBlockBytes = 4096;
+constexpr uint32_t kFlashMarginBytes = 6 * kLfsBlockBytes;
 // The most run files listed or considered at once.
 constexpr size_t kMaxRuns = 128;
 
