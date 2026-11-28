@@ -43,5 +43,5 @@ Situational procedures are skills in the safecracker repository, at `.claude/ski
 - `part-selection`: recommending, pricing or buying a part.
 - `bench-test`: planning a bench test, setting analysis thresholds, or explaining an unexpected result.
 - `rule-change`: changing these rules or any instructions written for AI agents in this project, or departing from one of these rules.
-Facts about the code (the 2023 firmware is disposable) are in the repository's CLAUDE.md.
+Facts about the code are in the repository's CLAUDE.md.
 </procedures>
