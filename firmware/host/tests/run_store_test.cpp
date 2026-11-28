@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 #include <string.h>
 
+#include <cmath>
 #include <map>
 #include <memory>
 #include <random>
@@ -722,7 +723,9 @@ struct ParsedRun {
   int dupes = 0;
   int gaps = 0;
   int badChunks = 0;
+  int sampleChunks = 0;
   uint32_t lastRecord = 0;
+  std::map<uint32_t, safecracker::Sample> samples;  // from Samples chunks
 };
 
 uint32_t le32(const uint8_t* p) {
@@ -777,6 +780,25 @@ ParsedRun parseRun(const std::vector<uint8_t>& f) {
       case 4:
         ++out.gaps;
         break;
+      case 5: {
+        uint32_t first = 0;
+        size_t count = 0;
+        std::vector<safecracker::Sample> block(safecracker::kSampleBlockMax);
+        static safecracker::SampleCodecWork codecWork;
+        if (!safecracker::decodeSampleBlock(payload, len, first, block.data(),
+                                            block.size(), count, codecWork)) {
+          ++out.badChunks;
+          break;
+        }
+        ++out.sampleChunks;
+        for (size_t i = 0; i < count; ++i) {
+          const uint32_t number = first + static_cast<uint32_t>(i);
+          if (out.records.count(number)) ++out.dupes;
+          out.records[number] = Want{true, block[i].seq, ""};
+          out.samples[number] = block[i];
+        }
+        break;
+      }
     }
     out.lastRecord = le32(c + 12);
     at += 28 + len;
@@ -937,6 +959,14 @@ void runWithCut(size_t cutAt, uint32_t positions, size_t stageBytes,
     EXPECT_EQ(it->second.seq, want.seq);
     EXPECT_EQ(it->second.text, want.text);
   }
+  // Coded samples come back with every field.
+  for (const auto& [number, smp] : run.samples) {
+    EXPECT_EQ(smp.tUs, int64_t{1000} * smp.seq) << number;
+    EXPECT_EQ(smp.steps, static_cast<int32_t>(smp.seq)) << number;
+    EXPECT_EQ(smp.angleMdeg, 5);
+    EXPECT_EQ(smp.raw, -7);
+  }
+  EXPECT_GT(run.sampleChunks, 0) << "cut " << cutAt;
   // The checkpoint names the file's last record and last sample.
   Checkpoint after{};
   CheckpointReport arep{};
@@ -1383,4 +1413,164 @@ TEST(SaveRule, DueAtThreeQuartersOfTheRing) {
 TEST(SaveRule, TheNamesAreTheProtocolValues) {
   EXPECT_STREQ(safecracker::kHoldWhyLogSave, "log_save");
   EXPECT_STREQ(safecracker::kUpdateWhyLogUnsaved, "log_unsaved");
+}
+
+// ------------------------------------------------------------ sample codec
+
+namespace {
+
+using safecracker::Sample;
+
+safecracker::SampleCodecWork codecWork;
+
+bool sameSample(const Sample& a, const Sample& b) {
+  return a.seq == b.seq && a.tUs == b.tUs && a.steps == b.steps &&
+         a.angleMdeg == b.angleMdeg && a.raw == b.raw && a.flags == b.flags;
+}
+
+// Encodes and decodes `in`; checks every field comes back. Returns the
+// coded bytes, 0 when the block was not coded.
+size_t roundTrip(const std::vector<Sample>& in, uint32_t first = 77,
+                 uint16_t cpr = 4096) {
+  std::vector<uint8_t> buf(8192);
+  const size_t len = safecracker::encodeSampleBlock(
+      first, in.data(), in.size(), cpr, codecWork, buf.data(), buf.size());
+  if (len == 0) return 0;
+  std::vector<Sample> out(safecracker::kSampleBlockMax);
+  uint32_t f = 0;
+  size_t n = 0;
+  EXPECT_TRUE(safecracker::decodeSampleBlock(buf.data(), len, f, out.data(),
+                                             out.size(), n, codecWork));
+  EXPECT_EQ(f, first);
+  EXPECT_EQ(n, in.size());
+  for (size_t i = 0; i < in.size() && i < n; ++i) {
+    EXPECT_TRUE(sameSample(in[i], out[i])) << "sample " << i;
+  }
+  return len;
+}
+
+// A dial sweep at 1 number/s on a 100-number dial, an AS5600 angle (4,096
+// counts a turn), HX711 counts with 59 counts rms noise, 80 samples/s with
+// 3 µs of timing jitter: the signals of lossless_storage_sim.py (dashboard
+// storage document).
+std::vector<Sample> realistic(size_t n, uint32_t seed) {
+  std::mt19937 rng(seed);
+  std::normal_distribution<double> noise(0.0, 59.0), jitter(0.0, 3.0);
+  std::vector<Sample> v(n);
+  for (size_t i = 0; i < n; ++i) {
+    const double t = static_cast<double>(i) / 80.0;
+    const double deg = 3.6 * t;
+    const int64_t counts = std::llround(deg / 360.0 * 4096.0);
+    v[i].seq = 5000 + static_cast<uint32_t>(i);
+    v[i].tUs = 900000000 + std::llround(t * 1e6 + jitter(rng));
+    v[i].steps = static_cast<int32_t>(std::llround(deg / 1.8 * 16));
+    v[i].angleMdeg = static_cast<int32_t>(counts * 360000 / 4096);
+    v[i].raw = static_cast<int32_t>(std::llround(150000.0 + noise(rng)));
+    v[i].flags = 0;
+  }
+  return v;
+}
+
+}  // namespace
+
+TEST(SampleCodec, RealisticSignalsRoundTripSmall) {
+  const std::vector<Sample> v = realistic(safecracker::kSampleBlockMax, 3);
+  const size_t len = roundTrip(v);
+  ASSERT_GT(len, 0u);
+  const double perSample = static_cast<double>(len) / v.size();
+  // Load noise alone has an entropy of about 8 bits a sample; the six
+  // fields together stay well under the 31 bytes of an uncoded sample.
+  EXPECT_LT(perSample, 3.0) << perSample;
+  printf("[ sizes    ] %.2f bytes a sample in a block of %zu\n", perSample,
+         v.size());
+}
+
+TEST(SampleCodec, TheAngleInCountsIsSmallerAndExact) {
+  const std::vector<Sample> v = realistic(safecracker::kSampleBlockMax, 4);
+  const size_t inMdeg = roundTrip(v, 1, 0);
+  const size_t inCounts = roundTrip(v, 1, 4096);
+  ASSERT_GT(inMdeg, 0u);
+  EXPECT_LT(inCounts, inMdeg);
+  // An angle the Sampler cannot make from counts falls back to 0.001 deg.
+  std::vector<Sample> odd = v;
+  odd[100].angleMdeg += 1;
+  EXPECT_GT(roundTrip(odd, 1, 4096), 0u);
+}
+
+TEST(SampleCodec, EveryBlockLengthRoundTrips) {
+  const std::vector<Sample> all = realistic(safecracker::kSampleBlockMax, 9);
+  for (size_t n = 1; n <= all.size(); ++n) {
+    std::vector<Sample> v(all.begin(), all.begin() + n);
+    ASSERT_GT(roundTrip(v), 0u) << n;
+    if (HasFailure()) return;
+  }
+}
+
+TEST(SampleCodec, RandomValuesRoundTrip) {
+  std::mt19937_64 rng(11);
+  for (int trial = 0; trial < 50; ++trial) {
+    std::vector<Sample> v(1 + rng() % safecracker::kSampleBlockMax);
+    for (Sample& s : v) {
+      s.seq = static_cast<uint32_t>(rng());
+      s.tUs = static_cast<int64_t>(rng() >> 8);
+      s.steps = static_cast<int32_t>(rng());
+      s.angleMdeg = static_cast<int32_t>(rng());
+      s.raw = static_cast<int32_t>(rng() % 16777216) - 8388608;
+      s.flags = static_cast<uint16_t>(rng());
+    }
+    roundTrip(v);  // coded or refused; when coded, exact
+    if (HasFailure()) return;
+  }
+}
+
+TEST(SampleCodec, ExtremeValuesRoundTripOrAreRefused) {
+  std::vector<Sample> v(8);
+  for (size_t i = 0; i < v.size(); ++i) {
+    v[i].seq = i % 2 ? UINT32_MAX : 0;
+    v[i].tUs = i % 2 ? INT64_MAX : INT64_MIN;
+    v[i].steps = i % 2 ? INT32_MAX : INT32_MIN;
+    v[i].angleMdeg = i % 2 ? INT32_MIN : INT32_MAX;
+    v[i].raw = INT32_MIN;
+    v[i].flags = UINT16_MAX;
+  }
+  EXPECT_EQ(roundTrip(v), 0u);  // t_us cannot be predicted
+  // Alternating INT32_MIN and INT32_MAX cannot be predicted either: every
+  // residual is out of the range FLAC allows (RFC 9639, 9.2.7.3).
+  for (Sample& s : v) s.tUs = 1;
+  EXPECT_EQ(roundTrip(v), 0u);
+  // Constant extremes are coded: the warm-up value holds them whole.
+  for (Sample& s : v) {
+    s.seq = UINT32_MAX;
+    s.steps = INT32_MIN;
+    s.angleMdeg = INT32_MAX;
+  }
+  EXPECT_GT(roundTrip(v, 77, 0), 0u);
+}
+
+TEST(SampleCodec, MalformedInputIsRefused) {
+  const std::vector<Sample> v = realistic(100, 5);
+  std::vector<uint8_t> buf(4096);
+  const size_t len = safecracker::encodeSampleBlock(
+      1, v.data(), v.size(), 4096, codecWork, buf.data(), buf.size());
+  ASSERT_GT(len, 0u);
+  std::vector<Sample> out(safecracker::kSampleBlockMax);
+  uint32_t first = 0;
+  size_t n = 0;
+  // Cut short anywhere: refused, never a read past the end.
+  for (size_t cut = 0; cut < len - 1; ++cut) {
+    EXPECT_FALSE(safecracker::decodeSampleBlock(
+        buf.data(), cut, first, out.data(), out.size(), n, codecWork))
+        << cut;
+  }
+  // A count larger than the caller's room.
+  EXPECT_FALSE(safecracker::decodeSampleBlock(buf.data(), len, first,
+                                              out.data(), 10, n, codecWork));
+}
+
+TEST(SampleCodec, ABlockThatDoesNotFitIsRefused) {
+  const std::vector<Sample> v = realistic(safecracker::kSampleBlockMax, 2);
+  std::vector<uint8_t> buf(40);
+  EXPECT_EQ(safecracker::encodeSampleBlock(1, v.data(), v.size(), 4096,
+                                           codecWork, buf.data(), buf.size()),
+            0u);
 }

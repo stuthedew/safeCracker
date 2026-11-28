@@ -73,6 +73,7 @@ enum class ChunkType : uint8_t {
   Info = 2,     // text: the run header (versions, settings, host clock)
   Records = 3,  // ring records: samples and protocol lines
   Gap = 4,      // ring records that could not be copied
+  Samples = 5,  // consecutive samples, compressed (encodeSampleBlock)
 };
 
 // Why records are missing, in a Gap chunk.
@@ -80,6 +81,42 @@ enum class GapWhy : uint8_t {
   Unreadable = 1,   // the ring could not read the record twice in a row
   Overwritten = 2,  // the ring no longer held them when the copy began
 };
+
+// ---- Compressed samples
+// ------------------------------------------------------
+//
+// A Samples chunk holds up to kSampleBlockMax consecutive samples, one per
+// ring record number, with each field coded as FLAC codes an audio channel
+// (RFC 9639): a fixed predictor of order 0 to 4 (section 9.2.5), its
+// warm-up values stored whole, and the residual as a partitioned Rice code
+// with 5-bit parameters, one partition, and the escape for unencoded
+// residuals (section 9.2.7). The encoder picks the order and parameter that
+// give the fewest bits, field by field and block by block. Lossless: every
+// field comes back exactly. Phase 1 (store everything): the design's
+// estimate is 1.75 bytes a sample for time, angle and load (firmware
+// architecture, "Storage phases"; CCSDS 121.0-B-3).
+constexpr size_t kSampleBlockMax = 256;
+
+// Working memory of the codec, 3 KB: kept by the caller so that it is not
+// on the storage task's stack.
+struct SampleCodecWork {
+  int64_t x[kSampleBlockMax];
+  int32_t res[kSampleBlockMax];
+};
+
+// Encodes samples[0..count) with record numbers first, first + 1, ... into
+// out[0..cap). `angleCpr` is the encoder's counts per turn (0: unknown);
+// with it the angle is coded in counts. Returns the bytes used, or 0 when
+// they do not fit in `cap` or a field cannot be coded (the caller then
+// stores them uncoded).
+size_t encodeSampleBlock(uint32_t first, const Sample* samples, size_t count,
+                         uint16_t angleCpr, SampleCodecWork& work, uint8_t* out,
+                         size_t cap);
+// Decodes a Samples chunk's payload. False when it is malformed. `count`
+// is at most `max`.
+bool decodeSampleBlock(const uint8_t* in, size_t len, uint32_t& first,
+                       Sample* out, size_t max, size_t& count,
+                       SampleCodecWork& work);
 
 // "/run_0000002A.scr" for run 42.
 constexpr size_t kRunPathBytes = 20;
@@ -115,6 +152,10 @@ class RunStore {
   // saves it. Status::Refused while the motor turns, with nothing written.
   Status commit(Checkpoint& cp);
 
+  // The encoder's counts per turn, which lets the angle be coded in counts
+  // (encodeSampleBlock). 0, the default, codes it in 0.001 degrees.
+  void setAngleCountsPerRev(uint16_t cpr) { angleCpr_ = cpr; }
+
   bool isOpen() const { return open_; }
   uint32_t runId() const { return runId_; }
   uint32_t ringId() const { return ringId_; }
@@ -139,6 +180,8 @@ class RunStore {
   void sealChunk();
   void put(const uint8_t* p, size_t n);
   bool stageRecord(const Record& r);
+  bool stagePlain(const Record& r);
+  bool flushBlock();
   bool stageGap(uint32_t from, uint32_t to, GapWhy why);
   Status stageOne();
   Status writeText(ChunkType t, const char* text, size_t len);
@@ -160,9 +203,16 @@ class RunStore {
   Mark staged_;      // what the file will hold after commit()
   size_t used_ = 0;  // sealed chunk bytes in the stage buffer
   bool chunkOpen_ = false;
-  size_t chunkAt_ = 0;                   // offset of the open chunk
-  size_t payload_ = 0;                   // payload bytes of the open chunk
-  Record rec_{};                         // a record being staged
+  size_t chunkAt_ = 0;  // offset of the open chunk
+  size_t payload_ = 0;  // payload bytes of the open chunk
+  Record rec_{};        // a record being staged
+  // Samples read from the ring and not yet coded into a chunk.
+  Sample block_[kSampleBlockMax] = {};
+  uint32_t blockFirst_ = 0;
+  size_t blockCount_ = 0;
+  uint16_t angleCpr_ = 0;
+  uint8_t coded_[kChunkPayloadMax] = {};
+  SampleCodecWork work_ = {};
   uint8_t scratch_[2 * kChunkMax] = {};  // text chunks, the file's tail
 };
 
