@@ -42,8 +42,8 @@ constexpr uint16_t kDefaultTcpPort = 50505;
 
 // The USB port and each TCP client are one link each. Two TCP clients are
 // served so that a new connection is not refused while an old one is still
-// open; the number is my choice. ESPHome's API server also serves several
-// clients, with the limit fixed at build time (max_connections).
+// open. The number is fixed at build time, as the Modbus TCP implementation
+// guide allows (4.2.1) and as RepRapFirmware does (NumTelnetResponders = 2).
 constexpr size_t kMaxLinks = 3;
 
 // Sends every line to the active link. The Machine makes a link active when

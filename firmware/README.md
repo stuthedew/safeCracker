@@ -128,7 +128,7 @@ Robot to host:
 | `{"t":"evt","code":"tare","counts":123448,…}` | Run tare value |
 | `{"t":"evt","code":"reading","side":"left","i":0,"fit":"ok","cp":9.984,…}` | One reading of a run. `left` is the contact point reached turning toward falling numbers |
 | `{"t":"evt","code":"position","pos":15,"left":9.984,"right":19.983,…}` | Both contact points at one position (median of the readings) |
-| `{"t":"evt","code":"reading_rejected",…}` | A reading failed four times in a row; the robot is holding |
+| `{"t":"evt","code":"reading_rejected",…}` | A reading found no contact point, or its fit was rejected four times in a row; the robot is holding |
 | `{"t":"evt","code":"rapid_limit","mrps":3600,…}` | Rapid speed at Max: the speed the logged running torque now allows, in 0.001 rev/s |
 | `{"t":"evt","code":"rapid_slowed","mrps":2100,…}` | Warning: the running torque rose during a move at the rapid speed, and the move slowed down to this speed |
 | `{"t":"evt","code":"torque_margin","need_ma":1817,…}` | Warning, once per run: the motor run current cannot give twice the running torque at any speed. `need_ma` is the run current that would; the dashboard names it as the fix, with the note that the driver module needs its fan above 1.2 A. The robot goes on at the fastest speed at which the motor still gets its whole run current |
@@ -173,7 +173,7 @@ Wi-Fi settings and scans are refused while the motor driver is enabled, because 
   - A new key reaches the robot with one install over USB. `update_key.py status` shows the key's fingerprint and age; `new --replace` destroys the key and makes another, which is due after three years or at once if the laptop is lost.
   - `build.sh` passes `safecracker/update_sign.h` to the compiler to switch on the Arduino core's signature check. That file explains why the core's documented switch (`build_opt.h` with `-DUPDATE_SIGN`) does not build for the Nano ESP32. The build stops if the check is not inside the image.
 - The robot listens for an update (ArduinoOTA, UDP port 3232) only in Idle, Stopped and Aborted, with Wi-Fi online and a key built in. In those states the motor driver is disabled. Aborted is included so that a robot kept there by a fault can still take the firmware that repairs it. It connects back to the host for the image, so the host's firewall must allow that connection.
-- Start is refused with `updating` while an image is written and with `update_pending` until a new image has confirmed itself. A new image confirms itself once its settings store opens and, if it arrived over Wi-Fi, it is back on Wi-Fi. After 60 s without that, the previous firmware returns and reports `rolled_back`.
+- Start is refused with `updating` while an image is written and with `update_pending` until a new image has confirmed itself. A new image confirms itself once its settings store opens and, if it arrived over Wi-Fi, it is back on Wi-Fi. After 60 s without that, the previous firmware returns and reports `rolled_back`. It reads that from the bootloader's record of the image that failed (`esp_ota_get_last_invalid_partition()`), so the report also follows a USB upload, and it stays until the next update.
 
 ### On-target checks
 
@@ -196,7 +196,7 @@ The firmware update has not run on a board either. With the same bare Nano ESP32
 4. With a clean checkout that the robot already runs, `update.sh` says "The robot already runs <version>." and sends nothing. A checkout with uncommitted changes is always sent.
 5. Signature: send the unsigned `build/safecracker.ino.bin`, then an image signed with another key, with `espota.py -i <address> -f <file> -r` from the Arduino core's `tools` folder. Expect `failed` with `"why":"signature"` both times, the same version in `hello` after a restart by hand, and `"last":"none"`. This is the first run of the signature check on a board.
 6. A firmware built with a test key (`SAFECRACKER_TEST_KEY_FILE`) and installed over USB: `update.sh` with the real key stops with "The robot trusts another update key", exit code 5, and installs over USB when the cable is in.
-7. Rollback: send a build whose `OtaUpdate::service()` never confirms (comment out the `Confirm` branch). Expect "The new firmware did not confirm itself. The robot went back to <version>.", exit code 7, after about 60 s, and `"last":"rolled_back"`.
+7. Rollback: send a build whose `OtaUpdate::service()` never confirms (comment out the `Confirm` branch). Expect "The new firmware did not confirm itself. The robot went back to <version>.", exit code 7, after about 60 s, and `"last":"rolled_back"`. Then restart the robot by hand: `"last":"rolled_back"` must still be reported, because it is read from the bootloader's record. After the next good update it must be gone.
 8. Rollback after a crash: send a build with `SAFECRACKER_ASSERT(false);` in `setup()`. Expect the previous version back at once, and the same report from the command.
 9. A firmware built on a computer without the key shows `"key":false` and no `key` in the TXT record, and `update.sh` stops with exit code 5.
 10. In Manual mode with the driver enabled (needs the driver, later): `update.sh` reports after 10 s that the robot did not take the update, exit code 6.
@@ -265,7 +265,7 @@ Formatting is the [Google C++ Style Guide](https://google.github.io/styleguide/c
 
 ## Values that are judgment, not sourced
 
-Each is a named constant with a comment saying so: 250 ms of load cell samples in the self-test, 80 samples for the tare, 3 repeats of a rejected reading before the robot holds, 10 s of samples kept for `resend`, and the rounding of the torque-limited rapid speed to 0.1 rev/s (`machine.h`); two TCP clients, and port number 50505 inside the range the port rules allow (`links.h`); 10 s for a Wi-Fi scan and at most 32 networks read from it (`improv_serial.h`); the fixed host name `safecracker` (`target_net.h`). Two behaviours are also mine: after a failed attempt with new Wi-Fi settings the robot rejoins the network it had, and the `wifi` event that tells the host the robot's address. The simulated lock's numbers (`host/sim/sim.h`) are test inputs, not measurements.
+Each is a named constant with a comment saying so: 250 ms of load cell samples in the self-test, 80 samples for the tare and 10 s of samples kept for `resend` (`machine.h`); 10 s for a Wi-Fi scan and at most 32 networks read from it (`improv_serial.h`). Research for these five is still owed. Every other choice has its source in the [design document](../docs/firmware-architecture.md). The simulated lock's numbers (`host/sim/sim.h`) are test inputs, not measurements.
 
 ## Open design points
 

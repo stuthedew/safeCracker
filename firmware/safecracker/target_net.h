@@ -14,8 +14,10 @@
 
 namespace target {
 
-// mDNS host name ("safecracker.local") and Improv device name. One robot,
-// so the name is fixed (my choice).
+// mDNS host name ("safecracker.local") and Improv device name. A default
+// without a setting: on a name conflict the mDNS component renames the
+// host to "safecracker-2" (RFC 6762, section 9), and the dashboard finds
+// the robot by service type.
 constexpr char kHostName[] = "safecracker";
 // DNS-SD service type "_safecracker._tcp": 11 characters, inside RFC 6763's
 // limit of 15.

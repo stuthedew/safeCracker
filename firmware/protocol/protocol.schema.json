@@ -303,7 +303,7 @@
       "additionalProperties": false
     },
     "evt_reading_rejected": {
-      "description": "A reading failed four times in a row; the robot is holding",
+      "description": "A reading found no contact point, or its fit was rejected four times in a row; the robot is holding",
       "type": "object",
       "properties": {
         "t": { "const": "evt" },

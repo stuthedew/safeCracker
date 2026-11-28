@@ -44,8 +44,8 @@ enum class ResetReason : uint8_t {
 const char* resetReasonName(ResetReason r);
 
 // Where the robot can be reached on the network. The host reads it over USB
-// when service discovery does not find the robot (my design; ESPHome's
-// Improv reply carries the device's address for the same reason).
+// when service discovery does not find the robot (ESPHome's Improv reply
+// carries the device's address for the same reason).
 struct NetworkInfo {
   bool online;
   char ip[16];       // IPv4 address as text, empty when not online
@@ -63,16 +63,25 @@ constexpr int32_t kRapidBeforeTorqueLogMrps = 2400;
 // The motor has this many times the highest running torque logged in the
 // run (design document R3, from Oriental Motor's safety factor of 2).
 constexpr int32_t kTorqueSafetyFactor = 2;
-// The torque-limited rapid speed is rounded to 0.1 rev/s, as the dial speeds
-// document rounds its limits (2.4 and 3.6 rev/s), so that noise on the
-// highest torque does not change the speed again and again (my judgment).
+// The torque-limited rapid speed is rounded to 0.1 rev/s, the step in which
+// the dial speeds document gives its limits (2.4 and 3.6 rev/s), so that
+// noise on the highest torque does not move the speed. That is 3 to 4% of
+// the speed. The motor driver guards its own speed thresholds the same way,
+// with "a hysteresis of 1/16 of the compare value to compensate for jitter"
+// (TMC2209 datasheet, TSTEP). The speed only falls during a run, so
+// rounding needs no hysteresis of its own.
 constexpr int32_t kRapidStepMrps = 100;
 constexpr int64_t kDriverPollUs = 1000000;  // driver status poll, 1 s
 // Not fixed by a source (my judgment): 250 ms of load cell samples in the
-// self-test, 80 samples (1 s) for the tare, 3 repeats of a rejected reading
-// before the robot holds and asks, and 10 s of samples for `resend`.
+// self-test, 80 samples (1 s) for the tare, and 10 s of samples for
+// `resend`.
 constexpr int64_t kSelfTestUs = 250000;
 constexpr int32_t kTareSamples = 80;
+// Repeats of a reading whose fit is rejected, before the robot holds and
+// asks. Marlin retries a failed bed levelling as often (G29_MAX_RETRIES 3),
+// and Voron's Klipper configuration sets samples_tolerance_retries to 3;
+// Klipper's own default is 0. A reading that found no contact point is not
+// repeated (procFinishReading).
 constexpr int32_t kMaxRepeats = 3;
 constexpr size_t kResendSamples = 800;
 constexpr int kMaxReadings = 9;

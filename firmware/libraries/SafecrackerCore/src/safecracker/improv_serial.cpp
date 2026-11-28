@@ -190,7 +190,9 @@ void ImprovSerial::finishJoin(bool joined) {
 }
 
 // After a failed attempt the robot goes back to the network it had, so a
-// mistyped passphrase does not take it off the network (my addition).
+// mistyped passphrase does not take it off the network. Matter requires the
+// same of its devices (NetworkCommissioning.h, RevertConfiguration), and
+// ESPHome's Improv code stores new settings only after joining with them.
 void ImprovSerial::rejoinStored() {
   if (!stored_) {
     return;

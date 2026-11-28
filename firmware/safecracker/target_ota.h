@@ -40,6 +40,15 @@ inline bool imagePendingVerify() {
          state == ESP_OTA_IMG_PENDING_VERIFY;
 }
 
+// The bootloader marks an image that restarted before it confirmed itself,
+// and an image that sent the robot back itself, as invalid. ESP-IDF "Returns
+// last partition with invalid state (ESP_OTA_IMG_INVALID or
+// ESP_OTA_IMG_ABORTED)" (esp_ota_ops.h). The record stays until the next
+// update is written over that image.
+inline bool otherImageInvalid() {
+  return esp_ota_get_last_invalid_partition() != nullptr;
+}
+
 inline const char* otaErrorName(ota_error_t e) {
   switch (e) {
     case OTA_AUTH_ERROR:
@@ -69,7 +78,7 @@ class OtaUpdate {
   void begin(bool settingsReadable) {
     settingsReadable_ = settingsReadable;
     machine_.setUpdateKey(keyId());
-    guard_.begin(imagePendingVerify());
+    guard_.begin(imagePendingVerify(), otherImageInvalid());
     if (guard_.pending()) {
       // Confirming writes flash, so the driver stays disabled until then.
       machine_.holdStart("update_pending");
