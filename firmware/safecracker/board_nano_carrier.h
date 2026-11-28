@@ -14,6 +14,12 @@ namespace board {
 constexpr uint8_t kPinEnableCommand = D4;
 // Reads the DRV_EN net after the Stop button.
 constexpr uint8_t kPinEnableSense = D8;
+// Reads the driver's motor supply (VM) after the Stop button's second
+// contact, through R9 (100 kOhm) over R10 (10 kOhm): the pin sees VM / 11.
+// A0 is on ADC1, which Wi-Fi does not use (circuit board document, section
+// 6). This is how the firmware sees the button while the driver is disabled.
+constexpr uint8_t kPinMotorSupplySense = A0;
+constexpr int32_t kMotorSupplyDivider = 11;
 // MS1 and MS2 are tied to 3.3 V: UART address 3 and 16 microsteps after a
 // driver reset (datasheet p. 15).
 constexpr uint8_t kDriverUartAddress = 3;

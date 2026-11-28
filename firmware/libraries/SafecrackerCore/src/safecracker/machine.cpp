@@ -188,6 +188,7 @@ void Machine::abortWith(uint32_t bits) {
     }
   }
   faultState_ = state_;
+  autoReset_ = false;  // after a fault, Reset is the operator's command
   enter(State::Aborting);
 }
 
@@ -535,10 +536,6 @@ void Machine::tickResetting(int64_t now) {
   if (now - stateT0_ < kSelfTestUs) {
     return;
   }
-  if (d_.stepper.stopButtonPressed()) {
-    fail(Fault::StopButton);  // the driver has no supply: no self-test yet
-    return;
-  }
   bool drv = false, enc = false, lc = false;
   (void)selfTestNow(drv, enc, lc);
   lc = lc && stCount_ > 0;  // load cell samples arrived
@@ -679,25 +676,16 @@ void Machine::tickProcedure(int64_t now) {
 
 // The fault condition must be gone before the latch is reset.
 void Machine::tickClearing() {
+  // tickSupervision has read the Stop button on this pass: it is released.
   SAFECRACKER_ASSERT(state_ == State::Clearing && !d_.stepper.enabled());
-  // The Stop button first: while it is pressed the driver has no supply and
-  // does not answer.
-  if (d_.stepper.stopButtonPressed()) {
-    fail(Fault::StopButton);
-    return;
-  }
   if (d_.angle.selfTest() != Status::Ok) {
     fail(Fault::Encoder);
     return;
   }
   d_.stepper.resetLatch();
-  if (!rewriteDriver()) {
-    fail(Fault::DriverComm);
-    return;
-  }
   DriverStatus ds{};
-  if (d_.stepper.readStatus(ds) != Status::Ok) {
-    fail(Fault::DriverComm);
+  if (!rewriteDriver() || d_.stepper.readStatus(ds) != Status::Ok) {
+    fail(silentDriverFault());
     return;
   }
   // A reset flag that is still set does not keep the fault. It is set when
@@ -739,13 +727,14 @@ void Machine::tickSupervision(int64_t now) {
   if (bits != 0) {
     abortWith(bits);
   }
-  if (d_.stepper.enabled()) {
-    if (d_.stepper.stopButtonPressed()) {
-      fail(Fault::StopButton);
-    } else if (now - lastDriverPollUs_ >= kDriverPollUs) {
-      lastDriverPollUs_ = now;
-      (void)checkDriver();  // a fault found here has already raised Abort
-    }
+  // The Stop button is read in every state, as grblHAL reads its E-stop
+  // input (control_interrupt_handler in system.c). Aborting and Aborted hold
+  // a fault already, and Clear passes through here before it does anything.
+  if (inCleared(state_) && d_.stepper.stopButtonPressed()) {
+    fail(Fault::StopButton);
+  } else if (d_.stepper.enabled() && now - lastDriverPollUs_ >= kDriverPollUs) {
+    lastDriverPollUs_ = now;
+    (void)checkDriver();  // a fault found here has already raised Abort
   }
   if (autoReset_ && state_ == State::Stopped) {
     autoReset_ = false;
