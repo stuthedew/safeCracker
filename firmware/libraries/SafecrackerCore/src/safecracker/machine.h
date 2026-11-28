@@ -72,10 +72,17 @@ constexpr int32_t kTorqueSafetyFactor = 2;
 // rounding needs no hysteresis of its own.
 constexpr int32_t kRapidStepMrps = 100;
 constexpr int64_t kDriverPollUs = 1000000;  // driver status poll, 1 s
-// Not fixed by a source (my judgment): 250 ms of load cell samples in the
-// self-test, 80 samples (1 s) for the tare, and 10 s of samples for
-// `resend`.
+// Self-test: the load cell is watched for 250 ms. The window has to be
+// longer than the HX711's settling time, 50 ms at 80 samples/s "from power
+// up, reset, input channel change and gain change to valid stable output
+// data" (datasheet, Table 2). 250 ms is 20 samples and 15 cycles of 60 Hz
+// mains. No source gives the length itself (judgment): Klipper has no
+// start-up check of its load cell, only a 10 s diagnostic run by hand
+// (load_cell.py, LOAD_CELL_DIAGNOSTIC).
 constexpr int64_t kSelfTestUs = 250000;
+// Tare: the mean of one second of samples, as Klipper's LOAD_CELL_TARE
+// takes it (load_cell.py, avg_counts: num_samples is the samples per
+// second).
 constexpr int32_t kTareSamples = 80;
 // Repeats of a reading whose fit is rejected, before the robot holds and
 // asks. Marlin retries a failed bed levelling as often (G29_MAX_RETRIES 3),
@@ -88,6 +95,8 @@ constexpr int32_t kMaxRepeats = 3;
 // (PrintPausedReason: user, gcode, stall, lowVoltage, driverError).
 constexpr char kHoldCommand[] = "command";  // the host's hold command
 constexpr char kHoldReadingRejected[] = "reading_rejected";
+// The newest 10 s of samples, kept in RAM for `resend` (controller document;
+// design document, "What the controller document fixes", item 6).
 constexpr size_t kResendSamples = 800;
 constexpr int kMaxReadings = 9;
 // A reading ends when the load has risen by the stop setting above that
