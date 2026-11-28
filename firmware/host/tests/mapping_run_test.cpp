@@ -48,8 +48,8 @@ std::vector<double> widths(Rig& r, int phase) {
 TEST(MappingRun, ARunFindsTheGateOfTheWheelTheFenceRestsOn) {
   // The model: the fence rests on wheel 3, whose gate is at 53. With the
   // gate under the fence the contact region is 6.25 numbers wide, 7
-  // elsewhere. About 14.5 minutes of dialing at 1 rev/s and 1 number/s with
-  // one reading a side.
+  // elsewhere. About 19 minutes of dialing at 1 rev/s and 1 number/s with
+  // one kept reading a side after its locating reading.
   const sim::LockParams p = wheelPack();
   Rig r(p);
   toRunIdle(r);
@@ -80,6 +80,25 @@ TEST(MappingRun, ARunFindsTheGateOfTheWheelTheFenceRestsOn) {
   EXPECT_NEAR(d["w"].as<double>(), 6.25, 0.125);
   EXPECT_NEAR(d["high"].as<double>(), 7.0, 0.125);
   EXPECT_EQ(r.count("evt", "low_point"), 2);
+  // The positions took the three free-running lines in turn, and each side
+  // of each position had its locating reading: 52 positions, 2 sides, the
+  // locating reading and the one that is kept.
+  int line[3] = {0, 0, 0}, locating = 0;
+  for (const std::string& text : r.w().capture.lines) {
+    if (deserializeJson(d, text) != DeserializationError::Ok ||
+        d["code"] != "reading")
+      continue;
+    EXPECT_EQ(d["fit"], "ok") << text;
+    const int bo = d["bo"] | 0;
+    ASSERT_TRUE(bo == 3 || bo == 5 || bo == 8) << text;
+    ++line[bo == 3 ? 0 : (bo == 5 ? 1 : 2)];
+    locating += (d["loc"] | false) ? 1 : 0;
+  }
+  EXPECT_EQ(locating, 104);
+  EXPECT_EQ(line[0],
+            4 * (14 + 4));  // Mapping 0, 3, .. 39; Narrowing 0, 3, 6, 9
+  EXPECT_EQ(line[1], 4 * (1 + 13 + 4));  // phase 2 as well
+  EXPECT_EQ(line[2], 4 * (13 + 3));
   // The wheels are where the last position put them, on 59.
   for (int k = 1; k <= 3; ++k) {
     EXPECT_NEAR(r.w().wheelPack->wheelNum(k), 59.0, 0.05) << "wheel " << k;

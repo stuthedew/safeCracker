@@ -1209,17 +1209,39 @@ TEST(Production, OnePositionGivesBothContactPoints) {
   EXPECT_NEAR(d["left"].as<double>(), 10.0, 0.125);
   EXPECT_NEAR(d["right"].as<double>(), 20.0, 0.125);
   // Every single reading, not only the median, is within the requirement.
-  int readings = 0;
+  // Each contact point has a locating reading from the middle of the
+  // region, then 3 readings that start 6 degrees before it: the reversal
+  // zone of 1 degree and a free-running line of 5 (setting rd_bo_mdeg).
+  std::map<uint32_t, double> angle;  // dial angle by sample number
+  for (const std::string& line : r.w().capture.lines) {
+    if (deserializeJson(d, line) == DeserializationError::Ok && d["t"] == "d") {
+      angle[d["s"].as<uint32_t>()] = d["a"].as<double>();
+    }
+  }
+  int readings = 0, locating = 0;
   for (const std::string& line : r.w().capture.lines) {
     if (deserializeJson(d, line) != DeserializationError::Ok ||
         d["code"] != "reading")
       continue;
+    const bool left = d["side"] == "left";
     EXPECT_EQ(d["fit"], "ok");
-    EXPECT_NEAR(d["cp"].as<double>(), d["side"] == "left" ? 10.0 : 20.0, 0.125)
-        << line;
+    EXPECT_NEAR(d["cp"].as<double>(), left ? 10.0 : 20.0, 0.125) << line;
+    EXPECT_EQ(d["bo"], 5) << line;
+    ASSERT_EQ(angle.count(d["s0"].as<uint32_t>()), 1u) << line;
+    // The dial is at 0 at angle 0, with 3.6 degrees a number. The Reset
+    // before the region was whole turns.
+    const double from = fmod(angle[d["s0"].as<uint32_t>()] / 3.6, 100.0);
+    if (d["loc"] | false) {
+      EXPECT_NEAR(from, 15.0, 0.05) << line;
+      ++locating;
+    } else {
+      EXPECT_NEAR(from, left ? 10.0 + 6.0 / 3.6 : 20.0 - 6.0 / 3.6, 0.15)
+          << line;
+    }
     ++readings;
   }
-  EXPECT_EQ(readings, 6);  // 3 readings per contact point, 2 contact points
+  EXPECT_EQ(locating, 2);
+  EXPECT_EQ(readings, 8);  // 2 contact points: 1 locating reading, 3 kept
   EXPECT_EQ(r.w().flash.depth, 0);
   EXPECT_GT(r.w().flash.locks, 10);  // the flash mutex was held for every move
   // The run goes on to the wheel count. End run: Stop, then Reset.

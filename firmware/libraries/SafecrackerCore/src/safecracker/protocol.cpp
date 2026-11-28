@@ -472,17 +472,26 @@ void Reporter::selfTest(bool driver, bool encoder, bool loadCell,
 }
 
 void Reporter::reading(int side, int index, const char* fit, bool hasCp,
-                       int32_t cpMnum, uint32_t seq) {
+                       int32_t cpMnum, int32_t backoffMdeg, bool locating,
+                       uint32_t firstSeq, uint32_t seq) {
   SAFECRACKER_ASSERT(side == 0 || side == 1);
   SAFECRACKER_ASSERT(fit != nullptr);
+  SAFECRACKER_ASSERT(backoffMdeg >= 0);
   SAFECRACKER_DOC("evt");
   doc["code"] = "reading";
   doc["s"] = seq;
+  doc["s0"] = firstSeq;
   doc["side"] = side == 0 ? "left" : "right";
   doc["i"] = index;
   doc["fit"] = fit;
   if (hasCp) {
     doc["cp"] = milli(cpMnum);
+  }
+  if (backoffMdeg > 0) {
+    doc["bo"] = milli(backoffMdeg);
+    if (locating) {
+      doc["loc"] = true;
+    }
   }
   ReporterAccess::send(*this, doc);
 }
