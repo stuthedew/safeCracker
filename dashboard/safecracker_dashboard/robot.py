@@ -1,0 +1,465 @@
+"""The robot as the dashboard sees it: one link, its state, its samples.
+
+No NiceGUI here: the screens read this object and call its commands. Every
+line in either direction goes to the recorder and to the listeners.
+"""
+from __future__ import annotations
+
+import asyncio
+import bisect
+import contextlib
+import itertools
+import statistics
+import time
+from collections import deque
+from collections.abc import Callable
+from dataclasses import dataclass, field
+
+from . import protocol
+from .links import Link
+
+HEARTBEAT_S = 0.125  # a line at least every 125 ms (firmware/README.md, `ping`)
+JOG_REPEAT_S = 0.125  # hold-to-run: the robot stops a jog 0.5 s after the last one
+ACK_TIMEOUT_S = 2.0
+KEEP_SAMPLES = 80 * 180  # 3 minutes at the robot's 80 samples a second
+RECONNECT_S = 1.0
+
+
+@dataclass
+class Reading:
+    """One reading: a manual `read`, or a reading of a run."""
+    n: int  # 1, 2, ... in this dashboard session
+    source: str  # "manual" or "run"
+    side: str | None  # "left", "right", or None for a manual reading
+    s0: int
+    s1: int
+    robot_fit: str | None = None
+    robot_cp: float | None = None
+    why: str | None = None  # done.why of a manual reading
+    i: int | None = None  # index of the reading at its position
+    phase: int | None = None
+    pos: float | None = None
+    laptop: dict | None = None  # analysis.fit_reading() result
+    label: str | None = None
+    note: str = ""
+    span_found: bool = False  # True when s0 was found from the step counts
+    loc: bool = False  # locating reading: left out of the position's median (PR #94)
+    bo: float | None = None  # free-running line of the position, degrees (PR #94)
+    recorded: bool = False  # written to readings.csv
+    t: float = field(default_factory=time.time)
+
+
+class Robot:
+    def __init__(self, make_link: Callable[[], Link], recorder=None):
+        self.make_link = make_link
+        self.link: Link | None = None
+        self.recorder = recorder
+        self.listeners: list[Callable[[str, dict | None, bytes], None]] = []
+        self.connected = False
+        self.link_name = ""
+        self.last_rx = 0.0
+        self.latency_ms: float | None = None
+        self._pings: dict[int, float] = {}
+        self._ping_n = itertools.count(1)
+        self._ids = itertools.count(1)
+        self._acks: dict[int, asyncio.Future] = {}
+        self._dones: dict[int, asyncio.Future] = {}
+        self._tasks: list[asyncio.Task] = []
+        self._runner: asyncio.Task | None = None
+        self._jog: asyncio.Task | None = None
+        self._background: set[asyncio.Task] = set()
+        self._hello = asyncio.Event()
+        self.on_reading: list[Callable[[Reading], None]] = []
+        self.on_position: list[Callable[[dict, list[Reading]], None]] = []
+        self.reset_view()
+
+    def reset_view(self) -> None:
+        self.hello: dict | None = None
+        self.state: str | None = None
+        self.sv: int | None = None
+        self.mode: str | None = None
+        self.why: str | None = None
+        self.fault: dict | None = None
+        self.settings: dict[str, dict] = {}
+        self.samples: list[tuple] = []  # (s, us, st, a, raw, f), sorted by s
+        self.newest_s: int | None = None
+        self.resend_from: int | None = None
+        self.zero_deg: float | None = None
+        self.tare_counts: int | None = None
+        self.noise: dict | None = None
+        self.wifi: dict | None = None
+        self.events: deque[dict] = deque(maxlen=2000)
+        self.readings: list[Reading] = []
+        self.positions: list[dict] = []
+        self.low_points: list[dict] = []
+        self.wheel_count: dict | None = None
+        self.trials: list[dict] = []
+        self.driver_regs: dict[int, dict] = {}  # address: newest `driver_reg` event
+        self.run_started: float | None = None
+
+    # ------------------------------------------------------------ running
+
+    def start(self) -> None:
+        """Connects, and reconnects whenever the link drops."""
+        if self._runner is None:
+            self._runner = asyncio.create_task(self._run())
+
+    async def stop(self) -> None:
+        if self._runner:
+            self._runner.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._runner
+            self._runner = None
+        await self._close_link()
+
+    async def _run(self) -> None:
+        while True:
+            try:
+                await self._session()
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:  # noqa: BLE001 - any link failure: try again
+                self._note("link_error", error=str(e))
+            await self._close_link()
+            await asyncio.sleep(RECONNECT_S)
+
+    async def _session(self) -> None:
+        self.link = self.make_link()
+        self.link_name = self.link.name
+        await self.link.open()
+        self.connected = True
+        self._hello.clear()
+        self.zero_deg = None  # until the robot's dial_zero, which follows the hello
+        self._note("connected", link=self.link_name)
+        reader = asyncio.create_task(self._read_loop())
+        beat = asyncio.create_task(self._heartbeat())
+        self._tasks = [reader, beat]
+        await self.send({"t": "hello", "proto": protocol.PROTO})
+        await reader  # returns when the link closes
+
+    async def _close_link(self) -> None:
+        was = self.connected
+        self.connected = False
+        for t in self._tasks:
+            t.cancel()
+        self._tasks = []
+        for fut in list(self._acks.values()) + list(self._dones.values()):
+            if not fut.done():
+                fut.set_exception(ConnectionError("link closed"))
+        self._acks.clear()
+        self._dones.clear()
+        if self.link is not None:
+            with contextlib.suppress(Exception):
+                await self.link.close()
+        if was:
+            self._note("disconnected", link=self.link_name)
+
+    async def wait_hello(self, timeout: float = 5.0) -> dict:
+        await asyncio.wait_for(self._hello.wait(), timeout)
+        assert self.hello is not None
+        return self.hello
+
+    async def _heartbeat(self) -> None:
+        assert self.link is not None
+        while True:
+            await asyncio.sleep(HEARTBEAT_S / self.link.time_scale)
+            n = next(self._ping_n)
+            self._pings[n] = time.monotonic()
+            if len(self._pings) > 64:
+                self._pings.pop(min(self._pings))
+            await self.send({"t": "ping", "n": n})
+
+    async def _read_loop(self) -> None:
+        assert self.link is not None
+        while True:
+            line = await self.link.readline()
+            if line is None:
+                return
+            self.last_rx = time.time()
+            msg = protocol.decode(line)
+            if self.recorder:
+                self.recorder.wire("rx", msg, line)
+            if msg is not None:
+                self._handle(msg)
+            for fn in list(self.listeners):
+                fn("rx", msg, line)
+
+    # ------------------------------------------------------------ sending
+
+    async def send(self, msg: dict) -> None:
+        if self.link is None or not self.connected:
+            raise ConnectionError("not connected")
+        data = protocol.encode(msg)
+        await self.link.write(data)
+        if self.recorder:
+            self.recorder.wire("tx", msg, data.rstrip(b"\n"))
+        for fn in list(self.listeners):
+            fn("tx", msg, data.rstrip(b"\n"))
+
+    async def send_line(self, text: str) -> None:
+        """The console: one line as typed. A cmd without an id gets one."""
+        msg = protocol.decode(text.encode())
+        if msg is None:
+            raise ValueError("not one JSON object with a \"t\" field")
+        if msg["t"] == "cmd" and "id" not in msg:
+            msg["id"] = next(self._ids)
+        await self.send(msg)
+
+    async def cmd(self, op: str, wait_done: bool = False, done_timeout: float | None = None,
+                  **args) -> tuple[dict, dict | None]:
+        """Sends one command and returns (ack, done). `done` is None unless
+        wait_done, and also when the command was refused."""
+        cid = next(self._ids)
+        loop = asyncio.get_running_loop()
+        ack_f = self._acks[cid] = loop.create_future()
+        done_f = self._dones[cid] = loop.create_future()
+        try:
+            await self.send({"t": "cmd", "id": cid, "op": op, **args})
+            ack = await asyncio.wait_for(ack_f, ACK_TIMEOUT_S)
+            if not ack.get("ok") or not wait_done:
+                return ack, None
+            return ack, await asyncio.wait_for(done_f, done_timeout)
+        finally:
+            self._acks.pop(cid, None)
+            self._dones.pop(cid, None)
+
+    # Hold-to-run jog: the screen calls jog_press on press and jog_release on
+    # release; `jog` repeats every 125 ms in between, and the release sends
+    # `jog_stop` (Grbl's Jog Cancel). The robot's 0.5 s timeout still ends a
+    # jog if the link goes quiet (firmware/README.md, `jog`, `jog_stop`).
+    def jog_press(self, direction: int, nps: float) -> None:
+        self._cancel_jog()
+        self._jog = asyncio.create_task(self._jog_loop(direction, nps))
+
+    def jog_release(self) -> None:
+        if self._cancel_jog() and self.connected:
+            task = asyncio.create_task(self.cmd("jog_stop"))
+            self._background.add(task)
+            task.add_done_callback(self._background.discard)
+
+    def _cancel_jog(self) -> bool:
+        if self._jog is None:
+            return False
+        self._jog.cancel()
+        self._jog = None
+        return True
+
+    async def _jog_loop(self, direction: int, nps: float) -> None:
+        while True:
+            ack, _ = await self.cmd("jog", dir=direction, nps=round(nps, 3))
+            if not ack.get("ok"):
+                self._note("jog_refused", why=ack.get("why"))
+                return
+            await asyncio.sleep(JOG_REPEAT_S / (self.link.time_scale if self.link else 1))
+
+    # ------------------------------------------------------------ receiving
+
+    def _handle(self, m: dict) -> None:
+        t = m["t"]
+        if t == "d":
+            self._sample(m)
+        elif t == "pong":
+            sent = self._pings.pop(m.get("n"), None)
+            if sent is not None:
+                self.latency_ms = (time.monotonic() - sent) * 1000
+        elif t == "ack":
+            fut = self._acks.get(m.get("id"))
+            if fut and not fut.done():
+                fut.set_result(m)
+        elif t == "done":
+            fut = self._dones.get(m.get("id"))
+            if fut and not fut.done():
+                fut.set_result(m)
+            if "fit" in m:
+                self._add_reading(Reading(len(self.readings) + 1, "manual", None, m["s0"], m["s1"],
+                                          robot_fit=m["fit"], robot_cp=m.get("cp"), why=m["why"]))
+        elif t == "hello":
+            self.hello = m
+            self.resend_from = None
+            self._hello.set()
+            if self.recorder:
+                self.recorder.meta(hello=m, link=self.link_name)
+        elif t == "set":
+            self.settings[m["k"]] = m
+        elif t == "evt":
+            self._event(m)
+
+    def _sample(self, m: dict) -> None:
+        row = (m["s"], m["us"], m["st"], m["a"], m["raw"], m["f"])
+        s = row[0]
+        if self.recorder:
+            self.recorder.sample(row)
+        if self.newest_s is not None and s > self.newest_s + 1 and self.resend_from is None:
+            # A gap: ask again from the first missing sample (`resend`).
+            self.resend_from = self.newest_s + 1
+            asyncio.get_running_loop().create_task(self._resend(self.resend_from))
+        if self.newest_s is None or s > self.newest_s:
+            self.newest_s = s
+            self.samples.append(row)
+        else:  # a resent sample, or a repeat
+            i = bisect.bisect_left(self.samples, (s,))
+            if i == len(self.samples) or self.samples[i][0] != s:
+                self.samples.insert(i, row)
+            if self.resend_from is not None and s >= self.newest_s - 1:
+                self.resend_from = None
+        if len(self.samples) > KEEP_SAMPLES + 800:
+            del self.samples[:800]
+
+    async def _resend(self, start: int) -> None:
+        with contextlib.suppress(ConnectionError):
+            await self.send({"t": "resend", "from": start})
+
+    def _event(self, m: dict) -> None:
+        code = m.get("code")
+        if code != "state":
+            self.events.append({**m, "host_t": time.time()})
+            if self.recorder:
+                self.recorder.event(m)
+        if code == "state":
+            prev = self.state
+            self.state, self.sv, self.mode = m["name"], m.get("sv"), m.get("mode")
+            self.why = m.get("why")
+            if self.state not in protocol.FAULT_STATES:
+                self.fault = None
+            if self.state == "Starting" and self.mode == "Production" and prev != "Starting":
+                self._new_run()
+            self.events.append({**m, "host_t": time.time()})
+            if self.recorder:
+                self.recorder.event(m)
+        elif code == "fault":
+            self.fault = m
+        elif code == "tare":
+            self.tare_counts = m.get("counts")
+        elif code == "lc_noise":
+            self.noise = m
+        elif code == "wifi":
+            self.wifi = m
+        elif code == "reading":
+            s1 = m["s"]
+            found = "s0" not in m  # until the event carries its first sample
+            s0 = self._reading_start(s1) if found else m["s0"]
+            self._add_reading(Reading(len(self.readings) + 1, "run", m["side"], s0, s1,
+                                      robot_fit=m["fit"], robot_cp=m.get("cp"), i=m.get("i"),
+                                      span_found=found, loc=bool(m.get("loc")), bo=m.get("bo")))
+        elif code == "position":
+            self.positions.append(m)
+            if self.recorder:
+                self.recorder.position(m)
+            placed = []
+            for r in reversed(self.readings):
+                if r.source != "run" or r.phase is not None:
+                    break
+                r.phase, r.pos = m["ph"], m["pos"]
+                placed.append(r)
+            for fn in list(self.on_position):
+                fn(m, placed)
+        elif code == "low_point":
+            self.low_points.append(m)
+        elif code == "wheel_count":
+            self.wheel_count = m
+        elif code == "trial":
+            self.trials.append(m)
+        elif code == "driver_reg":
+            self.driver_regs[m["reg"]] = {**m, "host_t": time.time()}
+        elif code == "dial_zero":
+            self.zero_deg = m.get("a")
+
+    def _new_run(self) -> None:
+        self.run_started = time.time()
+        self.positions.clear()
+        self.low_points.clear()
+        self.wheel_count = None
+        self.trials.clear()
+        self._note("run_start")
+
+    def _add_reading(self, r: Reading) -> None:
+        self.readings.append(r)
+        for fn in list(self.on_reading):
+            fn(r)
+
+    def _reading_start(self, s_end: int) -> int:
+        """First sample of a run's reading, found from the step counts.
+
+        The `reading` event has no start sample yet (asked of the dialing
+        thread). Walks back from the end while the motor turns the same way
+        at no more than 1.6 times the reading's own speed, the measurement
+        feed rate; the rapid move before it is faster, and a back-off turns
+        the other way.
+        """
+        rows = self.samples
+        end = bisect.bisect_right(rows, (s_end, float("inf"))) - 1
+        if end < 1:
+            return s_end
+        w = 8  # 100 ms windows: at the feed rate a step comes only every few samples
+        i, lo = end, max(w, end - 160)
+        while i > lo and rows[i][2] == rows[i - 1][2]:  # the stopped tail
+            i -= 1
+        last = i
+        if last - 3 * w < w:
+            return rows[max(0, last - w)][0]
+        direction = 1 if rows[last][2] >= rows[last - w][2] else -1
+        speeds = [abs(rows[k][2] - rows[k - w][2]) for k in range(last - 3 * w, last + 1)]
+        ref = max(statistics.median(speeds), 1)
+        k, still = last, 0
+        while k - w > 0 and last - k < 80 * 120:
+            v = (rows[k][2] - rows[k - w][2]) * direction
+            if v < 0 or v > 1.6 * ref + 1:
+                break
+            still = still + 1 if rows[k][2] == rows[k - 1][2] else 0
+            if still > 2 * w:
+                break
+            if rows[k][0] - rows[k - 1][0] != 1:
+                break  # a gap in the samples kept here
+            k -= 1
+        return rows[k][0]
+
+    def _note(self, what: str, **info) -> None:
+        msg = {"note": what, **info}
+        if self.recorder:
+            self.recorder.wire("host", msg, b"")
+        for fn in list(self.listeners):
+            fn("host", msg, b"")
+
+    # ------------------------------------------------------------ values
+
+    def setting(self, key: str):
+        s = self.settings.get(key)
+        return None if s is None else s.get("v")
+
+    def samples_between(self, s0: int, s1: int) -> list[tuple]:
+        lo = bisect.bisect_left(self.samples, (s0,))
+        hi = bisect.bisect_right(self.samples, (s1, float("inf")))
+        return self.samples[lo:hi]
+
+    @property
+    def grad(self) -> int | None:
+        return self.setting("grad")
+
+    def number(self, a_deg: float) -> float | None:
+        """Dial number at an angle in degrees (`a` of a sample): (a − the
+        dial_zero event's a) × dial_sign × grad ÷ 360, wrapped to 0 up to
+        grad (firmware/README.md, `dial_zero`)."""
+        grad, sign = self.grad, self.setting("dial_sign") or 1
+        if self.zero_deg is None or not grad:
+            return None
+        return (((a_deg - self.zero_deg) * sign) % 360) * grad / 360
+
+    def torque_mnm(self, raw: float) -> float | None:
+        """Load cell torque in mN·m from the run tare (or the reference tare)."""
+        per = self.setting("lc_cnt_per_mnm")
+        base = self.tare_counts if self.tare_counts is not None else self.setting("lc_ref_tare")
+        if not per or base is None:
+            return None
+        return (raw - base) / per
+
+    @property
+    def state_label(self) -> str:
+        if not self.connected:
+            return "Disconnected"
+        if self.state is None:
+            return "Connecting…"
+        return protocol.STATE_LABEL.get(self.state, self.state)
+
+    @property
+    def simulated(self) -> bool:
+        return bool(self.hello and self.hello.get("sim"))

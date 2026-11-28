@@ -1,0 +1,773 @@
+"""The dashboard's screens (NiceGUI + Siemens iX).
+
+One Dashboard object per browser tab; all tabs share one Session. A timer
+redraws every 100 ms (debug view doc: NN/g's 0.1 s limit, ECharts' own
+throttle), and only the view on screen.
+"""
+from __future__ import annotations
+
+import asyncio
+import html
+import time
+from datetime import datetime
+
+from nicegui import app, ui
+
+from .. import protocol, tmc2209
+from ..robot import Reading
+from ..session import Session
+from . import charts, ix
+
+VIEWS = [("run", "Run"), ("manual", "Manual"), ("readings", "Readings"), ("settings", "Settings"),
+         ("console", "Console")]
+
+# Run settings with words and units (firmware/README.md, the dialing settings
+# and speeds tables). scale: robot units per shown unit.
+RUN_SETTINGS = [
+    ("grad", "Dial graduations", "", 1),
+    ("wheels", "Wheel count of the lock", "", 1),
+    ("count_wheels", "Go on with the measured wheel count (1 yes, 0 no)", "", 1),
+    ("open_up", "Opening turn (0 toward lower numbers, 1 toward higher)", "", 1),
+    ("cr_mid_mnum", "Contact region, middle", "number", 1000),
+    ("cr_span_mnum", "Contact region, span", "numbers", 1000),
+    ("n_read", "Readings per contact point", "", 1),
+    ("rd_stop_unm", "Reading stop rise", "mN·m", 1000),
+    ("rd_bo_mdeg", "Free-running line (0: every reading from the middle)", "°", 1000),
+    ("rd_bo_lo_mdeg", "Free-running line, short", "°", 1000),
+    ("rd_bo_hi_mdeg", "Free-running line, long", "°", 1000),
+    ("rd_bo_cycle", "Take short, set, long in turn by position (1 yes, 0 no)", "", 1),
+    ("feed_mnps", "Measurement feed rate", "numbers/s", 1000),
+    ("rapid_mrps", "Rapid speed (not set: Max)", "rev/s", 1000),
+    ("accel_mrps2", "Acceleration (not set: ¼-turn rule)", "rev/s²", 1000),
+    ("count_rise_unm", "Wheel count: smallest rise that counts", "mN·m", 1000),
+    ("fin_margin_mnum", "Final turn: watch margin", "numbers", 1000),
+    ("fin_past_mnum", "Final turn: watched past the region", "numbers", 1000),
+    ("fin_mnps", "Final turn: watch speed", "numbers/s", 1000),
+    ("fin_stop_unm", "Final turn: stop rise", "mN·m", 1000),
+    ("open_stop_mnum", "Opening stop position", "number", 1000),
+]
+RUN_INFO = {k: (label, unit, scale) for k, label, unit, scale in RUN_SETTINGS}
+
+LABEL_WORDS = {"real": "Real contact", "false": "False contact", "unclear": "Unclear"}
+NO_TYPING = ["input", "select", "textarea"]  # keys typed in a field are not shortcuts
+
+
+def fmt(v, digits: int = 3) -> str:
+    if v is None:
+        return "–"
+    if isinstance(v, float):
+        return f"{v:.{digits}f}"
+    return str(v)
+
+
+def shown_value(key: str, v) -> str:
+    if v is None:
+        return "not set"
+    label, unit, scale = RUN_INFO.get(key, ("", "", 1))
+    val = v / scale if scale != 1 else v
+    val = f"{val:g}" if isinstance(val, float) else str(val)
+    return f"{val} {unit}".strip()
+
+
+class Dashboard:
+    def __init__(self, session: Session, dark: bool):
+        self.s = session
+        self.r = session.robot
+        self.theme = ix.THEMES["classic-dark" if dark else "classic-light"]
+        self.view = "run"
+        self.selected: Reading | None = None
+        self.shown: Reading | None = None  # the reading in the plot
+        self.frozen = False
+        self.stop_pressed = 0.0
+        self.console_seen = 0
+        self.show_all_lines = False
+        self.sig: dict[str, object] = {}
+        self.edit_key: str | None = None
+        self.reg_lines: list[str] = []
+        self._build()
+        ui.timer(0.1, self.tick)
+        ui.keyboard(self.key, ignore=NO_TYPING)
+
+    # ------------------------------------------------------------ layout
+
+    def chart(self, height: str):
+        return ui.echart({"series": []}, theme=self.theme).style(f"height:{height}; width:100%")
+
+    def _build(self) -> None:
+        with ui.element("div").classes("sc-head"):
+            ui.label("safeCracker").classes("sc-brand")
+            self.sim_tag = ui.label("Simulated robot").classes("sc-tag")
+            with ui.element("div").classes("sc-state"):
+                self.state_name = ui.label("Connecting…").classes("sc-state-name")
+                self.state_sub = ui.label("").classes("sc-sub")
+            self.link_text = ui.label("").classes("sc-sub").style("max-width: 340px")
+            ui.element("div").classes("sc-grow")
+            with ui.element("div").classes("sc-btns"):
+                self.mode_sel = ix.Select("Mode", {"production": "Auto", "manual": "Manual"}, "production",
+                                          on_change=self.set_mode, width="120px")
+                self.b_start = ix.Button("Start", lambda: self.packml("start"), "primary", "play")
+                self.b_pause = ix.Button("Pause", lambda: self.packml("hold"), "secondary", "pause")
+                self.b_resume = ix.Button("Resume", lambda: self.packml("unhold"), "secondary", "play")
+                self.b_reset = ix.Button("Reset", lambda: self.packml("reset"), "secondary", "refresh")
+                self.b_clear = ix.Button("Clear fault", lambda: self.packml("clear"), "secondary", "clear")
+                self.b_stop = ix.Button("Stop", self.stop, "danger-primary", "stop")
+        with ui.element("div").classes("sc-nav"):
+            self.tabs = {}
+            for key, name in VIEWS:
+                self.tabs[key] = ui.label(name).classes("sc-tab").on("click", lambda k=key: self.show(k))
+        self.banner = ui.element("div").classes("sc-banner")
+        self.views = {}
+        with ui.element("div").classes("sc-body"):
+            self.views["run"] = self._run_view()
+            self.views["manual"] = self._manual_view()
+            self.views["readings"] = self._readings_view()
+            self.views["settings"] = self._settings_view()
+            self.views["console"] = self._console_view()
+        self.show("run")
+
+    def show(self, key: str) -> None:
+        self.view = key
+        for k, el in self.views.items():
+            el.classes(remove="sc-hidden") if k == key else el.classes(add="sc-hidden")
+        for k, tab in self.tabs.items():
+            tab.classes(add="on") if k == key else tab.classes(remove="on")
+        self.sig.clear()  # redraw what the new view shows
+
+    # ------------------------------------------------------------ run view
+
+    def _run_view(self):
+        with ui.element("div").classes("sc-grid2") as root:
+            with ui.element("div").style("display:grid; gap:16px; min-width:0"):
+                with ui.element("div").classes("sc-panel"):
+                    ui.html("<h2>Run</h2>", sanitize=False)
+                    self.run_kv = ui.html("", sanitize=False).classes("sc-kv")
+                with ui.element("div").classes("sc-panel"):
+                    ui.html("<h2>Run settings</h2>", sanitize=False)
+                    ui.label("Accepted in Ready. The robot keeps them in memory only: send them again "
+                             "after it restarts.").classes("sc-sub")
+                    self.run_table = ui.html("", sanitize=False).classes("sc-rows")
+                    self.run_table.on("click", self.pick_setting,
+                                      js_handler="(e)=>{const r=e.target.closest('tr[data-k]');"
+                                                 "if(r) emit(r.dataset.k)}")
+                    self._setting_editor("run")
+            with ui.element("div").classes("sc-panel"):
+                ui.html("<h2>Contact points</h2>", sanitize=False)
+                ui.label("Left and right contact points at each position, and the contact region width "
+                         "below. Markers: ◆ contact region, ● Mapping, ▲ Narrowing. Lines mark the low point "
+                         "and the gate number.").classes("sc-sub")
+                self.contact_chart = self.chart("520px")
+        return root
+
+    def _setting_editor(self, view: str) -> None:
+        with ui.element("div").classes("sc-row"):
+            lab = ui.label("Pick a setting in the table.").classes("sc-sub").style("flex: 1 1 100%")
+            field = ix.Field("New value", "", "160px", on_enter=lambda: self.set_setting())
+            ix.Button("Set", lambda: self.set_setting(), "primary")
+            ix.Button("Unset", lambda: self.unset_setting(), "secondary")
+        self.editors = getattr(self, "editors", {})
+        self.editors[view] = (lab, field)
+
+    def friendly(self, view: str) -> bool:
+        return view == "run" and self.edit_key in RUN_INFO
+
+    def editor_text(self, view: str) -> str:
+        k = self.edit_key
+        if not k:
+            return "Pick a setting in the table."
+        entry = self.r.settings.get(k, {})
+        if self.friendly(view):
+            name, unit, _ = RUN_INFO[k]
+            return f"{name} ({k}): now {shown_value(k, entry.get('v'))}." + (f" New value in {unit}." if unit else "")
+        v = entry.get("v")
+        return (f"{k}, {entry.get('layer', '?')} setting: now {'not set' if v is None else v} "
+                f"{entry.get('u', '')}. Whole numbers in that unit.")
+
+    def pick_setting(self, e) -> None:
+        self.edit_key = e.args
+        entry = self.r.settings.get(self.edit_key, {})
+        v = entry.get("v")
+        for view, (lab, field) in self.editors.items():
+            lab.set_text(self.editor_text(view))
+            if self.friendly(view) and v is not None:
+                scale = RUN_INFO[self.edit_key][2]
+                field.set(f"{v / scale:g}" if scale != 1 else v)
+            else:
+                field.set("" if v is None else v)
+        self.sig.pop("settings", None)
+        self.sig.pop("run_table", None)
+
+    async def set_setting(self) -> None:
+        k = self.edit_key
+        if not k:
+            ui.notify("Pick a setting in the table first.")
+            return
+        view = self.view if self.view in self.editors else "settings"
+        x = self.editors[view][1].number()
+        if x is None:
+            ui.notify("Type a number.", type="warning")
+            return
+        scale = RUN_INFO[k][2] if self.friendly(view) else 1
+        await self.command("set", k=k, v=round(x * scale), what=f"Set {k}")
+
+    async def unset_setting(self) -> None:
+        if self.edit_key:
+            await self.command("unset", k=self.edit_key, what=f"Unset {self.edit_key}")
+
+    def settings_table(self, keys: list[str], friendly: bool) -> str:
+        head = ("<tr><th>Setting</th><th>Value</th><th>Key</th></tr>" if friendly
+                else "<tr><th>Key</th><th>Layer</th><th>Value</th><th>Unit</th></tr>")
+        rows = []
+        for k in keys:
+            e = self.r.settings.get(k)
+            if e is None:
+                continue
+            on = " on" if k == self.edit_key else ""
+            if friendly:
+                rows.append(f'<tr class="sc-pick{on}" data-k="{k}"><td>{html.escape(RUN_INFO[k][0])}</td>'
+                            f"<td>{html.escape(shown_value(k, e.get('v')))}</td><td>{k}</td></tr>")
+            else:
+                v = "not set" if e.get("v") is None else e.get("v")
+                rows.append(f'<tr class="sc-pick{on}" data-k="{k}"><td>{k}</td><td>{e.get("layer")}</td>'
+                            f"<td>{v}</td><td>{html.escape(str(e.get('u', '')))}</td></tr>")
+        return f'<table class="sc-table">{head}{"".join(rows)}</table>'
+
+    # ------------------------------------------------------------ manual view
+
+    def _manual_view(self):
+        with ui.element("div").classes("sc-grid2") as root:
+            with ui.element("div").style("display:grid; gap:16px; min-width:0"):
+                with ui.element("div").classes("sc-panel"):
+                    ui.html("<h2>Dial</h2>", sanitize=False)
+                    self.readout = ui.label("–").classes("sc-readout")
+                    self.readout_sub = ui.html("", sanitize=False).classes("sc-kv")
+                    self.manual_hint = ui.label("").classes("sc-sub")
+                with ui.element("div").classes("sc-panel"):
+                    ui.html("<h2>Dial position</h2>", sanitize=False)
+                    ui.label("Type the number the dial shows at the opening index.").classes("sc-sub")
+                    with ui.element("div").classes("sc-row"):
+                        self.dial_n = ix.Field("Number shown", "0", "140px", on_enter=lambda: self.set_dial())
+                        ix.Button("Set dial position", lambda: self.set_dial(), "primary")
+                        ix.Button("Set zero", lambda: self.set_dial(0.0), "secondary")
+                with ui.element("div").classes("sc-panel"):
+                    ui.html("<h2>Jog</h2>", sanitize=False)
+                    ui.label("Hold a button to turn; let go to stop. If the link drops while you hold it, "
+                             "the robot stops the jog within 0.5 s.").classes("sc-sub")
+                    with ui.element("div").classes("sc-row"):
+                        self.jog_speed = ix.Field("Speed (numbers/s)", "1", "150px")
+                        for direction, text, icon in ((-1, "Lower numbers", "chevron-left"),
+                                                      (1, "Higher numbers", "chevron-right")):
+                            b = ix.Button(text, None, "secondary", icon)
+                            b.el.on("pointerdown", lambda d=direction: self.jog(d))
+                            for ev in ("pointerup", "pointerleave", "pointercancel", "blur"):
+                                b.el.on(ev, self.jog_stop)
+                with ui.element("div").classes("sc-panel"):
+                    ui.html("<h2>Go to number</h2>", sanitize=False)
+                    with ui.element("div").classes("sc-row"):
+                        self.goto_n = ix.Field("Number", "", "110px", on_enter=lambda: self.goto())
+                        self.goto_dir = ix.Select("Direction", {"0": "Shorter way", "1": "Toward higher numbers",
+                                                                "-1": "Toward lower numbers"}, "0", width="210px")
+                        self.goto_turns = ix.Field("Extra turns", "0", "100px")
+                        ix.Button("Go", lambda: self.goto(), "primary")
+                with ui.element("div").classes("sc-panel"):
+                    ui.html("<h2>One reading</h2>", sanitize=False)
+                    ui.label("Turns toward the number at the measurement feed rate until the load rises by the "
+                             "stop rise, then fits the contact point.").classes("sc-sub")
+                    with ui.element("div").classes("sc-row"):
+                        self.read_n = ix.Field("Toward number", "", "130px")
+                        self.read_dir = ix.Select("Direction", {"1": "Toward higher numbers",
+                                                                "-1": "Toward lower numbers"}, "1", width="210px")
+                        self.read_stop = ix.Field("Stop rise (mN·m)", "", "140px",
+                                                  placeholder="setting")
+                        ix.Button("Read", lambda: self.read(), "primary")
+                    self.read_result = ui.label("").classes("sc-sub")
+            with ui.element("div").classes("sc-panel"):
+                ui.html("<h2>Live trace</h2>", sanitize=False)
+                self.trace_m = self.chart("560px")
+        return root
+
+    # ------------------------------------------------------------ readings view
+
+    def _readings_view(self):
+        with ui.element("div").style("display:grid; gap:16px") as root:
+            with ui.element("div").classes("sc-grid2"):
+                with ui.element("div").classes("sc-panel"):
+                    ui.html("<h2>Readings</h2>", sanitize=False)
+                    with ui.element("div").classes("sc-row"):
+                        self.filter = ix.Select("Show", {"all": "All", "rejected": "Rejected by the robot",
+                                                         "unlabelled": "Not labelled"}, "all",
+                                                on_change=lambda _v: self.sig.pop("rlist", None), width="200px")
+                    self.rlist = ui.html("", sanitize=False).classes("sc-rows")
+                    self.rlist.on("click", self.pick_reading,
+                                  js_handler="(e)=>{const r=e.target.closest('tr[data-n]');"
+                                             "if(r) emit(Number(r.dataset.n))}")
+                with ui.element("div").classes("sc-panel"):
+                    with ui.element("div").classes("sc-row").style("justify-content: space-between"):
+                        ui.html("<h2>Reading plot</h2>", sanitize=False)
+                        self.freeze_b = ix.Button("Freeze", self.toggle_freeze, "secondary", "pause")
+                    self.frozen_note = ui.label("Frozen: the screen is not updating. The robot carries on."
+                                                ).classes("sc-sub sc-hidden")
+                    self.reading_title = ui.label("").classes("sc-sub")
+                    self.reading_chart = self.chart("420px")
+                    with ui.element("div").classes("sc-row"):
+                        for key, n in (("real", 1), ("false", 2), ("unclear", 3)):
+                            ix.Button(f"{LABEL_WORDS[key]} ({n})", lambda k=key: self.label(k), "secondary")
+                        self.note = ix.Field("Note", "", "220px", on_enter=lambda: self.label(None))
+                        ix.Button("Save note", lambda: self.label(None), "secondary")
+            with ui.element("div").classes("sc-panel"):
+                ui.html("<h2>Live trace</h2>", sanitize=False)
+                self.trace_r = self.chart("360px")
+        return root
+
+    def pick_reading(self, e) -> None:
+        n = int(e.args)
+        self.selected = next((x for x in self.r.readings if x.n == n), None)
+        if self.selected:
+            self.note.set(self.selected.note)
+        self.sig.pop("rlist", None)
+        self.sig.pop("rplot", None)
+
+    def label(self, key: str | None) -> None:
+        r = self.selected or self.shown
+        if r is None:
+            ui.notify("Pick a reading first.")
+            return
+        self.s.label(r, key if key else r.label, self.note.value)
+        ui.notify(f"Reading {r.n}: {LABEL_WORDS.get(r.label, 'no label')}"
+                  + (", note saved" if self.note.value else ""))
+        self.sig.pop("rlist", None)
+
+    def toggle_freeze(self) -> None:
+        self.frozen = not self.frozen
+        self.freeze_b.text("Unfreeze" if self.frozen else "Freeze")
+        self.frozen_note.classes(remove="sc-hidden") if self.frozen else self.frozen_note.classes(add="sc-hidden")
+
+    def readings_table(self) -> str:
+        f = self.filter.value
+        rows = []
+        for r in reversed(self.r.readings):
+            if f == "rejected" and r.robot_fit == "ok":
+                continue
+            if f == "unlabelled" and r.label:
+                continue
+            lap = r.laptop or {}
+            diff = (abs(lap["cp"] - r.robot_cp) if lap.get("cp") is not None and r.robot_cp is not None
+                    else None)
+            where = (f"{charts.PHASES.get(r.phase, r.phase)} {fmt(r.pos, 2)}" if r.phase is not None
+                     else ("Manual" if r.source == "manual" else "…"))
+            on = " on" if self.selected is r else ""
+            rows.append(
+                f'<tr class="sc-pick{on}" data-n="{r.n}"><td>{r.n}</td><td>{html.escape(where)}</td>'
+                f"<td>{(r.side or '') + (' (locating)' if r.loc else '')}</td><td>{r.robot_fit or ''}</td>"
+                f"<td>{fmt(r.robot_cp)}</td>"
+                f"<td>{fmt(lap.get('cp')) if lap else '…'}</td><td>{fmt(diff)}</td>"
+                f"<td>{LABEL_WORDS.get(r.label, '')}</td></tr>")
+        return ('<table class="sc-table"><tr><th>#</th><th>Where</th><th>Side</th><th>Robot fit</th>'
+                "<th>Robot</th><th>Laptop</th><th>Difference</th><th>Label</th></tr>"
+                + "".join(rows) + "</table>")
+
+    # ------------------------------------------------------------ settings view
+
+    def _settings_view(self):
+        with ui.element("div").classes("sc-grid2") as root:
+            with ui.element("div").classes("sc-panel"):
+                ui.html("<h2>Robot settings</h2>", sanitize=False)
+                ui.label("Every setting as the robot reports it, in its own whole-number unit. Robot "
+                         "settings are accepted in Ready and in Fault; run settings in Ready.").classes("sc-sub")
+                with ui.element("div").classes("sc-row"):
+                    ix.Button("Ask for every setting", lambda: self.command("settings", what="Settings"),
+                              "secondary", "refresh")
+                self.set_table = ui.html("", sanitize=False).classes("sc-rows").style("max-height: 520px")
+                self.set_table.on("click", self.pick_setting,
+                                  js_handler="(e)=>{const r=e.target.closest('tr[data-k]');"
+                                             "if(r) emit(r.dataset.k)}")
+                self._setting_editor("settings")
+            with ui.element("div").classes("sc-panel"):
+                ui.html("<h2>Motor driver registers</h2>", sanitize=False)
+                ui.label("Reads the TMC2209's readable registers one after another and lists the fields that "
+                         "are not 0, as Klipper's DUMP_TMC does.").classes("sc-sub")
+                with ui.element("div").classes("sc-row"):
+                    self.reg_b = ix.Button("Read registers", self.read_registers, "secondary", "refresh")
+                self.reg_out = ui.label("").classes("sc-mono")
+        return root
+
+    async def read_registers(self) -> None:
+        self.reg_b.enable(False)
+        lines = []
+        try:
+            for name, addr in tmc2209.READABLE.items():
+                try:
+                    ack, _ = await self.r.cmd("driver_reg", reg=addr)
+                except (asyncio.TimeoutError, ConnectionError) as e:
+                    lines.append(f"{name}: no answer ({e.__class__.__name__})")
+                    break
+                if not ack.get("ok"):
+                    lines.append(f"{name}: refused, {protocol.why_text(ack.get('why'))}")
+                    if ack.get("why") in ("bad_command", "no_answer"):
+                        break
+                    continue
+                for _ in range(40):  # the event follows the ack
+                    m = self.r.driver_regs.get(addr)
+                    if m and m["host_t"] > time.time() - 2:
+                        break
+                    await asyncio.sleep(0.025)
+                m = self.r.driver_regs.get(addr)
+                lines.append(tmc2209.pretty(name, m["v"]) if m else f"{name}: no value")
+                self.reg_out.set_text("\n".join(lines))
+        finally:
+            self.reg_out.set_text("\n".join(lines))
+            self.reg_b.enable(True)
+
+    # ------------------------------------------------------------ console view
+
+    def _console_view(self):
+        with ui.element("div").classes("sc-panel") as root:
+            ui.html("<h2>Console</h2>", sanitize=False)
+            ui.label("Every line to and from the robot. Type one JSON line and press Enter to send it; a command "
+                     "without an id gets one. Samples, pings and pongs are hidden unless shown.").classes("sc-sub")
+            ui.label(f"Everything is recorded to {self.s.recorder.folder}").classes("sc-sub")
+            with ui.element("div").classes("sc-row"):
+                self.show_all = ui.element("ix-checkbox").props('label="Show samples, pings and pongs"')
+                self.show_all.on("checked-change", self.toggle_lines, ["detail"])
+            self.log = ui.log(max_lines=800).classes("sc-log sc-mono")
+            with ui.element("div").classes("sc-row"):
+                self.line_in = ix.Field("Line", "", "min(640px, 100%)", on_enter=lambda: self.send_line(),
+                                        placeholder='{"t":"cmd","op":"settings"}')
+                ix.Button("Send", lambda: self.send_line(), "primary")
+        return root
+
+    def toggle_lines(self, e) -> None:
+        self.show_all_lines = bool(e.args.get("detail"))
+        self.log.clear()
+        self.console_seen = max(0, self.s.line_count - 800)
+
+    def _line_shown(self, kind: str) -> bool:
+        return self.show_all_lines or kind not in ("d", "ping", "pong")
+
+    async def send_line(self) -> None:
+        text = self.line_in.value.strip()
+        if not text:
+            return
+        try:
+            await self.r.send_line(text)
+        except (ValueError, ConnectionError, protocol.LineTooLong) as e:
+            ui.notify(f"Not sent: {e}", type="warning")
+            return
+        self.line_in.set("")
+
+    # ------------------------------------------------------------ commands
+
+    async def command(self, op: str, what: str | None = None, **args) -> dict | None:
+        try:
+            ack, _ = await self.r.cmd(op, **args)
+        except (asyncio.TimeoutError, ConnectionError) as e:
+            ui.notify(f"{what or op}: no answer from the robot ({e.__class__.__name__}).", type="negative")
+            return None
+        if not ack.get("ok"):
+            ui.notify(f"{what or op.capitalize()} refused: {protocol.why_text(ack.get('why'))}.", type="warning")
+        return ack
+
+    async def packml(self, op: str) -> None:
+        await self.command(op, what={"hold": "Pause", "unhold": "Resume"}.get(op, op.capitalize()))
+
+    async def stop(self) -> None:
+        # A second Stop while the robot is stopping disables the driver at
+        # once (machine.cpp, Machine::command).
+        self.r.jog_release()
+        await self.command("stop", what="Stop")
+
+    async def set_mode(self, mode: str) -> None:
+        if self.r.mode and mode == self.r.mode.lower():
+            return
+        await self.command("mode", mode=mode, what="Mode change")
+
+    async def set_dial(self, n: float | None = None) -> None:
+        if n is None:
+            n = self.dial_n.number()
+        if n is None:
+            ui.notify("Type the number the dial shows.", type="warning")
+            return
+        ack = await self.command("dial", n=n, what="Dial position")
+        if ack and ack.get("ok"):
+            ui.notify(f"Dial position set: {n:g}.")
+
+    def jog(self, direction: int) -> None:
+        nps = self.jog_speed.number() or 1.0
+        self.r.jog_press(direction, nps)
+
+    def jog_stop(self) -> None:
+        self.r.jog_release()
+
+    async def goto(self) -> None:
+        n = self.goto_n.number()
+        if n is None:
+            ui.notify("Type the number to go to.", type="warning")
+            return
+        turns = int(self.goto_turns.number() or 0)
+        await self.command("goto", to=n, dir=int(self.goto_dir.value), turns=turns, what="Go to")
+
+    async def read(self) -> None:
+        n = self.read_n.number()
+        if n is None:
+            ui.notify("Type the number to read toward.", type="warning")
+            return
+        stop = self.read_stop.number() or 0
+        self.read_result.set_text("Reading…")
+        try:
+            ack, done = await self.r.cmd("read", wait_done=True, done_timeout=120, to=n,
+                                         dir=int(self.read_dir.value), nps=0, stop_mNm=stop)
+        except (asyncio.TimeoutError, ConnectionError) as e:
+            self.read_result.set_text(f"No answer from the robot ({e.__class__.__name__}).")
+            return
+        if not ack.get("ok"):
+            self.read_result.set_text(f"Refused: {protocol.why_text(ack.get('why'))}.")
+            return
+        cp = f", contact point {done['cp']:.3f}" if done and done.get("cp") is not None else ""
+        self.read_result.set_text(f"Ended: {done.get('why')}, fit {done.get('fit')}{cp}. "
+                                  "It is under Readings.")
+
+    async def unhold(self, wheels: int | None = None) -> None:
+        args = {"wheels": wheels} if wheels is not None else {}
+        await self.command("unhold", what="Resume", **args)
+
+    def key(self, e) -> None:
+        if not e.action.keydown or e.action.repeat:
+            return
+        k = e.key.name if hasattr(e.key, "name") else str(e.key)
+        if k == "Escape":
+            asyncio.get_running_loop().create_task(self.stop())
+        elif self.view == "readings" and k in ("1", "2", "3"):
+            self.label({"1": "real", "2": "false", "3": "unclear"}[k])
+
+    # ------------------------------------------------------------ redraw
+
+    def changed(self, name: str, value) -> bool:
+        if self.sig.get(name) == value:
+            return False
+        self.sig[name] = value
+        return True
+
+    def set_chart(self, chart, options: dict) -> None:
+        options["textStyle"] = {"fontFamily": "IBM Plex Sans, system-ui, sans-serif"}
+        chart.options.clear()
+        chart.options.update(options)
+        chart.update()
+
+    def tick(self) -> None:
+        self._header()
+        self._banner()
+        v = self.view
+        if v == "run":
+            self._run_tick()
+        elif v == "manual":
+            self._manual_tick()
+        elif v == "readings":
+            self._readings_tick()
+        elif v == "settings":
+            if self.changed("settings", (tuple((k, e.get("v")) for k, e in self.r.settings.items()),
+                                         self.edit_key)):
+                self.set_table.set_content(self.settings_table(list(self.r.settings), friendly=False))
+                self.editors["settings"][0].set_text(self.editor_text("settings"))
+        elif v == "console":
+            self._console_tick()
+
+    def _header(self) -> None:
+        r = self.r
+        st = r.state
+        if self.changed("head", (r.connected, st, r.mode, r.why, bool(r.fault), r.simulated)):
+            self.state_name.set_text(r.state_label)
+            sub = []
+            if r.mode:
+                sub.append("Auto" if r.mode == "Production" else r.mode)
+            if r.fault:
+                sub.append(f"fault {r.fault.get('fault')}")
+            elif st in ("Held", "Holding") and r.why:
+                sub.append("paused by you" if r.why == "command" else f"paused by the robot: {r.why}")
+            self.state_sub.set_text(", ".join(sub))
+            self.sim_tag.set_visibility(r.simulated)
+            ok = r.connected
+            self.b_start.enable(ok and st == "Idle")
+            self.b_pause.enable(ok and st == "Execute" and r.mode == "Production")
+            self.b_resume.enable(ok and st == "Held")
+            self.b_reset.enable(ok and st in ("Stopped", "Complete"))
+            self.b_clear.enable(ok and st == "Aborted")
+            self.b_stop.enable(ok)
+            self.b_stop.text("Stop now: motor current off" if st == "Stopping" else "Stop")
+            self.mode_sel.enable(ok and st == "Stopped")
+            if r.mode:
+                self.mode_sel.set(r.mode.lower())
+        if r.connected:
+            lat = f", {r.latency_ms:.0f} ms" if r.latency_ms is not None else ""
+            text = f"Connected to {r.link_name}{lat}"
+        else:
+            last = datetime.fromtimestamp(r.last_rx).strftime("%H:%M:%S") if r.last_rx else "never"
+            text = f"Disconnected, last data {last}. Trying again every second."
+        if self.changed("link", text):
+            self.link_text.set_text(text)
+
+    def _banner(self) -> None:
+        r = self.r
+        key = (r.state, r.why, (r.fault or {}).get("fault"), len(r.low_points), bool(r.wheel_count),
+               len(r.trials))
+        if not self.changed("banner", key):
+            return
+        self.banner.clear()
+        st = r.state
+        with self.banner:
+            if st in protocol.FAULT_STATES and r.fault:
+                code = r.fault.get("fault")
+                self._bar("alarm", f"Fault: {protocol.FAULT_TEXT.get(code, code)} ({code}, in state "
+                          f"{r.fault.get('state')}). Clear fault acknowledges it once the cause is gone.",
+                          [("Clear fault", lambda: self.packml("clear"))])
+            elif st in ("Held", "Holding") and r.why and r.why != "command":
+                self._hold_bar()
+            elif st == "Complete":
+                opened = [t for t in r.trials if t.get("opened")]
+                gate = [lp for lp in r.low_points if lp.get("ph") == 5 and lp.get("n") is not None]
+                text = ("Run finished: the lock opened on " + "-".join(str(x) for x in opened[-1]["n"])
+                        if opened else f"Run finished: gate number {gate[-1]['n']}" if gate
+                        else "Run finished.")
+                self._bar("info", text + ". Press Reset for another run.", [])
+
+    def _hold_bar(self) -> None:
+        r = self.r
+        why = r.why
+        if why == "wheel_count":
+            wc = r.wheel_count or {}
+            meas, wheels = wc.get("meas"), r.setting("wheels")
+            self._bar("warning", f"Paused by the robot: the wheel count measured {meas} wheels and the lock "
+                      f"profile says {wheels}. Choose the count the run goes on with.",
+                      [(f"Use measured ({meas})", lambda: self.unhold(meas)),
+                       (f"Use manual ({wheels})", lambda: self.unhold(wheels))])
+        elif why == "no_low_point":
+            lp = next((x for x in reversed(r.low_points) if x.get("n") is None), {})
+            self._bar("warning", "Paused by the robot: no position stood out in the Mapping: the narrowest "
+                      f"contact region is {fmt(lp.get('w'))} numbers wide and the high level is "
+                      f"{fmt(lp.get('high'))} numbers. Look at the contact graph and the readings under "
+                      "Readings, then repeat the mapping, or press Stop.",
+                      [("Repeat mapping", lambda: self.unhold())])
+        elif why == "reading_rejected":
+            self._bar("warning", "Paused by the robot: a reading found no contact point, or its fit was "
+                      "rejected four times in a row. Look at it under Readings, then Resume or Stop.",
+                      [("Resume", lambda: self.unhold()), ("Open readings", lambda: self.show("readings"))])
+        else:
+            self._bar("warning", f"Paused by the robot: {why}.", [("Resume", lambda: self.unhold())])
+
+    def _bar(self, kind: str, text: str, buttons) -> None:
+        color = {"alarm": "var(--theme-color-alarm)", "warning": "var(--theme-color-warning)",
+                 "info": "var(--theme-color-info)"}[kind]
+        with ui.element("div").classes("sc-panel").style(f"border-left: 4px solid {color}; flex-direction: row;"
+                                                          " flex-wrap: wrap; align-items: center"):
+            ui.label(text).style("flex: 1 1 420px")
+            for text_b, fn in buttons:
+                ix.Button(text_b, fn, "primary" if kind != "info" else "secondary")
+
+    def _run_tick(self) -> None:
+        r = self.r
+        kv = self._run_facts()
+        if self.changed("run_kv", kv):
+            self.run_kv.set_content("".join(f"<div>{html.escape(a)}</div><div>{html.escape(b)}</div>"
+                                            for a, b in kv))
+        keys = [k for k in RUN_INFO if k in r.settings]
+        if self.changed("run_table", (tuple((k, r.settings[k].get("v")) for k in keys), self.edit_key)):
+            self.run_table.set_content(self.settings_table(keys, friendly=True))
+            self.editors["run"][0].set_text(self.editor_text("run"))
+        if self.changed("contact", (len(r.positions), len(r.low_points), r.grad)):
+            self.set_chart(self.contact_chart, charts.contact_options(r, self.theme["color"]))
+
+    def _run_facts(self) -> tuple:
+        r = self.r
+        facts = [("State", r.state_label)]
+        if r.wheel_count:
+            wc = r.wheel_count
+            facts.append(("Wheel count", f"{wc.get('n')} (measured {wc.get('meas')})"))
+        for ph, name in charts.PHASES.items():
+            n = sum(1 for p in r.positions if p.get("ph") == ph)
+            if n:
+                facts.append((name, f"{n} position{'' if n == 1 else 's'} read"))
+        for lp in r.low_points:
+            what = "Gate number" if lp.get("ph") == 5 else "Low point (Mapping)"
+            facts.append((what, "none stood out" if lp.get("n") is None else
+                          f"{lp['n']} (narrowest {fmt(lp.get('w'))}, high level {fmt(lp.get('high'))})"))
+        for t in r.trials[-3:]:
+            facts.append(("Trial " + "-".join(str(x) for x in t.get("n", [])),
+                          "opened" + (f", stopped at {t.get('stop')}" if t.get("stop") is not None else "")
+                          if t.get("opened") else "did not open"))
+        facts.append(("Readings", str(sum(1 for x in r.readings if x.source == "run"))))
+        facts.append(("Run folder", str(self.s.recorder.folder)))
+        if r.noise:
+            facts.append(("Load cell noise", f"{r.noise.get('unm')} µN·m (limit {r.noise.get('lim_unm')})"))
+        return tuple(facts)
+
+    def _manual_tick(self) -> None:
+        r = self.r
+        if r.samples:
+            s = r.samples[-1]
+            n = r.number(s[3])
+            tq = r.torque_mnm(s[4])
+            self.readout.set_text(fmt(n, 2) if n is not None else f"{s[3]:.2f}°")
+            sub = (f"<div>Angle</div><div>{s[3]:.3f}°</div><div>Torque</div><div>{fmt(tq, 3)} mN·m</div>"
+                   + ("<div>Dial zero</div><div>not known: set the dial position</div>" if n is None else ""))
+            if self.changed("readout_sub", sub):
+                self.readout_sub.set_content(sub)
+        ok = r.state == "Execute" and r.mode == "Manual"
+        hint = ("" if ok else "Manual moves need Manual mode and Running: press Stop, choose Manual, then "
+                "Reset and Start.")
+        if self.changed("hint", hint):
+            self.manual_hint.set_text(hint)
+        if not self.frozen and r.samples and self.changed("trace_m", r.samples[-1][0] // 4):
+            self.set_chart(self.trace_m, charts.trace_options(r))
+
+    def _readings_tick(self) -> None:
+        r = self.r
+        sig = (len(r.readings), sum(1 for x in r.readings if x.laptop), tuple(x.label for x in r.readings[-400:]),
+               tuple(x.phase for x in r.readings[-50:]), self.selected.n if self.selected else None,
+               self.filter.value)
+        if self.changed("rlist", sig):
+            self.rlist.set_content(self.readings_table())
+        if self.frozen:
+            return
+        sel = self.selected
+        if sel is None and r.readings:
+            sel = r.readings[-1]  # follow the newest until one is picked
+        self.shown = sel
+        key = (sel.n if sel else None, bool(sel and sel.laptop), r.zero_deg)
+        if self.changed("rplot", key):
+            if sel:
+                where = (f"{charts.PHASES.get(sel.phase, '')} position {fmt(sel.pos, 2)}, "
+                         if sel.phase is not None else "")
+                self.reading_title.set_text(
+                    f"Reading {sel.n}: {where}{sel.side or sel.source} side, robot fit {sel.robot_fit}, "
+                    f"robot {fmt(sel.robot_cp)}, laptop {fmt((sel.laptop or {}).get('cp'))}"
+                    + (" (start found from the step counts)" if sel.span_found else "")
+                    + ("" if self.selected else ". Following the newest reading."))
+            self.set_chart(self.reading_chart, charts.reading_options(r, sel))
+        if r.samples and self.changed("trace_r", r.samples[-1][0] // 4):
+            self.set_chart(self.trace_r, charts.trace_options(r))
+
+    def _console_tick(self) -> None:
+        lines = self.s.lines
+        if not lines or lines[-1][0] < self.console_seen:
+            return
+        first = lines[0][0]
+        start = max(self.console_seen, first)
+        for i in range(start - first, len(lines)):
+            n, t, d, kind, text = lines[i]
+            if self._line_shown(kind):
+                arrow = {"rx": "<", "tx": ">", "host": "#"}[d]
+                self.log.push(f"{datetime.fromtimestamp(t).strftime('%H:%M:%S.%f')[:-3]} {arrow} {text}")
+        self.console_seen = lines[-1][0] + 1
+
+
+def run(session: Session, host: str, port: int, show: bool) -> None:
+    ix.register_static(app)
+
+    @ui.page("/")
+    async def index(client) -> None:
+        ui.add_head_html(ix.HEAD)
+        await client.connected()
+        dark = await ui.run_javascript('matchMedia("(prefers-color-scheme: dark)").matches', timeout=5)
+        Dashboard(session, bool(dark))
+
+    app.on_startup(session.start)
+    app.on_shutdown(session.close)
+    ui.run(host=host, port=port, reload=False, show=show, title="safeCracker", show_welcome_message=True)

@@ -40,6 +40,7 @@
 
 #include <Arduino.h>
 #include <SafecrackerCore.h>
+#include <esp_task_wdt.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/message_buffer.h>
 #include <freertos/queue.h>
@@ -65,6 +66,23 @@ constexpr UBaseType_t kLoadCellPriority = 20;
 // sdkconfig.h. ESP-IDF counts a task's stack in bytes. The two sensor tasks
 // get the same until the on-target check has recorded what they use.
 constexpr uint32_t kTaskStackBytes = 8192;
+
+// The task watchdog (design, "Watchdogs and timeouts"). The Arduino build
+// starts it with a timeout of 5 s and a panic when it runs out
+// (CONFIG_ESP_TASK_WDT_INIT, CONFIG_ESP_TASK_WDT_TIMEOUT_S and
+// CONFIG_ESP_TASK_WDT_PANIC in the Nano ESP32's sdkconfig.h). "Any task can
+// subscribe to be watched by the TWDT", and "once subscribed,
+// esp_task_wdt_reset() should be called from the task to feed the TWDT"
+// (ESP-IDF, Watchdogs). The Encoder, Load cell and Procedure tasks call
+// watchThisTask() once and feedWatchdog() on every pass.
+inline void watchThisTask() {
+  const esp_err_t err = esp_task_wdt_add(nullptr);
+  if (err != ESP_OK) {
+    log_e("the task watchdog does not watch %s: %s", pcTaskGetName(nullptr),
+          esp_err_to_name(err));
+  }
+}
+inline void feedWatchdog() { (void)esp_task_wdt_reset(); }
 
 // Bits of the Procedure task's notification value. A fault uses its own bit
 // (faults.h, faultBit), so the two wake bits sit above every fault's.

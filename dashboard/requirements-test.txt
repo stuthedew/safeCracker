@@ -1,0 +1,4 @@
+# The dashboard's tests: pip install -r dashboard/requirements-test.txt
+-r requirements.txt
+pytest>=8        # 9.1.1
+jsonschema>=4.26 # the protocol schema check, as firmware/protocol/requirements.txt

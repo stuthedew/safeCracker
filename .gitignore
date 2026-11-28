@@ -37,3 +37,11 @@
 
 # macOS
 .DS_Store
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Dashboard: Siemens iX, unpacked from npm on first start (dashboard/safecracker_dashboard/vendor.py)
+dashboard/vendor/

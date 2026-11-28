@@ -30,6 +30,7 @@
         { "$ref": "#/$defs/evt_wheel_id" },
         { "$ref": "#/$defs/evt_otpw" },
         { "$ref": "#/$defs/evt_driver_reg" },
+        { "$ref": "#/$defs/evt_dial_zero" },
         { "$ref": "#/$defs/evt_assert" },
         { "$ref": "#/$defs/evt_update_status" },
         { "$ref": "#/$defs/evt_update" },
@@ -51,6 +52,7 @@
         { "$ref": "#/$defs/cmd_settings" },
         { "$ref": "#/$defs/cmd_dial" },
         { "$ref": "#/$defs/cmd_jog" },
+        { "$ref": "#/$defs/cmd_jog_stop" },
         { "$ref": "#/$defs/cmd_goto" },
         { "$ref": "#/$defs/cmd_read" },
         { "$ref": "#/$defs/cmd_trial" },
@@ -448,6 +450,18 @@
       "required": ["t", "code", "s"],
       "additionalProperties": false
     },
+    "evt_dial_zero": {
+      "description": "The dial position as the robot holds it: a is the angle (the a of a sample) at which the dial shows number 0, or null while the dial position is not set. Sent after each hello and after each accepted dial command. Dial number = (sample a - this a) x dial_sign x grad / 360, wrapped to 0 up to grad",
+      "type": "object",
+      "properties": {
+        "t": { "const": "evt" },
+        "code": { "const": "dial_zero" },
+        "s": { "$ref": "#/$defs/seq" },
+        "a": { "anyOf": [{ "$ref": "#/$defs/angle_deg" }, { "type": "null" }] }
+      },
+      "required": ["t", "code", "s", "a"],
+      "additionalProperties": false
+    },
     "evt_driver_reg": {
       "description": "Answer to the command driver_reg: one register of the motor driver, as read",
       "type": "object",
@@ -699,6 +713,17 @@
         "nps": { "$ref": "#/$defs/milli", "description": "Numbers per second" }
       },
       "required": ["t", "id", "op", "dir"],
+      "additionalProperties": false
+    },
+    "cmd_jog_stop": {
+      "description": "The jog button was released: a jog under way ends at once with done why released. Accepted in Execute in Manual mode, also when no jog is under way",
+      "type": "object",
+      "properties": {
+        "t": { "const": "cmd" },
+        "id": { "$ref": "#/$defs/uint32" },
+        "op": { "const": "jog_stop" }
+      },
+      "required": ["t", "id", "op"],
       "additionalProperties": false
     },
     "cmd_goto": {
