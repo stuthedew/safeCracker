@@ -120,7 +120,7 @@ Robot to host:
 | `{"t":"evt","code":"reading_rejected",…}` | A reading failed four times in a row; the robot is holding |
 | `{"t":"evt","code":"rapid_limit","mrps":3600,…}` | Rapid speed at Max: the speed the logged running torque now allows, in 0.001 rev/s |
 | `{"t":"evt","code":"rapid_slowed","mrps":2100,…}` | Warning: the running torque rose during a move at the rapid speed, and the move slowed down to this speed |
-| `{"t":"evt","code":"torque_margin","need_ma":1817,…}` | Warning, once per run: the motor run current cannot give twice the running torque at any speed. `need_ma` is the run current that would. The robot goes on at the fastest speed at which the motor still gets its whole run current |
+| `{"t":"evt","code":"torque_margin","need_ma":1817,…}` | Warning, once per run: the motor run current cannot give twice the running torque at any speed. `need_ma` is the run current that would; the dashboard names it as the fix, with the note that the driver module needs its fan above 1.2 A. The robot goes on at the fastest speed at which the motor still gets its whole run current |
 | `{"t":"set","k":"grad","v":null,"u":"graduations","layer":"run"}` | One setting. `null` means not set |
 | `{"t":"pong","n":7}` | Answer to `ping` |
 | `{"t":"evt","code":"assert","at":"machine.cpp:811",…}` | The restart that `hello` reports as `"reset":"panic"` followed a failed assertion at this file and line. Sent after each `hello` until the next restart |
