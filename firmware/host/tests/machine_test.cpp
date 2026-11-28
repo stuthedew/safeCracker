@@ -980,6 +980,43 @@ TEST(Faults, TareFarFromTheReferenceTareValue) {
   expectAborted(r, Fault::Tare);
 }
 
+TEST(Faults, LoadCellNoiseIsReportedAtEveryStart) {
+  Rig r;
+  r.toManualExecute();
+  JsonDocument d;
+  ASSERT_TRUE(r.last("evt", "lc_noise", d));
+  // The simulated load cell's noise is 0.02 mN.m.
+  EXPECT_NEAR(d["unm"].as<int>(), 20, 6);
+  EXPECT_EQ(d["lim_unm"].as<int>(), 110);
+}
+
+TEST(Faults, LoadCellNoiseOverItsLimitRefusesTheStart) {
+  sim::LockParams p;
+  p.noiseMnm = 0.2;  // the limit is 0.11 mN.m, refused above 0.128
+  Rig r(p);
+  r.toIdle();
+  r.runSettings();
+  EXPECT_TRUE(r.cmd("\"op\":\"stop\""));
+  ASSERT_TRUE(r.w().runUntil(State::Stopped, 100));
+  EXPECT_TRUE(r.cmd("\"op\":\"mode\",\"mode\":\"manual\""));
+  EXPECT_TRUE(r.cmd("\"op\":\"reset\""));
+  ASSERT_TRUE(r.w().runUntil(State::Idle, 2000));
+  EXPECT_TRUE(r.cmd("\"op\":\"start\""));
+  r.w().runMs(1500);
+  expectAborted(r, Fault::LcNoise);
+  JsonDocument d;
+  ASSERT_TRUE(r.last("evt", "lc_noise", d));
+  EXPECT_GT(d["unm"].as<int>(), 128);
+  // A higher limit lets the same load cell start.
+  EXPECT_TRUE(r.cmd("\"op\":\"set\",\"k\":\"lc_noise_lim\",\"v\":250"));
+  EXPECT_TRUE(r.cmd("\"op\":\"clear\""));
+  ASSERT_TRUE(r.w().runUntil(State::Stopped, 3000));
+  EXPECT_TRUE(r.cmd("\"op\":\"reset\""));
+  ASSERT_TRUE(r.w().runUntil(State::Idle, 2000));
+  EXPECT_TRUE(r.cmd("\"op\":\"start\"")) << r.lastWhy;
+  ASSERT_TRUE(r.w().runUntil(State::Execute, 3000));
+}
+
 TEST(Faults, AbortCommandAndSecondStop) {
   Rig r;
   r.toManualExecute();

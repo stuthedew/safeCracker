@@ -41,6 +41,9 @@ const SettingDef kDefs[kKeyCount] = {
     {"lc_cnt_per_mnm", "counts/mN.m", R, false, 0, 1, kMax},
     {"lc_ref_tare", "counts", R, false, 0, INT32_MIN, kMax},
     {"lc_tare_tol", "uN.m", R, false, 0, 0, kMax},
+    // The noise per sample that the reading calculation assumes (design
+    // document, "Load cell health checks").
+    {"lc_noise_lim", "uN.m", R, true, 110, 1, kMax},
     {"lc_latency_us", "us", R, true, 0, 0, kMax},
     {"enc_latency_us", "us", R, true, 2200, 0, kMax},
     {"enc_filter", "", R, true, -1, -1, 31},
