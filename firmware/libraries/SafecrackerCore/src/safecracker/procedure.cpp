@@ -2,6 +2,7 @@
 
 #include "safecracker/assert.h"
 #include "safecracker/sampler.h"
+#include "safecracker/wheel_id.h"
 
 namespace safecracker {
 
@@ -134,12 +135,15 @@ void Procedure::resume() {
 
 bool Procedure::atPositions() const {
   return phase_ == Phase::ContactRegion || phase_ == Phase::Mapping ||
-         phase_ == Phase::Narrowing;
+         phase_ == Phase::Narrowing || phase_ == Phase::WheelId;
 }
 
 int Procedure::positionsInPhase() const {
   if (phase_ == Phase::Mapping) {
     return kMapPositions;
+  }
+  if (phase_ == Phase::WheelId) {
+    return idCount_;
   }
   return phase_ == Phase::Narrowing ? kNarrowPositions : 1;
 }
@@ -252,8 +256,13 @@ ProcStep Procedure::trialStep() const {
 //  - Phase 2: none. Every wheel is parked opposite the contact region.
 //  - Mapping: fortieths of a turn from 0 (Blaze p. 28).
 //  - Narrowing: hundredths of a turn, 5 either side of the low point.
+//  - Wheel identification: the gate number. Only the wheel under test is
+//    moved off it (beginPosition).
 int32_t Procedure::positionMnum(const DialSequence& seq) const {
   const int32_t full = seq.fullMnum();
+  if (phase_ == Phase::WheelId) {
+    return gateMnum_;
+  }
   if (phase_ == Phase::Mapping) {
     return static_cast<int32_t>(static_cast<int64_t>(posIndex_) * full /
                                 kMapPositions);
@@ -272,6 +281,10 @@ int32_t Procedure::positionMnum(const DialSequence& seq) const {
 //    test; a known wheel stays on its gate: "we must park the known wheel at
 //    its low point ... testing 0-38-0, 2.5-38-2.5, 5-38-5, and so on" (Blaze
 //    p. 29).
+//  - In a test combination of Wheel identification the wheel under test goes
+//    on the test number instead: "we dial the low point on two of the
+//    wheels but some number other than the low point on the wheel under
+//    test" (Blaze pp. 28-29).
 //  - A last wheel whose number lies within the travel of a reading would be
 //    pushed by the reading. It goes opposite the contact region instead:
 //    "the last wheel could simply be moved out of the way to a fixed position
@@ -293,6 +306,14 @@ void Procedure::beginPosition() {
   for (int i = 0; i < n; ++i) {
     combo_[i] =
         isKnown_[i] && phase_ != Phase::ContactRegion ? known_[i] : test;
+  }
+  if (phase_ == Phase::WheelId) {
+    const int w = idWheel_[posIndex_];
+    combo_[w] = testMnum_;
+    if (w == n - 1 &&
+        seq.readingDisturbs(testMnum_, mid, settings_.get(Key::CrSpanMnum))) {
+      combo_[w] = otherMnum_;
+    }
   }
   if (phase_ != Phase::ContactRegion &&
       seq.readingDisturbs(combo_[n - 1], mid, settings_.get(Key::CrSpanMnum))) {
@@ -416,6 +437,7 @@ ProcStep Procedure::step() const {
     case Phase::ContactRegion:
     case Phase::Mapping:
     case Phase::Narrowing:
+    case Phase::WheelId:
       return positionStep();
     case Phase::WheelCount:
       return countStep();
@@ -603,13 +625,22 @@ void Procedure::positionDone(int32_t leftMnum, int32_t rightMnum,
   // contact point to the right one.
   const int32_t width = dial.wrap(static_cast<int64_t>(rightMnum) - leftMnum);
   const bool mapping = phase_ == Phase::Mapping;
-  (mapping ? mapWidth_ : narrowWidth_)[posIndex_] = width;
-  out_.position(mapping ? kPhaseMapping : kPhaseNarrowing, positionMnum(dial),
-                combo_, dial.wheels(), leftMnum, rightMnum, seq);
+  const bool testing = phase_ == Phase::WheelId;
+  int ph = mapping ? kPhaseMapping : kPhaseNarrowing;
+  if (testing) {
+    ph = kPhaseWheelId;
+    idWidth_[idWheel_[posIndex_]] = width;
+  } else {
+    (mapping ? mapWidth_ : narrowWidth_)[posIndex_] = width;
+  }
+  out_.position(ph, positionMnum(dial), combo_, dial.wheels(), leftMnum,
+                rightMnum, seq);
   if (++posIndex_ < positionsInPhase()) {
     beginPosition();
   } else if (mapping) {
     endMapping(seq);
+  } else if (testing) {
+    endWheelId(seq);
   } else {
     endNarrowing(seq);
   }
@@ -650,8 +681,8 @@ void Procedure::noLowPoint(int phase, const LowPoint& lp, uint32_t seq) {
 
 // The 11 positions are read. The gate number is the centre of their low
 // area, measured from the Mapping's high level and judged against the
-// Mapping's scatter: Blaze's "center of the gate" (p. 28). Phase 6, which
-// finds the wheel it belongs to, is not written, so the run ends here.
+// Mapping's scatter: Blaze's "center of the gate" (p. 28). Phase 6 then
+// finds the wheel it belongs to.
 void Procedure::endNarrowing(uint32_t seq) {
   const DialSequence dial = sequence();
   const LowPoint lp =
@@ -665,8 +696,69 @@ void Procedure::endNarrowing(uint32_t seq) {
   gateMnum_ =
       dial.wrap(narrowMidMnum_ + fromMid2 * (dial.fullMnum() / 100) / 2);
   gateKnown_ = true;
+  gateWidth_ = lp.lowest;
   out_.lowPoint(kPhaseNarrowing, true, gateMnum_, lp.lowest, lp.high, seq);
-  enter(Phase::Done);
+  chooseTestNumbers();
+  enter(Phase::WheelId);
+}
+
+// ------------------------------------------------------ wheel identification
+
+// Phase 6. One test combination for each wheel whose number is not known:
+// "three test combinations, one for each wheel" (Blaze p. 28) on a lock with
+// no number known, and for the next gate only the wheels still unknown,
+// because a known wheel stays on its gate (Blaze p. 29).
+//
+// The test number is 10 hundredths of a turn off the gate (US 4,905,490:
+// "26 or 46" for 36). Of the two, the one whose Mapping position was wider:
+// with every wheel on one number the Mapping measures the wheel the fence
+// rests on, which is the wheel that owns the gate, so that number holds it
+// highest when its test moves it there. A last wheel whose test number lies
+// within the travel of a reading takes the other one (beginPosition).
+void Procedure::chooseTestNumbers() {
+  const DialSequence dial = sequence();
+  const int32_t full = dial.fullMnum();
+  const int64_t off = int64_t{kTestOffsetCturn} * (full / 100);
+  const int32_t up = dial.wrap(gateMnum_ + off);
+  const int32_t down = dial.wrap(gateMnum_ - off);
+  // The Mapping position nearest each number.
+  const int64_t pos = full / kMapPositions;
+  const int32_t upWidth = mapWidth_[((up + pos / 2) / pos) % kMapPositions];
+  const int32_t downWidth = mapWidth_[((down + pos / 2) / pos) % kMapPositions];
+  testMnum_ = downWidth > upWidth ? down : up;
+  otherMnum_ = testMnum_ == up ? down : up;
+  idCount_ = 0;
+  for (int i = 0; i < wheels_; ++i) {
+    idTested_[i] = !isKnown_[i];
+    idWidth_[i] = 0;
+    if (idTested_[i]) {
+      idWheel_[idCount_++] = i;
+    }
+  }
+  for (int i = wheels_; i < kMaxWheels; ++i) {
+    idTested_[i] = false;
+    idWidth_[i] = 0;
+  }
+  SAFECRACKER_ASSERT(idCount_ >= 2);
+}
+
+// The tests are read. The gate belongs to the one wheel whose test reads
+// high again (wheel_id.h). That number is kept, and the run maps the wheel
+// pack for the next gate with it parked there (phase 7), or searches the
+// last number. With no clear result the robot holds and asks, as it does
+// for a graph with no low point; Resume dials the tests again.
+void Procedure::endWheelId(uint32_t seq) {
+  const WheelIdResult r =
+      identifyWheel(idWidth_, idTested_, wheels_, highWidth_, gateWidth_);
+  out_.wheelId(gateMnum_, idWidth_, idTested_, wheels_, r.clear ? r.wheel : 0,
+               highWidth_, gateWidth_, seq);
+  if (!r.clear) {
+    enter(Phase::WheelId);
+    hold_ = kHoldWheelUnclear;
+    return;
+  }
+  know(r.wheel, gateMnum_);
+  nextGate();
 }
 
 // ------------------------------------------------------------ wheel count
@@ -751,7 +843,7 @@ void Procedure::endCount(uint32_t seq) {
   }
   out_.wheelCount(wheels_, measuredWheels_, countParkMnum_, countUnm_,
                   kCountTurns, countPickMnum_, countPickFound_, seq);
-  afterCount();
+  nextGate();
   if (r.clear && !measure && r.wheels != profile) {
     hold_ = kHoldWheelCount;
   }
@@ -768,15 +860,17 @@ bool Procedure::chooseCount(int wheels, uint32_t seq) {
   wheels_ = wheels;
   // The phase after the count was entered with the profile's count: its
   // moves are worked out again for the count in use.
-  afterCount();
+  nextGate();
   out_.wheelCount(wheels_, measuredWheels_, countParkMnum_, countUnm_,
                   kCountTurns, countPickMnum_, countPickFound_, seq);
   return true;
 }
 
-// On to the next phase. The last number is searched once every other number
-// is known. Until then the wheel pack is mapped for the next gate.
-void Procedure::afterCount() {
+// On to the next phase, after the wheel count and after each Wheel
+// identification. The last number is searched once every other number is
+// known. Until then the wheel pack is mapped for the next gate, with every
+// known wheel on its gate (phase 7, Blaze p. 29).
+void Procedure::nextGate() {
   int known = 0;
   for (int i = 0; i < wheels_; ++i) {
     known += isKnown_[i] ? 1 : 0;

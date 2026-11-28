@@ -159,6 +159,7 @@ TEST(Reporter, EveryMessageIsValidAndFits) {
                             -2147483647, -2147483647, -2147483647};
   const bool found[4] = {true, true, true, true};
   r.wheelCount(4, 4, 99999, turns, 6, four, found, 4294967295u);
+  r.wheelId(99999, four, found, 4, 4, 99999, 99999, 4294967295u);
   r.pong(88);
   r.driverReg(4294967295u, 127, 4294967295u);
   for (size_t i = 0; i < safecracker::kKeyCount; ++i) {
@@ -166,7 +167,7 @@ TEST(Reporter, EveryMessageIsValidAndFits) {
               i % 2 == 0, -2147483647);
   }
   EXPECT_EQ(r.dropped(), 0u);
-  ASSERT_EQ(link.lines.size(), 18u + safecracker::kKeyCount);
+  ASSERT_EQ(link.lines.size(), 19u + safecracker::kKeyCount);
   for (const std::string& line : link.lines) {
     EXPECT_LE(line.size(), safecracker::kMaxLine) << line;
     EXPECT_EQ(line.rfind("{\"t\":\"", 0), 0u) << line;
