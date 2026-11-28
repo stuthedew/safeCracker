@@ -54,6 +54,26 @@ void Sampler::raise(Fault f) {
   }
 }
 
+// Adds one encoder reading to the running angle, taking the shortest way
+// round from the previous reading. Returns the angle in 0.001 degrees.
+int32_t Sampler::unwrap(uint16_t counts) {
+  const int32_t cpr = static_cast<int32_t>(angle_.countsPerRev());
+  SAFECRACKER_ASSERT(cpr > 0);  // a constant of the sensor's driver; divisor
+  if (!haveEnc_ && ringCount_ == 0) {
+    lastCounts_ = counts;
+  }
+  int32_t delta =
+      static_cast<int32_t>(counts) - static_cast<int32_t>(lastCounts_);
+  if (delta > cpr / 2) {
+    delta -= cpr;
+  } else if (delta < -cpr / 2) {
+    delta += cpr;
+  }
+  lastCounts_ = counts;
+  cumCounts_ += delta;
+  return static_cast<int32_t>(cumCounts_ * 360000 / cpr);
+}
+
 void Sampler::onEncoder(int64_t tUs, Status st, uint16_t counts) {
   SAFECRACKER_ASSERT(ringHead_ >= 0 && ringHead_ < kRing);
   SAFECRACKER_ASSERT(ringCount_ >= 0 && ringCount_ <= kRing);
@@ -64,21 +84,7 @@ void Sampler::onEncoder(int64_t tUs, Status st, uint16_t counts) {
     }
     return;
   }
-  const int32_t cpr = static_cast<int32_t>(angle_.countsPerRev());
-  if (!haveEnc_ && ringCount_ == 0) {
-    lastCounts_ = counts;
-  }
-  // Unwrap: the shortest way round from the previous reading.
-  int32_t delta =
-      static_cast<int32_t>(counts) - static_cast<int32_t>(lastCounts_);
-  if (delta > cpr / 2) {
-    delta -= cpr;
-  } else if (delta < -cpr / 2) {
-    delta += cpr;
-  }
-  lastCounts_ = counts;
-  cumCounts_ += delta;
-  const int32_t mdeg = static_cast<int32_t>(cumCounts_ * 360000 / cpr);
+  const int32_t mdeg = unwrap(counts);
 
   lock_.lock();
   ringHead_ = (ringHead_ + 1) % kRing;

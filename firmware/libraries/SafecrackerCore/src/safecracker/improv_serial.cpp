@@ -16,6 +16,7 @@ constexpr size_t kPrefix = 7;  // "IMPROV" and the version byte
 using Buffer = std::array<uint8_t, improv::RPC_RESPONSE_MAX_SIZE>;
 
 uint8_t sum(const uint8_t* data, size_t len, uint8_t start) {
+  SAFECRACKER_ASSERT(data != nullptr);
   uint8_t total = start;
   for (size_t i = 0; i < len; ++i) {
     total = static_cast<uint8_t>(total + data[i]);
@@ -25,6 +26,8 @@ uint8_t sum(const uint8_t* data, size_t len, uint8_t start) {
 
 size_t writeHeader(uint8_t* frame, improv::ImprovSerialType type,
                    size_t length) {
+  SAFECRACKER_ASSERT(frame != nullptr);
+  SAFECRACKER_ASSERT(length <= kImprovDataMax);  // the length is one byte
   static const uint8_t prefix[kPrefix] = {
       'I', 'M', 'P', 'R', 'O', 'V', improv::IMPROV_SERIAL_VERSION};
   (void)memcpy(frame, prefix, kPrefix);
@@ -74,6 +77,9 @@ bool ImprovSerial::feed(uint8_t byte, bool atLineStart) {
 }
 
 void ImprovSerial::tick() {
+  // startScan refuses while new settings are tried, and startJoin gives up
+  // a scan, so the two never run together.
+  SAFECRACKER_ASSERT(!(scanning_ && state_ == improv::STATE_PROVISIONING));
   const int64_t now = d_.clock.nowUs();
   if (rxLen_ > 0 && now - lastByteUs_ > kImprovRxTimeoutUs) {
     rxLen_ = 0;
@@ -162,6 +168,7 @@ void ImprovSerial::startJoin(const improv::ImprovCommand& c) {
 // and answer the command; on a timeout report "unable to connect" and go
 // back to Authorized.
 void ImprovSerial::finishJoin(bool joined) {
+  SAFECRACKER_ASSERT(ssid_[0] != '\0');  // startJoin refused an empty name
   Status saved = Status::Refused;
   if (joined && available()) {
     d_.flashMutex.lock();
@@ -224,6 +231,7 @@ void ImprovSerial::sendDeviceInfo() {
 // True when no other entry with the same name is stronger: each network
 // name is listed once, as ESPHome lists it.
 bool ImprovSerial::strongest(int index, int found, const WifiNetwork& n) {
+  SAFECRACKER_ASSERT(index >= 0 && index < found && found <= kScanMax);
   for (int j = 0; j < found; ++j) {
     WifiNetwork other{};
     if (j == index || !d_.wifi.scanResult(j, other) ||
@@ -284,6 +292,8 @@ void ImprovSerial::sendResponse(std::span<const uint8_t> response) {
     sendError(improv::ERROR_UNKNOWN);
     return;
   }
+  static_assert(sizeof(tx_) >= kImprovHeader + kImprovDataMax + 2,
+                "header, data, checksum and newline");
   size_t n = writeHeader(tx_, improv::TYPE_RPC_RESPONSE, response.size());
   (void)memcpy(tx_ + n, response.data(), response.size());
   n += response.size();
@@ -302,6 +312,10 @@ void ImprovSerial::sendByte(improv::ImprovSerialType type, uint8_t value) {
 }
 
 void ImprovSerial::setState(improv::State s) {
+  // Stopped is only ever reported (reportState); it is never the stored state.
+  SAFECRACKER_ASSERT(s == improv::STATE_AUTHORIZED ||
+                     s == improv::STATE_PROVISIONING ||
+                     s == improv::STATE_PROVISIONED);
   state_ = s;
   sendByte(improv::TYPE_CURRENT_STATE, s);
 }

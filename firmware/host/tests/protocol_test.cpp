@@ -109,7 +109,7 @@ TEST(Reporter, EveryMessageIsValidAndFits) {
                            0,
                            "fram",
                            true,
-                           "power_on"};
+                           "brownout"};
   r.hello(h);
   r.ack(4294967295u, false, "not_set:lc_cnt_per_mnm");
   r.done(17, "torque_stop", 1200, 1980);
@@ -124,6 +124,9 @@ TEST(Reporter, EveryMessageIsValidAndFits) {
           -2147483647, -8388608);
   r.event("reading_rejected", 4294967295u);
   r.eventValue("tare", 4294967295u, "counts", -8388608);
+  // The longest place an AssertRecord can give.
+  r.eventText("assert", 4294967295u, "at",
+              "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn:2147483647");
   r.selfTest(false, false, false, 16777215, 4294967295u);
   r.reading(1, 8, "too_few_points", true, 99999, 4294967295u);
   r.position(99999, 99999, 99999, 4294967295u);
@@ -133,7 +136,7 @@ TEST(Reporter, EveryMessageIsValidAndFits) {
               i % 2 == 0, -2147483647);
   }
   EXPECT_EQ(r.dropped(), 0u);
-  ASSERT_EQ(link.lines.size(), 13u + safecracker::kKeyCount);
+  ASSERT_EQ(link.lines.size(), 14u + safecracker::kKeyCount);
   for (const std::string& line : link.lines) {
     EXPECT_LE(line.size(), safecracker::kMaxLine) << line;
     EXPECT_EQ(line.rfind("{\"t\":\"", 0), 0u) << line;

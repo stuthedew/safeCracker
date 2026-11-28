@@ -23,7 +23,7 @@ Not done yet, in the design's bring-up order: the AS5600, HX711, TMC2209 and FRA
 | `safecracker/` | Target layer: the Arduino sketch, the board header, the build profile (`sketch.yaml`), and `target_net.h` (Wi-Fi, USB port, TCP server, service discovery) |
 | `host/sim/` | Simulation layer: simulated lock, motor and sensors, and the simulator program |
 | `host/tests/` | Host tests |
-| `tools/` | `check.sh` (every host check), `build.sh` (robot build) and `reading_stop_check.py` (the calculation behind the stop rise of a reading) |
+| `tools/` | `check.sh` (every host check), `build.sh` (robot build), `assert_density.py` (the assertion report that `check.sh` prints) and `reading_stop_check.py` (the calculation behind the stop rise of a reading) |
 
 ## Commands
 
@@ -86,7 +86,7 @@ Robot to host:
 | Message | Meaning |
 | --- | --- |
 | `{"t":"hello","proto":1,"fw":"…","sim":false,"sensors":{…},"log":"ram","log_safe":false,"reset":"power_on"}` | Firmware version, simulated or not, sensor names and resolutions, sample log, reset reason |
-| `{"t":"ack","id":5,"ok":false,"why":"wrong_state"}` | Every command is accepted or refused with a reason. A command the robot cannot understand gets `bad_command` |
+| `{"t":"ack","id":5,"ok":false,"why":"wrong_state"}` | Every command is accepted or refused with a reason. A command the robot cannot understand gets `bad_command`. A reading or a Start whose stop rise is below one load cell count gets `stop_too_small` |
 | `{"t":"done","id":11,"why":"target","s0":15692,"s1":15732}` | A move ended: `target`, `torque_stop`, `released`, `heartbeat`, `stopped`, `held` or `fault`, with its first and last sample numbers. A reading adds `fit` and `cp`; `fit` is `ok`, `no_contact` (the turn reached `to` without the rise), `too_few_points`, `no_breakpoint`, `out_of_range` or `too_long` |
 | `{"t":"d","s":801,"us":10025000,"st":0,"a":0,"raw":123731,"f":0}` | One sample: sequence number, time in µs, step count, dial angle in 0.001°, load cell counts, flags (1 not for fit, 2 late, 4 bad, 8 gap, 16 unpaired) |
 | `{"t":"evt","code":"state","name":"Idle","sv":4,"mode":"Production","s":800}` | State change, with the PackML state value |
@@ -98,6 +98,7 @@ Robot to host:
 | `{"t":"evt","code":"reading_rejected",…}` | A reading failed four times in a row; the robot is holding |
 | `{"t":"set","k":"grad","v":null,"u":"graduations","layer":"run"}` | One setting. `null` means not set |
 | `{"t":"pong","n":7}` | Answer to `ping` |
+| `{"t":"evt","code":"assert","at":"machine.cpp:811",…}` | The restart that `hello` reports as `"reset":"panic"` followed a failed assertion at this file and line. Sent after each `hello` until the next restart |
 | `{"t":"evt","code":"wifi","online":true,"ip":"192.168.1.23","host":"safecracker","port":50505,…}` | Where the robot is on the network. Sent on a change and after each `hello`. `ip` is absent while the robot is not online |
 
 Start is refused with `not_set:<key>` while a setting it needs has no value (F20), and a run is refused with `dial_position_not_set` until the dial position is set.
@@ -138,6 +139,11 @@ None of the robot's network code has run on a board. On the first Nano ESP32 (no
 7. Router off and on again: the robot comes back and a new TCP connection works.
 8. A scan and new Wi-Fi settings while the stored network is out of reach. The firmware stops the driver's own connection attempts first, because the driver refuses both while it is connecting.
 
+Failed assertions have not run on a board either. With the same bare Nano ESP32:
+
+1. Build once with `SAFECRACKER_ASSERT(false);` as the first line of `loop()` and upload it. Expect the board to restart, `hello` to report `"reset":"panic"`, and an `evt` `assert` line that names `safecracker.ino` and the line. This shows that the record survives the restart.
+2. With a meter on the driver's enable pin (`kPinEnableCommand`), expect the disabled level before the restart.
+
 Until the FreeRTOS tasks exist the network runs in the same loop as everything else, and a stalled TCP client can hold that loop for seconds. That is acceptable only while no motor driver is fitted.
 
 ## Coding rules
@@ -148,7 +154,7 @@ The design's "Coding rules" section applies: the [Power of Ten](https://spinroot
 | --- | --- |
 | 3. No dynamic memory after initialization | ArduinoJson takes its memory from a fixed arena (`protocol.cpp`); the Core has no `new` or `malloc`. Libraries are outside the rules (design, "Coding rules"): the Improv SDK builds two strings while it reads a Wi-Fi settings packet, and the Wi-Fi and network libraries allocate as they run |
 | 4. Functions of at most about 60 lines | clang-tidy `readability-function-size`, limit 60 |
-| 5. Assertions | `SAFECRACKER_ASSERT` (`safecracker/assert.h`); a failed one is a panic and the firmware restarts in Aborted. 66 assertions in about 140 functions, under the rule's average of two per function |
+| 5. Assertions | `SAFECRACKER_ASSERT` (`safecracker/assert.h`); a failed one disables the motor driver, stores its file and line, and is a panic, so the firmware restarts in Aborted and sends the place in an `assert` event. The rules for what to assert are in the design ("Assertions"). `tools/assert_density.py` reports the count at every check and never fails one: 106 assertions in 210 functions on 28 Nov, and 26 of the 88 functions of more than 10 lines have none, each for a reason the design lists |
 | 7. Return values checked | clang-tidy `cert-*` and `bugprone-*`; every HAL call returns a `Status` |
 | 10. All warnings, static analysis | `-Wall -Wextra -Wpedantic -Wshadow -Werror` on the host, `--warnings all` on the robot build, clang-tidy with findings as errors |
 

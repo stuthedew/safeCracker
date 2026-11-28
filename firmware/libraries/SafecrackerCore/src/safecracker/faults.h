@@ -4,6 +4,8 @@
 #pragma once
 #include <stdint.h>
 
+#include "safecracker/assert.h"
+
 namespace safecracker {
 
 enum class Fault : uint8_t {
@@ -24,7 +26,10 @@ enum class Fault : uint8_t {
   Count
 };
 
-inline uint32_t faultBit(Fault f) { return 1u << static_cast<uint8_t>(f); }
+inline uint32_t faultBit(Fault f) {
+  SAFECRACKER_ASSERT(f < Fault::Count);  // each fault has its own bit
+  return 1u << static_cast<uint8_t>(f);
+}
 
 // Text code used in `evt` messages.
 const char* faultCode(Fault f);
