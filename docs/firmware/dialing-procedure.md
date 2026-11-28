@@ -8,13 +8,14 @@ This note belongs to the Dialing procedure work package (`firmware/README.md`, "
 
 - `firmware/libraries/SafecrackerCore/src/safecracker/moves.h` and `.cpp`: `DialSequence` works out the turns that dial a number onto a wheel (Reset, Go to number, the turn into the contact region, the plan of a Final turn, and which Mapping positions a reading would disturb). `FinalTurn` says when a Final turn has met the hard stop.
 - `procedure.h` and `.cpp`: the sequencer. It holds the run's list of trial combinations, dials each with the moves above, and asks the state machine for a watched travel (`ProcStep::Kind::Watch`) for the Final turn.
-- `reading.h` and `.cpp`: one reading.
+- `reading.h` and `.cpp`: one reading, with its confirmation travel and the shape that the false-contact checks use.
 - `wheel_count.h` and `.cpp`: `WheelCount` takes the samples of the six turns and gives the count, the mean torque of each turn and where each wheel was picked up.
 - `low_point.h` and `.cpp`: the low point of a graph of contact region widths, for Mapping and Narrowing.
 - `firmware/host/tests/moves_test.cpp`: the sequence checked against the lock makers' instructions and dialed on the simulated wheel pack (`host/sim/lock_model.h`).
 - `firmware/host/tests/procedure_test.cpp`: the sequencer with scripted readings (suite `Procedure`), and carried out step by step on the wheel-pack model with no motor and no clock (suite `WheelPack`).
 - `firmware/host/tests/trial_test.cpp`: trial combinations on the whole simulated robot, with the wheel-pack model as the lock.
 - `firmware/host/tests/wheel_count_test.cpp`: the count from scripted turns. `count_run_test.cpp`: the wheel count on the whole simulated robot.
+- `firmware/host/tests/reading_test.cpp`: one reading from scripted samples. `false_contact_test.cpp`: the false-contact checks on simulated real contacts, drag bumps and bad samples.
 - `firmware/host/tests/low_point_test.cpp`: the low point from scripted graphs. `mapping_run_test.cpp`: Mapping and Narrowing on the whole simulated robot.
 
 ## Sources
@@ -205,6 +206,44 @@ The saving is smaller than the review's 88 s to 45 s, which is for a contact reg
 
 **A failure this adds.** The move to a locating reading's start is at the rapid speed and ends 1 number plus the lead before the last position's contact point. A contact region that is narrower than the last position's by more than that on one side would be met at the rapid speed. With the 3° line that is 2.1 numbers on a side. On the model a gate narrows the whole region by 0.75 of a number. On the vault this is on-target check 10.
 
+### False contact points
+
+**Written.** Decided by Stuart on 28 Nov in the [short back-off review](https://claude.ai/artifact/A9twsrgBMPyrWmCYFax1xD), "Decided", item 4: "Each reading goes 0.5° past the trigger, then a line check and a slope check run. The starting cutoffs are set at a 0.27% false-reject rate: rising-line RMS within 2.0× noise, and slope within 0.91× to 1.11× of this side's earlier slope, widened by the slope variation that T4 measures. Both are run settings."
+
+**Why.** A rise that is not the contact also ends a reading and can be fitted: a drag bump, or one bad load cell sample. A bump tied to the dial angle comes back on every repeat, so the median keeps it. The checks follow Kalico's load cell probe, which "validates each tap's shape" and for which "Invalid taps are rejected (is_valid=False) and retried" (quoted in the review, "False contact points").
+
+**What is coded** (`reading.cpp`, `Procedure::checkShape`).
+
+| Step | Rule | Run setting |
+| --- | --- | --- |
+| Confirmation travel | The move goes on 0.5° past the sample that reached the stop rise. Those samples are not part of the fit | `rd_confirm_mdeg` 500; 0: none |
+| Rising line | Fitted again to the samples from the contact point to the stop rise, as the review's script does. The fit's own rising line starts at the split with the smallest residual, which can lie a few samples before the contact point | |
+| Line check | The RMS distance of the confirmation samples from the rising line, over the load cell noise, is at most 2.0. Otherwise the result is `line_check` | `rd_line_max` 2000; 0: off |
+| Slope check | The rising slope over this side's earlier slope is 0.91 to 1.11. Otherwise the result is `slope_check` | `rd_slope_lo` 910, `rd_slope_hi` 1110; hi 0: off |
+| Slope check with no earlier slope | The rising slope itself is inside the range of test T4. Until T4 has run the range is not set and such a reading has no slope check | `rd_slope_min`, `rd_slope_max`, µN·m per degree, not set |
+
+- The noise is the load cell noise the run's tare measured, the figure of the `lc_noise` event. The review's cutoff of 2.0 was worked out against the load cell's noise of 0.11 mN·m. The `fit` event also sends the RMS distance of the reading's own samples from its two lines (`rs`), so the re-evaluation can compare the two.
+- The earlier slope is the median of the rising slopes of the last position's kept readings on that side. Before a position is complete it is the first accepted reading's.
+- A reading that a check rejects is handled as one whose fit was rejected: repeated, and after four in a row the robot holds with `reading_rejected`. A rejected locating reading is repeated from the middle.
+- Each rejection has its own result in the `reading` event, and the `fit` event that follows carries what each check measured.
+- The `read` command in Manual mode is unchanged: no confirmation travel and no checks.
+- A reading now ends above the stop rise by the stiffness times the confirmation travel: 0.3 mN·m more at 0.55 mN·m/°, and 1 mN·m more at 2 mN·m/° (my arithmetic). The torque limit (`torque_lim_unm`) has to leave that room, or the confirmation travel ends in a `torque_limit` fault.
+
+**On simulated readings** (`false_contact_test.cpp`: the review's cases through the firmware's own reading and fit; noise 0.11 mN·m, stop rise 2 mN·m, 0.75 number/s; 2,000 real contacts a case, 500 faulty readings a case).
+
+| Case | Line check rejects | Slope check rejects |
+| --- | --- | --- |
+| Real contact, 0.55 mN·m/°, free-running line 3° or 17° | 0 of 2,000 | 0 of 2,000 |
+| Real contact, 2 mN·m/°, line 3° | 0.15% | 0.60% |
+| Real contact, 2 mN·m/°, line 17° | 0.40% | 0.75% |
+| Drag bump 0.3° wide, 2.2 to 5 mN·m | 100% | 100% |
+| Drag bump 1° or 3° wide, 2.5 mN·m | 2.8% and 1.0% | 100% |
+| One bad sample, 2.5 or 10 mN·m | 100% | 100% |
+
+The slope column holds each reading against the true slope, as the review did. On the robot the earlier slope is a measurement too. Against the median of three earlier readings the slope check rejects 0 of 2,000 real contacts at 0.55 mN·m/° and 2.55% at 2 mN·m/° (same test file). A rejected reading costs one repeat, about 3 s on the simulated robot; four in a row hold the run. This is an input for the planned re-evaluation of the cutoffs (review, item 6).
+
+**On the simulated robot.** Every reading of a whole run passes both checks, and the run finds the gate at 53 as before (`mapping_run_test.cpp`). At one position every reading's dial went on 0.5° past the stop rise, and its `fit` line carries both lines and the line check's value (`machine_test.cpp`).
+
 ## Phases
 
 Counts are for a three-wheel lock with 100 graduations. Other dials scale the spacing: 40 Mapping positions per turn, and Narrowing in steps of one hundredth of a turn (my reasoning: a gate is a fixed part of the wheel, whatever is printed on the dial).
@@ -355,7 +394,7 @@ Whichever you choose, the zone shrinks to the learned stop after the first openi
 
 These were decided on 28 Nov and are not reopened here ([short back-off review](https://claude.ai/artifact/A9twsrgBMPyrWmCYFax1xD)).
 
-- False-contact checks as run settings: confirmation travel 0.5°, line check (RMS no more than 2.0 × noise), slope check (0.91 to 1.11 × the earlier slope), each with its own rejection reason.
+- False-contact checks as run settings: confirmation travel 0.5°, line check (RMS no more than 2.0 × noise), slope check (0.91 to 1.11 × the earlier slope), each with its own rejection reason. **Written**: "False contact points" above.
 - Defer, a run setting, off by default: a failed reading is skipped and redone at the end of the phase; the robot holds after 3 in a row or a failed redo. The contact region reading always holds at once.
 - Short back-off, a run setting, default 5°, with the long approach kept for test T3. **Written**: "Short back-off" above.
 
@@ -377,10 +416,18 @@ None of these can be done before a board and a lock exist.
 8. A known combination whose last number lies just outside the maker's forbidden zone (on the vault, 21): the dial goes round to the contact region at the rapid speed and meets nothing on the way, and the Final turn ends at the hard stop before the dial is back within 2 numbers of the last number. Record where it stops.
 9. A Mapping and a Narrowing on the vault with its combination known: the 40 widths, their median and their median absolute deviation, how much narrower the region is at the gate, and whether the gate number found is the wheel's number. This gives the modified Z-score of a real gate on this lock, to compare with the 3.5 of the rule.
 10. Short back-off on the vault: the left and the right contact point of every Mapping position, to see how much either one moves from one position to the next. The locating reading allows 1 number plus its lead. Also the first degree of each repeat's free-running line after the reversal zone: level, or still settling.
+11. False-contact checks on the vault: the `fit` lines of every reading of a Mapping. The line-check values, the slope-check values and the spread of the rising slope from position to position give the cutoffs their first real data. With the combination known, each rejected reading is looked at: real contact or not. Also the highest torque of each reading, against the torque limit.
 
 ## Pull requests
 
-One step each: the four moves (merged, PR #62); phases 1 and 8 (merged, PR #74); phase 3 (merged, PR #87); phases 4 and 5 (merged, PR #90); the wheel count named on Unhold (merged, PR #92); the decided items, one step each: the short back-off (this step), the false-contact checks with the fit details, Defer; phases 6 and 7.
+One step each: the four moves (merged, PR #62); phases 1 and 8 (merged, PR #74); phase 3 (merged, PR #87); phases 4 and 5 (merged, PR #90); the wheel count named on Unhold (merged, PR #92); the decided items, one step each: the short back-off (PR #94), the false-contact checks with the fit details (this step), Defer; phases 6 and 7.
+
+What the false-contact checks changed outside the package's own files:
+
+- `settings.h` and `.cpp`: six run settings, `rd_confirm_mdeg`, `rd_line_max`, `rd_slope_lo`, `rd_slope_hi`, `rd_slope_min`, `rd_slope_max`.
+- `protocol.h` and `.cpp`: `FitReport` and `Reporter::fitDetail`, the new `fit` event.
+- `machine.cpp`: `procStartReading` passes the confirmation travel to the reading; `procFinishReading` passes the reading's shape and the tare's noise to the procedure.
+- `../firmware-architecture.md`, "What ends a reading": one sentence on the confirmation travel.
 
 What the short back-off changed outside the package's own files:
 
