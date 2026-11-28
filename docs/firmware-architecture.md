@@ -300,6 +300,19 @@ StealthChop is the TMC2209's quiet chopper mode. Its automatic tuning has two st
 
 The chopper mode and a tuning move in the Starting state are therefore settings. The first torque logs decide them, not this document.
 
+### SpreadCycle settings and motor current
+
+SpreadCycle is the TMC2209's other chopper mode, "a cycle-by-cycle current control" ([TMC2209 datasheet](https://www.analog.com/media/en/technical-documentation/data-sheets/TMC2209_datasheet_rev1.09.pdf) rev 1.09, section 7, p. 49). The datasheet names Trinamic's application note [AN001](https://www.analog.com/media/en/technical-documentation/app-notes/an-001.pdf) (V1.03) as the "detail procedure" for its settings (p. 51). The note lists the TMC220X drivers on its first page.
+
+- Settings: TOFF (off time), TBL (blank time), HSTRT and HEND (hysteresis) are robot settings. They start at the driver's own defaults, because "The SpreadCycle will provide superior microstepping quality even with default settings" (datasheet 7.1, p. 50).
+- Why robot settings: the note's procedure changes a value, runs the motor and repeats, and "one or more iterations might be taken" (AN001, section 2). A robot setting changes from the host without a firmware build (see Settings storage).
+- Which speed counts: the note's low velocity range is "slow, a few microsteps per second", where "the microstep performance is most important for equidistant steps" (AN001, Table 1). The measurement feed rate is 16 to 32 microsteps per second (F1). Tuning is therefore judged at the measurement feed rate first, then at the reset speed (my reasoning).
+- How it is judged: the note checks "motor vibrations at different velocities" and "microstep equidistance at very low velocities" (AN001, 2.2). The torque log of a slow move is the robot's record of that vibration (my reasoning).
+- Run current: "As a guideline operate a stepper at 50% to 100% of nominal current" (AN001, Table 1). For the motor's 1.68 A rating that is 0.84 to 1.68 A (my arithmetic).
+- Hold current: to keep a microstep position at standstill, "the motor current cannot be reduced to zero, but typically to 25% to 75% of operating current" (AN001, 2.4).
+
+The tuning is part of bring-up step 5 in Next steps. It is needed only if the first torque logs choose SpreadCycle.
+
 ## State machine
 
 The firmware has one state machine with PackML states, commands and nesting. A fault from any state leads to Aborted, and only the Clear command leaves it. The phases of the manipulation procedure are sub-states of Execute.
@@ -571,7 +584,7 @@ The six settings layers are those in the [control-screen review](https://claude.
 | Layer | Examples | Stored | Changed |
 | --- | --- | --- | --- |
 | Board configuration | Pin map, driver UART address | Compiled in, as one board header file | Rebuild, then firmware update |
-| Robot settings | Load cell calibration factor, reference tare value, capacity and latency. Encoder filter setting and latency. Motor run current and hold current. Chopper mode. Torque limit. Following error limit. Measurement feed rate. Reset speed. Wi-Fi credentials | NVS on the robot | From the host, in Idle |
+| Robot settings | Load cell calibration factor, reference tare value, capacity and latency. Encoder filter setting and latency. Motor run current and hold current. Chopper mode and SpreadCycle settings. Torque limit. Following error limit. Measurement feed rate. Reset speed. Wi-Fi credentials | NVS on the robot | From the host, in Idle |
 | Run defaults and Lock profile | Readings per contact point, dial graduations, default wheel count, logging | On the host (U20) | On the host |
 | This run | The full copy of the lock profile and run defaults, and the trial combinations | Sent with Start. Saved with the run's data in the robot's flash file system | At Start |
 | During run | The settings that U13 lets you change in the middle of a run | With the run's data. Each change is logged | In Held |
@@ -841,8 +854,8 @@ Some values are not known yet. Each stays a setting with no default, and the fir
 | Load cell capacity and calibration factor | Robot settings | Calculated from the load cell's label (capacity and rated output in mV/V), the amplifier gain and the arm length (my reasoning) |
 | Reference tare value | Robot setting | Read at calibration, with no load on the arm |
 | Load cell latency | Robot setting, default 0 | The reversal log, test T9 in the [design document](https://claude.ai/artifact/9Q9X86SykJi6WSMuqWM3oy) |
-| Motor run current and hold current | Robot settings | The motor is rated 1.68 A (design document). The driver's maker advises a fan above 1.2 A (circuit board document). The first torque logs set the value |
-| Chopper mode and tuning move | Robot settings | The first torque logs (see StealthChop automatic tuning and speed) |
+| Motor run current and hold current | Robot settings | The motor is rated 1.68 A (design document). The driver's maker advises a fan above 1.2 A (circuit board document). The first torque logs set the value, inside Trinamic's guideline (see SpreadCycle settings and motor current) |
+| Chopper mode, SpreadCycle settings and tuning move | Robot settings | The first torque logs (see StealthChop automatic tuning and speed). SpreadCycle settings start at the driver's defaults and are tuned by application note AN001 |
 | Torque limit | Robot setting | R11 in the design document: "start at 2× measured running torque", well below 0.575 N·m |
 | Following error limit | Robot setting | Above the floor in Following error: about 2.2° at the measurement feed rate and 2.6° to 3.4° at the reset speed. Test T9 measures the drive windup and gripper play |
 | Reset speed upper bound | Robot setting | The first torque logs: peak torque of a deliberate hard stop at rising speeds |
@@ -882,7 +895,7 @@ The order follows two bring-up procedures for motor controllers.
 2. Bring-up firmware, motor unplugged: the board runs, reports its firmware version, and answers over USB and then over Wi-Fi.
 3. Sensors: load cell samples at 80 per second and dial angle at 1,000 per second, logged to the host.
 4. Stops and faults: Abort, the hardware Stop button and each fault, with the driver's enable line checked.
-5. Motion: jog, then moves at the reset speed and at the measurement feed rate. Step count and step timing checks.
+5. Motion: jog, then moves at the reset speed and at the measurement feed rate. Step count and step timing checks. SpreadCycle tuning by AN001, if the torque logs choose that mode.
 6. Readings on the Sparrows practice vault. Tests T3, T4 and T9 supply the unknown inputs.
 7. The procedure phases, then OTA update and the rollback test.
 
@@ -1129,3 +1142,7 @@ Every link used in this document, by group. The Sparrows practice vault manual i
 - [Klipper, configuration reference](https://www.klipper3d.org/Config_Reference.html)
 - [FastAccelStepper, esp32\_queue.cpp](https://github.com/gin66/FastAccelStepper/blob/master/src/pd_esp32/esp32_queue.cpp)
 - [FreeRTOS kernel book, chapter 8, resource management](https://github.com/FreeRTOS/FreeRTOS-Kernel-Book/blob/main/ch08.md)
+
+### Added with application note AN001
+
+- [Trinamic application note AN001, Parameterization of spreadCycle, V1.03](https://www.analog.com/media/en/technical-documentation/app-notes/an-001.pdf)
