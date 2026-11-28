@@ -370,16 +370,102 @@ TEST(Faults, DriverResetIsRewrittenInClearing) {
   EXPECT_FALSE(r.w().stepper.enabled());
 }
 
-TEST(Faults, HardwareStopButtonLatchesUntilReleasedAndCleared) {
+// The hardware Stop button opens the enable line and the motor supply. While
+// it is pressed the driver does not answer, and after the release its
+// registers are back at their reset values.
+TEST(StopButton, LatchesUntilReleasedAndCleared) {
   Rig r;
   r.toManualExecute();
-  r.w().stepper.stopButton = true;
+  EXPECT_TRUE(r.cmd("\"op\":\"jog\",\"dir\":1"));
+  r.keepAlive(300);
+  ASSERT_TRUE(r.w().stepper.isRunning());
+  r.w().stepper.pressStopButton();
   r.w().runMs(5);
   expectAborted(r, Fault::StopButton);
+  JsonDocument d;
+  ASSERT_TRUE(r.last("done", nullptr, d));
+  EXPECT_STREQ(d["why"], "fault");
   EXPECT_TRUE(r.cmd("\"op\":\"clear\""));
   r.w().runMs(50);
-  EXPECT_EQ(r.m().state(), State::Aborted);  // still pressed
-  r.w().stepper.stopButton = false;
+  expectAborted(r, Fault::StopButton);  // still pressed
+  r.w().stepper.releaseStopButton();
+  ASSERT_TRUE(r.w().stepper.status.reset);  // the driver lost its supply
+  const int before = r.w().stepper.configureCount;
+  EXPECT_TRUE(r.cmd("\"op\":\"clear\""));
+  ASSERT_TRUE(r.w().runUntil(State::Stopped, 100));
+  EXPECT_EQ(r.w().stepper.configureCount, before + 1);  // registers rewritten
+  EXPECT_FALSE(r.w().stepper.status.reset);
+  EXPECT_FALSE(r.w().stepper.latched());
+  EXPECT_FALSE(r.w().stepper.enabled());
+}
+
+TEST(StopButton, PressedWhileTheDriverIsDisabledIsNamedAtReset) {
+  Rig r;
+  r.toIdle();
+  EXPECT_TRUE(r.cmd("\"op\":\"stop\""));
+  ASSERT_TRUE(r.w().runUntil(State::Stopped, 100));
+  r.w().stepper.pressStopButton();
+  r.w().runMs(1500);
+  EXPECT_EQ(r.m().state(), State::Stopped);  // nothing needs the driver yet
+  EXPECT_TRUE(r.cmd("\"op\":\"reset\""));
+  r.w().runMs(400);
+  expectAborted(r, Fault::StopButton);  // and not a failed self-test
+}
+
+TEST(StopButton, PressedInIdleIsNamedAtStart) {
+  Rig r;
+  r.toManualExecute();
+  EXPECT_TRUE(r.cmd("\"op\":\"stop\""));
+  ASSERT_TRUE(r.w().runUntil(State::Stopped, 1000));
+  EXPECT_TRUE(r.cmd("\"op\":\"reset\""));
+  ASSERT_TRUE(r.w().runUntil(State::Idle, 2000));
+  r.w().stepper.pressStopButton();
+  EXPECT_TRUE(r.cmd("\"op\":\"start\""));
+  r.w().runMs(50);
+  expectAborted(r, Fault::StopButton);  // and not a communication fault
+}
+
+TEST(StopButton, PressedAfterAnotherFaultIsNamedAtClear) {
+  Rig r;
+  r.toManualExecute();
+  r.w().angle.magnetOk = false;
+  r.w().angle.readResult = safecracker::Status::IoError;
+  r.w().runMs(100);
+  expectAborted(r, Fault::Encoder);
+  r.w().stepper.pressStopButton();
+  r.w().angle.magnetOk = true;
+  r.w().angle.readResult = safecracker::Status::Ok;
+  EXPECT_TRUE(r.cmd("\"op\":\"clear\""));
+  r.w().runMs(50);
+  expectAborted(r, Fault::StopButton);
+  r.w().stepper.releaseStopButton();
+  EXPECT_TRUE(r.cmd("\"op\":\"clear\""));
+  EXPECT_TRUE(r.w().runUntil(State::Stopped, 100));
+}
+
+TEST(StopButton, CanBeClearedOnARobotWithNoSettings) {
+  Rig r(sim::LockParams(), false);  // a new robot: no robot settings
+  r.w().stepper.pressStopButton();
+  r.m().begin(safecracker::ResetReason::PowerOn);
+  r.w().runMs(400);
+  expectAborted(r, Fault::StopButton);
+  r.w().stepper.releaseStopButton();
+  EXPECT_TRUE(r.cmd("\"op\":\"clear\""));
+  // The reset flag alone does not keep the fault: Starting writes the whole
+  // configuration before it enables the driver.
+  EXPECT_TRUE(r.w().runUntil(State::Stopped, 100));
+}
+
+TEST(StopButton, ASilentDriverWithTheButtonReleasedIsACommunicationFault) {
+  Rig r;
+  r.toManualExecute();
+  r.w().stepper.statusResult = safecracker::Status::Timeout;
+  r.w().runMs(1100);
+  expectAborted(r, Fault::DriverComm);
+  EXPECT_TRUE(r.cmd("\"op\":\"clear\""));
+  r.w().runMs(50);
+  expectAborted(r, Fault::DriverComm);  // still silent
+  r.w().stepper.statusResult = safecracker::Status::Ok;
   EXPECT_TRUE(r.cmd("\"op\":\"clear\""));
   EXPECT_TRUE(r.w().runUntil(State::Stopped, 100));
 }

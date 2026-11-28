@@ -18,14 +18,17 @@ Over Wi-Fi (the default):
 It never sends `hello`, so it does not take the protocol link away from the
 dashboard. The robot takes an update only in Idle and Stopped.
 
-Over USB: `arduino-cli upload`. Used with `--usb`, and by itself when the
-robot is not on the network, or needs this computer's key, while a Nano
-ESP32 is on the cable. The first install goes this way.
+Over USB: `arduino-cli upload`. Used with `--usb`, and by itself while a
+Nano ESP32 is on the cable and the robot is not on the network, needs this
+computer's key, or this computer has no key. The first install goes this
+way. After a USB install that was stopped part-way, restart the robot before
+the next one: the core's USB code carries on from the stopped transfer
+(dfu_callbacks.cpp, tud_dfu_abort_cb).
 
 Exit codes:
   0  installed and confirmed, or the robot already runs this version
   1  the upload failed, or a tool is missing
-  3  this computer has no update key, so only `--usb` can install
+  3  this computer has no update key and no Nano ESP32 is on USB
   4  the robot was not found on the network
   5  the robot needs one install over USB (no key, or another key)
   6  the robot did not take the update (not in Idle or Stopped, or busy)
@@ -291,15 +294,19 @@ def main(argv=None):
         return usb(version, usb_port())
     if key is None or not SIGNED_IMAGE.exists():
         print("This computer has no update key, so the build cannot go over "
-              f"Wi-Fi. {USB_HINT}")
-        return EXIT_NO_KEY
-    code = Update().run(version, key, SIGNED_IMAGE, args.host, args.force)
-    if code in (EXIT_NOT_FOUND, EXIT_NEEDS_USB):
+              "Wi-Fi, and a robot with this build takes no update over "
+              "Wi-Fi.")
+        code = EXIT_NO_KEY
+    else:
+        code = Update().run(version, key, SIGNED_IMAGE, args.host, args.force)
+    if code in (EXIT_NO_KEY, EXIT_NOT_FOUND, EXIT_NEEDS_USB):
         port = usb_port()
         if port is not None:
             print(f"A Nano ESP32 is on USB ({port}). Installing {version} "
                   "over USB instead.")
             return usb(version, port)
+        if code == EXIT_NO_KEY:
+            print(USB_HINT)
     return code
 
 

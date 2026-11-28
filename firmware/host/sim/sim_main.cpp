@@ -15,6 +15,14 @@
 // without sending every robot setting first. --speed N runs the simulated
 // clock N times faster than real time (default 1); the host heartbeat is
 // counted in simulated time, so a test must ping N times as often.
+//
+// One line is for the simulator alone and never reaches the firmware. It
+// stands for a hand on the robot's Stop button:
+//   {"t":"sim","op":"stop_button","pressed":true}
+// The reply repeats the line with "ok":true, or "ok":false if it was not
+// understood. OctoPrint's virtual printer takes its test commands the same
+// way, in the stream, with a prefix of their own ("!!DEBUG:").
+#include <ArduinoJson.h>
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -148,8 +156,28 @@ int listenOn(int port) {
 struct Port {
   safecracker::LineReader reader;
   safecracker::ImprovSerial& improv;
-  safecracker::Machine& machine;
+  sim::World& world;
 };
+
+// A line for the simulator alone. True if it was one, answered or not.
+bool simLine(const char* line, size_t len, sim::World& world, TcpLink& link) {
+  JsonDocument doc;
+  if (deserializeJson(doc, line, len) != DeserializationError::Ok ||
+      doc["t"] != "sim") {
+    return false;
+  }
+  const bool ok = doc["op"] == "stop_button" && doc["pressed"].is<bool>();
+  if (ok && doc["pressed"].as<bool>()) {
+    world.stepper.pressStopButton();
+  } else if (ok) {
+    world.stepper.releaseStopButton();
+  }
+  doc["ok"] = ok;
+  char out[safecracker::kMaxLine];
+  const size_t n = serializeJson(doc, out, sizeof(out));
+  link.writeLine(out, n);
+  return true;
+}
 
 // Accepts a host, or reads what the connected host sent. Each byte goes to
 // the Wi-Fi setup service or to the line reader, as on the robot's USB port.
@@ -175,8 +203,9 @@ void serviceHost(int server, TcpLink& link, Port& port) {
     if (port.improv.feed(buf[i], port.reader.atLineStart())) {
       continue;
     }
-    if (port.reader.feed(buf[i])) {
-      port.machine.handleLine(port.reader.line(), port.reader.length());
+    if (port.reader.feed(buf[i]) &&
+        !simLine(port.reader.line(), port.reader.length(), port.world, link)) {
+      port.world.machine.handleLine(port.reader.line(), port.reader.length());
     }
   }
 }
@@ -221,7 +250,7 @@ int main(int argc, char** argv) {
       safecracker::DeviceInfo{"safeCracker", "sim", "simulator",
                               "safecracker"});
   improv.begin();
-  Port port{safecracker::LineReader(), improv, world->machine};
+  Port port{safecracker::LineReader(), improv, *world};
   const int64_t wall0 = wallUs();
   for (;;) {
     serviceHost(server, link, port);

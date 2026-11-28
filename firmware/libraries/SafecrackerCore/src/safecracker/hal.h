@@ -98,6 +98,10 @@ class StepperDriver {
  public:
   virtual ~StepperDriver() = default;
 
+  // Writes every driver register, confirms each write, and clears the
+  // driver's reset flag. Called before every enable and in Clearing, because
+  // the driver loses its registers with its supply (TMC2209 datasheet,
+  // "External Reset"), and the hardware Stop button opens that supply.
   Status configure(const DriverConfig& c) {
     return latch_.load() ? Status::Latched : doConfigure(c);
   }
@@ -132,7 +136,12 @@ class StepperDriver {
   // Steps that have left the step pin, from the pulse counter.
   int32_t pulsePosition() const { return doPulsePosition(); }
   Status readStatus(DriverStatus& out) { return doReadStatus(out); }
-  // True when the enable line reads off although the firmware drives it on.
+  // True while the hardware Stop button is pressed. The button opens the
+  // enable line and the driver's motor supply, so the driver neither moves
+  // nor answers until the button is released. Valid in every state. On the
+  // robot the line is read back behind the button's contact, which shows the
+  // button only while the firmware drives the line on; with the driver
+  // disabled the module drives it on for the reading only.
   bool stopButtonPressed() { return doStopButtonPressed(); }
 
   // Fault reaction, steps 1 to 3: stop the pulses, disable the driver, set

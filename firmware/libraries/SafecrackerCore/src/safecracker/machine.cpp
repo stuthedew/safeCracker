@@ -459,10 +459,17 @@ bool Machine::selfTestNow(bool& drv, bool& enc, bool& lc) {
   return drv && enc && lc;
 }
 
+// The fault to raise when the driver does not answer. The driver's logic is
+// supplied from the motor supply, which the Stop button opens, so a pressed
+// button is named before a communication fault.
+Fault Machine::silentDriverFault() {
+  return d_.stepper.stopButtonPressed() ? Fault::StopButton : Fault::DriverComm;
+}
+
 bool Machine::checkDriver() {
   DriverStatus ds{};
   if (d_.stepper.readStatus(ds) != Status::Ok) {
-    fail(Fault::DriverComm);
+    fail(silentDriverFault());
     return false;
   }
   if (ds.anyError()) {
@@ -476,7 +483,9 @@ bool Machine::checkDriver() {
   return true;
 }
 
-Status Machine::enableDriver() {
+// Writes the whole driver configuration and enables the driver. Returns
+// Fault::None, or the fault that kept the driver disabled.
+Fault Machine::enableDriver() {
   // Start was accepted, so every setting read here has a value.
   SAFECRACKER_ASSERT(state_ == State::Starting);
   SamplerLimits lim{};
@@ -500,20 +509,19 @@ Status Machine::enableDriver() {
   dc.tbl = settings_.get(Key::ScTbl);
   dc.hstrt = settings_.get(Key::ScHstrt);
   dc.hend = settings_.get(Key::ScHend);
-  Status s = d_.angle.configure(settings_.get(Key::EncFilter));
-  if (s == Status::Ok) {
-    s = d_.stepper.configure(dc);
+  if (d_.angle.configure(settings_.get(Key::EncFilter)) != Status::Ok) {
+    return Fault::Encoder;
   }
-  if (s == Status::Ok) {
-    s = d_.stepper.enable();
-  }
-  if (s != Status::Ok) {
-    return s;
+  // The registers are written before every enable, as Klipper does
+  // (tmc.py, _do_enable): the driver may have lost its supply since.
+  if (d_.stepper.configure(dc) != Status::Ok ||
+      d_.stepper.enable() != Status::Ok) {
+    return silentDriverFault();
   }
   d_.sampler.syncFollowing();
   lastDriverPollUs_ = d_.clock.nowUs();
   lastDir_ = 0;
-  return Status::Ok;
+  return Fault::None;
 }
 
 void Machine::tickResetting(int64_t now) {
@@ -525,6 +533,10 @@ void Machine::tickResetting(int64_t now) {
     return;
   }
   if (now - stateT0_ < kSelfTestUs) {
+    return;
+  }
+  if (d_.stepper.stopButtonPressed()) {
+    fail(Fault::StopButton);  // the driver has no supply: no self-test yet
     return;
   }
   bool drv = false, enc = false, lc = false;
@@ -542,8 +554,9 @@ void Machine::tickStarting() {
   static_assert(kTareSamples > 0, "the tare is a mean over these samples");
   SAFECRACKER_ASSERT(step_ == 0 || step_ == 1);
   if (step_ == 0) {
-    if (enableDriver() != Status::Ok) {
-      fail(Fault::DriverComm);
+    const Fault f = enableDriver();
+    if (f != Fault::None) {
+      fail(f);
       return;
     }
     tareSum_ = 0;
@@ -664,8 +677,11 @@ void Machine::tickProcedure(int64_t now) {
   }
 }
 
+// The fault condition must be gone before the latch is reset.
 void Machine::tickClearing() {
-  // The fault condition must be gone before the latch is reset.
+  SAFECRACKER_ASSERT(state_ == State::Clearing && !d_.stepper.enabled());
+  // The Stop button first: while it is pressed the driver has no supply and
+  // does not answer.
   if (d_.stepper.stopButtonPressed()) {
     fail(Fault::StopButton);
     return;
@@ -675,30 +691,46 @@ void Machine::tickClearing() {
     return;
   }
   d_.stepper.resetLatch();
-  // A driver that reset itself is back at its reset values, so the whole
-  // configuration is written again.
-  Key missing = Key::Count;
-  if (settings_.require(kRobotKeys, sizeof(kRobotKeys) / sizeof(kRobotKeys[0]),
-                        missing)) {
-    DriverConfig dc{};
-    dc.runCurrentMa = settings_.get(Key::RunCurrentMa);
-    dc.holdCurrentMa = settings_.get(Key::HoldCurrentMa);
-    dc.chopper = settings_.get(Key::Chopper);
-    dc.toff = settings_.get(Key::ScToff);
-    dc.tbl = settings_.get(Key::ScTbl);
-    dc.hstrt = settings_.get(Key::ScHstrt);
-    dc.hend = settings_.get(Key::ScHend);
-    if (d_.stepper.configure(dc) != Status::Ok) {
-      fail(Fault::DriverComm);
-      return;
-    }
+  if (!rewriteDriver()) {
+    fail(Fault::DriverComm);
+    return;
   }
-  if (!checkDriver()) {
+  DriverStatus ds{};
+  if (d_.stepper.readStatus(ds) != Status::Ok) {
+    fail(Fault::DriverComm);
+    return;
+  }
+  // A reset flag that is still set does not keep the fault. It is set when
+  // there were no settings to write, and Starting writes the whole
+  // configuration before it enables the driver.
+  ds.reset = false;
+  if (ds.anyError()) {
+    fail(Fault::Driver);
     return;
   }
   fault_ = Fault::None;
   faultBits_ = 0;
   complete();
+}
+
+// Writes the whole driver configuration again: a driver that lost its supply
+// or reset itself is back at its reset values. False if a write failed.
+// Without the robot settings there is nothing to write yet.
+bool Machine::rewriteDriver() {
+  Key missing = Key::Count;
+  if (!settings_.require(kRobotKeys, sizeof(kRobotKeys) / sizeof(kRobotKeys[0]),
+                         missing)) {
+    return true;
+  }
+  DriverConfig dc{};
+  dc.runCurrentMa = settings_.get(Key::RunCurrentMa);
+  dc.holdCurrentMa = settings_.get(Key::HoldCurrentMa);
+  dc.chopper = settings_.get(Key::Chopper);
+  dc.toff = settings_.get(Key::ScToff);
+  dc.tbl = settings_.get(Key::ScTbl);
+  dc.hstrt = settings_.get(Key::ScHstrt);
+  dc.hend = settings_.get(Key::ScHend);
+  return d_.stepper.configure(dc) == Status::Ok;
 }
 
 // Checks that run on every tick, whatever the state.
