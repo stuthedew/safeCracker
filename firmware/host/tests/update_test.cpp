@@ -118,13 +118,23 @@ namespace {
 using safecracker::State;
 using test::Rig;
 
-TEST(Update, AllowedOnlyInIdleAndStoppedWithTheDriverDisabled) {
+TEST(Update, AllowedInIdleStoppedAndAbortedWithTheDriverDisabled) {
   Rig r;
   r.toIdle();
   EXPECT_TRUE(r.m().updateAllowed());
   ASSERT_TRUE(r.cmd("\"op\":\"stop\""));
   ASSERT_TRUE(r.w().runUntil(State::Stopped, 1000));
   EXPECT_TRUE(r.m().updateAllowed());
+  ASSERT_TRUE(r.cmd("\"op\":\"reset\""));
+  EXPECT_FALSE(r.m().updateAllowed());  // Resetting: the self-test runs
+  // Aborted: the update may be the repair, and the driver is disabled.
+  r.w().stepper.pressStopButton();
+  r.w().runMs(5);
+  ASSERT_EQ(r.m().state(), State::Aborted);
+  EXPECT_TRUE(r.m().updateAllowed());
+  ASSERT_TRUE(r.m().updateBegin());
+  r.m().updateEnd(false, "receive");
+  EXPECT_EQ(r.m().state(), State::Aborted);  // the fault stays latched
 
   Rig manual;
   manual.toManualExecute();

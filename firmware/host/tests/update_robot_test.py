@@ -102,7 +102,7 @@ class OverWifi(unittest.TestCase):
     def test_a_refused_upload(self):
         bench = Bench([robot()], takes=False)
         self.assertEqual(bench.run(), update_robot.EXIT_NOT_TAKEN)
-        self.assertTrue(bench.said("Idle and Stopped"))
+        self.assertTrue(bench.said("Idle, Stopped and Aborted"))
         self.assertTrue(bench.said("unchanged"))
 
     def test_a_rollback_is_reported_with_the_version_that_runs(self):

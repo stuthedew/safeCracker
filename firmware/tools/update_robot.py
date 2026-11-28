@@ -16,7 +16,8 @@ Over Wi-Fi (the default):
   4. Waits until the robot is back with the new version and has confirmed it.
 
 It never sends `hello`, so it does not take the protocol link away from the
-dashboard. The robot takes an update only in Idle and Stopped.
+dashboard. The robot takes an update only in Idle, Stopped and Aborted,
+where its motor driver is disabled.
 
 Over USB: `arduino-cli upload`. Used with `--usb`, and by itself while a
 Nano ESP32 is on the cable and the robot is not on the network, needs this
@@ -31,7 +32,8 @@ Exit codes:
   3  this computer has no update key and no Nano ESP32 is on USB
   4  the robot was not found on the network
   5  the robot needs one install over USB (no key, or another key)
-  6  the robot did not take the update (not in Idle or Stopped, or busy)
+  6  the robot did not take the update (not in Idle, Stopped or Aborted,
+     or busy)
   7  the new firmware was not confirmed; the robot runs the previous one
 
 Needs: pip install zeroconf, and Arduino CLI on the PATH.
@@ -145,7 +147,7 @@ def send_image(address, image):
     espota.PROGRESS = True
     # Seconds to wait for the answer to each of the uploader's 10
     # invitations. A robot that listens answers within one pass of its main
-    # loop, so a robot outside Idle and Stopped is reported after 10 s.
+    # loop, so a robot in another state is reported after 10 s.
     espota.TIMEOUT = 1
     result = espota.serve(address, "0.0.0.0", UPDATE_PORT,
                           random.randint(10000, 60000), None, False,
@@ -265,8 +267,8 @@ class Update:
                      f"{robot['fw']}. Sending {version}.")
         if not self.send(host or robot["address"], image):
             self.say("The robot did not take the update. It takes one only "
-                     "in Idle and Stopped, and only an image signed with "
-                     "its update key. Its firmware is unchanged.")
+                     "in Idle, Stopped and Aborted, and only an image signed "
+                     "with its update key. Its firmware is unchanged.")
             return EXIT_NOT_TAKEN
         self.say("Sent. The robot restarts and checks the new firmware.")
         if robot is None:

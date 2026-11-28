@@ -122,8 +122,8 @@ class OtaUpdate {
   void service(bool wifiOnline) {
     confirmOrRollBack(wifiOnline);
     // The update service exists only while an update may begin. Outside
-    // Idle and Stopped its port is closed, so an invitation is not kept for
-    // later.
+    // Idle, Stopped and Aborted its port is closed, so an invitation is not
+    // kept for later.
     if (SAFECRACKER_UPDATE_KEY == 0 || !wifiOnline ||
         !machine_.updateAllowed()) {
       stop();  // a firmware built without the key takes no update over Wi-Fi
