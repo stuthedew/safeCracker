@@ -94,6 +94,7 @@ void Procedure::start() {
   opened_ = false;
   hold_ = nullptr;
   regionKnown_ = false;
+  gateKnown_ = false;
   for (int i = 0; i < kMaxCombination; ++i) {
     isKnown_[i] = false;
   }
@@ -108,12 +109,27 @@ void Procedure::resume() {
     // known for sure. A combination is dialed again from its Reset, and the
     // wheel count parks the wheels again and starts its turns over.
     stage_ = 0;
-  } else if (phase_ == Phase::ContactRegion) {
+  } else if (atPositions()) {
+    // The wheels are dialed again unless the dial was already in the
+    // contact region, where no reading moves a wheel. The interrupted
+    // reading starts again from the middle of the region.
     if (!entered_) {
-      parked_ = false;
+      stage_ = 0;
     }
     atMid_ = false;
   }
+}
+
+bool Procedure::atPositions() const {
+  return phase_ == Phase::ContactRegion || phase_ == Phase::Mapping ||
+         phase_ == Phase::Narrowing;
+}
+
+int Procedure::positionsInPhase() const {
+  if (phase_ == Phase::Mapping) {
+    return kMapPositions;
+  }
+  return phase_ == Phase::Narrowing ? kNarrowPositions : 1;
 }
 
 void Procedure::enter(Phase p) {
@@ -121,13 +137,9 @@ void Procedure::enter(Phase p) {
   if (p == Phase::Trials || p == Phase::LastNumber) {
     trialIndex_ = 0;
     beginTrial();
-  } else if (p == Phase::ContactRegion) {
-    parked_ = false;
-    entered_ = false;
-    atMid_ = false;
-    side_ = 0;
-    index_ = 0;
-    repeats_ = 0;
+  } else if (atPositions()) {
+    posIndex_ = 0;
+    beginPosition();
   } else if (p == Phase::WheelCount) {
     stage_ = 0;
   }
@@ -224,17 +236,84 @@ ProcStep Procedure::trialStep() const {
   return st;
 }
 
-// Phase 2. Every wheel is parked opposite the contact region with a Reset
-// against the opening direction, so that the turn into the region and the
-// readings move no wheel (Blaze p. 28; dialing-procedure.md, "The four
-// moves"). Each reading then starts from the middle of the region and turns
-// toward one side of it.
-ProcStep Procedure::regionStep() const {
+// The number under test at the position `posIndex_` of the phase.
+//  - Phase 2: none. Every wheel is parked opposite the contact region.
+//  - Mapping: fortieths of a turn from 0 (Blaze p. 28).
+//  - Narrowing: hundredths of a turn, 5 either side of the low point.
+int32_t Procedure::positionMnum(const DialSequence& seq) const {
+  const int32_t full = seq.fullMnum();
+  if (phase_ == Phase::Mapping) {
+    return static_cast<int32_t>(static_cast<int64_t>(posIndex_) * full /
+                                kMapPositions);
+  }
+  if (phase_ == Phase::Narrowing) {
+    return seq.wrap(narrowMidMnum_ +
+                    static_cast<int64_t>(posIndex_ - kNarrowPositions / 2) *
+                        (full / 100));
+  }
+  return seq.outOfTheWay(middle(seq));
+}
+
+// Works out where each wheel goes at the position `posIndex_` of the phase,
+// and the moves that take them there.
+//  - Every wheel whose number is not known yet goes on the number under
+//    test; a known wheel stays on its gate: "we must park the known wheel at
+//    its low point ... testing 0-38-0, 2.5-38-2.5, 5-38-5, and so on" (Blaze
+//    p. 29).
+//  - A last wheel whose number lies within the travel of a reading would be
+//    pushed by the reading. It goes opposite the contact region instead:
+//    "the last wheel could simply be moved out of the way to a fixed position
+//    before readings are taken" (Blaze p. 26).
+//  - With every wheel on one number the move is a Reset against the opening
+//    direction (Blaze p. 28: "rotating all wheels to the left four times,
+//    stopping at the number under test"). Otherwise the numbers are dialed
+//    as a combination, whose last number is also dialed against the opening
+//    direction. Either way the turn into the contact region goes the opening
+//    way for less than a turn and moves no wheel.
+void Procedure::beginPosition() {
+  SAFECRACKER_ASSERT(atPositions());
+  SAFECRACKER_ASSERT(posIndex_ >= 0 && posIndex_ < positionsInPhase());
+  const DialSequence seq = sequence();
+  const int n = seq.wheels();
+  const int32_t mid = middle(seq);
+  const int32_t test = positionMnum(seq);
+  bool same = true;
+  for (int i = 0; i < n; ++i) {
+    combo_[i] =
+        isKnown_[i] && phase_ != Phase::ContactRegion ? known_[i] : test;
+  }
+  if (phase_ != Phase::ContactRegion &&
+      seq.readingDisturbs(combo_[n - 1], mid, settings_.get(Key::CrSpanMnum))) {
+    combo_[n - 1] = seq.outOfTheWay(mid);
+  }
+  for (int i = 1; i < n; ++i) {
+    same = same && combo_[i] == combo_[0];
+  }
+  if (same) {
+    moves_[0] = seq.park(combo_[0]);
+    moveCount_ = 1;
+  } else {
+    seq.combination(combo_, moves_);
+    moveCount_ = n;
+  }
+  stage_ = 0;
+  entered_ = false;
+  atMid_ = false;
+  side_ = 0;
+  index_ = 0;
+  repeats_ = 0;
+}
+
+// The wheels are dialed, the dial turns into the contact region, and each
+// reading then starts from the middle of the region and turns toward one
+// side of it (dialing-procedure.md, "The four moves").
+ProcStep Procedure::positionStep() const {
   SAFECRACKER_ASSERT(side_ >= 0 && side_ <= 1);
+  SAFECRACKER_ASSERT(stage_ >= 0 && stage_ <= moveCount_);
   const DialSequence seq = sequence();
   const int32_t mid = middle(seq);
-  if (!parked_) {
-    return goTo(seq.park(seq.outOfTheWay(mid)));
+  if (stage_ < moveCount_) {
+    return goTo(moves_[stage_]);
   }
   if (!atMid_) {
     // The first turn into the region goes the opening way. Later returns
@@ -261,7 +340,9 @@ ProcStep Procedure::step() const {
     case Phase::LastNumber:
       return trialStep();
     case Phase::ContactRegion:
-      return regionStep();
+    case Phase::Mapping:
+    case Phase::Narrowing:
+      return positionStep();
     case Phase::WheelCount:
       return countStep();
     case Phase::Done:
@@ -273,10 +354,10 @@ ProcStep Procedure::step() const {
 
 void Procedure::moveDone() {
   SAFECRACKER_ASSERT(phase_ != Phase::Done && hold_ == nullptr);
-  if (phase_ == Phase::ContactRegion) {
+  if (atPositions()) {
     SAFECRACKER_ASSERT(!atMid_);
-    if (!parked_) {
-      parked_ = true;
+    if (stage_ < moveCount_) {
+      ++stage_;
     } else {
       entered_ = true;
       atMid_ = true;
@@ -366,7 +447,7 @@ void Procedure::know(int k, int32_t mnum) {
 
 void Procedure::readingDone(const ReadingOutcome& o) {
   const int n = settings_.get(Key::ReadingsPerPoint);
-  SAFECRACKER_ASSERT(phase_ == Phase::ContactRegion && atMid_);
+  SAFECRACKER_ASSERT(atPositions() && atMid_);
   SAFECRACKER_ASSERT(side_ == 0 || side_ == 1);
   SAFECRACKER_ASSERT(index_ >= 0 && index_ < kMaxReadings);
   SAFECRACKER_ASSERT(n >= 1 && n <= kMaxReadings);
@@ -395,11 +476,93 @@ void Procedure::readingDone(const ReadingOutcome& o) {
     return;
   }
   // Keep the median of the readings on each side.
-  leftMnum_ = units_.mdegToMnum(median(cp_[0], n));
-  rightMnum_ = units_.mdegToMnum(median(cp_[1], n));
-  regionKnown_ = true;
-  out_.position(middle(sequence()), leftMnum_, rightMnum_, o.seq);
-  enter(Phase::WheelCount);
+  positionDone(units_.mdegToMnum(median(cp_[0], n)),
+               units_.mdegToMnum(median(cp_[1], n)), o.seq);
+}
+
+// Both contact points of a position are known. Reports them, then goes on
+// to the next position or ends the phase.
+void Procedure::positionDone(int32_t leftMnum, int32_t rightMnum,
+                             uint32_t seq) {
+  SAFECRACKER_ASSERT(atPositions());
+  const DialSequence dial = sequence();
+  if (phase_ == Phase::ContactRegion) {
+    leftMnum_ = leftMnum;
+    rightMnum_ = rightMnum;
+    regionKnown_ = true;
+    out_.position(kPhaseContactRegion, middle(dial), combo_, dial.wheels(),
+                  leftMnum, rightMnum, seq);
+    enter(Phase::WheelCount);
+    return;
+  }
+  // The width of the contact region, going up the dial from the left
+  // contact point to the right one.
+  const int32_t width = dial.wrap(static_cast<int64_t>(rightMnum) - leftMnum);
+  const bool mapping = phase_ == Phase::Mapping;
+  (mapping ? mapWidth_ : narrowWidth_)[posIndex_] = width;
+  out_.position(mapping ? kPhaseMapping : kPhaseNarrowing, positionMnum(dial),
+                combo_, dial.wheels(), leftMnum, rightMnum, seq);
+  if (++posIndex_ < positionsInPhase()) {
+    beginPosition();
+  } else if (mapping) {
+    endMapping(seq);
+  } else {
+    endNarrowing(seq);
+  }
+}
+
+// The 40 positions are read. The low point is the centre of the low area
+// round the narrowest one (low_point.h), and the Narrowing reads the whole
+// hundredths of a turn round it: whole numbers on a dial with 100
+// graduations, Blaze's "graduated dial positions".
+void Procedure::endMapping(uint32_t seq) {
+  const DialSequence dial = sequence();
+  const int32_t full = dial.fullMnum();
+  highWidth_ = graphMedian(mapWidth_, kMapPositions);
+  spreadWidth_ = graphMad(mapWidth_, kMapPositions, highWidth_);
+  const LowPoint lp =
+      lowPoint(mapWidth_, kMapPositions, true, highWidth_, spreadWidth_);
+  if (!lp.found) {
+    noLowPoint(kPhaseMapping, lp, seq);
+    return;
+  }
+  const int64_t halves = int64_t{2} * kMapPositions;  // centre2 counts halves
+  lowMnum_ = dial.wrap(static_cast<int64_t>(lp.centre2) * full / halves);
+  const int32_t step = full / 100;
+  narrowMidMnum_ =
+      dial.wrap((static_cast<int64_t>(lowMnum_) + step / 2) / step * step);
+  out_.lowPoint(kPhaseMapping, true, lowMnum_, lp.lowest, lp.high, seq);
+  enter(Phase::Narrowing);
+}
+
+// A graph whose narrowest position does not stand out below the Mapping's
+// high level shows no gate. The robot holds and asks, and Resume maps the
+// wheel pack again.
+void Procedure::noLowPoint(int phase, const LowPoint& lp, uint32_t seq) {
+  out_.lowPoint(phase, false, 0, lp.lowest, lp.high, seq);
+  enter(Phase::Mapping);
+  hold_ = kHoldNoLowPoint;
+}
+
+// The 11 positions are read. The gate number is the centre of their low
+// area, measured from the Mapping's high level and judged against the
+// Mapping's scatter: Blaze's "center of the gate" (p. 28). Phase 6, which
+// finds the wheel it belongs to, is not written, so the run ends here.
+void Procedure::endNarrowing(uint32_t seq) {
+  const DialSequence dial = sequence();
+  const LowPoint lp =
+      lowPoint(narrowWidth_, kNarrowPositions, false, highWidth_, spreadWidth_);
+  if (!lp.found) {
+    noLowPoint(kPhaseNarrowing, lp, seq);
+    return;
+  }
+  const int64_t mid2 = int64_t{2} * (kNarrowPositions / 2);
+  const int64_t fromMid2 = static_cast<int64_t>(lp.centre2) - mid2;
+  gateMnum_ =
+      dial.wrap(narrowMidMnum_ + fromMid2 * (dial.fullMnum() / 100) / 2);
+  gateKnown_ = true;
+  out_.lowPoint(kPhaseNarrowing, true, gateMnum_, lp.lowest, lp.high, seq);
+  enter(Phase::Done);
 }
 
 // ------------------------------------------------------------ wheel count
@@ -491,13 +654,13 @@ void Procedure::endCount(uint32_t seq) {
 }
 
 // On to the next phase. The last number is searched once every other number
-// is known; phases 4 to 7, which find them, are not written.
+// is known. Until then the wheel pack is mapped for the next gate.
 void Procedure::afterCount() {
   int known = 0;
   for (int i = 0; i < wheels_; ++i) {
     known += isKnown_[i] ? 1 : 0;
   }
-  enter(known == wheels_ - 1 ? Phase::LastNumber : Phase::Done);
+  enter(known == wheels_ - 1 ? Phase::LastNumber : Phase::Mapping);
 }
 
 }  // namespace safecracker

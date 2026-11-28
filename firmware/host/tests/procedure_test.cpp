@@ -7,6 +7,7 @@
 #include <math.h>
 
 #include <string>
+#include <vector>
 
 #include "lock_model.h"
 #include "sim.h"
@@ -76,7 +77,7 @@ struct ProcRig {
     (void)move();
   }
   // Carries out the GoToNumber step that every reading starts with.
-  void toMiddle() { EXPECT_EQ(move().mnum, 15000); }
+  void toMiddle() { EXPECT_EQ(move().mnum, settings.get(Key::CrMidMnum)); }
   // One reading with a contact point at `mdeg`.
   void good(int32_t mdeg) {
     toMiddle();
@@ -112,15 +113,16 @@ struct ProcRig {
     proc.watchDone(++seq);
   }
   // The six turns of the wheel count with the mean running torque of each
-  // turn in mN.m: the wheels are parked at 65, opposite the middle of the
-  // region at 15, and the dial turns toward higher numbers with one sample
-  // in each hundredth of a turn.
+  // turn in mN.m: the wheels are parked opposite the middle of the region
+  // (at 65 for the rig's 15), and the dial turns toward higher numbers with
+  // one sample in each hundredth of a turn.
   void countTurns(const int* mnm) {
     ASSERT_EQ(proc.step().kind, ProcStep::Kind::Watch);
+    const int32_t parkMnum = (settings.get(Key::CrMidMnum) + 50000) % 100000;
     safecracker::Sample s{};
     for (int i = 0; i < 100 * safecracker::kCountTurns; ++i) {
       s.seq = ++seq;
-      s.angleMdeg = 65 * 3600 + i * 3600 + 1800;
+      s.angleMdeg = parkMnum * 36 / 10 + i * 3600 + 1800;
       s.raw = kTare + mnm[i / 100] * kCountsPerMnm;
       EXPECT_FALSE(proc.watchSample(s));
     }
@@ -131,6 +133,45 @@ struct ProcRig {
     const int mnm[safecracker::kCountTurns] = {30, 70, 110, 150, 150, 150};
     (void)move();
     countTurns(mnm);
+  }
+  // One position of Mapping or Narrowing: the moves that dial the wheels
+  // and turn into the region, then three readings a side with the contact
+  // points at `leftMnum` and `rightMnum`. Returns how many moves dialed the
+  // wheels.
+  int position(int32_t leftMnum, int32_t rightMnum) {
+    int moves = -1;  // the last move is the turn into the region
+    while (proc.step().kind == ProcStep::Kind::GoToNumber) {
+      proc.moveDone();
+      ++moves;
+    }
+    for (int side = 0; side < 2; ++side) {
+      for (int i = 0; i < 3; ++i) {
+        if (proc.step().kind == ProcStep::Kind::GoToNumber) {
+          proc.moveDone();
+        }
+        EXPECT_EQ(proc.step().kind, ProcStep::Kind::Reading);
+        proc.readingDone({true, true, "ok",
+                          (side == 0 ? leftMnum : rightMnum) * 36 / 10, ++seq});
+      }
+    }
+    return moves;
+  }
+  // A whole Mapping whose contact region is 10 to 20 everywhere except at
+  // the position `lowIndex`, where it is 10.25 to 19.75.
+  void mapWithLowAt(int lowIndex) {
+    for (int i = 0; i < safecracker::kMapPositions; ++i) {
+      const bool low = i == lowIndex;
+      (void)position(low ? 10250 : 10000, low ? 19750 : 20000);
+    }
+  }
+  // The newest line that holds `text`.
+  std::string last(const std::string& text) const {
+    for (auto it = link.lines.rbegin(); it != link.lines.rend(); ++it) {
+      if (it->find(text) != std::string::npos) {
+        return *it;
+      }
+    }
+    return "";
   }
   bool sent(const std::string& text) const {
     for (const std::string& line : link.lines) {
@@ -201,9 +242,8 @@ TEST(Procedure, APositionReportsTheMedianOfEachSideAndCompletes) {
   r.good(72360);  // 20.1
   r.good(71640);  // 19.9
   EXPECT_TRUE(r.sent(R"("code":"position")"));
-  r.countThree();
-  EXPECT_EQ(r.proc.step().kind, ProcStep::Kind::Complete);
-  EXPECT_TRUE(r.sent(R"("pos":15,"left":10.1,"right":20)"));
+  EXPECT_TRUE(
+      r.sent(R"("ph":2,"pos":15,"n":[65,65,65],"left":10.1,"right":20)"));
   EXPECT_FALSE(r.proc.opened());
 }
 
@@ -548,7 +588,10 @@ TEST(Procedure, ThreeRisesAreReportedAsThreeWheels) {
   EXPECT_TRUE(r.sent(R"("unm":[30000,70000,110000,150000,150000,150000])"));
   // Each pickup came as the dial passed the parked number.
   EXPECT_TRUE(r.sent(R"("pick":[65,65,65])"));
-  EXPECT_EQ(r.proc.step().kind, ProcStep::Kind::Complete);
+  // Mapping follows: a Reset of four turns to its first number, 0.
+  const ProcStep st = r.move();
+  EXPECT_EQ(st.mnum, 0);
+  EXPECT_EQ(st.turns, 4);
 }
 
 TEST(Procedure, TheRunGoesOnWithTheMeasuredCount) {
@@ -560,7 +603,10 @@ TEST(Procedure, TheRunGoesOnWithTheMeasuredCount) {
   r.countTurns(mnm);
   EXPECT_EQ(r.proc.wheels(), 4);
   EXPECT_TRUE(r.sent(R"("n":4,"meas":4,)"));
-  EXPECT_EQ(r.proc.step().kind, ProcStep::Kind::Complete);
+  // The Resets of the Mapping that follows turn once more: wheels + 1.
+  const ProcStep st = r.move();
+  EXPECT_EQ(st.mnum, 0);
+  EXPECT_EQ(st.turns, 5);
 }
 
 TEST(Procedure, AnUnclearCountFallsBackOnTheLockProfile) {
@@ -574,7 +620,7 @@ TEST(Procedure, AnUnclearCountFallsBackOnTheLockProfile) {
   EXPECT_EQ(r.proc.wheels(), 3);
   EXPECT_TRUE(r.sent(R"("n":3,"meas":null,"at":65,)"));
   EXPECT_TRUE(r.sent(R"("pick":[])"));
-  EXPECT_EQ(r.proc.step().kind, ProcStep::Kind::Complete);
+  EXPECT_EQ(r.move().turns, 4);  // on to Mapping with three wheels
 }
 
 TEST(Procedure, WithCountWheelsOffTheProfileCountIsUsedAndADifferenceHolds) {
@@ -594,7 +640,7 @@ TEST(Procedure, WithCountWheelsOffTheProfileCountIsUsedAndADifferenceHolds) {
   // Resume goes on with the profile's count.
   r.proc.resume();
   EXPECT_EQ(r.proc.wheels(), 3);
-  EXPECT_EQ(r.proc.step().kind, ProcStep::Kind::Complete);
+  EXPECT_EQ(r.move().turns, 4);  // on to Mapping with three wheels
 }
 
 TEST(Procedure, WithCountWheelsOffAnEqualCountDoesNotHold) {
@@ -603,7 +649,7 @@ TEST(Procedure, WithCountWheelsOffAnEqualCountDoesNotHold) {
   throughTheRegion(r);
   r.countThree();
   EXPECT_TRUE(r.sent(R"("n":3,"meas":3,)"));
-  EXPECT_EQ(r.proc.step().kind, ProcStep::Kind::Complete);
+  EXPECT_EQ(r.proc.step().kind, ProcStep::Kind::GoToNumber);
 }
 
 TEST(Procedure, TheSmallestRiseIsARunSetting) {
@@ -639,6 +685,235 @@ TEST(Procedure, AfterAHoldInTheSixTurnsTheWheelsAreParkedAgain) {
   const int mnm[safecracker::kCountTurns] = {30, 70, 110, 150, 150, 150};
   r.countTurns(mnm);
   EXPECT_TRUE(r.sent(R"("n":3,"meas":3,)"));
+}
+
+// ---------------------------------------------------- mapping and narrowing
+
+// A run with no trial combinations, carried to the start of Mapping.
+void toMapping(ProcRig& r) {
+  throughTheRegion(r);
+  r.countThree();
+}
+
+TEST(Procedure, MappingReadsFortyPositionsEachAfterAReset) {
+  // "40 positions, at intervals of 2.5 dial graduations ... rotating all
+  // wheels to the left four times, stopping at the number under test" (Blaze
+  // p. 28). Left is toward higher numbers.
+  ProcRig r;
+  toMapping(r);
+  for (int i = 0; i < safecracker::kMapPositions; ++i) {
+    const ProcStep st = r.proc.step();
+    ASSERT_EQ(st.kind, ProcStep::Kind::GoToNumber) << i;
+    // Where a reading would disturb the last wheel, more moves follow this
+    // Reset; it still goes to the number under test.
+    EXPECT_EQ(st.mnum, i * 2500) << i;
+    EXPECT_EQ(st.turns, 4) << i;
+    EXPECT_EQ(st.dir, 1) << i;
+    (void)r.position(10000, 20000);
+  }
+  EXPECT_TRUE(r.sent(R"("ph":4,"pos":0,"n":[0,0,0],"left":10,"right":20)"));
+  EXPECT_TRUE(r.sent(R"("ph":4,"pos":97.5,"n":[97.5,97.5,97.5],)"));
+}
+
+TEST(Procedure, APositionAReadingWouldDisturbParksTheLastWheelOutOfTheWay) {
+  // "the last wheel could simply be moved out of the way to a fixed position
+  // before readings are taken" (Blaze p. 26). The rig's region is set as
+  // 5 to 25; with the pickup tolerance of 2 numbers the last wheel is moved
+  // for 3 to 27.
+  ProcRig r;
+  toMapping(r);
+  for (int i = 0; i < safecracker::kMapPositions; ++i) {
+    const int moves = r.position(10000, 20000);
+    const bool inside = i * 2500 >= 3000 && i * 2500 <= 27000;
+    EXPECT_EQ(moves, inside ? 3 : 1) << i;
+  }
+  EXPECT_TRUE(r.sent(R"("ph":4,"pos":2.5,"n":[2.5,2.5,2.5],)"));
+  EXPECT_TRUE(r.sent(R"("ph":4,"pos":5,"n":[5,5,65],)"));
+  EXPECT_TRUE(r.sent(R"("ph":4,"pos":27.5,"n":[27.5,27.5,27.5],)"));
+  EXPECT_TRUE(r.sent(R"("ph":4,"pos":25,"n":[25,25,65],)"));
+}
+
+TEST(Procedure, TheNarrowestPositionIsTheLowPointAndNarrowingReadsRoundIt) {
+  // "repeat the mapping procedure of the previous step at the eleven
+  // graduated dial positions +-5 from the identified low point" (Blaze
+  // p. 28).
+  ProcRig r;
+  toMapping(r);
+  r.mapWithLowAt(21);  // 52.5
+  EXPECT_TRUE(r.sent(R"("code":"low_point")"));
+  EXPECT_TRUE(r.sent(R"("ph":4,"n":52.5,"w":9.5,"high":10})"));
+  // 52.5 is halfway between two whole numbers: the eleven are 48 to 58.
+  for (int i = 0; i < safecracker::kNarrowPositions; ++i) {
+    const ProcStep st = r.proc.step();
+    ASSERT_EQ(st.kind, ProcStep::Kind::GoToNumber) << i;
+    EXPECT_EQ(st.mnum, 48000 + i * 1000) << i;
+    EXPECT_EQ(st.turns, 4) << i;
+    (void)r.position(10000, 20000);
+  }
+  EXPECT_TRUE(r.sent(R"("ph":5,"pos":48,"n":[48,48,48],)"));
+  EXPECT_TRUE(r.sent(R"("ph":5,"pos":58,"n":[58,58,58],)"));
+}
+
+TEST(Procedure, TwoEquallyNarrowPositionsPutTheLowPointBetweenThem) {
+  ProcRig r;
+  toMapping(r);
+  for (int i = 0; i < safecracker::kMapPositions; ++i) {
+    const bool low = i == 21 || i == 22;  // 52.5 and 55
+    (void)r.position(low ? 10250 : 10000, low ? 19750 : 20000);
+  }
+  EXPECT_TRUE(r.sent(R"("ph":4,"n":53.75,"w":9.5,"high":10})"));
+  EXPECT_EQ(r.proc.step().mnum, 49000);  // round 54
+}
+
+TEST(Procedure, ALowAreaAcrossZeroIsOneLowArea) {
+  ProcRig r;
+  toMapping(r);
+  for (int i = 0; i < safecracker::kMapPositions; ++i) {
+    const bool low = i == 39 || i == 0;  // 97.5 and 0
+    (void)r.position(low ? 10250 : 10000, low ? 19750 : 20000);
+  }
+  EXPECT_TRUE(r.sent(R"("ph":4,"n":98.75,"w":9.5,"high":10})"));
+  EXPECT_EQ(r.proc.step().mnum, 94000);  // 99 is the middle of the eleven
+}
+
+TEST(Procedure, TheGateNumberIsTheCentreOfTheNarrowingsLowArea) {
+  // Blaze: "narrow down the exact position of the low point, to find the
+  // center of the gate" (p. 28). The region is narrow at 51 to 55.
+  ProcRig r;
+  toMapping(r);
+  r.mapWithLowAt(21);
+  for (int i = 0; i < safecracker::kNarrowPositions; ++i) {
+    const bool low = i >= 3 && i <= 7;  // 51 to 55 of 48 to 58
+    (void)r.position(low ? 10250 : 10000, low ? 19750 : 20000);
+  }
+  EXPECT_TRUE(r.sent(R"("ph":5,"n":53,"w":9.5,"high":10})"));
+  int32_t gate = 0;
+  EXPECT_TRUE(r.proc.gate(gate));
+  EXPECT_EQ(gate, 53000);
+  // Phase 6 is not written: the run ends with the gate number.
+  EXPECT_EQ(r.proc.step().kind, ProcStep::Kind::Complete);
+}
+
+TEST(Procedure, AShallowEdgeOfTheLowAreaIsLeftOut) {
+  // Narrowing by 0.5 at 52 to 54, and by 0.2 at 51 and 55: those two are
+  // above the half level and outside the low area.
+  ProcRig r;
+  toMapping(r);
+  r.mapWithLowAt(21);
+  for (int i = 0; i < safecracker::kNarrowPositions; ++i) {
+    const int32_t in = i >= 4 && i <= 6 ? 250 : (i == 3 || i == 7 ? 100 : 0);
+    (void)r.position(10000 + in, 20000 - in);
+  }
+  EXPECT_TRUE(r.sent(R"("ph":5,"n":53,"w":9.5,"high":10})"));
+}
+
+TEST(Procedure, AnEvenLowAreaGivesAHalfNumber) {
+  ProcRig r;
+  toMapping(r);
+  r.mapWithLowAt(21);
+  for (int i = 0; i < safecracker::kNarrowPositions; ++i) {
+    const bool low = i >= 3 && i <= 6;  // 51 to 54
+    (void)r.position(low ? 10250 : 10000, low ? 19750 : 20000);
+  }
+  EXPECT_TRUE(r.sent(R"("ph":5,"n":52.5,"w":9.5,"high":10})"));
+}
+
+TEST(Procedure, AMappingWithNoLowPointHoldsAndResumeMapsAgain) {
+  ProcRig r;
+  toMapping(r);
+  for (int i = 0; i < safecracker::kMapPositions; ++i) {
+    (void)r.position(10000, 20000);
+  }
+  EXPECT_TRUE(r.sent(R"("ph":4,"n":null,"w":10,"high":10})"));
+  ProcStep st = r.proc.step();
+  ASSERT_EQ(st.kind, ProcStep::Kind::Hold);
+  EXPECT_STREQ(st.why, safecracker::kHoldNoLowPoint);
+  r.proc.resume();
+  st = r.proc.step();
+  ASSERT_EQ(st.kind, ProcStep::Kind::GoToNumber);
+  EXPECT_EQ(st.mnum, 0);
+  int32_t gate = 0;
+  EXPECT_FALSE(r.proc.gate(gate));
+}
+
+TEST(Procedure, ANarrowingThatDoesNotShowTheLowPointAgainHolds) {
+  ProcRig r;
+  toMapping(r);
+  r.mapWithLowAt(21);
+  for (int i = 0; i < safecracker::kNarrowPositions; ++i) {
+    (void)r.position(10000, 20000);
+  }
+  EXPECT_TRUE(r.sent(R"("ph":5,"n":null,"w":10,"high":10})"));
+  const ProcStep st = r.proc.step();
+  ASSERT_EQ(st.kind, ProcStep::Kind::Hold);
+  EXPECT_STREQ(st.why, safecracker::kHoldNoLowPoint);
+}
+
+TEST(Procedure, AKnownWheelStaysOnItsGateWhileTheOthersAreMapped) {
+  // "testing 0-38-0, 2.5-38-2.5, 5-38-5, and so on" (Blaze p. 29). The
+  // numbers are dialed as a combination: a Reset to the first number, then
+  // one Go to number for each further wheel.
+  ProcRig r;
+  r.proc.start();
+  r.proc.know(2, 38000);
+  (void)r.move();
+  for (int i = 0; i < 3; ++i) {
+    r.good(36000);
+  }
+  for (int i = 0; i < 3; ++i) {
+    r.good(72000);
+  }
+  r.countThree();
+  EXPECT_EQ(r.position(10000, 20000), 3);
+  EXPECT_TRUE(r.sent(R"("ph":4,"pos":0,"n":[0,38,0],)"));
+  ProcStep st = r.proc.step();  // the Reset to 2.5, the first number's way
+  EXPECT_EQ(st.mnum, 2500);
+  EXPECT_EQ(st.dir, 1);
+  EXPECT_EQ(st.turns, 4);
+  (void)r.position(10000, 20000);
+  EXPECT_TRUE(r.sent(R"("ph":4,"pos":2.5,"n":[2.5,38,2.5],)"));
+  // At 5 a reading would push the last wheel: it goes opposite the region.
+  (void)r.position(10000, 20000);
+  EXPECT_TRUE(r.sent(R"("ph":4,"pos":5,"n":[5,38,65],)"));
+}
+
+TEST(Procedure, AHoldBeforeTheRegionDialsThePositionAgain) {
+  ProcRig r;
+  toMapping(r);
+  (void)r.position(10000, 20000);
+  (void)r.move();   // the Reset to 2.5
+  r.proc.resume();  // held on the way into the region
+  const ProcStep st = r.proc.step();
+  ASSERT_EQ(st.kind, ProcStep::Kind::GoToNumber);
+  EXPECT_EQ(st.mnum, 2500);
+  EXPECT_EQ(st.turns, 4);
+}
+
+TEST(Procedure, AHoldInTheRegionRepeatsTheReadingWithoutDialingAgain) {
+  ProcRig r;
+  toMapping(r);
+  (void)r.position(10000, 20000);
+  (void)r.move();  // the Reset to 2.5
+  r.toMiddle();    // into the region
+  ASSERT_EQ(r.proc.step().kind, ProcStep::Kind::Reading);
+  r.proc.resume();  // held during the reading
+  const ProcStep st = r.proc.step();
+  ASSERT_EQ(st.kind, ProcStep::Kind::GoToNumber);
+  EXPECT_EQ(st.mnum, 15000);  // back to the middle, the shorter way
+  EXPECT_EQ(st.turns, 0);
+  EXPECT_EQ(st.dir, 0);
+}
+
+TEST(Procedure, AContactRegionAcrossZeroHasItsWidthMeasuredUpTheDial) {
+  // Left at 97, right at 4: 7 numbers wide.
+  ProcRig r;
+  r.set(Key::CrMidMnum, 500);
+  toMapping(r);
+  for (int i = 0; i < safecracker::kMapPositions; ++i) {
+    const bool low = i == 20;
+    (void)r.position(low ? 97250 : 97000, low ? 3750 : 4000);
+  }
+  EXPECT_TRUE(r.sent(R"("ph":4,"n":50,"w":6.5,"high":7})"));
 }
 
 // ------------------------------------------- on the simulated wheel pack
@@ -682,13 +957,24 @@ struct Bench {
     for (int k = 0; k < 3; ++k) {
       wheelAfterReading[k] = lock.wheelNum(k + 1);
     }
+    const size_t lines = rig.link.lines.size();
     rig.proc.readingDone(
         {true, true, "ok", static_cast<int32_t>(lround(cp * 3600)), ++seq});
+    // The position's last reading: keeps where the readings left the wheels
+    // next to the position line.
+    for (size_t i = lines; i < rig.link.lines.size(); ++i) {
+      if (rig.link.lines[i].find(R"("code":"position")") != std::string::npos) {
+        positions.push_back({rig.link.lines[i],
+                             {wheelAfterReading[0], wheelAfterReading[1],
+                              wheelAfterReading[2]}});
+      }
+    }
   }
   void watch(const ProcStep& st) {
     const int64_t travel = st.travelMnum < 0 ? -st.travelMnum : st.travelMnum;
     // Longer than a turn: the six turns of the wheel count, not a Final turn.
-    double& peak = travel > kFull ? countPeakMnm : watchPeakMnm;
+    const bool count = travel > kFull;
+    double& peak = count ? countPeakMnm : watchPeakMnm;
     for (int64_t moved = 0; moved < travel; moved += 25) {
       const double mnm = turn(st.travelMnum < 0 ? -25 : 25);
       peak = fmax(peak, fabs(mnm));
@@ -699,6 +985,9 @@ struct Bench {
       if (rig.proc.watchSample(s)) {
         break;
       }
+    }
+    if (count) {
+      countCarried = lock.carriedWheels();
     }
     rig.proc.watchDone(seq);
   }
@@ -738,8 +1027,15 @@ struct Bench {
   uint32_t seq = 0;
   double watchPeakMnm = 0;  // highest load in a Final turn
   double countPeakMnm = 0;  // and in the turns of the wheel count
+  int countCarried = 0;     // wheels the cam carried when those turns ended
   double goPeakMnm = 0;
   double wheelAfterReading[3] = {};  // where the last reading left the wheels
+  // Every position line with the wheels as its readings left them.
+  struct Position {
+    std::string line;
+    double wheel[3];
+  };
+  std::vector<Position> positions;
 };
 
 TEST(WheelPack, AWrongTrialCombinationPassesAndTheRightOneOpens) {
@@ -873,7 +1169,7 @@ TEST(WheelPack, TheSixTurnsCountTheModelsThreeWheels) {
     EXPECT_NEAR(d["unm"][t].as<double>() / 1000.0, mnm[t], 0.1) << t + 1;
   }
   // All three wheels were carried and none met the torque limit.
-  EXPECT_EQ(b.lock.carriedWheels(), 3);
+  EXPECT_EQ(b.countCarried, 3);
   EXPECT_LT(b.countPeakMnm, 160.0);
 }
 
@@ -922,6 +1218,103 @@ TEST(WheelPack, ALockThatOpensUpwardIsCountedTurningDownward) {
   EXPECT_EQ(b.rig.proc.wheels(), 3);
   EXPECT_TRUE(b.rig.sent(R"("n":3,"meas":3,"at":59,)"));
   EXPECT_TRUE(b.rig.sent(R"("pick":[59,59,59])"));
+}
+
+// ---------------------------------------- mapping and narrowing on the model
+
+TEST(WheelPack, MappingAndNarrowingFindTheGateOfTheWheelTheFenceRestsOn) {
+  // The model's fence rests on wheel 3, the highest, whose gate is at 53.
+  // With that gate under the fence the nose sits lower in the drive cam and
+  // the contact region is 0.75 of a number narrower: 6.25 against 7.
+  Bench b;
+  b.rig.proc.start();
+  ASSERT_TRUE(b.run());
+  // The Mapping reads every 2.5: 52.5 and 55 are both within the gate.
+  EXPECT_EQ(
+      b.rig.last("\"ph\":4,\"n\""),
+      R"({"t":"evt","code":"low_point","s":25082,"ph":4,"n":53.75,"w":6.25,"high":7})");
+  EXPECT_EQ(
+      b.rig.last("\"ph\":5,\"n\""),
+      R"({"t":"evt","code":"low_point","s":25104,"ph":5,"n":53,"w":6.25,"high":7})");
+  int32_t gate = 0;
+  ASSERT_TRUE(b.rig.proc.gate(gate));
+  EXPECT_EQ(gate, 53000);
+  // One position of phase 2, forty of Mapping and eleven of Narrowing.
+  EXPECT_EQ(b.positions.size(), 52U);
+  EXPECT_LT(b.goPeakMnm, 160.0);
+}
+
+TEST(WheelPack, TheReadingsLeaveEveryWheelWhereThePositionPutIt) {
+  // Design change 3: a reading that travels over the last wheel's number
+  // would carry that wheel along. Every position line names where the
+  // wheels were dialed; the model says where the readings left them.
+  Bench b;
+  b.rig.proc.start();
+  ASSERT_TRUE(b.run());
+  int outOfTheWay = 0;
+  for (size_t i = 1; i < b.positions.size(); ++i) {  // 0 is phase 2
+    JsonDocument d;
+    ASSERT_EQ(deserializeJson(d, b.positions[i].line),
+              DeserializationError::Ok);
+    for (int k = 0; k < 3; ++k) {
+      EXPECT_NEAR(b.positions[i].wheel[k], d["n"][k].as<double>(), 0.01)
+          << b.positions[i].line;
+    }
+    outOfTheWay += d["n"][2].as<double>() != d["pos"].as<double>() ? 1 : 0;
+  }
+  // The bench's region is set as 3 to 15; with the pickup tolerance of 2
+  // numbers the last wheel is moved for 1 to 17: 6 positions of the Mapping
+  // (2.5 to 15) and none of the Narrowing's 48 to 58.
+  EXPECT_EQ(outOfTheWay, 6);
+  EXPECT_TRUE(b.rig.sent(R"("ph":4,"pos":7.5,"n":[7.5,7.5,59],)"));
+}
+
+TEST(WheelPack, WithOneGateKnownTheNextWheelsGateIsFound) {
+  // Wheel 3 stays on its gate at 53 (Blaze p. 29) and the fence rests on
+  // wheel 2, whose gate is at 80.
+  Bench b;
+  b.rig.proc.start();
+  b.rig.proc.know(3, 53000);
+  ASSERT_TRUE(b.run());
+  EXPECT_TRUE(
+      b.rig.sent(R"("ph":4,"pos":80,"n":[80,80,53],"left":6,"right":11.5})"));
+  EXPECT_TRUE(b.rig.sent(R"("ph":4,"n":80,"w":5.5,"high":6.25})"));
+  EXPECT_TRUE(b.rig.sent(R"("ph":5,"n":80,"w":5.5,"high":6.25})"));
+  int32_t gate = 0;
+  ASSERT_TRUE(b.rig.proc.gate(gate));
+  EXPECT_EQ(gate, 80000);
+}
+
+TEST(WheelPack, TheGateIsFoundOnOtherLocks) {
+  // A lock that opens toward higher numbers, and one with fixed flys.
+  sim::LockModelParams up;
+  up.openDir = 1;
+  Bench a(up);
+  a.rig.set(Key::OpenUp, 1);
+  a.rig.proc.start();
+  ASSERT_TRUE(a.run());
+  int32_t gate = 0;
+  ASSERT_TRUE(a.rig.proc.gate(gate));
+  EXPECT_EQ(gate, 53000);
+
+  sim::LockModelParams fixed;
+  fixed.flyOffsetNum = 10.0;
+  Bench f(fixed);
+  f.rig.proc.start();
+  ASSERT_TRUE(f.run());
+  ASSERT_TRUE(f.rig.proc.gate(gate));
+  EXPECT_EQ(gate, 53000);
+
+  // Four wheels, the fourth the highest with its gate at 20.
+  sim::LockModelParams four;
+  four.wheelCount = 4;
+  four.wheels[3] = {20.0, 7.0, 40.0, 0.0};
+  Bench w(four);
+  w.rig.proc.start();
+  ASSERT_TRUE(w.run());
+  ASSERT_TRUE(w.rig.proc.gate(gate));
+  EXPECT_EQ(gate, 20000);
+  EXPECT_TRUE(w.rig.sent(R"("ph":4,"pos":20,"n":[20,20,20,20],)"));
 }
 
 }  // namespace

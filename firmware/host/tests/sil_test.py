@@ -287,7 +287,8 @@ def main():
         r.cmd("start")
         pos = r.wait(lambda m: m["t"] == "evt" and m.get("code") == "position", 15, "position")
         assert abs(pos["left"] - 10.0) < 0.125 and abs(pos["right"] - 20.0) < 0.125, pos
-        r.wait_state("Complete", 2)
+        # The run goes on to the wheel count and the Mapping: End run.
+        r.cmd("stop"); r.wait_state("Stopped", 2)
         stop_button(r)
         print(f"position: left {pos['left']}, right {pos['right']}; "
               f"{len(r.msgs)} lines checked")

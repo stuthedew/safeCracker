@@ -26,6 +26,7 @@
         { "$ref": "#/$defs/evt_reading_rejected" },
         { "$ref": "#/$defs/evt_trial" },
         { "$ref": "#/$defs/evt_wheel_count" },
+        { "$ref": "#/$defs/evt_low_point" },
         { "$ref": "#/$defs/evt_otpw" },
         { "$ref": "#/$defs/evt_assert" },
         { "$ref": "#/$defs/evt_update_status" },
@@ -223,7 +224,7 @@
     },
 
     "evt_state": {
-      "description": "State change, with the PackML state value and the unit mode. Holding and Held add why, the cause of the hold: command (the host's hold command), reading_rejected (the robot held after a reading_rejected event) or wheel_count (count_wheels is 0 and the measured wheel count of the wheel_count event differs from the wheels setting)",
+      "description": "State change, with the PackML state value and the unit mode. Holding and Held add why, the cause of the hold: command (the host's hold command), reading_rejected (the robot held after a reading_rejected event), wheel_count (count_wheels is 0 and the measured wheel count of the wheel_count event differs from the wheels setting) or no_low_point (the robot held after a low_point event whose n is null)",
       "type": "object",
       "properties": {
         "t": { "const": "evt" },
@@ -232,7 +233,7 @@
         "sv": { "type": "integer", "minimum": 1, "maximum": 17 },
         "mode": { "enum": ["Production", "Manual"] },
         "s": { "$ref": "#/$defs/seq" },
-        "why": { "enum": ["command", "reading_rejected", "wheel_count"] }
+        "why": { "enum": ["command", "reading_rejected", "wheel_count", "no_low_point"] }
       },
       "required": ["t", "code", "name", "sv", "mode", "s"],
       "if": { "properties": { "name": { "enum": ["Holding", "Held"] } } },
@@ -316,17 +317,39 @@
       "additionalProperties": false
     },
     "evt_position": {
-      "description": "Both contact points at one position (median of the readings)",
+      "description": "Both contact points at one position (median of the readings). ph is the phase: 2 the contact region, 4 Mapping, 5 Narrowing. pos is the number under test; in phase 2 it is the middle of the contact region setting. n is the number dialed on each wheel, wheel 1 first",
       "type": "object",
       "properties": {
         "t": { "const": "evt" },
         "code": { "const": "position" },
         "s": { "$ref": "#/$defs/seq" },
+        "ph": { "enum": [2, 4, 5] },
         "pos": { "$ref": "#/$defs/dial_number" },
+        "n": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/dial_number" },
+          "minItems": 2,
+          "maxItems": 4
+        },
         "left": { "$ref": "#/$defs/dial_number" },
         "right": { "$ref": "#/$defs/dial_number" }
       },
-      "required": ["t", "code", "s", "pos", "left", "right"],
+      "required": ["t", "code", "s", "ph", "pos", "n", "left", "right"],
+      "additionalProperties": false
+    },
+    "evt_low_point": {
+      "description": "Mapping (ph 4) or Narrowing (ph 5) has read all its positions. n is the low point: the centre of the positions round the narrowest one whose contact region width is at or below the level halfway between high and w; after Narrowing it is the gate number. n is null when the narrowest width does not stand out from the scatter of the Mapping's widths (modified Z-score of 3.5 or less); the robot then holds with why no_low_point. w is the narrowest contact region width and high the Mapping's high level, the median of its 40 widths, both in dial numbers",
+      "type": "object",
+      "properties": {
+        "t": { "const": "evt" },
+        "code": { "const": "low_point" },
+        "s": { "$ref": "#/$defs/seq" },
+        "ph": { "enum": [4, 5] },
+        "n": { "oneOf": [{ "$ref": "#/$defs/dial_number" }, { "type": "null" }] },
+        "w": { "type": "number", "minimum": 0 },
+        "high": { "type": "number", "minimum": 0 }
+      },
+      "required": ["t", "code", "s", "ph", "n", "w", "high"],
       "additionalProperties": false
     },
     "evt_reading_rejected": {
