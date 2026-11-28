@@ -28,6 +28,7 @@
         { "$ref": "#/$defs/evt_wheel_count" },
         { "$ref": "#/$defs/evt_low_point" },
         { "$ref": "#/$defs/evt_otpw" },
+        { "$ref": "#/$defs/evt_driver_reg" },
         { "$ref": "#/$defs/evt_assert" },
         { "$ref": "#/$defs/evt_update_status" },
         { "$ref": "#/$defs/evt_update" },
@@ -52,7 +53,8 @@
         { "$ref": "#/$defs/cmd_goto" },
         { "$ref": "#/$defs/cmd_read" },
         { "$ref": "#/$defs/cmd_trial" },
-        { "$ref": "#/$defs/cmd_trials_clear" }
+        { "$ref": "#/$defs/cmd_trials_clear" },
+        { "$ref": "#/$defs/cmd_driver_reg" }
       ]
     },
 
@@ -151,7 +153,7 @@
                        "too_fast", "dial_position_not_set", "stop_too_small",
                        "updating", "update_pending", "trials_full",
                        "trial_wheels", "trial_out_of_range",
-                       "wheels_not_offered"] },
+                       "wheels_not_offered", "not_readable", "no_answer"] },
             { "type": "string", "pattern": "^(not_set|over_limit)(:[a-z0-9_]+)?$",
               "description": "Start refused: a setting it needs has no value, or is above its machine limit" },
             { "type": "string", "pattern": "^conflict:[a-z0-9_]+=-?[0-9]+$",
@@ -416,6 +418,20 @@
         "s": { "$ref": "#/$defs/seq" }
       },
       "required": ["t", "code", "s"],
+      "additionalProperties": false
+    },
+    "evt_driver_reg": {
+      "description": "Answer to the command driver_reg: one register of the motor driver, as read",
+      "type": "object",
+      "properties": {
+        "t": { "const": "evt" },
+        "code": { "const": "driver_reg" },
+        "s": { "$ref": "#/$defs/seq" },
+        "reg": { "type": "integer", "minimum": 0, "maximum": 127,
+                 "description": "Register address (TMC2209 datasheet, section 5)" },
+        "v": { "$ref": "#/$defs/uint32", "description": "The register's 32 bits" }
+      },
+      "required": ["t", "code", "s", "reg", "v"],
       "additionalProperties": false
     },
     "evt_assert": {
@@ -707,6 +723,18 @@
         "op": { "const": "trials_clear" }
       },
       "required": ["t", "id", "op"],
+      "additionalProperties": false
+    },
+    "cmd_driver_reg": {
+      "description": "Reads one register of the motor driver, for the checks on a new board. Accepted in every state. Refused with not_readable for an address the driver cannot read back, and with no_answer when the driver is silent",
+      "type": "object",
+      "properties": {
+        "t": { "const": "cmd" },
+        "id": { "$ref": "#/$defs/uint32" },
+        "op": { "const": "driver_reg" },
+        "reg": { "type": "integer", "minimum": 0, "maximum": 127 }
+      },
+      "required": ["t", "id", "op", "reg"],
       "additionalProperties": false
     }
   }

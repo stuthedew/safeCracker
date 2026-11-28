@@ -159,12 +159,13 @@ TEST(Reporter, EveryMessageIsValidAndFits) {
   const bool found[4] = {true, true, true, true};
   r.wheelCount(4, 4, 99999, turns, 6, four, found, 4294967295u);
   r.pong(88);
+  r.driverReg(4294967295u, 127, 4294967295u);
   for (size_t i = 0; i < safecracker::kKeyCount; ++i) {
     r.setting(safecracker::Settings::def(static_cast<safecracker::Key>(i)),
               i % 2 == 0, -2147483647);
   }
   EXPECT_EQ(r.dropped(), 0u);
-  ASSERT_EQ(link.lines.size(), 17u + safecracker::kKeyCount);
+  ASSERT_EQ(link.lines.size(), 18u + safecracker::kKeyCount);
   for (const std::string& line : link.lines) {
     EXPECT_LE(line.size(), safecracker::kMaxLine) << line;
     EXPECT_EQ(line.rfind("{\"t\":\"", 0), 0u) << line;
@@ -190,6 +191,22 @@ TEST(Reporter, UnsetSettingReportsNull) {
   ASSERT_EQ(deserializeJson(d, link.lines[0]), DeserializationError::Ok);
   EXPECT_TRUE(d["v"].isNull());
   EXPECT_EQ(d["k"], "torque_lim_unm");
+}
+
+TEST(Protocol, DriverRegisterReadNamesAnAddressOfSevenBits) {
+  safecracker::Message m{};
+  ASSERT_EQ(parse(R"({"t":"cmd","id":3,"op":"driver_reg","reg":111})", m),
+            safecracker::ParseResult::Ok);
+  EXPECT_EQ(m.op, safecracker::Op::DriverReg);
+  EXPECT_EQ(m.reg, 111);
+  EXPECT_EQ(parse(R"({"t":"cmd","id":3,"op":"driver_reg"})", m),
+            safecracker::ParseResult::BadField);
+  EXPECT_EQ(parse(R"({"t":"cmd","id":3,"op":"driver_reg","reg":128})", m),
+            safecracker::ParseResult::BadField);
+  EXPECT_EQ(parse(R"({"t":"cmd","id":3,"op":"driver_reg","reg":-1})", m),
+            safecracker::ParseResult::BadField);
+  EXPECT_EQ(parse(R"({"t":"cmd","id":3,"op":"driver_reg","reg":"IOIN"})", m),
+            safecracker::ParseResult::BadField);
 }
 
 }  // namespace

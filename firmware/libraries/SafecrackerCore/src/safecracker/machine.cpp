@@ -1536,6 +1536,25 @@ void Machine::cmdUnholdWheels(const Message& m) {
   }
 }
 
+// One register of the motor driver, for the checks on a new board. Accepted
+// in every state: the pages of Klipper's DUMP_TMC, Marlin's M122 and
+// RepRapFirmware's M569.2 name no state that refuses them. One read takes
+// about half the time of the driver status poll that already runs once a
+// second while the driver is enabled (docs/firmware/motor-driver.md).
+void Machine::cmdDriverReg(const Message& m) {
+  SAFECRACKER_ASSERT(m.op == Op::DriverReg);
+  SAFECRACKER_ASSERT(m.reg >= 0 && m.reg <= 127);
+  uint32_t value = 0;
+  const Status s =
+      d_.stepper.readDriverRegister(static_cast<uint8_t>(m.reg), value);
+  if (s == Status::Ok) {
+    out_.ack(m.id, true, nullptr);
+    out_.driverReg(lastSeq_, static_cast<uint8_t>(m.reg), value);
+  } else {
+    out_.ack(m.id, false, s == Status::Invalid ? "not_readable" : "no_answer");
+  }
+}
+
 void Machine::handleCommand(const Message& m) {
   switch (m.op) {
     case Op::Packml:
@@ -1559,6 +1578,9 @@ void Machine::handleCommand(const Message& m) {
     case Op::Trial:
     case Op::TrialsClear:
       cmdTrial(m);
+      break;
+    case Op::DriverReg:
+      cmdDriverReg(m);
       break;
     default:
       cmdManual(m);

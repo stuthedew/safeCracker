@@ -183,6 +183,11 @@ bool parseCmd(JsonObjectConst o, Message& m) {
     m.op = Op::Settings;
     return true;
   }
+  if (strcmp(op, "driver_reg") == 0) {
+    // The register address has 7 bits (TMC2209 datasheet, UART datagrams).
+    m.op = Op::DriverReg;
+    return readInt(o, "reg", m.reg, true) && m.reg >= 0 && m.reg <= 127;
+  }
   return parseTrialCmd(op, o, m);
 }
 
@@ -363,6 +368,15 @@ void Reporter::event(const char* code, uint32_t seq) {
   SAFECRACKER_DOC("evt");
   doc["code"] = code;
   doc["s"] = seq;
+  ReporterAccess::send(*this, doc);
+}
+
+void Reporter::driverReg(uint32_t seq, uint8_t reg, uint32_t value) {
+  SAFECRACKER_DOC("evt");
+  doc["code"] = "driver_reg";
+  doc["s"] = seq;
+  doc["reg"] = reg;
+  doc["v"] = value;
   ReporterAccess::send(*this, doc);
 }
 
