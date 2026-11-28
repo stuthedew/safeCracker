@@ -6,6 +6,7 @@ The working documents live as Claude Docs. Each link opens the current version.
 |---|---|
 | [Design doc](https://claude.ai/artifact/9Q9X86SykJi6WSMuqWM3oy) | Manipulation theory, requirements, hardware map, bench tests |
 | [Controller, host link and dashboard](https://claude.ai/artifact/XL92GzR8sSubD2mMXdHnvf) | Microcontroller choice (ESP32-S3), Wi-Fi/USB link and message format, Python dashboard stack |
+| [Firmware architecture](https://claude.ai/artifact/YcKEYFyJ2TpSfynVkuuHb6) ([repository copy](firmware-architecture.md)) | Firmware design before any code: tasks and cores, motion and sampling timing, PackML state machine, manipulation procedure, faults and stop, settings, Wi-Fi/USB host communication, OTA update, testing |
 | [Field survey](https://claude.ai/artifact/LnvmRYbssg1CpNZnj8YLrg) | Non-destructive opening methods compared |
 | [Biology/engineering review](https://claude.ai/artifact/7V6zNvJhshKekn5JUribr6) | Ideas borrowed from biological touch sensing, checked against the physics |
 | [Reasoning pitfalls](https://claude.ai/artifact/ACBAZtmpjqrcg8ok8aGggh) | Known reasoning biases and the countermeasures used in this project |
