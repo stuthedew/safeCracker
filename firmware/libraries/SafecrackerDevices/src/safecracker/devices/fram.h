@@ -100,8 +100,9 @@ class FramChip : public RingStore {
 // The robot's SampleLog: the sample ring on the FRAM chip.
 class FramLog : public SampleRing {
  public:
-  FramLog(FramChip& chip, Lockable& writeLock)
-      : SampleRing(chip, writeLock, "fram", true) {}
+  // `newId` gives the ring id for a blank chip (sample_ring.h, ringId()).
+  FramLog(FramChip& chip, Lockable& writeLock, uint32_t (*newId)() = nullptr)
+      : SampleRing(chip, writeLock, "fram", true, newId) {}
 };
 
 }  // namespace safecracker

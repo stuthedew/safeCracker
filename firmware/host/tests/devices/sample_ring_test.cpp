@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -354,7 +355,7 @@ TEST(SampleRing, AnotherFormatVersionIsRefusedNotWiped) {
   ASSERT_EQ(f.open(), Status::Ok);
   ASSERT_EQ(f.ring.append(sample(1)), Status::Ok);
   std::vector<uint8_t>& m = f.store.memory();
-  m[4] = 2;  // format version 2
+  m[4] = 3;  // format version 3
   uint32_t crc = safecracker::ringCrc32(m.data(), 28);
   for (int i = 0; i < 4; ++i) {
     m[28 + i] = static_cast<uint8_t>(crc >> (8 * i));
@@ -368,4 +369,143 @@ TEST(SampleRing, AnotherFormatVersionIsRefusedNotWiped) {
   ASSERT_EQ(f.ring.erase(), Status::Ok);
   ASSERT_EQ(f.open(), Status::Ok);
   EXPECT_EQ(f.report.records, 0u);
+}
+
+namespace {
+uint32_t fixedId() { return 0x5EED0001u; }
+
+void writeHeaderVersion1(std::vector<uint8_t>& m) {
+  // Version 1 had no ring id: bytes 16-27 were zero.
+  m[4] = 1;
+  for (int i = 16; i < 28; ++i) {
+    m[i] = 0;
+  }
+  const uint32_t crc = safecracker::ringCrc32(m.data(), 28);
+  for (int i = 0; i < 4; ++i) {
+    m[28 + i] = static_cast<uint8_t>(crc >> (8 * i));
+  }
+}
+}  // namespace
+
+TEST(SampleRing, RingIdChangesAtEveryFormatAndErase) {
+  fram_sim::CutStore store(kRingBase + kSlots * kSlotBytes);
+  fram_sim::NoLock lock;
+  SampleRing ring(store, lock, "test", true, fixedId);
+  RecoveryReport r{};
+  ASSERT_EQ(ring.open(r), Status::Ok);  // blank: newId()
+  EXPECT_EQ(ring.ringId(), 0x5EED0001u);
+  ASSERT_EQ(ring.open(r), Status::Ok);  // a restart keeps it
+  EXPECT_EQ(ring.ringId(), 0x5EED0001u);
+  ASSERT_EQ(ring.erase(), Status::Ok);  // counts on from the old header
+  ASSERT_EQ(ring.open(r), Status::Ok);
+  EXPECT_EQ(ring.ringId(), 0x5EED0002u);
+  store.memory()[3] ^= 0xFF;  // no readable header: newId() again
+  ASSERT_EQ(ring.open(r), Status::Ok);
+  EXPECT_TRUE(r.formatted);
+  EXPECT_EQ(ring.ringId(), 0x5EED0001u);
+  writeHeaderVersion1(store.memory());  // a version 1 chip, erased
+  EXPECT_EQ(ring.open(r), Status::Refused);
+  ASSERT_EQ(ring.erase(), Status::Ok);
+  ASSERT_EQ(ring.open(r), Status::Ok);
+  EXPECT_EQ(ring.ringId(), 1u);
+}
+
+TEST(SampleRing, WithoutAnIdSourceABlankStoreStillGetsAnId) {
+  Fixture f;
+  ASSERT_EQ(f.open(), Status::Ok);
+  const uint32_t first = f.ring.ringId();
+  ASSERT_EQ(f.ring.erase(), Status::Ok);
+  ASSERT_EQ(f.open(), Status::Ok);
+  EXPECT_EQ(f.ring.ringId(), first + 1);
+}
+
+namespace {
+// Samples and lines of several lengths, past the end of the ring, so that
+// the batch read meets the wrap and lines across it.
+void fillAcrossTheWrap(Fixture& f) {
+  uint32_t seq = 0;
+  for (int round = 0; round < 6; ++round) {
+    for (int k = 0; k < 4; ++k) {
+      ASSERT_EQ(f.ring.append(sample(seq++)), Status::Ok);
+    }
+    const std::string text(static_cast<size_t>(round) * 30 + 5, 'a' + round);
+    ASSERT_EQ(f.ring.appendLine(1, 2000 + round, text.data(), text.size()),
+              Status::Ok);
+    ASSERT_EQ(f.ring.markSavedThrough(f.ring.headNumber() - 1), Status::Ok);
+  }
+  ASSERT_GT(f.ring.headNumber(), kSlots);  // it has wrapped
+}
+
+bool sameRecord(const Record& a, const Record& b) {
+  if (a.number != b.number || a.slots != b.slots || a.kind != b.kind) {
+    return false;
+  }
+  if (a.kind == RecordKind::Sample) {
+    return same(a.sample, b.sample);
+  }
+  return a.line.source == b.line.source && a.line.tUs == b.line.tUs &&
+         a.line.len == b.line.len &&
+         memcmp(a.line.text, b.line.text, a.line.len) == 0;
+}
+}  // namespace
+
+TEST(SampleRing, ReadRecordsGivesWhatReadRecordGives) {
+  Fixture f;
+  ASSERT_EQ(f.open(), Status::Ok);
+  fillAcrossTheWrap(f);
+  // One by one, as the reference.
+  std::vector<Record> one;
+  uint32_t n = f.ring.oldestNumber();
+  while (n < f.ring.headNumber()) {
+    Record r{};
+    if (f.ring.readRecord(n, r) == Status::Ok) {
+      one.push_back(r);
+    }
+    n += r.slots;
+  }
+  ASSERT_GT(one.size(), 10u);
+  for (size_t max : {size_t{1}, size_t{3}, size_t{7}, size_t{64}}) {
+    std::vector<Record> batch;
+    std::vector<Record> out(max);
+    n = f.ring.oldestNumber();
+    while (n < f.ring.headNumber()) {
+      size_t count = 0;
+      const Status st = f.ring.readRecords(n, out.data(), max, count);
+      if (count == 0) {
+        // The oldest slot may be the middle of a line: step on by one.
+        ASSERT_EQ(st, Status::Invalid) << max;
+        n += out[0].slots;
+        continue;
+      }
+      ASSERT_EQ(st, Status::Ok);
+      for (size_t i = 0; i < count; ++i) {
+        batch.push_back(out[i]);
+        n += out[i].slots;
+      }
+    }
+    ASSERT_EQ(batch.size(), one.size()) << max;
+    for (size_t i = 0; i < one.size(); ++i) {
+      EXPECT_TRUE(sameRecord(batch[i], one[i])) << max << " " << i;
+    }
+  }
+}
+
+TEST(SampleRing, ReadRecordsStopsBeforeASpoiltSlot) {
+  Fixture f;
+  ASSERT_EQ(f.open(), Status::Ok);
+  for (uint32_t seq = 0; seq < 10; ++seq) {
+    ASSERT_EQ(f.ring.append(sample(seq)), Status::Ok);
+  }
+  // Record 6 lives in slot 5.
+  f.store.memory()[kRingBase + 5 * kSlotBytes + 10] ^= 0x01;
+  Record out[16]{};
+  size_t count = 0;
+  ASSERT_EQ(f.ring.readRecords(1, out, 16, count), Status::Ok);
+  EXPECT_EQ(count, 5u);
+  EXPECT_EQ(out[4].number, 5u);
+  EXPECT_EQ(f.ring.readRecords(6, out, 16, count), Status::IoError);
+  EXPECT_EQ(count, 0u);
+  ASSERT_EQ(f.ring.readRecords(7, out, 16, count), Status::Ok);
+  EXPECT_EQ(count, 4u);
+  EXPECT_EQ(f.ring.readRecords(11, out, 16, count), Status::Invalid);  // head
 }

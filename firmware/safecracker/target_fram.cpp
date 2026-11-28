@@ -3,6 +3,7 @@
 
 #include <Arduino.h>
 #include <SPI.h>
+#include <esp_random.h>
 
 #include "board_nano_carrier.h"
 
@@ -55,5 +56,7 @@ safecracker::Status SpiFramBus::read(const uint8_t* head, size_t headLen,
   deselect();
   return safecracker::Status::Ok;
 }
+
+uint32_t ringId() { return esp_random(); }
 
 }  // namespace target
