@@ -9,3 +9,7 @@ A hobby robot that opens a mechanical combination lock by manipulation: it turns
 ## Status
 
 The firmware is being written and tested against a simulated lock; see [firmware/](firmware/README.md). The robot itself is not built yet. Hardware choices and bench tests are tracked in the design documents linked in [docs/](docs/README.md).
+
+## License
+
+GNU General Public License v3.0 ([LICENSE](LICENSE)). Copied libraries keep their own licenses: `firmware/libraries/Improv/` is Apache 2.0, which the GPLv3 allows.
