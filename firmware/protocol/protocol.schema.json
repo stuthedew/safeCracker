@@ -20,6 +20,7 @@
         { "$ref": "#/$defs/evt_fault" },
         { "$ref": "#/$defs/evt_self_test" },
         { "$ref": "#/$defs/evt_tare" },
+        { "$ref": "#/$defs/evt_lc_noise" },
         { "$ref": "#/$defs/evt_reading" },
         { "$ref": "#/$defs/evt_position" },
         { "$ref": "#/$defs/evt_reading_rejected" },
@@ -85,7 +86,7 @@
     },
     "setting_key": {
       "description": "Every setting the firmware knows (settings.cpp kDefs)",
-      "enum": ["lc_cnt_per_mnm", "lc_ref_tare", "lc_tare_tol", "lc_latency_us",
+      "enum": ["lc_cnt_per_mnm", "lc_ref_tare", "lc_tare_tol", "lc_noise_lim", "lc_latency_us",
                "enc_latency_us", "enc_filter", "step_sign", "dial_sign",
                "run_cur_ma", "hold_cur_ma", "chopper", "sc_toff", "sc_tbl",
                "sc_hstrt", "sc_hend", "torque_lim_unm", "ferr_lim_mdeg",
@@ -241,7 +242,7 @@
         "fault": { "enum": ["none", "torque_limit", "following_error", "load_cell_data", "encoder",
                             "driver", "driver_comm", "sample_log", "motion_timeout",
                             "stop_button", "reset_reason", "self_test", "tare",
-                            "driver_settings", "step_generator"] },
+                            "driver_settings", "step_generator", "lc_noise"] },
         "bits": { "$ref": "#/$defs/uint32", "description": "One bit per fault (faults.h faultBit)" },
         "state": { "$ref": "#/$defs/state_name" },
         "s": { "$ref": "#/$defs/seq" },
@@ -275,6 +276,19 @@
         "counts": { "$ref": "#/$defs/load_counts" }
       },
       "required": ["t", "code", "s", "counts"],
+      "additionalProperties": false
+    },
+    "evt_lc_noise": {
+      "description": "Load cell noise over the tare's samples in Starting: RMS about a fitted straight line. Sent whether it passes or not. Start is refused with the fault lc_noise when unm is over 1.16 times lim_unm",
+      "type": "object",
+      "properties": {
+        "t": { "const": "evt" },
+        "code": { "const": "lc_noise" },
+        "s": { "$ref": "#/$defs/seq" },
+        "unm": { "type": "integer", "minimum": 0, "maximum": 2147483647, "description": "Noise, in uN.m" },
+        "lim_unm": { "type": "integer", "minimum": 1, "maximum": 2147483647, "description": "The setting lc_noise_lim, in uN.m" }
+      },
+      "required": ["t", "code", "s", "unm", "lim_unm"],
       "additionalProperties": false
     },
     "evt_reading": {

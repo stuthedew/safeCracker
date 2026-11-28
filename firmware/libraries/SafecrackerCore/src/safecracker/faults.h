@@ -27,6 +27,7 @@ enum class Fault : uint8_t {
   DriverSettings,  // the driver refused its settings and wrote no register
   StepGenerator,   // the step pulse generator did not start, or refused a
                    // move or a speed
+  LcNoise,         // load cell noise in Starting over its limit
   Count
 };
 
