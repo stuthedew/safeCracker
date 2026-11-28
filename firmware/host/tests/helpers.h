@@ -83,7 +83,7 @@ struct Rig {
   }
   void keepAlive(int ms) {  // runs while the host heartbeat keeps arriving
     for (int i = 0; i < ms; ++i) {
-      if (i % 250 == 0) w().send("{\"t\":\"ping\",\"n\":1}");
+      if (i % 125 == 0) w().send("{\"t\":\"ping\",\"n\":1}");
       w().step();
     }
   }

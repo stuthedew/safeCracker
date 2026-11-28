@@ -49,9 +49,9 @@ struct NetworkInfo {
 };
 
 // Fixed by the design documents.
-constexpr int64_t kHeartbeatTimeoutUs = 1000000;  // host heartbeat timeout, 1 s
-constexpr int64_t kHoldToRunUs = 300000;          // hold-to-run timeout, 300 ms
-constexpr int64_t kDriverPollUs = 1000000;        // driver status poll, 1 s
+constexpr int64_t kHeartbeatTimeoutUs = 500000;  // host heartbeat timeout
+constexpr int64_t kHoldToRunUs = 500000;         // hold-to-run timeout
+constexpr int64_t kDriverPollUs = 1000000;       // driver status poll, 1 s
 // Not fixed by a source (my judgment): 250 ms of load cell samples in the
 // self-test, 80 samples (1 s) for the tare, 3 repeats of a rejected reading
 // before the robot holds and asks, and 10 s of samples for `resend`.

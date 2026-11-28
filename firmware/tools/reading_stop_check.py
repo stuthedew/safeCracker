@@ -13,7 +13,7 @@ Inputs (design document, "Feasibility calculations" and test T4):
   noise   0.11 mN.m RMS per sample (HX711 at 80 SPS on the 82 mm arm)
   step    0.045 deg between samples (1 number/s, 100 graduations, 80 SPS)
   slope   0.55 mN.m/deg, the gentlest contact slope the design accepts
-  pass    standard deviation of the contact point <= 0.15 deg (test T3)
+  pass    standard deviation of the contact point <= 0.13 deg (test T3)
 Assumptions (mine): 5 deg of free-running travel before the contact point;
 baseline = mean of the first 1 deg; noise is white.
 """

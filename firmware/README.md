@@ -70,7 +70,7 @@ Host to robot:
 | Message | Meaning |
 | --- | --- |
 | `{"t":"hello","proto":1}` | Asks for the robot's `hello`, state and settings |
-| `{"t":"ping","n":7}` | Heartbeat. A move commanded by the host stops when no line arrives for 1 s |
+| `{"t":"ping","n":7}` | Heartbeat. A move commanded by the host stops when no line arrives for 0.5 s. The dashboard sends a line at least every 125 ms |
 | `{"t":"resend","from":800}` | Asks again for samples from sequence number 800 (the last 10 s are kept) |
 | `{"t":"cmd","id":4,"op":"stop"}` | PackML command: `reset`, `start`, `stop`, `hold`, `unhold`, `abort`, `clear` |
 | `{"t":"cmd","id":5,"op":"mode","mode":"manual"}` | Unit mode, `production` or `manual`. Accepted in Stopped only |
@@ -78,7 +78,7 @@ Host to robot:
 | `{"t":"cmd","id":7,"op":"unset","k":"grad"}` | Returns a setting to its default, or to not set |
 | `{"t":"cmd","id":8,"op":"settings"}` | Asks for every setting |
 | `{"t":"cmd","id":9,"op":"dial","n":0}` | Dial position: the dial now shows number `n` (Set zero is `n` 0) |
-| `{"t":"cmd","id":10,"op":"jog","dir":1,"nps":2.0}` | Jog toward rising (`1`) or falling (`-1`) numbers at `nps` numbers per second. Hold-to-run: repeat it within 300 ms or the jog stops |
+| `{"t":"cmd","id":10,"op":"jog","dir":1,"nps":2.0}` | Jog toward rising (`1`) or falling (`-1`) numbers at `nps` numbers per second. Hold-to-run: repeat it within 0.5 s or the jog stops. The dashboard repeats it every 125 ms |
 | `{"t":"cmd","id":11,"op":"goto","to":15,"dir":0,"turns":0}` | Go to number `to`. `dir` 0 is the shorter way; `turns` adds full turns |
 | `{"t":"cmd","id":12,"op":"read","to":25,"dir":1,"nps":0,"stop_mNm":2.0}` | One reading: turn toward `to` at the measurement feed rate (`nps` 0 uses the setting) until the load has risen `stop_mNm` above the reading's own baseline (the first 1° of travel), then fit the contact point. `stop_mNm` 0 uses the setting `rd_stop_unm` |
 
