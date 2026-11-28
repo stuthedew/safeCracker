@@ -31,7 +31,8 @@ enum class Op : uint8_t {
   Read,  // one reading
   Set,
   Unset,
-  Settings,  // report every setting
+  Settings,        // report every setting
+  UpdatePassword,  // store or remove the update password's hash
 };
 
 // One parsed line from the host. Numbers arrive as JSON numbers in the units
@@ -54,6 +55,7 @@ struct Message {
   int32_t stopUnm;  // read: torque rise that ends it; 0 = use the setting
   char key[16];     // set, unset
   int32_t value;    // set
+  char sha256[65];  // update_password: 64 hex digits, or empty to remove it
 };
 
 enum class ParseResult : uint8_t {
@@ -103,6 +105,11 @@ class Reporter {
   void eventValue(const char* code, uint32_t seq, const char* field, int32_t v);
   void eventText(const char* code, uint32_t seq, const char* field,
                  const char* text);
+  // A firmware update in course. `pct` below 0 and `why` nullptr are left
+  // out.
+  void update(uint32_t seq, const char* phase, int32_t pct, const char* why);
+  // The result of the last update, and whether an update password is set.
+  void updateStatus(uint32_t seq, const char* last, bool password);
   void selfTest(bool driver, bool encoder, bool loadCell, int32_t noiseCounts,
                 uint32_t seq);
   void reading(int side, int index, const char* fit, bool hasCp, int32_t cpMnum,

@@ -14,3 +14,4 @@
 #include "safecracker/protocol.h"
 #include "safecracker/sampler.h"
 #include "safecracker/settings.h"
+#include "safecracker/update_guard.h"
