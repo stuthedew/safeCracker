@@ -2,7 +2,7 @@
 
 This note belongs to the Dialing procedure work package (`firmware/README.md`, "Working in parallel"). It gives the source of every dialing rule the firmware will follow in phases 1 and 3 to 8 of the design's "Manipulation procedure" (`../firmware-architecture.md`). Phase 2 and one reading are already written. Four findings need a change to the design. They are marked **Design change** and were sent to the Integration thread.
 
-**Nothing here has run on a board.** The rules were checked against the documents below and against the simulated wheel pack, not against a lock. Written so far: the moves, phase 1 (trial combinations), the Reset of phase 2, phase 3 (the wheel count) and phase 8 (the last number). Phases 4 to 7 are not written yet, so nothing supplies phase 8 with the known numbers and a run ends after phase 3.
+**Nothing here has run on a board.** The rules were checked against the documents below and against the simulated wheel pack, not against a lock. Written so far: the moves, phase 1 (trial combinations), the Reset of phase 2, phase 3 (the wheel count), phases 4 and 5 (Mapping and Narrowing) and phase 8 (the last number). Phases 6 and 7 are not written yet, so a run ends with the first gate number, and nothing supplies phase 8 with the known numbers.
 
 ## Files
 
@@ -10,10 +10,12 @@ This note belongs to the Dialing procedure work package (`firmware/README.md`, "
 - `procedure.h` and `.cpp`: the sequencer. It holds the run's list of trial combinations, dials each with the moves above, and asks the state machine for a watched travel (`ProcStep::Kind::Watch`) for the Final turn.
 - `reading.h` and `.cpp`: one reading.
 - `wheel_count.h` and `.cpp`: `WheelCount` takes the samples of the six turns and gives the count, the mean torque of each turn and where each wheel was picked up.
+- `low_point.h` and `.cpp`: the low point of a graph of contact region widths, for Mapping and Narrowing.
 - `firmware/host/tests/moves_test.cpp`: the sequence checked against the lock makers' instructions and dialed on the simulated wheel pack (`host/sim/lock_model.h`).
 - `firmware/host/tests/procedure_test.cpp`: the sequencer with scripted readings (suite `Procedure`), and carried out step by step on the wheel-pack model with no motor and no clock (suite `WheelPack`).
 - `firmware/host/tests/trial_test.cpp`: trial combinations on the whole simulated robot, with the wheel-pack model as the lock.
 - `firmware/host/tests/wheel_count_test.cpp`: the count from scripted turns. `count_run_test.cpp`: the wheel count on the whole simulated robot.
+- `firmware/host/tests/low_point_test.cpp`: the low point from scripted graphs. `mapping_run_test.cpp`: Mapping and Narrowing on the whole simulated robot.
 
 ## Sources
 
@@ -30,6 +32,7 @@ This note belongs to the Dialing procedure work package (`firmware/README.md`, "
 | Kaba-Mas | US 2005/0261804 A1, "Mechanical lock manipulation device and method", published 2005 ([Google Patents](https://patents.google.com/patent/US20050261804A1/en)) |
 | Currie | L. A. Currie, "Limits for Qualitative Detection and Quantitative Determination", Analytical Chemistry 40, 1968, as summarised with its table by NIST ([NIST SP 958, pp. 164–166](https://nvlpubs.nist.gov/nistpubs/sp958-lide/html/164-166.html)) |
 | IEEE 181 | N. Paulter, D. Larson and J. Blair, "The IEEE Standard on Transitions, Pulses, and Related Waveforms, Std-181-2003", IEEE Trans. Instrum. Meas. 53(4), 2004, which quotes the standard's definitions ([NIST copy](https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=31389)) |
+| NIST outliers | NIST/SEMATECH e-Handbook of Statistical Methods, section 1.3.5.17, "Detection of Outliers" ([page](https://www.itl.nist.gov/div898/handbook/eda/section3/eda35h.htm)) |
 | NASA handbook | NASA-HDBK-8739.19-4, "Estimation and Evaluation of Measurement Decision Risk", section 3.5 ([PDF](https://standards.nasa.gov/sites/default/files/standards/NASA/Baseline/0/nasa-hdbk-873919-4.pdf)) |
 | Mosher | M. Mosher, A. Pryor and E. Huff, NASA Ames, "Evaluation of standard gear metrics in helicopter flight operation" ([PDF](https://ntrs.nasa.gov/api/citations/20020006173/downloads/20020006173.pdf)) |
 | Design | [Design document](https://claude.ai/artifact/9Q9X86SykJi6WSMuqWM3oy), [dial speeds document](https://claude.ai/artifact/PdmwYNfszf2C1TBCoD49bp), [short back-off review](https://claude.ai/artifact/A9twsrgBMPyrWmCYFax1xD), `../firmware-architecture.md` |
@@ -220,18 +223,41 @@ The technician listens for the pickup. The robot measures torque, so it counts t
 
 ### 4. Mapping
 
-"40 positions, at intervals of 2.5 dial graduations (e.g., at 0, 2.5, 5, 7.5, 10, 12.5, etc). Each test is performed (on a three wheel lock) by rotating all wheels to the left four times, stopping at the number under test, and measuring the relative fence depth by returning to the contact region" (Blaze p. 28). Why 2.5 is enough: "The fence will usually partially lower into the gate even if it is too far away to drop far enough into it" (Blaze p. 28, footnote 8). Sparrows graphs "0, 2.5, 5, 7.5, 10, 12.5 etc to 100" (p. 4), and US 4,905,490 uses "positions separated by two and one-half integers".
+**Written.** "40 positions, at intervals of 2.5 dial graduations (e.g., at 0, 2.5, 5, 7.5, 10, 12.5, etc). Each test is performed (on a three wheel lock) by rotating all wheels to the left four times, stopping at the number under test, and measuring the relative fence depth by returning to the contact region" (Blaze p. 28). Why 2.5 is enough: "The fence will usually partially lower into the gate even if it is too far away to drop far enough into it" (Blaze p. 28, footnote 8). Sparrows graphs "0, 2.5, 5, 7.5, 10, 12.5 etc to 100" (p. 4), and US 4,905,490 uses "positions separated by two and one-half integers".
 
-- Each position is a full Reset to the number, then the readings.
+**One position.**
+
+- The 40 positions are the fortieths of a turn from 0, which is every 2.5 numbers on a dial with 100 graduations.
+- Each position is a full Reset to the number, the turn into the contact region in the opening direction, then the readings on both sides. The position's contact points are the medians of its readings, and its width is the right one minus the left one.
+- A wheel whose gate is known stays on its gate (phase 7). The position is then dialed as a combination, with the full sequence.
 - Sparrows moves from one position to the next with a short turn: "Turn the dial CCW, STOP exactly on 2.5" (p. 4). The dial speeds document compared the two and kept the full Reset.
-- **Design change 3: positions the reading itself would disturb.** When the number under test lies inside the travel of a reading, turning toward it would push the parked wheels. Blaze gives two ways (p. 26): take each side separately and go round between them, or, because such a number is in the forbidden zone for the last wheel, "the last wheel could simply be moved out of the way to a fixed position before readings are taken". The firmware takes the second: at those positions it dials the combination p, …, p, q, where p is the number under test and q is the number opposite the contact region. Wheels 1 to N − 1 sit on p and wheel N sits out of the way. About 7 of the 40 positions are affected on a contact region 10 numbers wide (my arithmetic: the region, the travel past each contact point and 2 numbers of pickup tolerance on each side).
+- **Design change 3: positions the reading itself would disturb.** When the number under test lies inside the travel of a reading, turning toward it would push the parked wheels. Blaze gives two ways (p. 26): take each side separately and go round between them, or, because such a number is in the forbidden zone for the last wheel, "the last wheel could simply be moved out of the way to a fixed position before readings are taken". The firmware takes the second: at those positions it dials the combination p, …, p, q, where p is the number under test and q is the number opposite the contact region. Wheels 1 to N − 1 sit on p and wheel N sits out of the way. The positions affected are those within the contact region setting (`cr_mid_mnum` ± `cr_span_mnum`) plus 2 numbers of pickup tolerance on each side: 6 of the 40 on the model. A last wheel that is already known sits on its gate and is moved the same way if its gate lies in that range.
+- Each position sends a `position` event with the phase, the number under test, the number dialed on each wheel and both contact points.
 - Kaba-Mas maps differently: one wheel at a time, in steps of 1 number, with the other wheels at park positions. The design follows Blaze, and nothing found here argues for changing it.
+
+**The low point** (`low_point.cpp`).
+
+- "at 'low points' in the wheel pack the range between the left and right contact points narrows" (Blaze p. 24). The width does not depend on which side a source calls left. Blaze notes that one side moves more than the other, and "Some locks will not show any changes in the right contact point at all" (p. 26, his naming). The width catches a change on either side.
+- The high level of the graph is the median of the 40 widths.
+- Whether the narrowest position is a low point at all. The lock sources read the graph by eye and give no number: the size difference must be "sufficient to detect unambiguously the gate location" (Blaze p. 27); the contact point "will move noticeably, perhaps by as much as one-half of a digit, but often by considerably less" (US 4,905,490); "a strong indication of a gate location" (Sparrows p. 5). The firmware uses the rule for labelling an outlier in the NIST handbook: "Iglewicz and Hoaglin recommend using the modified Z-score", 0.6745 (x − median) / MAD, "with MAD denoting the median absolute deviation", and "recommend that modified Z-scores with an absolute value of greater than 3.5 be labeled as potential outliers" (NIST outliers). The narrowest width is a low point when its score is above 3.5. The scatter comes from the same 40 widths, so the rule needs no value from a bench test.
+- With none, the robot sends `low_point` with `"n":null` and holds with the cause `no_low_point`. Resume maps the wheel pack again. Holding and asking is the design's response to a measurement that fails (`../firmware-architecture.md`, "Conditions the procedure handles"); the lock sources do not cover a machine that finds nothing. Blaze's other procedure for such locks (section 3.3.4) is outside the design.
+- Where the low point is. The low area is the run of positions next to the narrowest one whose width is at or below the level halfway between the high level and the narrowest width, and the low point is its centre. IEEE 181 measures a pulse this way: its duration is "The difference between the first and second transition occurrence instants", each at the 50% reference level, and "The pulse center instant is the average of two instants used to calculate the pulse duration". The run can pass through 0.
+- What the rule does not catch (my arithmetic, for widths that scatter as a normal distribution): a score above 3.5 comes by chance at 1 position in about 4,300, so about 1 Mapping in 110 with no gate shows a low point. The Narrowing then has to show it again (about 1 in 400 by chance), and phase 6 tests it once more.
 
 ### 5. Narrowing
 
-- The low point is the Mapping position with the narrowest contact region: "at 'low points' in the wheel pack the range between the left and right contact points narrows" (Blaze p. 24). The width is right minus left, so it does not depend on which naming a source uses. Blaze notes that one side moves more than the other, and "Some locks will not show any changes in the right contact point at all" (p. 26, his naming). The width catches a change on either side.
-- "repeat the mapping procedure of the previous step at the eleven graduated dial positions ±5 from the identified low point" (Blaze p. 28). Sparrows does the same over 9 numbers (p. 9), and US 4,905,490 over "about a ten digit span".
-- The gate number is the narrowest of the 11. If several are equally narrow, it is the middle one (my reasoning).
+**Written.** "repeat the mapping procedure of the previous step at the eleven graduated dial positions ±5 from the identified low point" (Blaze p. 28). Sparrows does the same over 9 numbers (p. 9), and US 4,905,490 over "about a ten digit span".
+
+- The 11 positions are whole hundredths of a turn, 5 either side of the low point rounded to the nearest hundredth. On a dial with 100 graduations they are whole numbers. Each is read as a Mapping position is.
+- The gate number is the centre of the low area of the 11, by the same rules as the Mapping: Blaze's "to find the center of the gate" (p. 28). The high level and the scatter are the Mapping's, because most of the 11 positions lie in the low area and their own median is not a high level.
+- With an even number of positions in the low area the gate number is a half number.
+- If the narrowest of the 11 does not stand out below the Mapping's high level, the robot holds with `no_low_point`, and Resume maps again.
+- The run sends `low_point` with `"ph":5` and the gate number. Phase 6 is not written, so the run ends there (`Procedure::gate`).
+
+**On the model.** The fence rests on wheel 3 (gate at 53). The contact region is 7 numbers wide and 6.25 with the gate under the fence.
+
+- `procedure_test.cpp`, suite `WheelPack`, no motor and no noise: the Mapping is narrow at 52.5 and 55 and gives 53.75; the Narrowing is narrow at 51 to 55 and gives 53. With wheel 3 parked on 53 the next Mapping and Narrowing give 80, the gate of wheel 2. A four-wheel model, a lock that opens toward higher numbers and one with fixed flys give their gates too. After every position's readings the wheels are where the position dialed them.
+- `mapping_run_test.cpp`, the whole simulated robot with load cell noise: the same widths within 0.125 of a number, and the gate number 53. Phases 2 to 5 take about 14.5 minutes of dialing at 1 rev/s and 1 number/s with one reading a side. The simulator's plain lock, which has one contact region whatever is dialed, ends in the `no_low_point` hold.
 
 ### 6. Wheel identification
 
@@ -300,7 +326,7 @@ These were decided on 28 Nov and are not reopened here ([short back-off review](
 
 ## What a checkpoint must hold
 
-The Run storage package saves and restores one fixed-size block that this package defines. It holds: phase, position index and wheel under test; the contact region; the wheel count and whether it was measured; each found number with its wheel; the 40 Mapping results, the 11 Narrowing results and the test results of the wheel being worked on; the deferred positions; the learned opening stop position. About 545 bytes for any dial. The run's list of trial combinations goes in the block too, because the checkpoint's settings slots hold one value per named setting and the list is not one (agreed with the Run storage thread, 28 Nov): 16 × 4 numbers, 16 lengths and a count, about 273 bytes. Together about 818 bytes, inside the 1,024 bytes offered (`kProcedureBlockMax`, `checkpoint.h`).
+The Run storage package saves and restores one fixed-size block that this package defines. It holds: phase, position index and wheel under test; the contact region; the wheel count and whether it was measured; each found number with its wheel; the 40 Mapping widths with their high level and scatter, the low point, the 11 Narrowing widths and the test results of the wheel being worked on; the deferred positions; the learned opening stop position. With the widths saved, a resume goes on from the next position and does not read the phase again from its first. About 545 bytes for any dial. The run's list of trial combinations goes in the block too, because the checkpoint's settings slots hold one value per named setting and the list is not one (agreed with the Run storage thread, 28 Nov): 16 × 4 numbers, 16 lengths and a count, about 273 bytes. Together about 818 bytes by this count. The Run storage thread counts about 1,040 bytes for the same list with every width saved, and raised the block to 1,536 bytes for it (PR #89; `kProcedureBlockMax`, `checkpoint.h`).
 
 ## On-target checks
 
@@ -314,10 +340,18 @@ None of these can be done before a board and a lock exist.
 6. Mapping positions beside a parked wheel (within 5 numbers): the parked wheel's readings do not change. This checks limit 1.
 7. The vault with lever #1: the run notices the opening during phase 7.
 8. A known combination whose last number lies just outside the maker's forbidden zone (on the vault, 21): the dial goes round to the contact region at the rapid speed and meets nothing on the way, and the Final turn ends at the hard stop before the dial is back within 2 numbers of the last number. Record where it stops.
+9. A Mapping and a Narrowing on the vault with its combination known: the 40 widths, their median and their median absolute deviation, how much narrower the region is at the gate, and whether the gate number found is the wheel's number. This gives the modified Z-score of a real gate on this lock, to compare with the 3.5 of the rule.
 
 ## Pull requests
 
-One step each: the four moves (merged, PR #62); phases 1 and 8 (merged, PR #74); phase 3 (this step); phases 4 and 5; phases 6 and 7; the decided items.
+One step each: the four moves (merged, PR #62); phases 1 and 8 (merged, PR #74); phase 3 (merged, PR #87); phases 4 and 5 (this step); phases 6 and 7; the decided items.
+
+What phases 4 and 5 changed outside the package's own files:
+
+- `protocol.h` and `.cpp`: the `position` event gains `ph` and `n`; the new `low_point` event.
+- A run holds with the new cause `no_low_point`.
+- A run with no trial list no longer ends after the wheel count. `host/tests/helpers.h` gains `runUntilEvent`, and the whole-robot tests that waited for Complete after phase 2 or 3 wait for their event (`machine_test.cpp`, two tests of suite `Production`).
+- `../firmware-architecture.md`, "Conditions the procedure handles": one row, no low point.
 
 What phase 3 changed outside the package's own files:
 

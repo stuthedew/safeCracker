@@ -123,8 +123,18 @@ class Reporter {
                 uint32_t seq);
   void reading(int side, int index, const char* fit, bool hasCp, int32_t cpMnum,
                uint32_t seq);
-  void position(int32_t midMnum, int32_t leftMnum, int32_t rightMnum,
-                uint32_t seq);
+  // Both contact points of one position. `phase` is the design's number of
+  // the phase, `posMnum` the number under test (in phase 2 the middle of the
+  // contact region), and `mnum` the number each of the `count` wheels was
+  // dialed to.
+  void position(int phase, int32_t posMnum, const int32_t* mnum, int count,
+                int32_t leftMnum, int32_t rightMnum, uint32_t seq);
+  // The low point of a graph: of the Mapping (phase 4) or, as the gate
+  // number, of the Narrowing (phase 5). `lowMnum` is its dial number, sent
+  // when one was found; `widthMnum` the narrowest contact region of the
+  // graph and `highMnum` the width it is measured from.
+  void lowPoint(int phase, bool found, int32_t lowMnum, int32_t widthMnum,
+                int32_t highMnum, uint32_t seq);
   // A trial combination was dialed and its Final turn has ended. `phase` is
   // the design's number of the phase that dialed it, and `stopMnum` the dial
   // number at the hard stop, sent when the lock opened.

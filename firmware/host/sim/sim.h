@@ -9,6 +9,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include <map>
 #include <optional>
@@ -127,7 +128,8 @@ class CaptureLink : public safecracker::HostLink {
  public:
   void writeLine(const char* line, size_t len) override {
     lines.emplace_back(line, len);
-    if (FILE* wire = unitWireLog()) {
+    const bool sample = len > 8 && strncmp(line, "{\"t\":\"d\"", 8) == 0;
+    if (FILE* wire = (sample && !wireSamples) ? nullptr : unitWireLog()) {
       (void)fprintf(wire, "< %.*s\n", static_cast<int>(len), line);
     }
     if (roomBytes != SIZE_MAX) {
@@ -137,6 +139,11 @@ class CaptureLink : public safecracker::HostLink {
   }
   size_t room() const override { return roomBytes; }
   std::vector<std::string> lines;
+  // A test of a long run sets this to false to keep its sample lines out of
+  // the wire log: the schema test checks every line of the log, about 1 ms
+  // each, and a run through the Mapping sends 70,000 samples. Every other
+  // line is still logged.
+  bool wireSamples = true;
   // A test sets this to stand in for the robot's queue of lines: each line
   // takes its cost from it, and the test gives room back as the sending
   // task would.

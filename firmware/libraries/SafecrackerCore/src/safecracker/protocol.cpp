@@ -464,14 +464,38 @@ void Reporter::reading(int side, int index, const char* fit, bool hasCp,
   ReporterAccess::send(*this, doc);
 }
 
-void Reporter::position(int32_t midMnum, int32_t leftMnum, int32_t rightMnum,
+void Reporter::position(int phase, int32_t posMnum, const int32_t* mnum,
+                        int count, int32_t leftMnum, int32_t rightMnum,
                         uint32_t seq) {
+  SAFECRACKER_ASSERT(mnum != nullptr);
+  SAFECRACKER_ASSERT(count >= 2 && count <= kMaxCombination);
   SAFECRACKER_DOC("evt");
   doc["code"] = "position";
   doc["s"] = seq;
-  doc["pos"] = milli(midMnum);
+  doc["ph"] = phase;
+  doc["pos"] = milli(posMnum);
+  JsonArray n = doc["n"].to<JsonArray>();
+  for (int i = 0; i < count; ++i) {
+    n.add(milli(mnum[i]));
+  }
   doc["left"] = milli(leftMnum);
   doc["right"] = milli(rightMnum);
+  ReporterAccess::send(*this, doc);
+}
+
+void Reporter::lowPoint(int phase, bool found, int32_t lowMnum,
+                        int32_t widthMnum, int32_t highMnum, uint32_t seq) {
+  SAFECRACKER_DOC("evt");
+  doc["code"] = "low_point";
+  doc["s"] = seq;
+  doc["ph"] = phase;
+  if (found) {
+    doc["n"] = milli(lowMnum);
+  } else {
+    doc["n"] = nullptr;
+  }
+  doc["w"] = milli(widthMnum);
+  doc["high"] = milli(highMnum);
   ReporterAccess::send(*this, doc);
 }
 

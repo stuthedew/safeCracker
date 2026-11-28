@@ -100,6 +100,21 @@ struct Rig {
     }
     return n;
   }
+  // Runs until an event with the code `code` is sent, at most `maxMs`.
+  // Returns true if it came.
+  bool runUntilEvent(const char* code, int64_t maxMs) {
+    const std::string key = std::string("\"code\":\"") + code + "\"";
+    size_t seen = w().capture.lines.size();
+    for (int64_t i = 0; i < maxMs; ++i) {
+      w().step();
+      for (; seen < w().capture.lines.size(); ++seen) {
+        if (w().capture.lines[seen].find(key) != std::string::npos) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
   void keepAlive(int ms) {  // runs while the host heartbeat keeps arriving
     for (int i = 0; i < ms; ++i) {
       if (i % 125 == 0) w().send("{\"t\":\"ping\",\"n\":1}");
