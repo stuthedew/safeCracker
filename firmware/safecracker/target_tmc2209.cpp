@@ -29,7 +29,16 @@ void Tmc2209Uart::begin() {
   // ATTEN2, 0 to 1600 mV with a total error of 10 mV (ESP32-S3 datasheet
   // v2.2, Table 5-6): the 9.5 V and 10.0 V levels are 864 and 909 mV at
   // the pin, and a 12 V supply is 1091 mV. The Arduino core calls it 6 dB.
-  analogSetPinAttenuation(board::kPinMotorSupplySense, ADC_6db);
+  // It is set for all pins and not for this one: core 3.3.13 changes one
+  // pin's attenuation only after that pin's first read ("Pin is not
+  // configured as analog channel" otherwise), and analogReadMilliVolts
+  // converts with the attenuation set for all pins whatever the pin's own
+  // is (esp32-hal-adc.c, __analogChannelConfig and __analogReadMilliVolts).
+  // The motor supply is the firmware's only analog input.
+  analogSetAttenuation(ADC_6db);
+  // The first read creates the converter and its calibration, which
+  // allocate. It is taken here, at initialization (Power of Ten, rule 3).
+  (void)analogReadMilliVolts(board::kPinMotorSupplySense);
   // HardwareSerial::begin converts Arduino pin numbers itself.
   Serial1.begin(kBaud, SERIAL_8N1, board::kPinDriverUartRx,
                 board::kPinDriverUartTx);

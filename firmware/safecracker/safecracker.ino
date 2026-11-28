@@ -8,8 +8,9 @@
 // task owns the state machine, and the Communication task serves USB and
 // Wi-Fi. A stalled TCP client can hold the Communication task for up to
 // 10 s (NetworkClient::write retries 10 times with a 1 s wait each); the
-// other tasks do not wait for it. The motor driver is still a stand-in, so
-// the robot cannot enable it; the Storage task arrives with run storage.
+// other tasks do not wait for it. FastAccelStepper adds a task of its own
+// that refills the step commands (target_tmc2209.h). The Storage task
+// arrives with run storage.
 #include <SafecrackerCore.h>
 #include <SafecrackerDevices.h>
 #include <Wire.h>
@@ -27,6 +28,7 @@
 #include "target_ota.h"
 #include "target_sensors.h"
 #include "target_tasks.h"
+#include "target_tmc2209.h"
 
 #if __has_include("fw_version.h")
 #include "fw_version.h"  // written by tools/build.sh from `git describe`
@@ -58,7 +60,12 @@ target::WireAs5600Bus angleBus(Wire);
 safecracker::As5600 angleSensor(angleBus);
 target::GpioHx711Pins loadCellPins;
 safecracker::Hx711 loadCell(loadCellPins);
-target::NoStepper stepper;
+// The TMC2209 with its UART, its pins and the step pulse generator. Which
+// task may call what: docs/firmware/motor-driver.md, "What the tasks must
+// do". The state machine's calls come from the Procedure task; the Encoder
+// and Load cell tasks call pulsePosition(), enabled() and faultReaction().
+target::MotorDriver motor;
+safecracker::Tmc2209& stepper = motor.driver();
 safecracker::LinkSwitch links;
 // The sample ring: on the FRAM chip when one answers, in RAM otherwise.
 // setup() chooses.
@@ -114,9 +121,10 @@ TaskHandle_t loadCellHandle = nullptr;
 // with the core's debug level at Info it logs, every 10 s, the least stack
 // each task has had free, in bytes (portSTACK_TYPE is uint8_t here), how
 // full the queue of lines for the host has been, how many samples found the
-// queue to the state machine full, and the core the load cell's data-ready
-// interrupt runs on (-1 before the first one). An ordinary build compiles
-// it to nothing.
+// queue to the state machine full, the core the load cell's data-ready
+// interrupt runs on (-1 before the first one), and the motor supply from
+// the last Stop button reading, in mV. An ordinary build compiles it to
+// nothing.
 void logTaskMargins() {
 #if ARDUHAL_LOG_LEVEL >= ARDUHAL_LOG_LEVEL_INFO
   static int64_t nextUs = 10000000;
@@ -127,7 +135,7 @@ void logTaskMargins() {
   log_i(
       "stack free: procedure %u, communication %u, encoder %u, load cell %u; "
       "queue: most %u of %u bytes, %u lines dropped; samples dropped %u; "
-      "data-ready interrupt on core %d",
+      "data-ready interrupt on core %d; motor supply %d mV",
       static_cast<unsigned>(uxTaskGetStackHighWaterMark(procedureHandle)),
       // nullptr is the calling task, the Communication task.
       static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)),
@@ -137,7 +145,7 @@ void logTaskMargins() {
       static_cast<unsigned>(safecracker::kOutboundQueueBytes),
       static_cast<unsigned>(outbound.dropped()),
       static_cast<unsigned>(sampleQueue.dropped()),
-      loadCellReader.interruptCore());
+      loadCellReader.interruptCore(), static_cast<int>(stepper.supplyMv()));
 #endif
 }
 
@@ -245,7 +253,10 @@ void assertFailed(const char* file, int line) {
 extern "C" bool verifyRollbackLater() { return true; }
 
 void setup() {
-  stepper.begin();  // F10: the driver is disabled before anything else
+  // F10: the driver is disabled before anything else. begin() drives the
+  // enable line to its disabled level first, then starts the driver's UART
+  // and the step pulse generator.
+  const bool stepsReady = motor.begin();
   Serial.begin(115200);
   // Without the store every setting reads as not set.
   flashMutex.begin();
@@ -277,6 +288,14 @@ void setup() {
   // In place of the state machine itself, which its constructor put there.
   sampler.setFaultSink(&faultNotifier);
   machine.begin(reason, asserted ? place : nullptr);
+  if (!stepsReady) {
+    // No RMT channel or no pulse counter. The driver refuses every enable,
+    // and Start would report this fault. It is raised now, so that the
+    // robot shows it when it starts and not at the first Start
+    // (docs/firmware/motor-driver.md, "What the tasks must do", item 1).
+    log_e("the step pulse generator did not start");
+    machine.faultRaised(safecracker::Fault::StepGenerator);
+  }
   otaUpdate.begin(settingsReadable);
   // A robot that cannot start Wi-Fi still answers over USB (F11: USB is the
   // backup link).
