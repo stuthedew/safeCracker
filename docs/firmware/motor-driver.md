@@ -79,7 +79,7 @@ Values and ranges:
 | While the firmware drives EN low, EN read back high on D8 also means pressed | Design, "Hardware Stop button" |
 | Supply = A0 millivolts × 11 | R9 100 kΩ over R10 10 kΩ (board drawings) |
 
-**Analog input range.** A0 uses attenuation ATTEN2, 0 to 1,600 mV, total error ±10 mV after calibration (ESP32-S3 DS, Table 5-6, p. 66). The Arduino core names it `ADC_6db`.
+**Analog input range.** A0 uses attenuation ATTEN2, 0 to 1,600 mV, total error ±10 mV after calibration (ESP32-S3 DS, Table 5-6, p. 66). The Arduino core names it `ADC_6db`. The firmware sets it for all analog pins with `analogSetAttenuation()` and takes one reading at initialization. Arduino core 3.3.13 changes a single pin's attenuation only after that pin's first read, and `analogReadMilliVolts()` converts with the attenuation set for all pins ([esp32-hal-adc.c](https://github.com/espressif/arduino-esp32/blob/3.3.13/cores/esp32/esp32-hal-adc.c), `__analogChannelConfig` and `__analogReadMilliVolts`). With `analogSetPinAttenuation()` before the first read, as first written, the pin would have stayed at ATTEN3. The motor supply is the firmware's only analog input.
 
 | Supply | At A0 |
 | --- | --- |

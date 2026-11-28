@@ -3,7 +3,7 @@
 // FastAccelStepper on the RMT peripheral. The logic is in
 // <safecracker/devices/tmc2209.h>; this file only reaches the hardware.
 // Decisions and sources: docs/firmware/motor-driver.md. Compiles; has not
-// run on a board. The Integration thread connects it to the sketch.
+// run on a board.
 #pragma once
 #include <Arduino.h>
 #include <FastAccelStepper.h>

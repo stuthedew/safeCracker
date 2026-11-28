@@ -776,6 +776,23 @@ TEST(Faults, AStepGeneratorThatDidNotStartIsItsOwnFault) {
   expectAborted(r, Fault::StepGenerator);
 }
 
+// The sketch raises the fault itself when the generator did not start, so
+// that the robot shows it at start-up and not at the first Start.
+TEST(Faults, AStepGeneratorFaultRaisedBeforeTheFirstPassShowsAtStartUp) {
+  Rig r;
+  r.m().begin(safecracker::ResetReason::PowerOn);
+  r.m().faultRaised(Fault::StepGenerator);
+  expectAborted(r, Fault::StepGenerator);
+  JsonDocument d;
+  EXPECT_FALSE(r.last("evt", "self_test", d));  // it never reached Resetting
+  // Clear and Reset pass, because the sensors and the driver's UART are
+  // sound. Start then meets the driver's own refusal.
+  EXPECT_TRUE(r.cmd("\"op\":\"clear\""));
+  ASSERT_TRUE(r.w().runUntil(State::Stopped, 100));
+  ASSERT_TRUE(r.cmd("\"op\":\"reset\""));
+  ASSERT_TRUE(r.w().runUntil(State::Idle, 2000));
+}
+
 TEST(Faults, AStepGeneratorThatRefusesAMoveOrASpeed) {
   {
     Rig r;  // the first move of the procedure

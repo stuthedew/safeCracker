@@ -246,7 +246,7 @@ The load cell amplifier (HX711) sets the pace at 80 samples/s. Each sample gets 
 
 ### Encoder and Load cell tasks as built (28 Nov)
 
-The Encoder task and the Load cell task are in the firmware, with the AS5600, HX711 and FRAM drivers. The motor driver is still a stand-in, so the robot cannot enable it yet. None of this has run on a board; the [firmware README](https://github.com/stuthedew/safeCracker/blob/main/firmware/README.md) lists the on-target checks.
+The Encoder task and the Load cell task are in the firmware, with the AS5600, HX711 and FRAM drivers. The motor driver followed (next section). None of this has run on a board; the [firmware README](https://github.com/stuthedew/safeCracker/blob/main/firmware/README.md) lists the on-target checks.
 
 | Detail | Choice | Source |
 | --- | --- | --- |
@@ -264,6 +264,19 @@ The Encoder task and the Load cell task are in the firmware, with the AS5600, HX
 | Which ring | The FRAM chip's when the chip answers and its ring opens. Otherwise the same ring in the Nano ESP32's PSRAM, at the size of the board's FRAM chip: 8,190 slots, 102 s of samples. The start-up log names the choice and `hello` reports it | SampleLog row in Firmware parts. The Nano ESP32's module "includes 8 MB of embedded PSRAM" ([Arduino Nano ESP32 datasheet](https://docs.arduino.cc/resources/datasheets/ABX00083-datasheet.pdf), section 6.4), and its build has `-DBOARD_HAS_PSRAM` (Arduino core, `boards.txt`, `nano_nora`). 8,190 = (262,144 − 64) ÷ 32 and 8,190 ÷ 80 = 102 s (my arithmetic) |
 | AS5600 power-up time | The firmware waits until its own timer reads 10 ms before it starts the I²C bus | "Power-up time ... 10 ms" (AS5600 datasheet, p. 7; [driver review](https://github.com/stuthedew/safeCracker/blob/main/docs/firmware/driver-review.md), AS5600, item 1). The timer starts after the 3.3 V supply is up, so the wait is on the long side |
 | The check "all its tasks run" | The Procedure, Encoder and Load cell tasks have each made one pass | Firmware update, step 6 |
+
+### Motor driver in the tasks as built (28 Nov)
+
+The TMC2209 driver module and FastAccelStepper are in the firmware in place of the stand-in. None of this has run on a board; the [firmware README](https://github.com/stuthedew/safeCracker/blob/main/firmware/README.md) lists the on-target checks.
+
+| Detail | Choice | Source |
+| --- | --- | --- |
+| Which task calls the driver | The Procedure task makes every call that uses the driver's UART or the analog input: configure, status, enable, the moves and the Stop button reading. The Encoder task reads the pulse counter. The Encoder and Load cell tasks run the fault reaction | [Motor driver note](https://github.com/stuthedew/safeCracker/blob/main/docs/firmware/motor-driver.md), "What the tasks must do" |
+| The forced stop is called from tasks only | Step 1 of the fault reaction runs in the task that found the fault, never in an interrupt service routine. On this Arduino core the library's forced stop ends with a FreeRTOS queue call that is made for tasks | FastAccelStepper 2.0.1 stops the pulses with the processor's `rmt_disable()` ([StepperISR\_rmt\_v2.cpp](https://github.com/gin66/FastAccelStepper/blob/master/src/pd_esp32/StepperISR_rmt_v2.cpp), `forceStop_rmt`). ESP-IDF's `rmt_tx_disable()` stops the transmitter with `rmt_ll_tx_stop()` inside a critical section, then returns the interrupted transfer with `xQueueSend()` ([rmt\_tx.c](https://github.com/espressif/esp-idf/blob/release/v5.5/components/esp_driver_rmt/src/rmt_tx.c)). The ESP32-S3 has the asynchronous stop: `SOC_RMT_SUPPORT_ASYNC_STOP 1` (`soc_caps.h` of the installed core) |
+| A move command that a fault reaction interrupts | A sensor task can run the fault reaction while the Procedure task is inside a move command, which then starts after the forced stop. The driver is disabled by then, so the motor does not turn. Step pulses can leave the pin until the Procedure task's own fault reaction, on its next pass, at most 1 ms later. The latch refuses every command after that | Fault reaction, steps 3 and 5. Only FastAccelStepper's own task fills the step queue (`FastAccelStepperEngine.cpp`, `manageSteppers`), and it outranks both sensor tasks on the same core, so a forced stop never interrupts a transfer to the pulse peripheral (my reasoning) |
+| A step pulse generator that did not start | The robot reports the fault `step_generator` when it starts, and again at Start, because the driver refuses every enable | [Motor driver note](https://github.com/stuthedew/safeCracker/blob/main/docs/firmware/motor-driver.md), "What the tasks must do", item 1 |
+| Motor supply reading | The analog input is set to the 0 to 1,600 mV range for all pins, and one reading is taken at initialization, where the converter and its calibration are created | Arduino core 3.3.13 changes one pin's range only after that pin's first read, and converts to millivolts with the range set for all pins ([esp32-hal-adc.c](https://github.com/espressif/arduino-esp32/blob/3.3.13/cores/esp32/esp32-hal-adc.c)). "Do not use dynamic memory allocation after initialization" (Power of Ten, rule 3) |
+| With the 12 V supply off | The robot reports `stop_button` and stays in Aborted: a motor supply that is off reads as a pressed Stop button. It still answers the host and takes settings and updates | Hardware Stop button |
 
 ### Reading the load cell amplifier
 

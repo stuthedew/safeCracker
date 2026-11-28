@@ -9,7 +9,7 @@ Done (steps 1 and 2 of the design's "Next steps"):
 - The Core: PackML state machine with Production and Manual modes, the host protocol, settings, sample pairing, the protection checks, and the contact-point fit.
 - The Simulation layer and a simulator the dashboard can connect to.
 - Host tests of the Core, and a test that drives the simulator over TCP.
-- A sketch that builds for the Nano ESP32, starts with the motor driver disabled, reports its version, and answers the protocol on the USB serial port. Its motor driver is still a stand-in, so its self-test fails and it stays in Aborted. It takes robot settings and firmware updates there. Four FreeRTOS tasks run it: the Encoder task reads the AS5600 every 1 ms, the Load cell task reads each HX711 sample, the Procedure task owns the state machine, and the Communication task serves USB and Wi-Fi, so the state machine never waits for a host (`safecracker/target_tasks.h`, `safecracker/target_sensors.h`). The samples go to the ring on the FRAM chip, or to a ring of the same size in the Nano ESP32's PSRAM when no FRAM chip answers. The order in which the Load cell task reads a sample, turns its interrupt back on and handles a sample that became ready meanwhile is in the Devices library (`hx711_reader.h`) and is tested on the host against the simulated chip. The tasks compile but **have not run on a board yet**.
+- A sketch that builds for the Nano ESP32, starts with the motor driver disabled, reports its version, and answers the protocol on the USB serial port. With the 12 V supply off, or with no driver module, it reports `stop_button` and stays in Aborted, because a motor supply that is off reads as a pressed Stop button; it takes robot settings and firmware updates there. Four FreeRTOS tasks run it: the Encoder task reads the AS5600 every 1 ms, the Load cell task reads each HX711 sample, the Procedure task owns the state machine, and the Communication task serves USB and Wi-Fi, so the state machine never waits for a host (`safecracker/target_tasks.h`, `safecracker/target_sensors.h`). The samples go to the ring on the FRAM chip, or to a ring of the same size in the Nano ESP32's PSRAM when no FRAM chip answers. The order in which the Load cell task reads a sample, turns its interrupt back on and handles a sample that became ready meanwhile is in the Devices library (`hx711_reader.h`) and is tested on the host against the simulated chip. The motor driver is the TMC2209 module with FastAccelStepper for the step pulses (`safecracker/target_tmc2209.h`); FastAccelStepper adds a fifth task, which refills the step commands. The tasks compile but **have not run on a board yet**.
 - Wi-Fi: first-time setup over USB (Improv Wi-Fi), the protocol on a TCP server, and service discovery (mDNS and DNS-SD). The logic is in the Core and is tested on the host. The robot's side of it compiles but **has not run on a board yet**; "On-target checks" below lists what to check on the first board.
 - Firmware update over Wi-Fi (OTA), with a signature check on every image, confirmation of a new image and rollback, and one command that builds and installs (`tools/update.sh`). The decisions are in the Core and in `tools/update_robot.py`, and are tested on the host. The robot's side compiles but **has not run on a board yet**.
 
@@ -19,9 +19,9 @@ Done by the Protocol schema and GitHub checks work package: the protocol's JSON 
 
 Done by the Sample log work package, tested on the host against a simulated chip that loses power after any byte and **not run on a board yet**: the FRAM chip driver and the sample ring (`docs/firmware/sample-log.md`). The Core and the simulator use the ring in memory. The sketch uses the chip when it answers and the same ring in PSRAM otherwise.
 
-Done by the Motor driver work package, tested on the host against a simulated chip and **not run on a board yet**: the TMC2209 driver, and the robot's side with FastAccelStepper for the step pulses and an ESP-IDF pulse counter for the commanded position (`docs/firmware/motor-driver.md`). The sketch does not use it yet; the FreeRTOS tasks will.
+Done by the Motor driver work package, tested on the host against a simulated chip and **not run on a board yet**: the TMC2209 driver, and the robot's side with FastAccelStepper for the step pulses and an ESP-IDF pulse counter for the commanded position (`docs/firmware/motor-driver.md`). The sketch uses it.
 
-Not done yet, in the design's bring-up order: connecting the TMC2209 driver; the Storage task; run storage, checkpoints and resume connected to the state machine; procedure phases 4 to 7. The Core does phase 1 (trial combinations), phase 2 (the readings at the contact region), phase 3 (the wheel count) and phase 8 (the last number); nothing supplies phase 8 with the known numbers until phases 4 to 7 are written, so a run ends after phase 3 (`docs/firmware/dialing-procedure.md`).
+Not done yet, in the design's bring-up order: the Storage task; run storage, checkpoints and resume connected to the state machine; procedure phases 4 to 7. The Core does phase 1 (trial combinations), phase 2 (the readings at the contact region), phase 3 (the wheel count) and phase 8 (the last number); nothing supplies phase 8 with the known numbers until phases 4 to 7 are written, so a run ends after phase 3 (`docs/firmware/dialing-procedure.md`).
 
 ## Layout
 
@@ -238,7 +238,7 @@ The torque-limited rapid speed needs the motor, the driver, the load cell and a 
 2. Send the same `goto` back. Expect the new speed, no following error fault, and the dial on the number.
 3. Set the run current so low that twice the running torque is out of reach. Expect `torque_margin` once, and `rapid_slowed` if the first move was faster than the new speed. This also checks that the driver module changes the speed of a move that is under way.
 
-The hardware Stop button needs the carrier board, the driver and the button (design, "Hardware Stop button"). The driver module is a later step, so none of this can run yet:
+The hardware Stop button needs the carrier board, the driver and the button (design, "Hardware Stop button"):
 
 1. Press during a jog. Expect the motor to drop out at once, `evt` `fault` with `"fault":"stop_button"`, and state Aborted.
 2. Clear while it is pressed. Expect the same fault record again and state Aborted.
@@ -282,6 +282,18 @@ The Encoder and Load cell tasks have not run on a board. Use the same build with
 8. Encoder period: toggle a spare pin in the Encoder task for this check and measure the period of the reads, with the same traffic. Expect 1 ms.
 9. Unplug the HX711's DOUT wire while the samples run: the samples stop and nothing else changes. Plug it back in: the samples resume, the first ones after it discarded as settling if the chip lost power.
 10. New image: after an update over Wi-Fi the image is confirmed, which now also needs one pass of the Encoder task and of the Load cell task.
+
+The motor driver in the sketch has not run on a board. Use the same build with the task report switched on. Check 1 needs only the bare Nano ESP32. The others need the driver module, the motor and 12 V, on the carrier board or on a breadboard wired to the board's pins. A breadboard needs the motor supply divider on A0 (100 kΩ from the driver's motor supply, 10 kΩ and 100 nF to ground) and the driver's enable pin wired to D8 as well as to D4, because the firmware reads the Stop button from those two inputs.
+
+1. Bare board: `hello` reports state Aborted with the fault `stop_button`, the task report shows `motor supply 0 mV` or a few tens of mV, and the start-up log has no line `Pin is not configured as analog channel` and no line `the step pulse generator did not start`.
+2. With the driver and 12 V: the task report shows `motor supply` between 11,500 and 12,000 mV. Clear, then Reset: `evt` `self_test` shows `"driver":true`, and the state goes to Idle.
+3. Manual mode, Start, then a jog: the dial turns, and the step count `st` in the `d` lines changes by 3,200 for one turn of the motor.
+4. Fault reaction from the Load cell task: set `torque_lim_unm` low, jog, and push on the load cell. Expect the motor to drop out at once, `evt` `fault` with `"fault":"torque_limit"`, and `st` unchanged in the `d` lines that follow. Clear, Reset, Start and a jog work again.
+5. Fault reaction from the Encoder task: jog and hold the dial until the motor stalls. Expect `following_error` in the same way.
+6. Encoder period with the motor running: repeat check 8 of the sensor tasks during a jog at 2.4 rev/s. FastAccelStepper's task has the highest priority on the same core, so this shows what it takes from the Encoder task.
+7. Stack and time: after a run of several minutes, record `stack free` for the Procedure task, which now also makes the driver's UART calls.
+
+Then the motor driver's own 11 checks (`docs/firmware/motor-driver.md`, "On-target checks"). Several of them read a driver register, and the protocol has no command for that yet.
 
 A stalled TCP client can hold the Communication task for up to 10 s, because the Arduino core's `NetworkClient::write` tries 10 times with a 1 s wait each before it closes the connection. In that time no command is read from either link. Host-commanded motion stops by itself after the 0.5 s heartbeat timeout, and a run carries on. Checking this on a board needs the stream of samples to fill the connection, so that check comes with the sensor tasks. So does the check of a `resend` of all 800 samples: none missing, `0 lines dropped` in the task report, and every command sent meanwhile answered.
 

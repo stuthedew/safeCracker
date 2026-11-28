@@ -1,10 +1,7 @@
-// Target layer for the bring-up step: "the board runs, reports its firmware
-// version, and answers over USB and then over Wi-Fi"
-// (docs/firmware-architecture.md, Next steps, step 2). The clock and the
-// settings store here are real, and target_net.h holds the USB port and the
-// network. The motor driver is a stand-in that reports "not fitted", so the
-// self-test fails and the state machine stays in Aborted with the driver
-// disabled. Its real driver comes in the next step.
+// Target layer: the clock, the settings store, the reset reason and what a
+// failed assertion does to the driver's enable line
+// (docs/firmware-architecture.md, "Firmware parts"). target_net.h holds the
+// USB port and the network, target_tmc2209.h the motor driver.
 #pragma once
 #include <Arduino.h>
 #include <Preferences.h>
@@ -45,49 +42,6 @@ class NvsStore : public safecracker::SettingsStore {
 
  private:
   Preferences prefs_;
-};
-
-// Holds the driver disabled. It refuses every enable and every move.
-class NoStepper : public safecracker::StepperDriver {
- public:
-  // Until this runs the pin is an input, and the board's 4.7 kOhm pull-up
-  // holds the EN line at the disabled level. The Espressif core ignores a
-  // digitalWrite to a pin that is not yet an output (esp32-hal-gpio.c), so
-  // the level is written straight after pinMode.
-  void begin() {
-    pinMode(board::kPinEnableCommand, OUTPUT);
-    digitalWrite(board::kPinEnableCommand, HIGH);
-    pinMode(board::kPinEnableSense, INPUT);
-  }
-
- protected:
-  safecracker::Status doConfigure(const safecracker::DriverConfig&) override {
-    return safecracker::Status::IoError;
-  }
-  safecracker::Status doEnable() override {
-    return safecracker::Status::Refused;
-  }
-  void doDisable() override { digitalWrite(board::kPinEnableCommand, HIGH); }
-  safecracker::Status doSetSpeed(uint32_t) override {
-    return safecracker::Status::Refused;
-  }
-  safecracker::Status doSetAcceleration(uint32_t) override {
-    return safecracker::Status::Refused;
-  }
-  safecracker::Status doMove(int32_t) override {
-    return safecracker::Status::Refused;
-  }
-  safecracker::Status doRun(bool) override {
-    return safecracker::Status::Refused;
-  }
-  void doStopMove() override {}
-  void doForceStop() override {}
-  bool doIsRunning() const override { return false; }
-  int32_t doPulsePosition() const override { return 0; }
-  safecracker::Status doReadStatus(safecracker::DriverStatus&) override {
-    return safecracker::Status::IoError;
-  }
-  bool doStopButtonPressed() override { return false; }
 };
 
 // Drives the driver's enable line to its disabled level with nothing in
