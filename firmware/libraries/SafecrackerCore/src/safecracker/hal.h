@@ -197,19 +197,84 @@ struct Sample {
   uint16_t flags;
 };
 
-// The sample ring: FramLog on the robot, RamLog as the fallback and on the
-// host. Sequence numbers link it to the flash files and to resend requests.
+// What the sample ring holds besides samples: the protocol lines the robot
+// sent and received (docs/firmware-architecture.md, "What is saved besides
+// samples"). The record format is in docs/firmware/sample-log.md.
+enum class RecordKind : uint8_t {
+  Sample = 1,
+  LineStart = 2,  // first slot of a line
+  LineMore = 3,   // a following slot of a line
+};
+
+// A line is at most one protocol line (256 bytes, firmware/README.md).
+constexpr size_t kMaxLineBytes = 256;
+// Source of a line the robot sent. A line from the host carries the number
+// LinkSwitch::add gave its link, plus 1.
+constexpr uint8_t kLineSent = 0;
+
+struct Line {
+  uint8_t source;
+  int64_t tUs;
+  uint16_t len;
+  char text[kMaxLineBytes + 1];  // ends with a zero byte
+};
+
+struct Record {
+  uint32_t number;  // record number of the first slot
+  uint32_t slots;   // number of slots; the next record is number + slots
+  RecordKind kind;  // Sample or LineStart
+  Sample sample;    // when kind is Sample
+  Line line;        // when kind is LineStart
+};
+
+// The sample ring: a write-ahead log of samples and protocol lines. On the
+// robot it is FramLog, on the FRAM chip; the fallback without the chip, and
+// the host build, keep the same ring in memory (SampleRing over a
+// MemoryStore, safecracker/devices/sample_ring.h).
+//
+// Two kinds of number:
+//  - Sequence numbers count samples only, with no gap. They link the ring,
+//    the flash files and the host's resend requests.
+//  - Record numbers count slots, from 1, and never repeat. A sample takes
+//    one slot and a line 1 to 12. capacity() and unsavedCount() count slots.
+// The ring never overwrites a record that is not saved: append() and
+// appendLine() return Status::Full ("stop when full").
+//
+// Tasks: append() and appendLine() may be called from two tasks. The calls
+// that read records and move the saved mark belong to one task.
 class SampleLog {
  public:
   virtual ~SampleLog() = default;
   virtual const char* name() const = 0;
   virtual bool survivesPowerLoss() const = 0;
   virtual uint32_t capacity() const = 0;
-  // Samples not yet saved to flash.
+  // Slots not yet saved to flash.
   virtual uint32_t unsavedCount() const = 0;
+  // Status::Invalid: the sequence number is below nextSeq(), or a value does
+  // not fit its field.
   virtual Status append(const Sample& s) = 0;
+  virtual Status appendLine(uint8_t source, int64_t tUs, const char* text,
+                            size_t len) = 0;
   virtual Status read(uint32_t seq, Sample& out) const = 0;
-  virtual void markSaved(uint32_t lastSavedSeq) = 0;
+  // The sequence number the next sample must carry at least: one above the
+  // newest sample in the ring, or 0 when it holds none. After a restart the
+  // ring still holds samples, so the Sampler counts on from here.
+  virtual uint32_t nextSeq() const = 0;
+  // Oldest record number held and the next number to be written. The ring
+  // is empty when they are equal.
+  virtual uint32_t oldestNumber() const = 0;
+  virtual uint32_t headNumber() const = 0;
+  // Last record number saved.
+  virtual uint32_t savedThrough() const = 0;
+  // Reads the record whose first slot is `number`. Status::Invalid with
+  // out.slots = 1 when that slot is not the start of a record (the middle
+  // of a line whose start was overwritten): step on to the next slot.
+  virtual Status readRecord(uint32_t number, Record& out) const = 0;
+  // Marks every slot up to and including record number `lastSlot` as saved.
+  // Never moves the mark back. The status is that of the stored mark's write.
+  virtual Status markSavedThrough(uint32_t lastSlot) = 0;
+  // The same, up to and including the sample `lastSavedSeq`.
+  virtual Status markSaved(uint32_t lastSavedSeq) = 0;
 };
 
 // Robot settings store (NVS through Preferences on the robot). Keys have at

@@ -164,6 +164,12 @@ void Sampler::onLoadCell(int64_t tUs, Status st, int32_t raw, bool late) {
   pending_ = true;
 }
 
+void Sampler::continueFrom(uint32_t seq) {
+  // Only before the first sample: the numbers of a run have no gap.
+  SAFECRACKER_ASSERT(!pending_ && !haveLc_);
+  seq_ = seq;
+}
+
 // Linear interpolation between the encoder samples before and after tUs.
 // Encoder timestamps are moved back by the encoder latency.
 bool Sampler::interpolate(int64_t tUs, int32_t& mdeg) const {

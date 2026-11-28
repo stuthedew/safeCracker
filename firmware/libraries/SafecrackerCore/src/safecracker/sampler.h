@@ -61,6 +61,10 @@ class Sampler {
   int32_t lastRaw() const { return lastRaw_.load(); }
   int32_t followingErrorMdeg() const { return ferrMdeg_.load(); }
   uint32_t nextSeq() const { return seq_; }
+  // The sequence number of the first sample. Call once at initialization,
+  // with the log's nextSeq(): after a restart the ring still holds samples,
+  // and it refuses a sequence number that goes back.
+  void continueFrom(uint32_t seq);
 
  private:
   struct EncSample {

@@ -778,6 +778,32 @@ TEST(Faults, SampleLogWriteFailure) {
   expectAborted(r, Fault::SampleLog);
 }
 
+// The ring stops when it is full of unsaved records. Until run storage
+// copies them to flash, the Machine releases them, so that a robot left
+// enabled for longer than the ring keeps logging.
+TEST(Faults, TheRingKeepsTakingSamplesPastItsLength) {
+  Rig r;
+  r.toManualExecute();
+  const uint32_t capacity = r.w().log.capacity();
+  r.w().runMs((capacity + 800) * 1000LL / 80);  // 80 samples per second
+  EXPECT_EQ(r.m().state(), State::Execute);
+  EXPECT_EQ(r.m().fault(), Fault::None);
+  EXPECT_LT(r.w().log.unsavedCount(), capacity / 2 + 2);
+  // The newest sample is in the ring, and so is one from half a ring ago.
+  const uint32_t newest = r.w().log.nextSeq() - 1;
+  safecracker::Sample s{};
+  EXPECT_EQ(r.w().log.read(newest, s), safecracker::Status::Ok);
+  EXPECT_EQ(r.w().log.read(newest - capacity / 2, s), safecracker::Status::Ok);
+}
+
+TEST(Faults, SavedMarkWriteFailure) {
+  Rig r;
+  r.toManualExecute();
+  r.w().log.failMark = true;
+  r.w().runMs((r.w().log.capacity() / 2 + 80) * 1000LL / 80);
+  expectAborted(r, Fault::SampleLog);
+}
+
 TEST(Faults, TareFarFromTheReferenceTareValue) {
   Rig r;
   r.toIdle();
@@ -814,6 +840,31 @@ TEST(Faults, AbortCommandAndSecondStop) {
   EXPECT_FALSE(r.cmd("\"op\":\"reset\""));  // only Clear leaves Aborted
   EXPECT_TRUE(r.cmd("\"op\":\"clear\""));
   EXPECT_TRUE(r.w().runUntil(State::Stopped, 100));
+}
+
+// After a restart the ring on the FRAM chip still holds samples, and it
+// refuses a sequence number that goes back.
+TEST(Sampling, SequenceNumbersGoOnFromTheRingAfterARestart) {
+  Rig r;
+  for (uint32_t seq = 0; seq < 100; ++seq) {
+    ASSERT_EQ(r.w().log.append({seq, 1000 + seq, 0, 0, 123456, 0}),
+              safecracker::Status::Ok);
+  }
+  r.toManualExecute();  // the driver is enabled: a refused sample is a fault
+  r.w().runMs(500);
+  EXPECT_EQ(r.m().state(), State::Execute);
+  JsonDocument d;
+  int64_t first = -1;
+  for (const std::string& line : r.w().capture.lines) {
+    if (deserializeJson(d, line) == DeserializationError::Ok && d["t"] == "d") {
+      first = d["s"].as<int64_t>();
+      break;
+    }
+  }
+  EXPECT_EQ(first, 100);
+  safecracker::Sample s{};
+  EXPECT_EQ(r.w().log.read(99, s), safecracker::Status::Ok);  // the old one
+  EXPECT_EQ(r.w().log.read(100, s), safecracker::Status::Ok);
 }
 
 TEST(Sampling, EverySampleIsNumberedLoggedAndResendable) {

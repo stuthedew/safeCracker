@@ -9,7 +9,8 @@
 // (NetworkClient::write retries), which is acceptable only because no motor
 // driver is fitted to this build.
 #include <SafecrackerCore.h>
-#include <safecracker/ramlog.h>
+#include <SafecrackerDevices.h>
+#include <safecracker/devices/sample_ring.h>
 
 #include "target_bringup.h"
 #include "target_net.h"
@@ -23,11 +24,14 @@
 
 namespace {
 
-constexpr uint32_t kLogSamples = 512;
+// The sample ring in RAM, 512 slots, until the FRAM chip is connected with
+// the FreeRTOS tasks (docs/firmware/sample-log.md).
+constexpr uint32_t kLogSlots = 512;
 
 target::EspClock espClock;
 target::NoLock spinlock;
 target::NoLock flashMutex;
+target::NoLock logLock;
 target::NvsStore store;
 target::NvsCredentials credentials;
 target::UsbPort usb;
@@ -38,8 +42,9 @@ target::NoAngleSensor angleSensor;
 target::NoLoadCell loadCell;
 target::NoStepper stepper;
 safecracker::LinkSwitch links;
-safecracker::Sample logBuffer[kLogSamples];
-safecracker::RamLog sampleLog(logBuffer, kLogSamples);
+uint8_t logBuffer[safecracker::kRingBase + kLogSlots * safecracker::kSlotBytes];
+safecracker::MemoryStore logStore(logBuffer, sizeof(logBuffer));
+safecracker::SampleRing sampleLog(logStore, logLock, "ram", false);
 safecracker::Sampler sampler(stepper, angleSensor, sampleLog, spinlock);
 safecracker::Machine machine(
     safecracker::Machine::Deps{espClock, stepper, angleSensor, loadCell,
@@ -96,6 +101,10 @@ void setup() {
       reason == safecracker::ResetReason::Panic &&
       safecracker::assertPlace(assertRecord, place, sizeof(place));
   safecracker::clearAssert(assertRecord);
+  safecracker::RecoveryReport logReport{};
+  if (sampleLog.open(logReport) != safecracker::Status::Ok) {
+    log_e("the sample ring did not open");  // every append is then refused
+  }
   machine.begin(reason, asserted ? place : nullptr);
   otaUpdate.begin(settingsReadable);
   // A robot that cannot start Wi-Fi still answers over USB (F11: USB is the

@@ -57,39 +57,15 @@ class MemoryStore : public RingStore {
 // "123456789" is 0xCBF43926.
 uint32_t ringCrc32(const uint8_t* data, size_t len);
 
-enum class RecordKind : uint8_t {
-  Sample = 1,
-  LineStart = 2,  // first slot of a line
-  LineMore = 3,   // a following slot of a line
-};
+// RecordKind, Line, Record, kMaxLineBytes and kLineSent are in hal.h.
 
 constexpr uint32_t kSlotBytes = 32;
-constexpr uint32_t kRingBase = 64;  // layout header and saved mark
-// A line is at most one protocol line (256 bytes, firmware/README.md).
-constexpr size_t kMaxLineBytes = 256;
+constexpr uint32_t kRingBase = 64;      // layout header and saved mark
 constexpr size_t kLineFirstBytes = 14;  // text in the first slot of a line
 constexpr size_t kLineMoreBytes = 23;   // text in each following slot
 constexpr uint32_t kMaxLineSlots = 12;  // 14 + 11 x 23 >= 256
-// Source of a line the robot sent. Lines from the host carry the number of
-// their link plus 1 (the Integration thread assigns link numbers).
-constexpr uint8_t kLineSent = 0;
 // The ring needs room for the longest line at least twice over.
 constexpr uint32_t kMinSlots = 2 * kMaxLineSlots;
-
-struct Line {
-  uint8_t source;
-  int64_t tUs;
-  uint16_t len;
-  char text[kMaxLineBytes + 1];  // ends with a zero byte
-};
-
-struct Record {
-  uint32_t number;  // record number of the first slot
-  uint32_t slots;   // number of slots; the next record is number + slots
-  RecordKind kind;  // Sample or LineStart
-  Sample sample;    // when kind is Sample
-  Line line;        // when kind is LineStart
-};
 
 // What open() found and did. Every flag is information for the boot record;
 // none of them stops the ring from working.
@@ -129,27 +105,18 @@ class SampleRing : public SampleLog {
   Status read(uint32_t seq, Sample& out) const override;
   // Marks every record up to and including the sample `lastSavedSeq` (or the
   // newest sample below it) as saved. Never moves the mark back.
-  void markSaved(uint32_t lastSavedSeq) override;
+  Status markSaved(uint32_t lastSavedSeq) override;
 
-  // Proposed additions to SampleLog (docs/firmware/sample-log.md).
-  Status appendLine(uint8_t source, int64_t tUs, const char* text, size_t len);
-  // The sequence number the next sample must carry at least: one above the
-  // newest sample in the ring, or 0 when it holds none.
-  uint32_t nextSeq() const;
-  // Oldest record number held and the next number to be written. The ring
-  // is empty when they are equal.
-  uint32_t oldestNumber() const { return oldest_.load(); }
-  uint32_t headNumber() const { return head_.load(); }
-  uint32_t savedThrough() const { return saved_.load(); }
-  // Reads the record whose first slot is `number`. Status::Invalid with
-  // out.slots = 1 when that slot is not the start of a record (the middle
-  // of a line whose start was overwritten): step on to the next slot.
-  Status readRecord(uint32_t number, Record& out) const;
-  // Marks every slot up to and including record number `lastSlot` as saved
-  // and stores the mark. Never moves the mark back.
-  Status markSavedThrough(uint32_t lastSlot);
-  // Result of the last write of the saved mark. markSaved() has no return
-  // value, so a failed write shows up here.
+  Status appendLine(uint8_t source, int64_t tUs, const char* text,
+                    size_t len) override;
+  uint32_t nextSeq() const override;
+  uint32_t oldestNumber() const override { return oldest_.load(); }
+  uint32_t headNumber() const override { return head_.load(); }
+  uint32_t savedThrough() const override { return saved_.load(); }
+  Status readRecord(uint32_t number, Record& out) const override;
+  // Stores the mark before the mark in memory moves.
+  Status markSavedThrough(uint32_t lastSlot) override;
+  // Result of the last write of the saved mark.
   Status lastMarkStatus() const { return markStatus_; }
 
  private:

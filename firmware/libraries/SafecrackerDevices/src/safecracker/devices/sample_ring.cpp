@@ -339,12 +339,16 @@ Status SampleRing::markSavedThrough(uint32_t lastSlot) {
   return markStatus_;
 }
 
-void SampleRing::markSaved(uint32_t lastSavedSeq) {
+Status SampleRing::markSaved(uint32_t lastSavedSeq) {
   Sample s{};
   uint32_t at = 0;
-  if (open_ && findSample(lastSavedSeq, s, at)) {
-    (void)markSavedThrough(at);  // the result is kept in markStatus_
+  if (!open_) {
+    return Status::NotReady;
   }
+  if (!findSample(lastSavedSeq, s, at)) {
+    return Status::Ok;  // no sample at or below it is held: nothing to mark
+  }
+  return markSavedThrough(at);
 }
 
 // ---- reading ---------------------------------------------------------------

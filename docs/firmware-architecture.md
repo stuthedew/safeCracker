@@ -755,7 +755,7 @@ The speeds are set in two layers, as on a 3D printer. Stuart asked for this on 2
 
 ## Data logging
 
-The logging design is in the [controller document](https://claude.ai/artifact/XL92GzR8sSubD2mMXdHnvf) and is not changed here. This section says which firmware parts carry it, and adds one consequence of the flash rule.
+The logging design is in the [controller document](https://claude.ai/artifact/XL92GzR8sSubD2mMXdHnvf). This section says which firmware parts carry it, and adds one consequence of the flash rule. The ring is written (28 Nov), and its record is larger than the controller document assumed, so the ring is shorter: see Ring length below.
 
 ### What the controller document fixes
 
@@ -770,12 +770,26 @@ The logging design is in the [controller document](https://claude.ai/artifact/XL
 
 | Part | Job |
 | --- | --- |
-| SampleLog interface | The ring. FramLog writes to the FRAM chip. RamLog keeps the same ring in PSRAM if no FRAM chip answers. F9 does not hold then: PSRAM "loses the unsaved samples and the black box on a power cut", and the self-test result says which store is in use ([dashboard document](https://claude.ai/artifact/VrA8VVpLCVSadChkMRLEP4)) |
+| SampleLog interface | The ring. FramLog writes to the FRAM chip. The same ring code keeps it in PSRAM if no FRAM chip answers. F9 does not hold then: PSRAM "loses the unsaved samples and the black box on a power cut", and the self-test result says which store is in use ([dashboard document](https://claude.ai/artifact/VrA8VVpLCVSadChkMRLEP4)) |
 | Load cell task | Appends each sample to the SampleLog and to the 10 s RAM buffer |
 | Storage task | Copies FRAM to LittleFS, writes checkpoints, serves stored data to the host. Works only at standstill, under the flash mutex |
-| Sequence numbers | One counter for all samples. It links the FRAM ring, the flash files and the host's resend requests |
+| Sequence numbers | One counter for all samples, with no gap. It links the FRAM ring, the flash files and the host's resend requests. After a restart the count goes on from the newest sample in the ring |
+| Record numbers | One counter for every 32-byte slot of the ring, samples and stored lines alike. It never repeats, so the newest record after a power loss is the valid slot with the highest number |
 
 At initialization the firmware reads the FRAM chip's device ID and sizes the ring from its density code ([controller document](https://claude.ai/artifact/XL92GzR8sSubD2mMXdHnvf)).
+
+The chip driver and the ring are written and tested on the host, with a simulated chip that loses power after any byte. They have not run on a board. The [sample log note](https://github.com/stuthedew/safeCracker/blob/main/docs/firmware/sample-log.md) has the record format, each decision with its source, and 8 on-target checks.
+
+### Ring length (28 Nov)
+
+The ring holds about 102 s of samples on the board's 256 KB chip. The controller document worked out 6.8 minutes, for a record of 8 bytes (sample log note, Summary).
+
+- Why the record grew: a slot of 32 bytes holds the whole sample (sequence number, time, step count, dial angle, load, flags), a record number and a CRC-32 check value. The 8-byte record was sized before a sample carried time, step count and flags (sample log note, Decisions).
+- The arithmetic: (262,144 − 64 bytes) ÷ 32 bytes = 8,190 slots. 8,190 ÷ 80 samples/s = 102 s.
+- What still holds: fault data is the newest 60 s, which fits. One position takes about 37 s with the short back-off of the [dial speeds document](https://claude.ai/artifact/PdmwYNfszf2C1TBCoD49bp), which fits. Without the short back-off, which is not coded yet, that document gives 93 s.
+- What changes: the 75% rule (item 5 above) acts after about 77 s of unsaved samples. A position slower than that pauses to save, once for each 77 s. The pause is a Hold at the end of a reading, a save of 0.15 to 1.0 s, and Unhold.
+- The 512 KB chip of the same family doubles the length with no code change (sample log note, Ring length).
+- The ring stops when it is full of unsaved records and does not overwrite them (sample log note, Decisions: "stop when full"). Until run storage is written, the firmware releases records without saving them once half the ring is unsaved, so the ring keeps taking samples.
 
 ### What is saved besides samples (28 Nov)
 
@@ -814,15 +828,15 @@ Not saved: debug text while the motor turns (F Prime calls this severity DIAGNOS
 
 #### Where the events go
 
-Events go into the same FRAM ring as the samples and share their sequence numbers. ArduPilot and PX4 both put every message type in one log. One log means one order of events and one download for the host.
+Events go into the same FRAM ring as the samples. ArduPilot and PX4 both put every message type in one log. One log means one order of events and one download for the host. Each stored line carries its own time, and the ring's record numbers give the order. The samples keep their own sequence numbers, so that those stay without a gap for the host's resend (sample log note).
 
 The cost is small (my arithmetic, with sizes from the [controller document](https://claude.ai/artifact/XL92GzR8sSubD2mMXdHnvf)):
 
 - A position gives about 20 events: 3 to 5 readings at each of two contact points, the position result, and the moves between them. At about 100 bytes each as JSON text, that is 2 kB.
-- In FRAM, one minute of samples is 80 samples/s × 8 bytes × 60 s = 38.4 kB. The events add 5%.
+- In FRAM, one minute of samples is 80 samples/s × 60 s = 4,800 slots. A line of 100 bytes takes 5 slots (14 bytes of text in its first slot, 23 in each later one), so 20 events take 100 slots. The events add 2%.
 - In flash, a position's compressed samples take about 8.4 kB. With 2 kB of events the 9.8 MB partition holds about 940 positions, down from about 1,170.
 
-The record format (JSON text or a compact binary record) is decided with the run storage code.
+In the ring a stored line is the protocol line itself, as JSON text (`SampleLog::appendLine`). The format of the flash files is decided with the run storage code.
 
 ### Consequence of the flash rule for downloads
 
@@ -1095,7 +1109,7 @@ The firmware's logic is plain C++ that reaches hardware only through a hardware 
 | HAL | Interfaces only: AngleSensor, LoadCellAdc, StepperDriver (F17), SampleLog, and interfaces for time, storage and the host link | Robot and host |
 | Devices (added 28 Nov) | The device drivers' own logic: register maps, message framing, checksums and conversions. Each driver implements a HAL interface and reaches its chip through a small transport interface | Robot and host |
 | Target | ESP32 implementations of the HAL (NVS, LittleFS, Wi-Fi, USB), the device drivers' transports on the Arduino core (I²C, SPI, UART, pins, FastAccelStepper) and the FreeRTOS tasks | Robot |
-| Simulation | Host implementations of the HAL: a simulated lock and dial, RamLog, files, a TCP socket | Host |
+| Simulation | Host implementations of the HAL: a simulated lock and dial, the sample ring in memory, files, a TCP socket | Host |
 
 Sources for the layering:
 
@@ -1106,7 +1120,7 @@ Sources for the layering:
 
 Core code includes no Arduino, ESP-IDF or FreeRTOS header, so that it compiles on the host unchanged (my reasoning from the sources above). The Devices layer follows the same rule, so that each driver is tested on the host against a simulated chip before a board exists. That is the Espressif advice quoted above applied to drivers: their hardware dependencies are "mocked or simulated when running on host". The tasks live in the Target layer and call the Core's event handlers (see Tasks and cores).
 
-The drivers are written by separate work packages. Each package's design note records its decisions with their sources, what the tasks must do with the driver, and its on-target checks: [sensor drivers](https://github.com/stuthedew/safeCracker/blob/main/docs/firmware/sensors.md) (AS5600 and HX711, merged 28 Nov).
+The drivers are written by separate work packages. Each package's design note records its decisions with their sources, what the tasks must do with the driver, and its on-target checks: [sensor drivers](https://github.com/stuthedew/safeCracker/blob/main/docs/firmware/sensors.md) (AS5600 and HX711, merged 28 Nov), [sample log](https://github.com/stuthedew/safeCracker/blob/main/docs/firmware/sample-log.md) (FRAM chip and the ring, merged 28 Nov).
 
 ### Test levels
 
@@ -1123,7 +1137,7 @@ A test double stands in for a HAL implementation. The three kinds are Memfault's
 
 | Kind | Definition | Used for |
 | --- | --- | --- |
-| Fake | "a working implementation, but will usually substitute their dependencies with something simpler" | RamLog in place of FramLog. Settings kept in memory. The simulated lock |
+| Fake | "a working implementation, but will usually substitute their dependencies with something simpler" | The sample ring in memory in place of the ring on the FRAM chip. Settings kept in memory. The simulated lock |
 | Stub | "a trivial implementation that returns canned values" | A dial angle sensor that returns a fixed angle |
 | Mock | "an implementation that is controlled by the unit test. They can be pre-programmed with return values, check values of arguments, and help verify that functions are called" | Forcing each fault and checking that the driver is disabled |
 

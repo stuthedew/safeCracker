@@ -17,7 +17,9 @@ Done by the Sensors work package, tested on the host against simulated chips and
 
 Done by the Protocol schema and GitHub checks work package: the protocol's JSON Schema (`protocol/protocol.schema.json`), a test that checks every protocol example in this README and every line the simulator test and the unit tests produce against it, and a GitHub workflow that runs `check.sh` and `build.sh` on every pull request that changes the firmware (`docs/firmware/protocol-schema.md`).
 
-Not done yet, in the design's bring-up order: the TMC2209 and FRAM drivers; the FreeRTOS tasks; run storage, checkpoints and resume; procedure phases 1 and 3 to 8 (the Core does phase 2, the readings at one position).
+Done by the Sample log work package, tested on the host against a simulated chip that loses power after any byte and **not run on a board yet**: the FRAM chip driver and the sample ring (`docs/firmware/sample-log.md`). The Core and the simulator use the ring in memory. The sketch does too, until the FreeRTOS tasks connect the chip.
+
+Not done yet, in the design's bring-up order: connecting the TMC2209 driver; the FreeRTOS tasks; run storage, checkpoints and resume; procedure phases 1 and 3 to 8 (the Core does phase 2, the readings at one position).
 
 ## Layout
 
@@ -214,6 +216,8 @@ The hardware Stop button needs the carrier board, the driver and the button (des
 6. With the button released, unplug the driver's UART wire and Start. Expect `driver_comm`.
 
 The sensor drivers have 12 on-target checks of their own, 6 for the AS5600 and 6 for the HX711, in `docs/firmware/sensors.md`, "On-target checks". One decides a design point: whether the AS5600's status and angle can be read in one transfer.
+
+The sample log has 8 on-target checks in `docs/firmware/sample-log.md`, "On-target checks": the chip's device ID, the times to open the ring and to append a sample, the clock line shared with the built-in LED on D13, 20 power cuts and 20 resets during appends, the power-off sequence on a scope, and the fall-back to the ring in memory with no chip.
 
 Failed assertions have not run on a board either. With the same bare Nano ESP32:
 
