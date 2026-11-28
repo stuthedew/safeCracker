@@ -1,0 +1,91 @@
+// The dashboard in a browser against the firmware simulator: settings, Manual
+// mode, an automatic run on the simulated wheel pack, labels, registers.
+//   node dashboard/tests/e2e_browser.js [shots folder] [color scheme] [device scale]
+// Needs Node's playwright package and a built simulator. Starts the dashboard itself.
+const { chromium } = require('playwright');
+const { spawn } = require('child_process');
+const fs = require('fs'), os = require('os'), path = require('path');
+const SHOTS = process.argv[2] || fs.mkdtempSync(path.join(os.tmpdir(), 'sc-shots-'));
+const SCHEME = process.argv[3] || 'dark';
+const DPR = Number(process.argv[4] || 1);
+const PORT = 8000 + Math.floor(Math.random() * 900);
+const URL = `http://127.0.0.1:${PORT}/`;
+const out = (n) => path.join(SHOTS, `${n}.png`);
+(async () => {
+  fs.mkdirSync(SHOTS, {recursive: true});
+  const runs = fs.mkdtempSync(path.join(os.tmpdir(), 'sc-runs-'));
+  const app = spawn('python3', ['-m', 'safecracker_dashboard', '--sim', '--sim-speed', '20', '--sim-args=--wheel-pack',
+    '--runs', runs, '--no-browser', '--ui-port', String(PORT)], {cwd: path.join(__dirname, '..'), stdio: 'ignore'});
+  process.on('exit', () => app.kill());
+  for (let i = 0; i < 100; i++) { try { await fetch(URL); break; } catch (e) { await new Promise(r => setTimeout(r, 200)); } }
+  const b = await chromium.launch();
+  const ctx = await b.newContext({viewport: {width: 1440, height: 1000}, deviceScaleFactor: DPR, colorScheme: SCHEME});
+  const p = await ctx.newPage();
+  const errs = [];
+  p.on('console', m => { if (m.type() === 'error') errs.push(m.text().slice(0, 200)); });
+  p.on('pageerror', e => errs.push('pageerror ' + e.message.slice(0, 200)));
+  await p.goto(URL); await p.waitForTimeout(3000);
+  const state = async () => (await p.locator('.sc-state-name').first().textContent()).trim();
+  const waitState = async (s, ms = 15000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await state() === s) return; await p.waitForTimeout(100); } throw new Error('state ' + s + ' not reached, at ' + await state()); };
+  const btn = (t) => p.locator('ix-button:visible').filter({has: p.locator(`:scope > div:text-is("${t}")`)}).first();
+  const tab = (t) => p.locator('.sc-tab', {hasText: t}).first();
+  const slug = (t) => 'f-' + t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  const typeIn = async (label, text) => { const f = p.locator(`ix-input.${slug(label)}:visible`).first().locator('input'); await f.click(); await f.press('Control+a'); await f.type(String(text)); await f.press('Tab'); };
+  console.log('state', await state());
+  await waitState('Ready');
+  await p.screenshot({path: out('01-run-ready')});
+  // Run settings through the table and the editor
+  await tab('Run').click();
+  await p.locator('tr[data-k="grad"]').first().click(); await p.waitForTimeout(300);
+  await typeIn('New value', '100'); await btn('Set').click(); await p.waitForTimeout(500);
+  // the rest through the console
+  await tab('Console').click();
+  const lines = [['n_read',1],['cr_mid_mnum',9000],['cr_span_mnum',6000],['rd_stop_unm',2000],['feed_mnps',1000]];
+  for (const [k,v] of lines) { await typeIn('Line', `{"t":"cmd","op":"set","k":"${k}","v":${v}}`); await p.locator('ix-input.f-line input').press('Enter'); await p.waitForTimeout(200); }
+  await p.waitForTimeout(500);
+  await p.screenshot({path: out('02-console')});
+  // Manual mode
+  await btn('Stop').click(); await waitState('Stopped');
+  await p.locator('ix-select.f-mode').click(); await p.waitForTimeout(300);
+  await p.locator('ix-select-item:visible', {hasText: 'Manual'}).first().click(); await p.waitForTimeout(600);
+  await btn('Reset').click(); await waitState('Ready');
+  await btn('Start').click(); await waitState('Running');
+  await tab('Manual').click(); await p.waitForTimeout(300);
+  await btn('Set zero').click(); await p.waitForTimeout(500);
+  await typeIn('Number', '15'); await btn('Go').click(); await p.waitForTimeout(2500);
+  await typeIn('Toward number', '22'); await btn('Read').click(); await p.waitForTimeout(4000);
+  console.log('read result:', (await p.locator('.sc-sub', {hasText: 'Ended'}).first().textContent().catch(() => 'none')));
+  const hold = btn('Higher numbers'); const bb = await hold.boundingBox();
+  await p.mouse.move(bb.x + 10, bb.y + 10); await p.mouse.down(); await p.waitForTimeout(600); await p.mouse.up(); await p.waitForTimeout(800);
+  console.log('readout', await p.locator('.sc-readout').textContent());
+  await p.screenshot({path: out('03-manual')});
+  await tab('Readings').click(); await p.waitForTimeout(1500);
+  await p.screenshot({path: out('04-readings-manual')});
+  // Auto run
+  await btn('Stop').click(); await waitState('Stopped');
+  await p.locator('ix-select.f-mode').click(); await p.waitForTimeout(300);
+  await p.locator('ix-select-item:visible', {hasText: 'Auto'}).first().click(); await p.waitForTimeout(600);
+  await btn('Reset').click(); await waitState('Ready');
+  await tab('Run').click();
+  await btn('Start').click(); await p.waitForTimeout(8000);
+  await p.screenshot({path: out('05-run-mid')});
+  await waitState('Finished', 120000);
+  await p.waitForTimeout(1000);
+  await p.screenshot({path: out('06-run-done'), fullPage: true});
+  await tab('Readings').click(); await p.waitForTimeout(800);
+  await p.locator('tr[data-n]').nth(3).click(); await p.waitForTimeout(800);
+  await p.keyboard.press('1'); await p.waitForTimeout(500);
+  await p.screenshot({path: out('07-readings-run'), fullPage: true});
+  await tab('Settings').click(); await p.waitForTimeout(500);
+  await btn('Read registers').click(); await p.waitForTimeout(1500);
+  await p.screenshot({path: out('08-settings'), fullPage: true});
+  // Esc is Stop, except while typing
+  await btn('Reset').click(); await waitState('Ready');
+  await btn('Start').click(); await p.waitForTimeout(2000);
+  await p.keyboard.press('Escape'); await waitState('Stopped', 10000);
+  console.log('errors', JSON.stringify(errs));
+  if (errs.length) throw new Error('page errors');
+  await b.close();
+  console.log('PASS, screenshots in', SHOTS);
+  process.exit(0);
+})().catch(e => { console.error('FAIL', e.message); process.exit(1); });

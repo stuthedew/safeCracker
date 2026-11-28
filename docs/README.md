@@ -7,11 +7,12 @@ The working documents live as Claude Docs. Each link opens the current version.
 | [Design doc](https://claude.ai/artifact/9Q9X86SykJi6WSMuqWM3oy) | Manipulation theory, requirements, hardware map, bench tests |
 | [Controller, host link and dashboard](https://claude.ai/artifact/XL92GzR8sSubD2mMXdHnvf) | Microcontroller choice (ESP32-S3), Wi-Fi/USB link and message format, Python dashboard stack |
 | [Firmware architecture](https://claude.ai/artifact/YcKEYFyJ2TpSfynVkuuHb6) ([repository copy](firmware-architecture.md)) | Firmware design before any code: tasks and cores, motion and sampling timing, PackML state machine, manipulation procedure, faults and stop, settings, Wi-Fi/USB host communication, OTA update, testing |
+| [Dashboard architecture](https://claude.ai/artifact/VrA8VVpLCVSadChkMRLEP4) | The laptop dashboard: screens, protocol use, run recording, laptop fit; the [mock-up](https://claude.ai/artifact/T4ByFU2juiiajeKYGbM3A9) and the [live sensor debug view](https://claude.ai/artifact/KknPFi7LcyX63qP1B8mnH7) |
 | [Field survey](https://claude.ai/artifact/LnvmRYbssg1CpNZnj8YLrg) | Non-destructive opening methods compared |
 | [Biology/engineering review](https://claude.ai/artifact/7V6zNvJhshKekn5JUribr6) | Ideas borrowed from biological touch sensing, checked against the physics |
 | [Reasoning pitfalls](https://claude.ai/artifact/ACBAZtmpjqrcg8ok8aGggh) | Known reasoning biases and the countermeasures used in this project |
 | [Price survey](https://claude.ai/artifact/QbSBPGkbgPH65UuH9Y2AaH) | Typical Adafruit/SparkFun prices per part type, used as the cost yardstick |
 
-The firmware that implements the firmware architecture is in [`firmware/`](../firmware/README.md).
+The firmware that implements the firmware architecture is in [`firmware/`](../firmware/README.md). The dashboard is in [`dashboard/`](../dashboard/README.md).
 
 Repository security settings (branch rules, required checks, vulnerability reporting, Dependabot) and the reason for each are in [repository-security.md](repository-security.md).

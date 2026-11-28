@@ -1,0 +1,126 @@
+"""The host protocol: JSON Lines of at most 256 bytes.
+
+The reference is firmware/README.md, "Host protocol", and the JSON Schema in
+firmware/protocol/protocol.schema.json. This module only encodes, decodes
+and names things; it keeps no state.
+"""
+from __future__ import annotations
+
+import json
+
+PROTO = 1
+MAX_LINE = 256  # bytes, without the newline
+
+# Sample flags (`f` of a `d` line).
+F_NOT_FOR_FIT = 1
+F_LATE = 2
+F_BAD = 4
+F_GAP = 8
+F_UNPAIRED = 16
+
+# PackML state names as the robot sends them, and the words the dashboard
+# shows (design document, HMI rules: Hold, Stop and Abort shown as Paused,
+# Stopped and Fault; acting states end in an ellipsis).
+STATE_LABEL = {
+    "Idle": "Ready",
+    "Starting": "Starting…",
+    "Execute": "Running",
+    "Holding": "Pausing…",
+    "Held": "Paused",
+    "Unholding": "Resuming…",
+    "Suspending": "Suspending…",
+    "Suspended": "Suspended",
+    "Unsuspending": "Resuming…",
+    "Completing": "Finishing…",
+    "Complete": "Finished",
+    "Stopping": "Stopping…",
+    "Stopped": "Stopped",
+    "Aborting": "Fault",
+    "Aborted": "Fault",
+    "Clearing": "Clearing…",
+    "Resetting": "Self-check…",
+}
+
+FAULT_STATES = {"Aborting", "Aborted", "Clearing"}
+
+# Fault codes (faults.cpp) and what each means, from firmware/README.md
+# ("Robot to host", fault row) where it says, else from the code's name.
+FAULT_TEXT = {
+    "none": "Stopped by the dashboard's Abort; no fault was found.",
+    "torque_limit": "The load cell torque went over the torque limit.",
+    "following_error": "The dial angle fell too far behind the motor steps.",
+    "load_cell_data": "The load cell sent bad or late data.",
+    "encoder": "The encoder sent bad or late data.",
+    "driver": "The motor driver reported a fault.",
+    "driver_comm": "The motor driver does not answer over UART while its supply is on.",
+    "sample_log": "The sample log could not keep up.",
+    "motion_timeout": "A move took longer than its time limit.",
+    "stop_button": "Hardware Stop button pressed, or the 12 V supply is off.",
+    "reset_reason": "The robot restarted for a reason that needs a check.",
+    "self_test": "The self-test failed.",
+    "tare": "The load cell tare is too far from its reference.",
+    "driver_settings": "The driver refused its settings and wrote none of them. Change the setting, then Clear.",
+    "step_generator": "The step pulse generator did not start or refused a move: a firmware error, not wiring.",
+    "lc_noise": "The load cell noise is over its limit.",
+}
+
+# Refusal reasons of `ack` (firmware/README.md and the schema).
+WHY_TEXT = {
+    "wrong_state": "not accepted in this state",
+    "bad_command": "the robot could not read the command",
+    "busy": "a move is under way",
+    "too_fast": "faster than the maximum dial speed",
+    "stop_too_small": "the stop rise is below one load cell count",
+    "out_of_range": "value out of range",
+    "dial_position_not_set": "set the dial position first",
+    "trial_wheels": "a trial combination needs one number for each wheel",
+    "trial_out_of_range": "a trial number is not on the dial",
+    "trials_full": "the list holds 16 trial combinations",
+    "wheels_not_offered": "that wheel count is not one this hold offers",
+    "updating": "a firmware update is being written",
+    "update_pending": "the new firmware has not confirmed itself yet",
+    "not_readable": "that driver register cannot be read",
+    "no_answer": "the motor driver does not answer (12 V off, or the Stop button pressed)",
+}
+
+
+def why_text(why: str | None) -> str:
+    """Plain words for an `ack` refusal reason."""
+    if not why:
+        return ""
+    for prefix, words in (("not_set:", "not set: "), ("over_limit:", "above its machine limit: "),
+                          ("under_limit:", "below its lowest allowed value: "),
+                          ("conflict:", "conflicts with ")):
+        if why.startswith(prefix):
+            return words + why[len(prefix):]
+    return WHY_TEXT.get(why, why)
+
+
+class LineTooLong(ValueError):
+    pass
+
+
+def encode(msg: dict) -> bytes:
+    """One message as a line, newline included."""
+    line = json.dumps(msg, separators=(",", ":"), ensure_ascii=True)
+    if len(line) > MAX_LINE:
+        raise LineTooLong(f"{len(line)} bytes: {line[:60]}…")
+    return line.encode("ascii") + b"\n"
+
+
+def decode(line: bytes) -> dict | None:
+    """A received line as a message, or None when it is not one JSON object."""
+    line = line.strip()
+    if not line.startswith(b"{"):
+        return None
+    try:
+        msg = json.loads(line)
+    except (ValueError, UnicodeDecodeError):
+        return None
+    return msg if isinstance(msg, dict) and isinstance(msg.get("t"), str) else None
+
+
+def kind(msg: dict) -> str:
+    """`t`, or `evt:<code>` for events: the name the console filters on."""
+    t = msg.get("t", "?")
+    return f"evt:{msg.get('code')}" if t == "evt" else t

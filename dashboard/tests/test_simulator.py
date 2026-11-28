@@ -1,0 +1,206 @@
+"""The dashboard's core against the firmware simulator, through the real protocol."""
+from __future__ import annotations
+
+import asyncio
+import csv
+import json
+import time
+
+
+from safecracker_dashboard.links import SimLink
+from safecracker_dashboard.session import Session
+
+PLAIN = [("grad", 100), ("n_read", 3), ("cr_mid_mnum", 15000), ("cr_span_mnum", 7000), ("rd_stop_unm", 2000),
+         ("feed_mnps", 1000)]  # the plain lock of firmware/host/tests/sil_test.py
+WHEEL_PACK = [("grad", 100), ("n_read", 1), ("cr_mid_mnum", 9000), ("cr_span_mnum", 6000),
+              ("rd_stop_unm", 2000), ("feed_mnps", 1000)]  # mapping_run_test.cpp: contact region 5.5 to 12.5
+
+
+async def until(cond, seconds: float, what: str) -> None:
+    deadline = time.monotonic() + seconds
+    while not cond():
+        assert time.monotonic() < deadline, f"timed out waiting for {what}"
+        await asyncio.sleep(0.01)
+
+
+async def ok(robot, op, **args):
+    ack, _ = await robot.cmd(op, **args)
+    assert ack["ok"], f"{op} refused: {ack.get('why')}"
+
+
+async def to_state(robot, name, seconds=10):
+    await until(lambda: robot.state == name, seconds, f"state {name} (now {robot.state})")
+
+
+async def start_session(sim, tmp_path, speed, args=(), profile=PLAIN):
+    s = Session(lambda: SimLink(sim, speed, list(args)), tmp_path)
+    s.start()
+    r = s.robot
+    hello = await r.wait_hello()
+    assert hello["sim"] is True
+    await to_state(r, "Idle")
+    for k, v in profile:
+        await ok(r, "set", k=k, v=v)
+    return s, r
+
+
+async def manual_execute(r):
+    await ok(r, "stop")
+    await to_state(r, "Stopped")
+    await ok(r, "mode", mode="manual")
+    await ok(r, "reset")
+    await to_state(r, "Idle")
+    await ok(r, "start")
+    await to_state(r, "Execute")
+    await ok(r, "dial", n=0)
+    await until(lambda: r.zero_deg is not None, 2, "the dial_zero event")
+
+
+def test_manual_session_fit_and_recording(simulator, tmp_path, schema_check):
+    async def main():
+        s, r = await start_session(simulator, tmp_path, speed=10)
+        sent = []
+        r.listeners.append(lambda d, m, raw: sent.append(m) if d == "tx" else None)
+        await manual_execute(r)
+        ack, done = await r.cmd("goto", wait_done=True, done_timeout=10, to=15)
+        assert done["why"] == "target"
+        ack, done = await r.cmd("read", wait_done=True, done_timeout=10, to=22, dir=1, nps=0, stop_mNm=2.0)
+        assert done["why"] == "torque_stop" and done["fit"] == "ok"
+        await until(lambda: r.readings and r.readings[-1].laptop, 5, "the laptop fit")
+        reading = r.readings[-1]
+        assert reading.source == "manual" and reading.s0 == done["s0"]
+        assert reading.laptop["status"] == "ok"
+        # sil_test.py's limit: the two fits agree well inside the 0.036 number the design allows.
+        assert abs(reading.laptop["cp"] - done["cp"]) < 0.02
+        await s.close()
+        return s, sent
+
+    s, sent = asyncio.run(main())
+    for m in sent:
+        schema_check(m)
+    folder = s.recorder.folder
+    for name in ("meta.json", "wire.jsonl", "samples.csv", "events.csv", "readings.csv", "labels.csv",
+                 "contacts.csv", "datapackage.json"):
+        assert (folder / name).exists(), name
+    wire = [json.loads(line) for line in (folder / "wire.jsonl").read_text().splitlines()]
+    assert {w["dir"] for w in wire} >= {"rx", "tx", "host"}
+    samples = list(csv.DictReader((folder / "samples.csv").open()))
+    seqs = [int(x["s"]) for x in samples]
+    assert seqs == list(range(seqs[0], seqs[-1] + 1)), "a sample is missing"
+    assert json.loads((folder / "meta.json").read_text())["hello"]["sim"] is True
+    rows = list(csv.DictReader((folder / "readings.csv").open()))
+    assert rows and rows[0]["laptop_fit"] == "ok"
+
+
+def test_jog_repeats_while_held_and_stops_on_release(simulator, tmp_path):
+    async def main():
+        s, r = await start_session(simulator, tmp_path, speed=10)
+        await manual_execute(r)
+        before = r.number(r.samples[-1][3])
+        r.jog_press(1, 2.0)
+        await asyncio.sleep(0.15)  # 1.5 simulated seconds
+        released = len(r.samples)
+        r.jog_release()
+        await until(lambda: any(k == "done" and '"released"' in text for _, _, _, k, text in s.lines), 1,
+                    "done why released")
+        await asyncio.sleep(0.1)
+        moved = r.number(r.samples[-1][3]) - before
+        after = r.number(r.samples[-1][3]) - r.number(r.samples[released][3])
+        await s.close()
+        return moved, after
+
+    moved, after = asyncio.run(main())
+    assert 2.0 < moved < 4.5, moved  # about 1.5 s of jog at 2 numbers/s
+    assert after < 0.5, after  # jog_stop ends it at once; the 0.5 s timeout would add up to 1 number
+
+
+def test_dial_zero_follows_dial_and_hello(simulator, tmp_path):
+    async def main():
+        s, r = await start_session(simulator, tmp_path, speed=1)
+        assert r.zero_deg is None  # the dial position is not set after a start
+        await manual_execute(r)
+        assert abs(r.number(r.samples[-1][3])) < 0.05 or r.number(r.samples[-1][3]) > 99.95
+        zero = r.zero_deg
+        r.zero_deg = None
+        await r.send({"t": "hello", "proto": 1})  # as a dashboard that connects later
+        await until(lambda: r.zero_deg is not None, 2, "dial_zero after hello")
+        await s.close()
+        return zero, r.zero_deg
+
+    zero, again = asyncio.run(main())
+    assert again == zero
+
+
+def test_a_whole_run_on_the_wheel_pack(simulator, tmp_path):
+    """Phases 2 to 5 to Complete (mapping_run_test.cpp: the gate of wheel 3 at 53)."""
+    async def main():
+        s, r = await start_session(simulator, tmp_path, speed=50, args=["--wheel-pack"], profile=WHEEL_PACK)
+        await manual_execute(r)
+        await ok(r, "stop")
+        await to_state(r, "Stopped")
+        await ok(r, "mode", mode="production")
+        await ok(r, "reset")
+        await to_state(r, "Idle")
+        await ok(r, "start")
+        await to_state(r, "Complete", 120)
+        await until(lambda: all(x.laptop for x in r.readings), 10, "the laptop fits")
+        await s.close()
+        return s, r
+
+    s, r = asyncio.run(main())
+    assert [p["ph"] for p in r.positions].count(4) == 40
+    gate = [lp for lp in r.low_points if lp["ph"] == 5]
+    assert gate and gate[-1]["n"] == 53
+    run = [x for x in r.readings if x.source == "run"]
+    assert run and all(x.phase in (2, 4, 5) for x in run)
+    diffs = [abs(x.laptop["cp"] - x.robot_cp) for x in run if x.laptop.get("cp") is not None and x.robot_cp]
+    assert len(diffs) == len(run)
+    # Two fitting methods on the same noisy samples: the robot's own and
+    # piecewise-regression. Runs of this test gave medians of 0.005 numbers
+    # and largest differences of 0.017 to 0.038; the limits are sanity checks.
+    diffs.sort()
+    assert diffs[len(diffs) // 2] < 0.01, diffs[len(diffs) // 2]
+    assert diffs[-1] < 0.06, diffs[-1]
+    rows = list(csv.DictReader((s.recorder.folder / "contacts.csv").open()))
+    assert len(rows) == len(r.positions)
+
+
+def test_wheel_count_hold_goes_on_with_the_measured_count(simulator, tmp_path):
+    """count_wheels 0 and a profile of 4 wheels: the wheel pack has 3, so the
+    run holds with why wheel_count; unhold with wheels = meas goes on (PR #92)."""
+    async def main():
+        profile = WHEEL_PACK + [("count_wheels", 0), ("wheels", 4)]
+        s, r = await start_session(simulator, tmp_path, speed=50, args=["--wheel-pack"], profile=profile)
+        await manual_execute(r)
+        await ok(r, "stop")
+        await to_state(r, "Stopped")
+        await ok(r, "mode", mode="production")
+        await ok(r, "reset")
+        await to_state(r, "Idle")
+        await ok(r, "start")
+        await until(lambda: r.state == "Held", 60, "the wheel count hold")
+        assert r.why == "wheel_count" and r.wheel_count["meas"] == 3
+        ack, _ = await r.cmd("unhold", wheels=2)
+        assert not ack["ok"] and ack["why"] == "wheels_not_offered"
+        await ok(r, "unhold", wheels=r.wheel_count["meas"])
+        await until(lambda: r.state == "Execute", 5, "Execute")
+        assert r.wheel_count["n"] == 3
+        await ok(r, "stop")
+        await s.close()
+
+    asyncio.run(main())
+
+
+def test_reconnects_after_the_link_drops(simulator, tmp_path):
+    async def main():
+        s, r = await start_session(simulator, tmp_path, speed=1)
+        await r.link.close()  # as if the cable were pulled
+        await until(lambda: not r.connected, 5, "the drop")
+        await until(lambda: r.connected and r.hello is not None and r.state == "Idle", 10, "the reconnect")
+        await s.close()
+        return s
+
+    s = asyncio.run(main())
+    notes = [json.loads(line)["msg"].get("note") for line in (s.recorder.folder / "wire.jsonl").read_text().splitlines()
+             if '"host"' in line]
+    assert notes.count("connected") >= 2
