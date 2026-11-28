@@ -392,8 +392,22 @@ PackML groups states into unit modes: "a manual mode may be used when the unit i
 
 - Every mode must support "Aborted, Stopped, Idle, and Execute. Of these states only Aborted and Stopped allow for a mode change" ([Beckhoff, PackML overview](https://beckhoff-usa-community.github.io/SPT-Libraries/Getting_Started/PackML%20Overview.html)). The firmware accepts a mode change in Stopped.
 - In Manual mode, Execute is the only state that accepts jog and Set zero. The driver is enabled there, with the same torque limit, following error check and fault reaction as in a run.
-- Grbl, the closest analog firmware, also gives jogging its own state. Its machine states are "Idle, Run, Hold, Jog, Alarm, Door, Check, Home, Sleep" ([Grbl interface](https://github.com/gnea/grbl/blob/master/doc/markdown/interface.md)).
 - The firmware reports the unit mode with every state.
+
+**Evidence for a Manual mode of its own (revised 28 Nov).** The sources agree that jogging is kept apart from a run. They differ on whether it needs a mode change.
+
+| Source | Kind | What it says |
+| --- | --- | --- |
+| PackML | Standard for this state model | Manual is one of its example modes. "The states that a unit can be in depends on the mode", and its maintenance example leaves out the Complete state, as the robot's Manual mode does ([OPC 30050, 4.2.4](https://reference.opcfoundation.org/specs/OPC-30050/4.2.4)) |
+| NFPA 79, the US counterpart of IEC 60204-1 | Standard for machine controls | "Mode selection by itself shall not initiate machine operation. A separate action by the operator shall be required" (9.2.3.2, quoted by [Industrial Monitor Direct](https://industrialmonitordirect.com/blogs/knowledgebase/nfpa-79-9232-and-bs-en-60204-12006-requirements-for-machine-mode-selection-and-start-initiation); the standard itself is not free) |
+| Axelent safety book | Machine safety guidance | "Hold-to-run can only be used in a separate, selectable control mode. It must not be part of an automatic operating cycle" ([Axelent](https://www.axelent.com/safety-book/machine-safety/safe-enabling-solutions/)) |
+| CNC machine controls | Analog: CNC machine tools | The mode switch has a manual group: "The physical positions of the mode switch that are included as manual modes include manual or jog, handwheel, and reference return" ([Modern Machine Shop](https://mmsonline.com/articles/key-cnc-concept-8the-modes-of-machine-operation)) |
+| Grbl | Analog: stepper motion firmware on a microcontroller | Jogging is a state of its own. "A jog command will only be accepted when Grbl is in either the 'Idle' or 'Jog' states" ([Grbl jogging](https://github.com/gnea/grbl/blob/master/doc/markdown/jogging.md)) |
+| LinuxCNC | Analog: open machine controller | Three task modes, `MODE_MDI`, `MODE_AUTO` and `MODE_MANUAL` ([Python interface](https://linuxcnc.org/docs/html/config/python-interface.html)). Jog commands are accepted in Manual mode, and in Auto mode only while no program runs; otherwise: "can't do that (%s) in auto mode with the interpreter reading" ([emctaskmain.cc](https://github.com/LinuxCNC/linuxcnc/blob/master/src/emc/task/emctaskmain.cc)) |
+
+- Where they agree: no source lets a jog run during a program, and the firmware accepts jog only in Manual mode. A mode change alone starts nothing: the firmware changes mode only in Stopped, and motion needs Reset and Start after it, which meets NFPA 79 9.2.3.2.
+- Where they differ: Grbl and LinuxCNC start a jog from their idle state with no mode change. PackML, the CNC mode switch and the Axelent guidance put manual motion in a mode of its own. The difference follows from what idle means. Grbl may keep its motors powered in Idle ("you can keep all axes always enabled by setting `$1=255`", [Grbl settings](https://github.com/gnea/grbl/blob/master/doc/markdown/settings.md)). In this firmware Idle always has the driver disabled (States table), so a jog from Idle would break that rule.
+- Decision: kept as designed. It has no real-world downside found: the dashboard sends Stop, the mode change, Reset and Start before the first jog by itself, so you see one Jog control either way.
 
 The first version of this document put jog and Set zero in Idle, which left Idle with the driver sometimes enabled. A note goes to the dashboard work: before the first jog the dashboard now sends Stop, the mode change, Reset and Start, and the reverse before a run. What you see on the screen does not have to change.
 
@@ -419,7 +433,7 @@ The firmware issues two commands by itself:
 
 Reset also runs by itself once at power-up, so the robot goes from Stopped through Resetting to Idle without a command (U1).
 
-A command sent in a state that does not accept it is refused with a reason in the `ack` message. Grbl does the same: its error 8 is "Grbl '$' command cannot be used unless Grbl is IDLE" ([Grbl interface](https://github.com/gnea/grbl/blob/master/doc/markdown/interface.md)).
+A command sent in a state that does not accept it is refused with a reason in the `ack` message. The standard and the analogs agree on this. PackML's own command methods return `Bad_InvalidState`, "The operation cannot be completed because the Object is closed, uninitialized or in some other invalid state" ([OPC 30050, 6.7](https://reference.opcfoundation.org/specs/OPC-30050/6.7), for example Start in Table 43). Grbl's error 8 is "Grbl '$' command cannot be used unless Grbl is IDLE" ([Grbl interface](https://github.com/gnea/grbl/blob/master/doc/markdown/interface.md)). LinuxCNC answers "can't do that (%s) in auto mode with the interpreter idle" ([emctaskmain.cc](https://github.com/LinuxCNC/linuxcnc/blob/master/src/emc/task/emctaskmain.cc)).
 
 ### Initial state
 
@@ -832,7 +846,9 @@ The compression and the run files in flash are not coded yet. They come with run
 
 Samples are not enough. Every recorder below also saves what the machine was told, what it did and how it was set up, in the same log as the sensor data. This design sent those records to the host and stored only the samples, so a run left alone lost them. The firmware will store them too.
 
-#### What the closest analogs record
+#### What the sources record
+
+The sources are of four kinds: a standard (PackML), a regulation (49 CFR 563), embedded-device practice (Memfault) and four analog systems that log their own work (ArduPilot, PX4, Klipper, F Prime).
 
 | Source | Why it fits | What it records besides sensor data |
 | --- | --- | --- |
@@ -844,9 +860,26 @@ Samples are not enough. Every recorder below also saves what the machine was tol
 | [Event data recorder rule, 49 CFR 563.7](https://www.ecfr.gov/current/title-49/part-563) | The legal minimum for a car's black box: what must survive around a fault | Operator inputs ("Service brake, on/off"). "Ignition cycle, crash", defined as "the number (count) of power cycles applied to the recording device at the time when the crash event occurred". "Complete file recorded (yes, no)" |
 | [Memfault firmware SDK](https://docs.memfault.com/docs/mcu/introduction) | Embedded-device practice, already used for the assertion rules | "Coredumps (including backtraces, fault registers, etc.), logs, reboot reasons, and metrics" |
 
+**Where they agree.** Beside the sensor data, the sources keep the same few kinds of record:
+
+- State and mode changes: ArduPilot MODE, PackML StopReason, F Prime events.
+- Faults and restarts: ArduPilot ERR, PackML AlarmHistory, Memfault "coredumps" and "reboot reasons", the power-cycle count of 49 CFR 563.
+- Commands and operator inputs: ArduPilot CMD, F Prime COMMAND events, the "Service brake, on/off" input of 49 CFR 563.
+- Setup and identity: ArduPilot PARM and VER, PX4 "software version" and "initial parameter values", Klipper "software version, hardware type, configuration".
+- Health counters: ArduPilot PM, PX4 dropouts, Klipper load statistics, Memfault metrics.
+- Completeness: PX4 marks a dropout, 49 CFR 563 records "Complete file recorded (yes, no)".
+
+**Where they differ, and why.**
+
+- Where the log lives. Klipper writes its log on the host computer, at `~/printer_data/logs/klippy.log` ([Klipper contact page](https://www.klipper3d.org/Contact.html)), because Klipper's main program, Klippy, "is intended to run on a low-cost computer" beside the microcontroller ([Klipper code overview](https://www.klipper3d.org/Code_Overview.html)). ArduPilot, PX4 and F Prime keep the log on the device, because the device works with no computer attached. The robot works on when the laptop is away (F Prime row), so the device-side practice fits it.
+- How much is kept. 49 CFR 563 keeps a window around the event, for example vehicle speed from 20 s before it to the event ([49 CFR 563.7](https://www.ecfr.gov/current/title-49/part-563), Table I). The flight logs keep the whole flight. This firmware is in storage phase 1, which keeps everything (Storage phases). A window like 563's is one option for phase 2.
+- Debug text. PX4 keeps "printf() output". F Prime says of its DIAGNOSTIC events: "Usually not sent to the ground". The firmware follows F Prime while the motor turns: a line of text takes ring slots that the samples need (Where the events go gives the size of a line).
+
+The regulation and Memfault fit the robot less closely than the flight controllers, so they carry less weight. They add nothing that the closer sources leave out.
+
 #### What this design saves today, and what changes
 
-"Saved" means kept on the robot through a power loss. The changes are my reading of the sources above.
+"Saved" means kept on the robot through a power loss. Each change below adds a kind of record on which the sources above agree.
 
 | Kind of record | Saved today | Change |
 | --- | --- | --- |
@@ -1375,16 +1408,16 @@ Each term below is the standard term from the source listed. Lock terms follow t
 | Term | Meaning here | Source |
 | --- | --- | --- |
 | Measurement feed rate | The slow dial speed during a reading | CNC touch probing: Renishaw and LinuxCNC, in the control-screen review |
-| Torque limit | The measured torque at which the firmware stops the motor | Closest analog: Klipper's `force_safety_limit`, "The safe limit for probing force" ([Klipper configuration reference](https://www.klipper3d.org/Config_Reference.html)). CiA 402 object 60E0 uses the words for a different thing, "the configured maximum positive torque/force in the motor", a cap on what the drive produces ([Beckhoff](https://infosys.beckhoff.com/content/1031/ax8xxx_objects/18798591627.html)) |
-| Reference tare value | The load cell's zero-force reading stored at calibration | Klipper's `reference_tare_counts`: "the baseline tare value that is set by LOAD\_CELL\_CALIBRATE" ([Klipper load cell](https://www.klipper3d.org/Load_Cell.html)) |
-| Following error | "the difference between commanded and sensed position" | [LinuxCNC](https://linuxcnc.org/docs/html/config/ini-config.html), FERROR |
-| Stall detection | Detecting that the motor no longer follows its step commands | [Klipper](https://www.klipper3d.org/TMC_Drivers.html) uses the term for the driver's own detection. Here the encoder does it |
-| Backlash | "The amount of 'play' or lost motion that occurs when direction is reversed" | [LinuxCNC glossary](https://linuxcnc.org/docs/html/common/glossary.html) |
-| Jog | "Manually moving an axis of a machine" | LinuxCNC glossary |
-| Hold-to-run | A button that "triggers a movement or function as long as it is pressed or touched" | [Axelent safety book](https://www.axelent.com/safety-book/machine-safety/safe-enabling-solutions/) |
+| Torque limit | The measured torque at which the firmware stops the motor | Same meaning: IEC 61800-5-2, the safety standard for drives, stops the motor "if a limit value is violated", and its torque function is Safely Limited Torque (sources in Requirements, the paragraph on terms). ISO 10218-1 power and force limiting: "If any parameter limit is exceeded, a robot stop happens" ([Universal Robots on clause 5.10.5](https://www.universal-robots.com/manuals/EN/HTML/SW5_24/Content/prod-usr-man/complianceUR3e/safetyFunctionsAndinterfaces/safety_functions_table2.htm)). Klipper's `force_safety_limit`, "The safe limit for probing force" ([Klipper configuration reference](https://www.klipper3d.org/Config_Reference.html)). Different meaning: CiA 402 object 60E0, "the configured maximum positive torque/force in the motor", a cap on what the drive produces ([Beckhoff](https://infosys.beckhoff.com/content/1031/ax8xxx_objects/18798591627.html)). On this robot the motor current sets that cap (SpreadCycle settings and motor current) |
+| Reference tare value | The load cell's zero-force reading stored at calibration | Klipper's `reference_tare_counts`: "the baseline tare value that is set by LOAD\_CELL\_CALIBRATE" ([Klipper load cell](https://www.klipper3d.org/Load_Cell.html)). The weighing standard uses "tare value" for a stored zero: a tare-weighing device "stores the tare value" ([OIML R 76-1:2006](https://www.oiml.org/en/files/pdf_r/r076-1-e06.pdf), T.2.7.4.2) |
+| Following error | "the difference between commanded and sensed position" | [LinuxCNC](https://linuxcnc.org/docs/html/config/ini-config.html), FERROR. The CiA 402 drive profile: "If the position actual value is out of the following error window, a following error occurs" (object 6065, [Beckhoff](https://infosys.beckhoff.com/content/1031/ax8xxx_objects/18798140683.html)) |
+| Stall detection | Detecting that the motor no longer follows its step commands | The TMC2209 datasheet uses the term for the driver's own detection: "Sensorless Stall Detection StallGuard4" (p. 1) and section 11.4, "Detecting a motor stall" ([rev 1.09](https://www.analog.com/media/en/technical-documentation/data-sheets/TMC2209_datasheet_rev1.09.pdf)). [Klipper](https://www.klipper3d.org/TMC_Drivers.html) uses it the same way. Here the encoder does it, which CiA 402 counts as a following error: "A following error may occur when a drive is blocked" (object 6065, Beckhoff) |
+| Backlash | "The amount of 'play' or lost motion that occurs when direction is reversed" | [LinuxCNC glossary](https://linuxcnc.org/docs/html/common/glossary.html). The machine-tool test standard names the measured quantity reversal value: "the difference between the mean unidirectional positional deviations obtained from the two directions of approach" ([ISO 230-2:1997 preview](https://cdn.standards.iteh.ai/samples/26966/fc63313d916441a6982e4dbbadf4bf51/ISO-230-2-1997.pdf), 2.12). Backlash is the play, the reversal value its measured result |
+| Jog | "Manually moving an axis of a machine" | LinuxCNC glossary. Grbl: "jogging commands" ([Grbl jogging](https://github.com/gnea/grbl/blob/master/doc/markdown/jogging.md)). CNC mode switches: "manual or jog" ([Modern Machine Shop](https://mmsonline.com/articles/key-cnc-concept-8the-modes-of-machine-operation)) |
+| Hold-to-run | A button that "triggers a movement or function as long as it is pressed or touched" | [Axelent safety book](https://www.axelent.com/safety-book/machine-safety/safe-enabling-solutions/). The UK safety regulator: "the machine should only start by hold-to-run devices" where dangerous parts are unprotected ([HSE](https://www.hse.gov.uk/printing/machine/control-definitions.htm)). ISO 12100 defines the term (3.28.3), but its text is sold and was not read |
 | Stop category 0, 1, 2; controlled and uncontrolled stop | See Faults and stop | IEC 60204-1, quoted by [Machinery Safety 101](https://machinerysafety101.com/2010/09/27/emergency-stop-categories/) |
 | Step response time | The time an indication takes to settle after an abrupt input change | [VIM 4.23](https://jcgm.bipm.org/vim/en/4.23.html) |
-| Tare, counts | Tare sets the zero-force value. Counts are the amplifier's raw output units | [Klipper load cell](https://www.klipper3d.org/Load_Cell.html) |
+| Tare, counts | Tare sets the zero-force value. Counts are the amplifier's raw output units | [Klipper load cell](https://www.klipper3d.org/Load_Cell.html). Tare in the weighing standard: a "Device for setting the indication to zero when a load is on the load receptor" ([OIML R 76-1:2006](https://www.oiml.org/en/files/pdf_r/r076-1-e06.pdf), T.2.7.4). The same standard calls the converter's raw output counts: a test may use a "service mode where the “raw values” (counts) of the analog-to-digital converter are given" (C.2.5). The HX711 datasheet's sample code reads it with `ReadCount()` ([datasheet](https://cdn.sparkfun.com/datasheets/Sensors/ForceFlex/hx711_english.pdf)) |
 | Segmented regression, breakpoint | Two fitted lines and the point where they meet | [Muggeo, segmented](https://search.r-project.org/CRAN/refmans/segmented/html/segmented.html) |
 
 ### State model
@@ -1526,7 +1559,9 @@ Every link used in this document, by group. The Sparrows practice vault manual i
 - [PlatformIO unit testing](https://github.com/platformio/platformio-docs/blob/develop/advanced/unit-testing/index.rst)
 - [pioarduino platform-espressif32](https://github.com/pioarduino/platform-espressif32)
 
-### Closest analog firmware and software
+### Analog firmware and software
+
+Devices whose firmware or software solves a problem close to one of the robot's. Each is one kind of evidence, weighed with the standards, datasheets and physics in the section that cites it.
 
 - [Klipper, code overview](https://www.klipper3d.org/Code_Overview.html)
 - [Klipper, TMC drivers](https://www.klipper3d.org/TMC_Drivers.html)
@@ -1727,3 +1762,18 @@ Sources cited in the text above that this list did not have yet.
 - [FluidNC, WifiConfig.cpp](https://github.com/bdring/FluidNC/blob/main/FluidNC/src/WebUI/WifiConfig.cpp)
 - [Apple Support Communities, Shared name of Mac keeps changing](https://discussions.apple.com/thread/6626663)
 - [Apple Support Communities, Computer Name changes when waking from sleep](https://discussions.apple.com/thread/3869058)
+
+### Added with the evidence refresh of 28 Nov
+
+- [OPC 30050 PackML, 6.7 Methods](https://reference.opcfoundation.org/specs/OPC-30050/6.7)
+- [NFPA 79 9.2.3.2, quoted by Industrial Monitor Direct](https://industrialmonitordirect.com/blogs/knowledgebase/nfpa-79-9232-and-bs-en-60204-12006-requirements-for-machine-mode-selection-and-start-initiation)
+- [HSE, control definitions for limited powered movement](https://www.hse.gov.uk/printing/machine/control-definitions.htm)
+- [Modern Machine Shop, the modes of machine operation](https://mmsonline.com/articles/key-cnc-concept-8the-modes-of-machine-operation)
+- [Grbl, jogging](https://github.com/gnea/grbl/blob/master/doc/markdown/jogging.md)
+- [LinuxCNC, Python interface](https://linuxcnc.org/docs/html/config/python-interface.html)
+- [LinuxCNC, emctaskmain.cc](https://github.com/LinuxCNC/linuxcnc/blob/master/src/emc/task/emctaskmain.cc)
+- [Klipper, contact page](https://www.klipper3d.org/Contact.html)
+- [Universal Robots, safety functions and ISO 10218-1 5.10.5](https://www.universal-robots.com/manuals/EN/HTML/SW5_24/Content/prod-usr-man/complianceUR3e/safetyFunctionsAndinterfaces/safety_functions_table2.htm)
+- [Beckhoff AX8000, object 6065 following error window](https://infosys.beckhoff.com/content/1031/ax8xxx_objects/18798140683.html)
+- [OIML R 76-1:2006, non-automatic weighing instruments](https://www.oiml.org/en/files/pdf_r/r076-1-e06.pdf)
+- [ISO 230-2:1997 preview](https://cdn.standards.iteh.ai/samples/26966/fc63313d916441a6982e4dbbadf4bf51/ISO-230-2-1997.pdf)
