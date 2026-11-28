@@ -79,7 +79,12 @@ struct Checkpoint {
   bool zeroSet;
   int32_t zeroMdeg;
   int32_t angleMdeg;  // cumulative encoder angle, 0.001 degree
-  int64_t savedUs;    // robot time at the save, µs since start-up
+  // The encoder's own reading at the save, 0 to encCpr - 1. The cumulative
+  // angle starts at 0 at each start-up (Sampler::unwrap), so only this
+  // reading says where the dial stood across a restart.
+  uint16_t encCounts;
+  uint16_t encCpr;  // the encoder's counts per revolution
+  int64_t savedUs;  // robot time at the save, µs since start-up
 
   uint16_t settingCount;
   SavedSetting settings[kSavedSettingsMax];
@@ -90,7 +95,7 @@ struct Checkpoint {
 // Size of one stored copy, in bytes: a 16-byte header, the fields, and a
 // CRC-32 at the end.
 constexpr size_t kCheckpointBytes =
-    16 + 37 + kSavedSettingsMax * 21 + 4 + kProcedureBlockMax + 4;
+    16 + 41 + kSavedSettingsMax * 21 + 4 + kProcedureBlockMax + 4;
 
 // Copies every setting of the run layer (Settings::def(k).layer) into the
 // record, by name.
