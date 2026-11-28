@@ -4,7 +4,7 @@
 
 ## Summary
 
-This document sets the architecture of the robot's firmware before any code is written. Every choice cites its source. One trade-off is yours to decide: the build tool. I recommend Arduino CLI.
+This document sets the architecture of the robot's firmware before any code is written. Every choice cites its source. The one trade-off, the build tool, is decided: you chose Arduino CLI on 27 Nov.
 
 ### Main choices
 
@@ -35,7 +35,7 @@ This document sets the architecture of the robot's firmware before any code is w
 
 ### Changes after the independent review of 28 Nov
 
-A second reviewer read the first version and found 23 points, 3 of them serious. All are fixed in this version except one that has no source I could open (see Next steps).
+A second reviewer read the first version and found 23 points, 3 of them serious. All are fixed in this version. The last one, the driver's reset values, was closed with the datasheet you supplied (see Faults and stop).
 
 - Firmware update: a USB upload takes the same rollback path as a Wi-Fi update. The confirmation test now checks only the firmware itself, within 60 s.
 - Faults: the task that detects a fault now disables the driver itself and sets a fault latch. Before, the driver stayed enabled until a lower-priority task reacted.
@@ -90,7 +90,7 @@ The full list is in Terms and their sources.
 
 ## Platform and build
 
-The firmware uses the Arduino framework for ESP32, which is your stated intent ("mainstream and well documented, with an Arduino-style toolchain", [controller document](https://claude.ai/artifact/XL92GzR8sSubD2mMXdHnvf)). The build tool is a real trade-off and is yours to choose. I recommend Arduino CLI.
+The firmware uses the Arduino framework for ESP32, which is your stated intent ("mainstream and well documented, with an Arduino-style toolchain", [controller document](https://claude.ai/artifact/XL92GzR8sSubD2mMXdHnvf)). The build tool was a real trade-off. You chose Arduino CLI on 27 Nov.
 
 ### What the board and the Arduino core already fix
 
@@ -120,7 +120,7 @@ The Arduino core for ESP32 ships as prebuilt libraries. Their system options are
 | B. PlatformIO with the pioarduino platform | One tool builds the firmware, builds a host program and runs "the same tests on the local host machine (native)" and on the board ([PlatformIO](https://github.com/platformio/platformio-docs/blob/develop/advanced/unit-testing/index.rst)). FluidNC, the closest analog on this chip, does this ([platformio.ini](https://github.com/bdring/FluidNC/blob/main/platformio.ini)) | pioarduino: "No support for the Arduino Nora Nano board, issues needs to be solved by the community" ([README](https://github.com/pioarduino/platform-espressif32)). Nora is the Nano ESP32. The official PlatformIO platform "still pins Arduino core 2.0.17" (comment in FluidNC's [platformio.ini](https://github.com/bdring/FluidNC/blob/main/platformio.ini)) |
 | C. ESP-IDF with Arduino added as a component | "The full flexibility of the ESP-IDF": every system option can be changed ([Espressif](https://docs.espressif.com/projects/arduino-esp32/en/latest/esp-idf_component.html)). grblHAL's ESP32 driver builds with plain ESP-IDF ([README](https://github.com/grblHAL/ESP32)) | "Recommended for advanced users" (same Espressif page). Not an Arduino-style toolchain |
 
-Recommendation: option A. It is the only one of the three where the tool's maintainers support this board and the toolchain is Arduino-style. Its cost is one extra CMake file for host unit tests.
+Decision: option A, which you chose on 27 Nov. It was my recommendation because it is the only one of the three where the tool's maintainers support this board and the toolchain is Arduino-style. Its cost is one extra CMake file for host unit tests.
 
 The build profile for option A pins four things:
 
@@ -513,7 +513,9 @@ Notes on the table:
 
 - The driver polling follows Klipper, which reads DRV\_STATUS and GSTAT every 1 s, treats the same flags as errors and otpw as a warning, and checks every register write through IFCNT with up to 5 retries ([tmc.py](https://github.com/Klipper3d/klipper/blob/master/klippy/extras/tmc.py), [tmc\_uart.py](https://github.com/Klipper3d/klipper/blob/master/klippy/extras/tmc_uart.py)).
 - A set reset flag in GSTAT means "All registers have been cleared to reset values" (datasheet p. 25). Klipper reads it as "the driver has reset itself" ([Klipper TMC drivers](https://www.klipper3d.org/TMC_Drivers.html)). The Clearing state therefore rewrites the whole driver configuration.
-- Between a driver reset and its detection the driver runs on its reset values, not the configured ones. The following error check and the torque limit do not depend on the driver's registers, so they still act in that interval (my reasoning). The reset values themselves are not stated here: see Next steps.
+- Between a driver reset and its detection the driver runs on its reset values, not the configured ones. The following error check and the torque limit do not depend on the driver's registers, so they still act in that interval (my reasoning).
+- Run current after a driver reset: IRUN has "Reset default=31", the top of its range, and I\_scale\_analog has "Reset default=1", which means "Use voltage supplied to VREF as current reference" ([TMC2209 datasheet rev 1.09](https://www.analog.com/media/en/technical-documentation/data-sheets/TMC2209_datasheet_rev1.09.pdf), pp. 24, 29). The driver module's reference voltage then sets the run current (my reasoning). The circuit board document leaves it as shipped: "VREF 1.2 V ± 0.1 V, about 0.9 A RMS" ([circuit board document](https://claude.ai/artifact/TYr7gVWuGocac9M3DFAktv), section 3).
+- Microstep resolution after a driver reset: mstep\_reg\_select resets to 0, "Microstep resolution selected by pins MS1, MS2" (datasheet pp. 23, 24). The circuit board ties both pins to 3.3 V, which the datasheet lists as "16 microsteps" (p. 15). That is the firmware's own setting, so a driver reset does not change the step size. The same row of the datasheet table gives UART address 3, which goes into the board header file.
 - The two sensor tasks check each other. Each one looks at the age of the other's newest sample, so a stuck sensor task is caught by its neighbour within milliseconds, long before the task watchdog (my reasoning). The age limits are settings.
 - The motion timeout does not rely on the library noticing a stalled step command queue (see Platform and build).
 - Fault thresholds, repeat counts and timeouts are settings (F20).
@@ -865,9 +867,9 @@ Assume the firmware was built to this design and failed. These are the likeliest
 | The driver is enabled again after a fault | The fault latch in the motor driver's HAL module. The fault reaction test | A move accepted before Clear |
 | The home network blocks mDNS | Typed host name or IP address. USB | The robot does not appear in the dashboard |
 
-### Decision for you
+### Decision made
 
-One trade-off is yours: the build tool (see Platform and build). The options are Arduino CLI, PlatformIO with pioarduino, and ESP-IDF with Arduino as a component. I recommend Arduino CLI. The independent reviewer chose the same option without seeing my recommendation. The choice is reversible.
+The one trade-off was the build tool (see Platform and build). The options were Arduino CLI, PlatformIO with pioarduino, and ESP-IDF with Arduino as a component. You chose Arduino CLI on 27 Nov. It was my recommendation, and the independent reviewer chose it without seeing that recommendation. The choice is reversible.
 
 ### Next steps
 
@@ -884,7 +886,7 @@ The order follows two bring-up procedures for motor controllers.
 6. Readings on the Sparrows practice vault. Tests T3, T4 and T9 supply the unknown inputs.
 7. The procedure phases, then OTA update and the rollback test.
 
-One point from the independent review is still open. A driver reset in the middle of a move leaves the driver on its reset values until the firmware notices. The TMC2209 datasheet gives those values (run current, microstep resolution), but analog.com refused the download on 28 Nov and I found no other copy I could open. The check is to read them, then decide whether the reference voltage and the address pins on the circuit board should be set so that the reset values are safe. This goes to the circuit board work as a note.
+The last open point from the independent review is closed. You supplied the TMC2209 datasheet, and the driver's reset values are now in Faults and stop. The circuit board changed in one place to match: MS1 and MS2 tie to 3.3 V, so a driver reset keeps 16 microsteps ([circuit board document](https://claude.ai/artifact/TYr7gVWuGocac9M3DFAktv), section 3). For the firmware, the driver's UART address becomes 3.
 
 ## Terms and their sources
 
