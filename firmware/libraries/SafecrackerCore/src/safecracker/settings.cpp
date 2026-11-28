@@ -71,6 +71,21 @@ const SettingDef kDefs[kKeyCount] = {
     {"feed_mnps", "0.001 number/s", N, false, 0, 1, kMax},
     {"rapid_mrps", "0.001 rev/s", N, false, 0, 1, kMax},
     {"accel_mrps2", "0.001 rev/s2", N, false, 0, 1, kMax},
+    // Dialing (docs/firmware/dialing-procedure.md):
+    //  - open_up 0: every source opens toward lower numbers, to the right.
+    //  - wheels 3: "Most locks you will encounter are three-wheel types"
+    //    (S&G Mechanical Safe Lock Guide, p. 11). 2 to 4 is what the
+    //    procedure handles (moves.h).
+    //  - fin_margin_mnum 1000: the Final turn "runs fast to 1 number before
+    //    the contact region" (dial speeds document, stage 6).
+    //  - fin_past_mnum 26000: S&G locks stop up to 26 numbers past the
+    //    contact region ("Where the watch zone ends").
+    {"open_up", "", N, true, 0, 0, 1},
+    {"wheels", "", N, true, 3, 2, 4},
+    {"fin_margin_mnum", "0.001 number", N, true, 1000, 0, kMax},
+    {"fin_past_mnum", "0.001 number", N, true, 26000, 0, kMax},
+    {"fin_mnps", "0.001 number/s", N, false, 0, 1, kMax},
+    {"open_stop_mnum", "0.001 number", N, false, 0, 0, kMax},
 };
 
 }  // namespace

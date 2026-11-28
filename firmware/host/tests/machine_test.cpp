@@ -1132,7 +1132,8 @@ TEST(Production, HoldKeepsTheDriverEnabledAndUnholdResumes) {
   r.toProductionIdle();
   EXPECT_TRUE(r.cmd("\"op\":\"start\""));
   ASSERT_TRUE(r.w().runUntil(State::Execute, 3000));
-  r.w().runMs(4000);  // in the middle of a reading
+  // The run parks the wheels first (about 6.5 s), then takes the readings.
+  r.w().runMs(9000);  // in the middle of a reading
   EXPECT_TRUE(r.cmd("\"op\":\"hold\""));
   ASSERT_TRUE(r.w().runUntil(State::Held, 500));
   EXPECT_TRUE(r.w().stepper.enabled());  // stop category 2
@@ -1170,7 +1171,7 @@ TEST(Production, StopDuringARunDisablesTheDriver) {
   r.toProductionIdle();
   EXPECT_TRUE(r.cmd("\"op\":\"start\""));
   ASSERT_TRUE(r.w().runUntil(State::Execute, 3000));
-  r.w().runMs(3000);
+  r.w().runMs(9000);  // past the Reset, in the middle of a reading
   EXPECT_TRUE(r.cmd("\"op\":\"stop\""));
   ASSERT_TRUE(r.w().runUntil(State::Stopped, 500));
   EXPECT_FALSE(r.w().stepper.enabled());  // stop category 1

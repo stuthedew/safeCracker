@@ -91,6 +91,40 @@ bool readInt(JsonObjectConst o, const char* name, int32_t& out, bool required) {
   return true;
 }
 
+// The numbers of a trial combination: two to kMaxCombination dial numbers.
+bool readCombination(JsonObjectConst o, Message& m) {
+  JsonArrayConst a = o["n"].as<JsonArrayConst>();
+  if (a.isNull() || a.size() < 2 || a.size() > kMaxCombination) {
+    return false;
+  }
+  m.numberCount = 0;
+  for (JsonVariantConst v : a) {
+    if (!v.is<double>()) {
+      return false;
+    }
+    const double d = v.as<double>();
+    if (!(d >= 0 && d < 2.0e6)) {  // the range of readMilli, and not negative
+      return false;
+    }
+    m.numbers[m.numberCount++] = toMilli(d);
+  }
+  return true;
+}
+
+// The commands that change the run's list of trial combinations.
+bool parseTrialCmd(const char* op, JsonObjectConst o, Message& m) {
+  SAFECRACKER_ASSERT(op != nullptr);
+  if (strcmp(op, "trial") == 0) {
+    m.op = Op::Trial;
+    return readCombination(o, m);
+  }
+  if (strcmp(op, "trials_clear") == 0) {
+    m.op = Op::TrialsClear;
+    return true;
+  }
+  return false;
+}
+
 bool parseCmd(JsonObjectConst o, Message& m) {
   if (!o["id"].is<uint32_t>()) {
     return false;
@@ -144,7 +178,7 @@ bool parseCmd(JsonObjectConst o, Message& m) {
     m.op = Op::Settings;
     return true;
   }
-  return false;
+  return parseTrialCmd(op, o, m);
 }
 
 }  // namespace
@@ -428,6 +462,25 @@ void Reporter::position(int32_t midMnum, int32_t leftMnum, int32_t rightMnum,
   doc["pos"] = milli(midMnum);
   doc["left"] = milli(leftMnum);
   doc["right"] = milli(rightMnum);
+  ReporterAccess::send(*this, doc);
+}
+
+void Reporter::trial(int phase, const int32_t* mnum, int count, bool opened,
+                     int32_t stopMnum, uint32_t seq) {
+  SAFECRACKER_ASSERT(mnum != nullptr);
+  SAFECRACKER_ASSERT(count >= 2 && count <= kMaxCombination);
+  SAFECRACKER_DOC("evt");
+  doc["code"] = "trial";
+  doc["s"] = seq;
+  doc["ph"] = phase;
+  JsonArray n = doc["n"].to<JsonArray>();
+  for (int i = 0; i < count; ++i) {
+    n.add(milli(mnum[i]));
+  }
+  doc["opened"] = opened;
+  if (opened) {
+    doc["stop"] = milli(stopMnum);
+  }
   ReporterAccess::send(*this, doc);
 }
 

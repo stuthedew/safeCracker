@@ -85,11 +85,13 @@ TEST(DialSequence, AheadMeasuresAlongTheOpeningDirection) {
   EXPECT_EQ(left.ahead(15000, 20000), 5000);
 }
 
-TEST(DialSequence, TheFinalTurnGoesFastToOneNumberBeforeTheContactRegion) {
+TEST(DialSequence, TheFinalTurnGoesFastToTheStartOfTheWatchZone) {
   // Contact region 6 to 14 (S&G guide p. 12), opened toward lower numbers:
-  // the dial comes to 14 first. The watch zone starts at 15.
+  // the dial comes to 14 first. A watch zone from 15 down to 80; the region
+  // ends 9 numbers into it.
   const DialSequence seq(3, -1, kFull);
-  const FinalTurnPlan plan = seq.finalTurn(78000, 14000, 35000);
+  const FinalTurnPlan plan = seq.finalTurn(60000, 15000, 9000, 35000);
+  EXPECT_EQ(plan.firstMnum, 0);
   EXPECT_TRUE(plan.rapid);
   EXPECT_EQ(plan.toStart.mnum, 15000);
   EXPECT_EQ(plan.toStart.dir, -1);
@@ -97,13 +99,34 @@ TEST(DialSequence, TheFinalTurnGoesFastToOneNumberBeforeTheContactRegion) {
   EXPECT_EQ(plan.travelMnum, -35000);
 }
 
-TEST(DialSequence, AFinalTurnFromInsideTheWatchZoneIsWatchedFromTheStart) {
-  // A last number of 10 lies inside the zone 15 down to 80: the watched
-  // travel is what is left of it, from 10 to 80.
+TEST(DialSequence, AFinalTurnFromInsideTheContactRegionIsWatchedFromThere) {
+  // A last number of 10 lies in the contact region: the watched travel is
+  // what is left of the zone, from 10 down to 80, and nothing follows.
   const DialSequence seq(3, -1, kFull);
-  const FinalTurnPlan plan = seq.finalTurn(10000, 14000, 35000);
+  const FinalTurnPlan plan = seq.finalTurn(10000, 15000, 9000, 35000);
+  EXPECT_EQ(plan.firstMnum, -30000);
   EXPECT_FALSE(plan.rapid);
-  EXPECT_EQ(plan.travelMnum, -30000);
+  EXPECT_EQ(plan.travelMnum, 0);
+}
+
+TEST(DialSequence, AFinalTurnFromPastTheContactRegionGoesRoundToItsStart) {
+  // A last number of 90 lies between the region and the end of the zone at
+  // 80. The dial has not passed the region yet: the rest of the zone is
+  // watched, then the dial goes round to 15 and the whole zone is watched.
+  const DialSequence seq(3, -1, kFull);
+  const FinalTurnPlan plan = seq.finalTurn(90000, 15000, 9000, 35000);
+  EXPECT_EQ(plan.firstMnum, -10000);
+  EXPECT_TRUE(plan.rapid);
+  EXPECT_EQ(plan.toStart.mnum, 15000);
+  EXPECT_EQ(plan.travelMnum, -35000);
+}
+
+TEST(DialSequence, ALockThatOpensTowardHigherNumbersIsWatchedUpward) {
+  const DialSequence seq(3, 1, kFull);
+  const FinalTurnPlan plan = seq.finalTurn(60000, 5000, 9000, 35000);
+  EXPECT_TRUE(plan.rapid);
+  EXPECT_EQ(plan.toStart.dir, 1);
+  EXPECT_EQ(plan.travelMnum, 35000);
 }
 
 TEST(DialSequence, PositionsInsideAReadingsTravelParkTheLastWheelAway) {

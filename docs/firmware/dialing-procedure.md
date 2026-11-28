@@ -2,13 +2,16 @@
 
 This note belongs to the Dialing procedure work package (`firmware/README.md`, "Working in parallel"). It gives the source of every dialing rule the firmware will follow in phases 1 and 3 to 8 of the design's "Manipulation procedure" (`../firmware-architecture.md`). Phase 2 and one reading are already written. Four findings need a change to the design. They are marked **Design change** and were sent to the Integration thread.
 
-**Nothing here has run on a board.** The rules were checked against the documents below, not against a lock. Written so far: the moves (see Files). The phases that use them are not written yet.
+**Nothing here has run on a board.** The rules were checked against the documents below and against the simulated wheel pack, not against a lock. Written so far: the moves, phase 1 (trial combinations), the Reset of phase 2, and phase 8 (the last number). Phases 3 to 7 are not written yet, so nothing supplies phase 8 with the known numbers and a run ends after phase 2.
 
 ## Files
 
 - `firmware/libraries/SafecrackerCore/src/safecracker/moves.h` and `.cpp`: `DialSequence` works out the turns that dial a number onto a wheel (Reset, Go to number, the turn into the contact region, the plan of a Final turn, and which Mapping positions a reading would disturb). `FinalTurn` says when a Final turn has met the hard stop.
-- `firmware/host/tests/moves_test.cpp`: 15 tests, suites `DialSequence` and `FinalTurn`. They check the sequence against the lock makers' instructions and dial it on the simulated wheel pack (`host/sim/lock_model.h`).
-- `procedure.h` and `.cpp`, `reading.h` and `.cpp`: the sequencer and one reading. They do not use the moves yet.
+- `procedure.h` and `.cpp`: the sequencer. It holds the run's list of trial combinations, dials each with the moves above, and asks the state machine for a watched travel (`ProcStep::Kind::Watch`) for the Final turn.
+- `reading.h` and `.cpp`: one reading.
+- `firmware/host/tests/moves_test.cpp`: the sequence checked against the lock makers' instructions and dialed on the simulated wheel pack (`host/sim/lock_model.h`).
+- `firmware/host/tests/procedure_test.cpp`: the sequencer with scripted readings (suite `Procedure`), and carried out step by step on the wheel-pack model with no motor and no clock (suite `WheelPack`).
+- `firmware/host/tests/trial_test.cpp`: trial combinations on the whole simulated robot, with the wheel-pack model as the lock.
 
 ## Sources
 
@@ -69,7 +72,7 @@ A wheel is carried only after the part behind it has turned far enough to meet i
 | Reset | Wheel count + 1 full turns, then on to the number. Ends with every wheel parked on the number. Direction: the first number's direction when a combination follows; against the opening direction when all wheels are read on one number, so that the turn to the contact region moves no wheel | Sparrows p. 1: "Reset the dial by turning it CCW at least four complete turns", then on to the first number. The lock makers count arrivals instead (table above), which is between N and N + 1 turns. The design's rule is the Sparrows one and is never shorter. Blaze maps a three-wheel lock "by rotating all wheels to the left four times" (p. 28), which is against the opening direction |
 | Go to number | Direction from rule 2. Travel: N − k + 1 full turns plus the part turn to the number. A number equal to the one already under the index needs the full turns only | Rule 3 and "Why the sequence works" |
 | Reading | Unchanged: `../firmware-architecture.md`, "One reading". The dial reaches the middle of the contact region by turning in the opening direction, less than one turn, so no wheel moves | Blaze p. 28: "measuring the relative fence depth by returning to the contact region" |
-| Final turn | Rapid speed in the opening direction to 1 number before the contact region, then the watch speed through the watch zone. A hard stop in the zone means opened. The end of the zone without one means not opened | Dial speeds document, stage 6. "Turn the dial slowly to the right until it comes to a positive stop, indicating the bolt has retracted" (S&G four-wheel). Kaba-Mas relies on the same stop: "the lock had opened and the bolt was retracted preventing further movement of the lock dial" |
+| Final turn | Rapid speed in the opening direction to the watch margin (1 number) before the contact region, then the watch speed through the watch zone. A hard stop in the zone means opened. The end of the zone without one means not opened. A last number that already lies inside the zone is handled as "A last number inside the watch zone" says | Dial speeds document, stage 6. "Turn the dial slowly to the right until it comes to a positive stop, indicating the bolt has retracted" (S&G four-wheel). Kaba-Mas relies on the same stop: "the lock had opened and the bolt was retracted preventing further movement of the lock dial" |
 
 ### How the Final turn sees the hard stop
 
@@ -80,7 +83,11 @@ A wheel is carried only after the part behind it has turned far enough to meet i
 | A. End the turn on a torque rise, as a reading does | The turn ends when the load rises to a level between the run's highest running torque and the torque limit | The lock sees less than the torque limit. The driver stays enabled and the run ends in Completing. A wrong combination climbs out of the cam gate below that level, because the running torque the firmware already tracks is the highest torque of the run's rapid moves, and every rapid turn passes the cam gate (my reasoning; on-target check 4) |
 | B. Let the torque limit or the following error trip, and read it as opened inside the watch zone | The fault monitors stop the motor | Every opening puts the full torque limit on the lock, and the driver is switched off at the stop |
 
-A is the one to code. The level is halfway between the highest running torque and the torque limit. That value is preliminary and has no source; the first logged opening on the vault sets it.
+A is coded (`FinalTurn` in `moves.h`). The level is halfway between the highest running torque and the torque limit. That value is preliminary and has no source; the first logged opening on the vault sets it.
+
+- Both are measured from the reference tare value, as the torque limit is (`sampler.h`), and in both directions.
+- The highest running torque is the highest load of the run's moves at the rapid speed so far. The state machine logs it on every such move, whatever the rapid speed setting. Every trial combination starts with a Reset, so a value is there before the first Final turn.
+- On the wheel-pack model the running torque is 150 mN·m and the torque limit 300 mN·m, so the level is 225 mN·m. On the simulated robot the Final turn of the right combination ends at 228 mN·m with the dial at 1.83, where the model's hard stop is at 2.1. With a wrong combination no sample of the run is above 152 mN·m, the running torque of the Reset; the watched travel itself stays below 40 mN·m (`trial_test.cpp`, `procedure_test.cpp`).
 
 ### Where the watch zone ends
 
@@ -92,6 +99,31 @@ The zone must reach the stop. Until the first opening the robot does not know wh
 
 This is a trade-off for you (decision 1 below).
 
+Four run settings give the zone (`firmware/README.md`, "Host protocol"):
+
+| Setting | Meaning | Default and its source |
+| --- | --- | --- |
+| `fin_margin_mnum` | Final-turn watch margin: the zone starts this far before the contact region | 1 number. "The final turn runs fast to 1 number before the contact region" (dial speeds document, stage 6) |
+| `fin_past_mnum` | The zone ends this far past the contact region while no opening stop position is known | 26 numbers, the largest S&G figure above. Decision 1 |
+| `open_stop_mnum` | Opening stop position. With it, the zone ends the watch margin past it | Not set. The `trial` event of an opening gives it as `stop`, and the lock profile keeps it (dial speeds document: "The robot learns where the stop is the first time it opens the lock, and the lock profile keeps it"). The margin past the stop has no source: it is the same length as the margin before the region |
+| `fin_mnps` | Final-turn watch speed | Not set, which means the measurement feed rate (dial speeds document: "the default stays at the measurement feed rate until the gripper design gives a calculated stiffness") |
+
+The contact region is the one phase 2 measured. During phase 1, which comes before phase 2, it is the one the run settings give: `cr_mid_mnum` plus and minus `cr_span_mnum`.
+
+### A last number inside the watch zone
+
+The Final turn starts from the last number, which can lie anywhere on the dial.
+
+| Where the last number lies | What the Final turn does |
+| --- | --- |
+| Before the zone | Rapid speed to the start of the zone, then the zone is watched |
+| Inside the zone, in the contact region or in the margin before it | The rest of the zone is watched from there. Nothing is done at the rapid speed |
+| Inside the zone, past the contact region | The rest of the zone is watched from there. If no hard stop came, the dial goes on at the rapid speed to the start of the zone, most of a turn away, and the whole zone is watched |
+
+- The third case exists because the bolt can only move once "the cam gate moves under the lever nose" (Blaze pp. 9–10): from a last number past the contact region the dial has yet to pass the region. Its first watched part should meet nothing on a real lock (my reasoning). It is watched all the same, so that no travel inside the zone is ever at the rapid speed.
+- In the third case the dial turns more than one full turn in the opening direction before the zone ends, so the drive cam picks the last wheel up again near the end. On a lock that has opened, the dial stops before that or at that point (my reasoning: the fence is in the gates, so the wheel cannot turn). On-target check 8.
+- Lock makers keep the last number out of this part of the dial: "the selection of the last number is usually constrained to about 80% of the dial" (Blaze p. 6); "Never select 0 - 20 for the final number" (Sparrows p. 11). Phase 8 tries every number, so the firmware must handle it.
+
 ## Phases
 
 Counts are for a three-wheel lock with 100 graduations. Other dials scale the spacing: 40 Mapping positions per turn, and Narrowing in steps of one hundredth of a turn (my reasoning: a gate is a fixed part of the wheel, whatever is printed on the dial).
@@ -99,6 +131,16 @@ Counts are for a three-wheel lock with 100 graduations. Other dials scale the sp
 ### 1. Trial combinations
 
 Each combination in the run settings is dialed with the sequence above and ended with a Final turn. This is how the robot learns the opening stop position on a lock whose combination you know.
+
+- The host sends the list before Start, one `trial` command for each combination, and empties it with `trials_clear`. The robot keeps it in memory, as it keeps the run settings. The list holds 16. That figure is a size in memory and has no source.
+- Start is refused when a combination does not have one number for each wheel (`trial_wheels`) or has a number that is not on the dial (`trial_out_of_range`).
+- Each combination ends with a `trial` event: its numbers, `opened`, and the stop position when it opened.
+- A hard stop ends the run: the dial stays at the stop, where the bolt is retracted, and the state machine goes to Completing, which switches the driver off.
+- After a hold in the middle of a combination, the combination is dialed again from its Reset.
+
+### 2. Contact region
+
+Coded before this package: the readings at the middle of the contact region. This package adds the Reset the design asks for ("Parks all wheels, turns into the drive cam gate"). Every wheel is parked half a turn from the middle of the region, against the opening direction, and the dial then turns into the region the opening way. From there a reading, which travels no further than the contact region, moves no wheel (my arithmetic: after the Reset and the half turn back, the drive pin is about half a turn from the last wheel's fly on either side). On the simulated robot the three wheels of the model are still at the parked number after the readings (`trial_test.cpp`).
 
 ### 3. Wheel count
 
@@ -147,6 +189,10 @@ Each of these positions is dialed as a combination with the full sequence. Blaze
 
 "The combination of the final wheel is most efficiently discovered by a straightforward exhaustive search; there is no need to explicitly map its low points" (Blaze p. 29). Sparrows: "You test from 0-100 in 2 1/2 increments" (p. 9). Kaba-Mas: the last wheel "is parked at each of its dial positions and a test for open is done at each of the positions". US 4,905,490 maps the last wheel as well. The design follows Blaze and Sparrows: up to 40 trial combinations, each ended with a Final turn.
 
+- The unknown number can belong to any wheel. The other numbers stay at their found values, and the unknown one is tried at 0, 2.5, 5 and so on.
+- Every trial dials the whole combination from its Reset, as the run-time script of the dial speeds document counts it ("A trial combination on a 3-wheel lock: 4 + 3 + 2 turns plus a part turn to each number"). Leaving the earlier wheels in place between trials would be faster; it is not coded.
+- The phase runs once phases 6 and 7 have given every number but one (`Procedure::know`). They are not written yet, so today only the tests reach phase 8. On the wheel-pack model, with 35 and 80 known, the 22nd trial (52.5) opens the lock, inside the model's dialing tolerance of the gate at 53 (`procedure_test.cpp`, suite `WheelPack`).
+
 ### Opening before phase 8
 
 **Design change 4.** The lock can open during phases 4 to 7. The vault's installed lever opens on two numbers (Sparrows p. 6), and the manual says what happens then: "If while checking your contact points for the second wheel the points become extremely close the leaver has fallen into the gate: If you now rotate CW the VAULT will open." The design aborts on a hard stop outside a Final turn and holds on a reading that fails its checks, and the reading on the opening side is the one that fails when the lever has dropped.
@@ -157,7 +203,7 @@ Rule: in phases 4 to 7, when a reading on the opening side finds no contact poin
 
 Both are setting defaults and can be changed later. The first option of each is what I will code unless you say otherwise.
 
-**1. Length of the watch zone before the stop position is known.** Times are at 0.75 number/s, the dial speeds document's feed rate, for the 40 trial combinations of phase 8 (my arithmetic).
+**1. Length of the watch zone before the stop position is known.** This is the default of the run setting `fin_past_mnum`: 26 numbers past the contact region in the first row, 4 in the second. Times are at 0.75 number/s, the dial speeds document's feed rate, for the 40 trial combinations of phase 8 (my arithmetic).
 
 | Option | Gain | Cost |
 | --- | --- | --- |
@@ -177,6 +223,7 @@ Either way the zone shrinks to the learned stop after the first opening.
 
 - **Fixed or movable flys on the vault.** Phase 3 shows it: on movable flys each pickup comes at the parked number, and S&G reads a pickup "ten to twelve numbers before" as a fly that is not moving (S&G guide p. 11). If the vault's flys are fixed, the numbers for wheels dialed against the Mapping direction need the offset. S&G gives the correction for its locks, 10 numbers (S&G guide p. 12). Nothing is coded for this until the first wheel count is logged.
 - **Whether wheel pickups show in the torque.** The feasibility figure above rests on S&G's torque for its own locks and an equal share per wheel. The first logged wheel count on the vault answers it without a separate measurement.
+- **A lock that opens with the last number past the contact region.** The wheel-pack model puts the hard stop at every dial position from 5.6 to 50 numbers past the contact point as soon as every gate is aligned and the dial turns the opening way, whether or not the dial has passed the contact region since. A real lock has to pass the region first (Blaze pp. 9–10). On the model, a right combination whose last number lies there therefore reports its stop at the last number itself. The Integration thread has the finding; on-target check 8 covers the real lock.
 - **Forbidden zone in phase 8.** The last number of a combination avoids part of the dial: "Do not set the fourth number between 0 and 20 if your lock uses a dial with the spindle splined on 50" (S&G four-wheel); "Never select 0 - 20 for the final number" (Sparrows p. 11). Phase 8 could skip those numbers when the unknown wheel is wheel N. The range differs by lock, so the firmware skips nothing.
 
 ## Decided items this package codes
@@ -202,7 +249,15 @@ None of these can be done before a board and a lock exist.
 5. The same number dialed 10 times from different starting numbers, read back with the encoder: the spread of the stopping position.
 6. Mapping positions beside a parked wheel (within 5 numbers): the parked wheel's readings do not change. This checks limit 1.
 7. The vault with lever #1: the run notices the opening during phase 7.
+8. A known combination whose last number lies in the watch zone past the contact region (on S&G's figures, 80 to 5): the first watched part meets nothing, and the Final turn ends at the hard stop after the dial has gone round. Record where it stops.
 
 ## Pull requests
 
-One step each: the four moves; phases 1 and 8; phase 3; phases 4 and 5; phases 6 and 7; the decided items. Tests use scripted readings until the lock simulator's wheel pack merges.
+One step each: the four moves (merged, PR #62); phases 1 and 8 (this step); phase 3; phases 4 and 5; phases 6 and 7; the decided items.
+
+What this step changed outside the package's own files, as agreed with the Integration thread:
+
+- `machine.h` and `.cpp`: the move kind `Watch`; in `tickProcedure` the start and the end of a watched travel; in `onSample` the hand-off of its samples and the log of the highest load of every move at the rapid speed; `TorqueLevels` next to `DialUnits`; the `trial` and `trials_clear` commands (`cmdTrial`); one condition in `startAllowed`; the reset of the logged load in `tickStarting`.
+- `protocol.h` and `.cpp`: the two commands and the `trial` event. `settings.h` and `.cpp`: six run settings.
+- `machine_test.cpp`: two Production tests hold and stop the run after 9 s instead of 3 and 4 s, because a run now starts with the Reset of phase 2.
+- `firmware/README.md`, "Host protocol", and `firmware/protocol/protocol.schema.json`.

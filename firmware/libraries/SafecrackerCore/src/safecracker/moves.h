@@ -18,9 +18,6 @@ namespace safecracker {
 // Sparrows vault has a lever for "authentic two wheel safes" (manual p. 8).
 constexpr int kMinWheels = 2;
 constexpr int kMaxWheels = 4;
-// The Final turn goes at the rapid speed to this far before the contact
-// region (dial speeds document, stage 6).
-constexpr int32_t kFinalLeadMnum = 1000;
 // Pickup tolerance: S&G treats a wheel picked up within 2 numbers of the
 // last one as healthy (guide p. 11). In hundredths of a turn.
 constexpr int32_t kPickupTolCturn = 2;
@@ -34,12 +31,25 @@ struct DialMove {
   int32_t turns = 0;
 };
 
-// The Final turn of a trial combination: a rapid move to the start of the
-// watch zone unless the dial is already inside it, then the watched travel.
+// The Final turn of a trial combination, in up to three parts. Every part
+// goes in the opening direction, and travel is negative toward lower
+// numbers.
+//  - The last number lies before the watch zone: a rapid move to the start
+//    of the zone, then the zone is watched.
+//  - It lies inside the zone, in the contact region or before it: the rest
+//    of the zone is watched from there.
+//  - It lies inside the zone past the contact region: the rest of the zone
+//    is watched from there, and if no hard stop came, the dial goes on at
+//    the rapid speed to the start of the zone and the whole zone is watched.
+//    The lock can only open after the dial has passed the contact region
+//    (Blaze 2004 pp. 9-10), which from there is most of a turn away. The
+//    first part is watched all the same, so that no travel inside the zone
+//    is ever at the rapid speed.
 struct FinalTurnPlan {
-  bool rapid = false;      // toStart comes first
+  int32_t firstMnum = 0;   // watched travel from the last number; 0: none
+  bool rapid = false;      // then toStart
   DialMove toStart;        // in the opening direction, no full turn
-  int32_t travelMnum = 0;  // watched travel, negative toward lower numbers
+  int32_t travelMnum = 0;  // then the watched travel of the zone; 0: none
 };
 
 // The dialing sequence of one lock. Every source gives the same one: the
@@ -76,10 +86,12 @@ class DialSequence {
   // opening direction and less than one turn, so no wheel moves.
   DialMove toContactRegion(int32_t mnum) const;
   // The Final turn after the last number `lastMnum`. The watch zone starts
-  // kFinalLeadMnum before `edgeMnum`, the side of the contact region the
-  // dial comes to first, and is `zoneMnum` long.
-  FinalTurnPlan finalTurn(int32_t lastMnum, int32_t edgeMnum,
-                          int32_t zoneMnum) const;
+  // at `startMnum` and is `zoneMnum` long in the opening direction, less
+  // than a full turn: the lock stops the dial before that (S&G: "It will
+  // not be a full revolution"). The contact region ends `regionMnum` into
+  // the zone.
+  FinalTurnPlan finalTurn(int32_t lastMnum, int32_t startMnum,
+                          int32_t regionMnum, int32_t zoneMnum) const;
   // True when a reading with all wheels parked on `mnum` would move them:
   // the number lies within the reading's travel of `spanMnum` either side
   // of the middle, or within the pickup tolerance of it (Blaze p. 26).
@@ -90,10 +102,12 @@ class DialSequence {
   // The distance from one number to another going in the opening
   // direction: 0 up to one turn less 1.
   int32_t ahead(int32_t fromMnum, int32_t toMnum) const;
+  // The dial number, 0 up to one turn less 1, of any count of thousandths.
+  int32_t wrap(int64_t mnum) const;
+  int32_t openDir() const { return openDir_; }
+  int32_t fullMnum() const { return full_; }
 
  private:
-  int32_t wrap(int64_t mnum) const;
-
   int wheels_;
   int32_t openDir_;
   int32_t full_;

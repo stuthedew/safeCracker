@@ -55,21 +55,23 @@ DialMove DialSequence::toContactRegion(int32_t mnum) const {
   return {mnum, openDir_, 0};
 }
 
-FinalTurnPlan DialSequence::finalTurn(int32_t lastMnum, int32_t edgeMnum,
+FinalTurnPlan DialSequence::finalTurn(int32_t lastMnum, int32_t startMnum,
+                                      int32_t regionMnum,
                                       int32_t zoneMnum) const {
   SAFECRACKER_ASSERT(zoneMnum > 0 && zoneMnum < full_);
+  SAFECRACKER_ASSERT(regionMnum >= 0 && regionMnum <= zoneMnum);
   SAFECRACKER_ASSERT(lastMnum >= 0 && lastMnum < full_);
-  const int32_t start = wrap(static_cast<int64_t>(edgeMnum) -
-                             static_cast<int64_t>(openDir_) * kFinalLeadMnum);
-  const int32_t inZone = ahead(start, lastMnum);
+  SAFECRACKER_ASSERT(startMnum >= 0 && startMnum < full_);
+  const int32_t inZone = ahead(startMnum, lastMnum);
   FinalTurnPlan plan{};
   if (inZone < zoneMnum) {
-    // The last number lies inside the watch zone: watch from where the dial
-    // is to the end of the zone.
-    plan.travelMnum = openDir_ * (zoneMnum - inZone);
-  } else {
+    plan.firstMnum = openDir_ * (zoneMnum - inZone);
+  }
+  if (inZone >= zoneMnum || inZone > regionMnum) {
+    // Before the zone, or inside it past the contact region: the dial has
+    // yet to pass the region.
     plan.rapid = true;
-    plan.toStart = {start, openDir_, 0};
+    plan.toStart = {startMnum, openDir_, 0};
     plan.travelMnum = openDir_ * zoneMnum;
   }
   return plan;

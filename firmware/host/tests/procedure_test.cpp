@@ -1,11 +1,13 @@
-// The procedure's sequencer, tested with scripted readings: no motor, no
-// clock and no simulated lock (procedure.h).
+// The procedure's sequencer, tested with scripted readings and on the
+// simulated wheel pack: no motor and no clock (procedure.h).
 #include "safecracker/procedure.h"
 
 #include <gtest/gtest.h>
+#include <math.h>
 
 #include <string>
 
+#include "lock_model.h"
 #include "sim.h"
 
 namespace {
@@ -13,28 +15,60 @@ namespace {
 using safecracker::Key;
 using safecracker::ProcStep;
 
+constexpr int32_t kFull = 100000;  // a dial with 100 graduations
+constexpr int32_t kTare = 123456;
+constexpr int32_t kCountsPerMnm = 17000;
+
 // A dial with 100 graduations whose zero is at angle 0: 3.6 degrees a number.
 class Dial : public safecracker::DialUnits {
  public:
   int32_t mdegToMnum(int32_t mdeg) const override {
-    return static_cast<int32_t>(static_cast<int64_t>(mdeg) * 100 / 360);
+    const int64_t inTurn = ((mdeg % 360000) + 360000) % 360000;
+    return static_cast<int32_t>(inTurn * 100 / 360);
   }
+};
+
+// Running torque 100 mN.m and a torque limit of 300 mN.m: the Final turn's
+// stop level is then 200 mN.m from the reference tare value.
+class Torque : public safecracker::TorqueLevels {
+ public:
+  int32_t runningPeakCounts() const override { return peak; }
+  int32_t torqueLimitCounts() const override { return limit; }
+  int32_t peak = 100 * kCountsPerMnm;
+  int32_t limit = 300 * kCountsPerMnm;
 };
 
 struct ProcRig {
   ProcRig() {
-    EXPECT_EQ(settings.set(Key::CrMidMnum, 15000), safecracker::Status::Ok);
-    EXPECT_EQ(settings.set(Key::CrSpanMnum, 10000), safecracker::Status::Ok);
-    EXPECT_EQ(settings.set(Key::ReadingsPerPoint, 3), safecracker::Status::Ok);
+    set(Key::Graduations, 100);
+    set(Key::CrMidMnum, 15000);
+    set(Key::CrSpanMnum, 10000);
+    set(Key::ReadingsPerPoint, 3);
+    set(Key::FeedMnps, 750);
+    set(Key::LcRefTare, kTare);
+  }
+  void set(Key k, int32_t v) {
+    EXPECT_EQ(settings.set(k, v), safecracker::Status::Ok);
+  }
+  void trial(int32_t a, int32_t b, int32_t c) {
+    const int32_t n[3] = {a, b, c};
+    EXPECT_TRUE(proc.addTrial(n, 3));
+  }
+  // Carries out the GoToNumber step that is due and returns it.
+  ProcStep move() {
+    const ProcStep st = proc.step();
+    EXPECT_EQ(st.kind, ProcStep::Kind::GoToNumber);
+    proc.moveDone();
+    return st;
+  }
+  // Starts a run with no trial combinations and carries out the Reset that
+  // phase 2 begins with.
+  void startParked() {
     proc.start();
+    (void)move();
   }
   // Carries out the GoToNumber step that every reading starts with.
-  void toMiddle() {
-    const ProcStep st = proc.step();
-    ASSERT_EQ(st.kind, ProcStep::Kind::GoToNumber);
-    EXPECT_EQ(st.mnum, 15000);
-    proc.moveDone();
-  }
+  void toMiddle() { EXPECT_EQ(move().mnum, 15000); }
   // One reading with a contact point at `mdeg`.
   void good(int32_t mdeg) {
     toMiddle();
@@ -46,6 +80,20 @@ struct ProcRig {
     ASSERT_EQ(proc.step().kind, ProcStep::Kind::Reading);
     proc.readingDone(
         {contact, false, contact ? "no_breakpoint" : "no_contact", 0, ++seq});
+  }
+  // The watched part of a Final turn: with `stopMdeg` below 0 the dial meets
+  // no hard stop, otherwise the load reaches the stop level at that angle.
+  void watch(int32_t stopMdeg) {
+    ASSERT_EQ(proc.step().kind, ProcStep::Kind::Watch);
+    safecracker::Sample s{};
+    s.raw = kTare - 150 * kCountsPerMnm;  // below the level of 200 mN.m
+    EXPECT_FALSE(proc.watchSample(s));
+    if (stopMdeg >= 0) {
+      s.raw = kTare - 200 * kCountsPerMnm;
+      s.angleMdeg = stopMdeg;
+      EXPECT_TRUE(proc.watchSample(s));
+    }
+    proc.watchDone(++seq);
   }
   bool sent(const std::string& text) const {
     for (const std::string& line : link.lines) {
@@ -60,20 +108,43 @@ struct ProcRig {
   safecracker::Reporter out{link};
   safecracker::Settings settings;
   Dial dial;
-  safecracker::Procedure proc{settings, out, dial};
+  Torque torque;
+  safecracker::Procedure proc{settings, out, dial, torque};
   uint32_t seq = 0;
 };
 
+// ---------------------------------------------------------- contact region
+
+TEST(Procedure, TheContactRegionStartsWithAResetOppositeTheRegion) {
+  // Against the opening direction, four full turns, to the number half a
+  // turn from the middle of the region (Blaze p. 28). The turn into the
+  // region then goes the opening way and moves no wheel.
+  ProcRig r;
+  r.proc.start();
+  ProcStep st = r.move();
+  EXPECT_EQ(st.mnum, 65000);
+  EXPECT_EQ(st.dir, 1);
+  EXPECT_EQ(st.turns, 4);
+  st = r.move();
+  EXPECT_EQ(st.mnum, 15000);
+  EXPECT_EQ(st.dir, -1);
+  EXPECT_EQ(st.turns, 0);
+  EXPECT_EQ(r.proc.step().kind, ProcStep::Kind::Reading);
+}
+
 TEST(Procedure, EachReadingStartsFromTheMiddleAndTurnsTowardItsSide) {
   ProcRig r;
+  r.startParked();
   r.toMiddle();
   ProcStep st = r.proc.step();
   ASSERT_EQ(st.kind, ProcStep::Kind::Reading);
   EXPECT_EQ(st.side, 0);
   EXPECT_EQ(st.travelMnum, -10000);  // left: toward lower numbers
   r.proc.readingDone({true, true, "ok", 36000, 1});
-  // The next reading starts from the middle again.
-  EXPECT_EQ(r.proc.step().kind, ProcStep::Kind::GoToNumber);
+  // The next reading starts from the middle again, by the shorter way.
+  st = r.proc.step();
+  EXPECT_EQ(st.kind, ProcStep::Kind::GoToNumber);
+  EXPECT_EQ(st.dir, 0);
   r.good(36100);
   r.good(36200);
   r.toMiddle();
@@ -85,6 +156,7 @@ TEST(Procedure, EachReadingStartsFromTheMiddleAndTurnsTowardItsSide) {
 
 TEST(Procedure, APositionReportsTheMedianOfEachSideAndCompletes) {
   ProcRig r;
+  r.startParked();
   r.good(36000);  // dial number 10
   r.good(39600);  // 11, an outlier the median leaves out
   r.good(36360);  // 10.1
@@ -94,10 +166,12 @@ TEST(Procedure, APositionReportsTheMedianOfEachSideAndCompletes) {
   EXPECT_EQ(r.proc.step().kind, ProcStep::Kind::Complete);
   EXPECT_TRUE(r.sent(R"("code":"position")"));
   EXPECT_TRUE(r.sent(R"("pos":15,"left":10.1,"right":20)"));
+  EXPECT_FALSE(r.proc.opened());
 }
 
 TEST(Procedure, ARejectedFitIsRepeatedThreeTimesBeforeTheHold) {
   ProcRig r;
+  r.startParked();
   for (int i = 0; i < safecracker::kMaxRepeats; ++i) {
     r.rejected(true);
     EXPECT_EQ(r.proc.step().kind, ProcStep::Kind::GoToNumber) << i;
@@ -111,12 +185,14 @@ TEST(Procedure, ARejectedFitIsRepeatedThreeTimesBeforeTheHold) {
 
 TEST(Procedure, AReadingWithNoContactPointHoldsAtOnce) {
   ProcRig r;
+  r.startParked();
   r.rejected(false);
   EXPECT_EQ(r.proc.step().kind, ProcStep::Kind::Hold);
 }
 
 TEST(Procedure, AfterAHoldTheSameReadingIsTakenAgain) {
   ProcRig r;
+  r.startParked();
   r.good(36000);
   r.rejected(false);
   ASSERT_EQ(r.proc.step().kind, ProcStep::Kind::Hold);
@@ -129,12 +205,420 @@ TEST(Procedure, AfterAHoldTheSameReadingIsTakenAgain) {
   EXPECT_TRUE(r.sent(R"("side":"left","i":1,"fit":"ok")"));
 }
 
-TEST(Procedure, AHoldDuringAMoveStartsThatMoveAgain) {
+TEST(Procedure, AHoldDuringAReadingGoesBackToTheMiddleFirst) {
   ProcRig r;
+  r.startParked();
   r.toMiddle();
   ASSERT_EQ(r.proc.step().kind, ProcStep::Kind::Reading);
   r.proc.resume();  // the host held the run during the reading
-  EXPECT_EQ(r.proc.step().kind, ProcStep::Kind::GoToNumber);
+  const ProcStep st = r.proc.step();
+  EXPECT_EQ(st.kind, ProcStep::Kind::GoToNumber);
+  EXPECT_EQ(st.mnum, 15000);
+  EXPECT_EQ(st.turns, 0);  // the wheels are still parked: no new Reset
+}
+
+TEST(Procedure, AHoldBeforeTheRegionIsReachedParksTheWheelsAgain) {
+  ProcRig r;
+  r.startParked();
+  r.proc.resume();  // held during the turn into the region
+  const ProcStep st = r.proc.step();
+  EXPECT_EQ(st.mnum, 65000);
+  EXPECT_EQ(st.turns, 4);
+}
+
+// ------------------------------------------------------ trial combinations
+
+TEST(Procedure, ATrialCombinationIsDialedThenWatchedThroughTheWatchZone) {
+  // S&G's example 45-23-78: left four times, right three, left two, then
+  // right to the stop. Left raises the numbers (S&G guide p. 13).
+  ProcRig r;
+  r.trial(45000, 23000, 78000);
+  r.proc.start();
+  ProcStep st = r.move();
+  EXPECT_EQ(st.mnum, 45000);
+  EXPECT_EQ(st.dir, 1);
+  EXPECT_EQ(st.turns, 4);
+  st = r.move();
+  EXPECT_EQ(st.mnum, 23000);
+  EXPECT_EQ(st.dir, -1);
+  EXPECT_EQ(st.turns, 2);
+  st = r.move();
+  EXPECT_EQ(st.mnum, 78000);
+  EXPECT_EQ(st.dir, 1);
+  EXPECT_EQ(st.turns, 1);
+  // The contact region of the run settings is 5 to 25. The fast part ends 1
+  // number before it, at 26.
+  st = r.move();
+  EXPECT_EQ(st.mnum, 26000);
+  EXPECT_EQ(st.dir, -1);
+  EXPECT_EQ(st.turns, 0);
+  // Watched: that 1 number, the 20 of the region and 26 past it, at the
+  // measurement feed rate.
+  st = r.proc.step();
+  ASSERT_EQ(st.kind, ProcStep::Kind::Watch);
+  EXPECT_EQ(st.travelMnum, -47000);
+  EXPECT_EQ(st.speedMnps, 750);
+}
+
+TEST(Procedure, AFinalTurnWithoutAHardStopGoesOnToTheNextCombination) {
+  ProcRig r;
+  r.trial(45000, 23000, 78000);
+  r.trial(10000, 20000, 30000);
+  r.proc.start();
+  for (int i = 0; i < 4; ++i) (void)r.move();
+  r.watch(-1);
+  EXPECT_TRUE(
+      r.sent(R"("code":"trial","s":1,"ph":1,"n":[45,23,78],"opened":false})"));
+  EXPECT_EQ(r.move().mnum, 10000);  // the Reset of the second combination
+  for (int i = 0; i < 3; ++i) (void)r.move();
+  r.watch(-1);
+  // The list is finished: phase 2 starts with its Reset.
+  const ProcStep st = r.move();
+  EXPECT_EQ(st.mnum, 65000);
+  EXPECT_EQ(st.turns, 4);
+  EXPECT_FALSE(r.proc.opened());
+}
+
+TEST(Procedure, AHardStopOnAFinalTurnMeansOpenedAndEndsTheRun) {
+  ProcRig r;
+  r.trial(45000, 23000, 78000);
+  r.trial(10000, 20000, 30000);
+  r.proc.start();
+  for (int i = 0; i < 4; ++i) (void)r.move();
+  r.watch(331200);  // dial number 92
+  EXPECT_TRUE(r.proc.opened());
+  EXPECT_EQ(r.proc.step().kind, ProcStep::Kind::Complete);
+  EXPECT_TRUE(r.sent(R"("n":[45,23,78],"opened":true,"stop":92})"));
+}
+
+TEST(Procedure, ALastNumberInsideTheContactRegionIsWatchedFromThere) {
+  ProcRig r;
+  r.trial(45000, 23000, 10000);
+  r.proc.start();
+  for (int i = 0; i < 3; ++i) (void)r.move();
+  const ProcStep st = r.proc.step();
+  ASSERT_EQ(st.kind, ProcStep::Kind::Watch);  // no fast part
+  EXPECT_EQ(st.travelMnum, -31000);           // from 10 down to 79
+  r.watch(-1);
+  EXPECT_TRUE(r.sent(R"("n":[45,23,10],"opened":false})"));
+}
+
+TEST(Procedure, ALastNumberPastTheContactRegionGoesRoundToTheRegion) {
+  // 90 lies in the watch zone, 26 down to 79, past the contact region. The
+  // rest of the zone is watched, then the dial goes round to 26 at the
+  // rapid speed and the whole zone is watched.
+  ProcRig r;
+  r.trial(45000, 23000, 90000);
+  r.proc.start();
+  for (int i = 0; i < 3; ++i) (void)r.move();
+  ProcStep st = r.proc.step();
+  ASSERT_EQ(st.kind, ProcStep::Kind::Watch);
+  EXPECT_EQ(st.travelMnum, -11000);
+  r.watch(-1);
+  EXPECT_FALSE(r.sent(R"("code":"trial")"));  // the Final turn is not over
+  st = r.move();
+  EXPECT_EQ(st.mnum, 26000);
+  EXPECT_EQ(st.dir, -1);
+  EXPECT_EQ(st.turns, 0);
+  st = r.proc.step();
+  ASSERT_EQ(st.kind, ProcStep::Kind::Watch);
+  EXPECT_EQ(st.travelMnum, -47000);
+  r.watch(331200);
+  EXPECT_TRUE(r.sent(R"("n":[45,23,90],"opened":true,"stop":92})"));
+}
+
+TEST(Procedure, AKnownOpeningStopPositionShortensTheWatchZone) {
+  // The lock profile holds a stop at 98: the zone ends 1 number past it.
+  ProcRig r;
+  r.set(Key::OpenStopMnum, 98000);
+  r.set(Key::FinalMnps, 500);
+  r.trial(45000, 23000, 78000);
+  r.proc.start();
+  for (int i = 0; i < 4; ++i) (void)r.move();
+  const ProcStep st = r.proc.step();
+  ASSERT_EQ(st.kind, ProcStep::Kind::Watch);
+  EXPECT_EQ(st.travelMnum, -29000);  // 26 down to 97
+  EXPECT_EQ(st.speedMnps, 500);      // the profile's watch speed
+}
+
+TEST(Procedure, AWatchZoneIsAlwaysShorterThanOneTurn) {
+  ProcRig r;
+  r.set(Key::FinalPastMnum, 500000);
+  r.trial(45000, 23000, 78000);
+  r.proc.start();
+  for (int i = 0; i < 3; ++i) (void)r.move();
+  ProcStep st = r.proc.step();
+  ASSERT_EQ(st.kind, ProcStep::Kind::Watch);
+  // 78 lies 48 numbers into the zone that starts at 26.
+  EXPECT_EQ(st.travelMnum, -(kFull - 1 - 48000));
+  r.watch(-1);
+  (void)r.move();
+  st = r.proc.step();
+  ASSERT_EQ(st.kind, ProcStep::Kind::Watch);
+  EXPECT_EQ(st.travelMnum, -(kFull - 1));
+}
+
+TEST(Procedure, ALockThatOpensTowardHigherNumbersMirrorsTheSequence) {
+  ProcRig r;
+  r.set(Key::OpenUp, 1);
+  r.trial(45000, 23000, 78000);
+  r.proc.start();
+  EXPECT_EQ(r.move().dir, -1);
+  EXPECT_EQ(r.move().dir, 1);
+  EXPECT_EQ(r.move().dir, -1);
+  ProcStep st = r.move();
+  EXPECT_EQ(st.mnum, 4000);  // 1 number before the region's low side
+  EXPECT_EQ(st.dir, 1);
+  st = r.proc.step();
+  ASSERT_EQ(st.kind, ProcStep::Kind::Watch);
+  EXPECT_EQ(st.travelMnum, 47000);
+}
+
+TEST(Procedure, AHoldDuringATrialDialsTheCombinationAgain) {
+  ProcRig r;
+  r.trial(45000, 23000, 78000);
+  r.proc.start();
+  (void)r.move();
+  (void)r.move();
+  r.proc.resume();
+  const ProcStep st = r.move();
+  EXPECT_EQ(st.mnum, 45000);
+  EXPECT_EQ(st.turns, 4);
+}
+
+TEST(Procedure, StartIsRefusedForATrialThatDoesNotFitTheLock) {
+  ProcRig r;
+  EXPECT_EQ(r.proc.startRefusal(), nullptr);
+  const int32_t two[2] = {45000, 23000};
+  EXPECT_TRUE(r.proc.addTrial(two, 2));
+  EXPECT_STREQ(r.proc.startRefusal(), "trial_wheels");
+  r.set(Key::Wheels, 2);
+  EXPECT_EQ(r.proc.startRefusal(), nullptr);
+  r.proc.clearTrials();
+  r.set(Key::Wheels, 3);
+  r.trial(45000, 100000, 78000);  // the dial ends at 99.999
+  EXPECT_STREQ(r.proc.startRefusal(), "trial_out_of_range");
+}
+
+TEST(Procedure, StartIsRefusedForAWatchSpeedAboveTheMaximumDialSpeed) {
+  // 4 rev/s on a dial with 100 graduations is 400 numbers/s.
+  ProcRig r;
+  r.set(Key::FinalMnps, 400000);
+  EXPECT_EQ(r.proc.startRefusal(), nullptr);
+  r.set(Key::FinalMnps, 400001);
+  EXPECT_STREQ(r.proc.startRefusal(), "over_limit:fin_mnps");
+}
+
+TEST(Procedure, TheListHoldsSixteenTrialCombinations) {
+  ProcRig r;
+  for (int i = 0; i < safecracker::kMaxTrials; ++i) {
+    r.trial(1000 * i, 2000, 3000);
+  }
+  const int32_t n[3] = {1000, 2000, 3000};
+  EXPECT_FALSE(r.proc.addTrial(n, 3));
+  r.proc.clearTrials();
+  EXPECT_EQ(r.proc.trialCount(), 0);
+  EXPECT_TRUE(r.proc.addTrial(n, 3));
+}
+
+// ------------------------------------------- on the simulated wheel pack
+
+// Carries out the procedure's steps on the simulated wheel pack, as the
+// state machine does on the robot: a Go to number as one turn, a reading
+// from the model's contact point, and a Final turn in steps of 0.09 degree
+// with the model's torque as the load cell sample.
+struct Bench {
+  explicit Bench(const sim::LockModelParams& p = sim::LockModelParams())
+      : lock(p) {
+    rig.set(Key::CrMidMnum, 9000);  // the model's region is 5.5 to 12.5
+    rig.set(Key::CrSpanMnum, 6000);
+    rig.set(Key::ReadingsPerPoint, 1);
+    rig.torque.peak = 0;
+  }
+  int32_t dialMnum() const {
+    return static_cast<int32_t>(((at % kFull) + kFull) % kFull);
+  }
+  double turn(int64_t deltaMnum) {
+    at += deltaMnum;
+    return lock.turnTo(static_cast<double>(at) * 360.0 / kFull);
+  }
+  // Machine::deltaToNumber, in thousandths of a number.
+  void goTo(const ProcStep& st) {
+    int64_t d = ((st.mnum - dialMnum()) % kFull + kFull) % kFull;
+    if (st.dir < 0) {
+      d -= (d != 0 ? kFull : 0) + static_cast<int64_t>(st.turns) * kFull;
+    } else {
+      d -= (st.dir == 0 && d > kFull / 2) ? kFull : 0;
+      d += static_cast<int64_t>(st.turns) * kFull;
+    }
+    const double mnm = fabs(turn(d));
+    const auto counts = static_cast<int32_t>(lround(mnm * kCountsPerMnm));
+    rig.torque.peak = counts > rig.torque.peak ? counts : rig.torque.peak;
+    rig.proc.moveDone();
+  }
+  // The dial stops 1 number past the contact point, as a reading does.
+  void reading(const ProcStep& st) {
+    const double cp =
+        st.side == 0 ? lock.lowContactNum() : lock.highContactNum();
+    const double to = cp + (st.side == 0 ? -1.0 : 1.0);
+    (void)turn(static_cast<int64_t>(lround(to * 1000)) - dialMnum());
+    rig.proc.readingDone(
+        {true, true, "ok", static_cast<int32_t>(lround(cp * 3600)), ++seq});
+  }
+  void watch(const ProcStep& st) {
+    const int64_t travel = st.travelMnum < 0 ? -st.travelMnum : st.travelMnum;
+    for (int64_t moved = 0; moved < travel; moved += 25) {
+      const double mnm = turn(st.travelMnum < 0 ? -25 : 25);
+      watchPeakMnm = fmax(watchPeakMnm, fabs(mnm));
+      safecracker::Sample s{};
+      s.seq = ++seq;
+      s.raw = kTare + static_cast<int32_t>(lround(mnm * kCountsPerMnm));
+      s.angleMdeg = static_cast<int32_t>(at * 360 / 100);
+      if (rig.proc.watchSample(s)) {
+        break;
+      }
+    }
+    rig.proc.watchDone(seq);
+  }
+  // Runs the procedure to its end. False: it held, or did not end.
+  bool run() {
+    for (int i = 0; i < 2000; ++i) {
+      const ProcStep st = rig.proc.step();
+      switch (st.kind) {
+        case ProcStep::Kind::GoToNumber:
+          goTo(st);
+          break;
+        case ProcStep::Kind::Reading:
+          reading(st);
+          break;
+        case ProcStep::Kind::Watch:
+          watch(st);
+          break;
+        case ProcStep::Kind::Hold:
+          return false;
+        case ProcStep::Kind::Complete:
+          return true;
+      }
+    }
+    return false;
+  }
+  int trials() const {
+    int n = 0;
+    for (const std::string& line : rig.link.lines) {
+      n += line.find(R"("code":"trial")") != std::string::npos ? 1 : 0;
+    }
+    return n;
+  }
+
+  sim::LockModel lock;
+  ProcRig rig;
+  int64_t at = 0;  // the dial's travel so far, in thousandths of a number
+  uint32_t seq = 0;
+  double watchPeakMnm = 0;
+};
+
+TEST(WheelPack, AWrongTrialCombinationPassesAndTheRightOneOpens) {
+  // The model's lock: 35-80-53, running torque 150 mN.m with three wheels
+  // carried, so the stop level is 225 mN.m.
+  Bench b;
+  b.rig.trial(10000, 20000, 30000);
+  b.rig.trial(35000, 80000, 53000);
+  b.rig.proc.start();
+  ASSERT_TRUE(b.run());
+  EXPECT_TRUE(b.rig.proc.opened());
+  EXPECT_TRUE(b.lock.gatesAligned());
+  EXPECT_EQ(b.trials(), 2);
+  EXPECT_TRUE(b.rig.sent(R"("n":[10,20,30],"opened":false})"));
+  EXPECT_TRUE(b.rig.sent(R"("n":[35,80,53],"opened":true,"stop":)"));
+  // The bolt's travel is 20 degrees past the contact point at 7.67: the
+  // hard stop is at 2.1. The turn ended there, below the torque limit.
+  EXPECT_NEAR(b.lock.dialNum(), 2.1, 0.5);
+  EXPECT_GE(b.watchPeakMnm, 225.0);
+  EXPECT_LT(b.watchPeakMnm, 300.0);
+}
+
+TEST(WheelPack, TrialCombinationsThatAllFailLeadIntoTheContactRegion) {
+  Bench b;
+  b.rig.trial(10000, 20000, 30000);
+  b.rig.proc.start();
+  ASSERT_TRUE(b.run());
+  EXPECT_FALSE(b.rig.proc.opened());
+  // The wrong combination climbed out of the cam gate far below the level.
+  EXPECT_LT(b.watchPeakMnm, 40.0);
+  EXPECT_TRUE(b.rig.sent(R"("code":"position","s":)"));
+  EXPECT_TRUE(b.rig.sent(R"("left":5.5,"right":12.5)"));
+  // The readings moved no wheel: all three still sit opposite the region.
+  for (int k = 1; k <= 3; ++k) {
+    EXPECT_NEAR(b.lock.wheelNum(k), 59.0, 1e-6) << "wheel " << k;
+  }
+}
+
+TEST(WheelPack, TheLastNumberIsFoundWithTheOtherTwoKnown) {
+  // Phase 8: 35-80-x with x at every 2.5. 52.5 is within the model's
+  // dialing tolerance of the gate at 53, and is the 22nd number tried.
+  Bench b;
+  b.rig.proc.start();
+  b.rig.proc.know(1, 35000);
+  b.rig.proc.know(2, 80000);
+  ASSERT_TRUE(b.run());
+  EXPECT_TRUE(b.rig.proc.opened());
+  EXPECT_EQ(b.trials(), 22);
+  EXPECT_TRUE(b.rig.sent(R"("ph":8,"n":[35,80,0],"opened":false})"));
+  EXPECT_TRUE(b.rig.sent(R"("ph":8,"n":[35,80,52.5],"opened":true)"));
+  EXPECT_LT(b.watchPeakMnm, 300.0);
+}
+
+TEST(WheelPack, TheLastNumberCanBelongToAnyWheel) {
+  Bench b;
+  b.rig.proc.start();
+  b.rig.proc.know(1, 35000);
+  b.rig.proc.know(3, 53000);
+  ASSERT_TRUE(b.run());
+  EXPECT_TRUE(b.rig.proc.opened());
+  EXPECT_TRUE(b.rig.sent(R"("n":[35,80,53],"opened":true)"));
+}
+
+TEST(WheelPack, AllFortyLastNumbersAreTriedWhenNoneOpens) {
+  Bench b;
+  b.rig.proc.start();
+  b.rig.proc.know(1, 36000);
+  b.rig.proc.know(2, 20000);  // not this lock's second number
+  ASSERT_TRUE(b.run());
+  EXPECT_FALSE(b.rig.proc.opened());
+  EXPECT_EQ(b.trials(), safecracker::kLastNumberTrials);
+  EXPECT_TRUE(b.rig.sent(R"("n":[36,20,97.5],"opened":false})"));
+}
+
+TEST(WheelPack, AFourWheelLockOpensWithTheFourWheelSequence) {
+  // S&G's four-wheel instructions: right five times, left four, right
+  // three, left two, then right to the stop.
+  sim::LockModelParams p;
+  p.wheelCount = 4;
+  p.wheels[0] = {20.0, 5.0, 40.0, 0.0};
+  p.wheels[1] = {60.0, 5.5, 40.0, 0.0};
+  p.wheels[2] = {85.0, 6.0, 40.0, 0.0};
+  p.wheels[3] = {35.0, 6.5, 40.0, 0.0};
+  Bench b(p);
+  b.rig.set(Key::Wheels, 4);
+  const int32_t n[4] = {20000, 60000, 85000, 35000};
+  ASSERT_TRUE(b.rig.proc.addTrial(n, 4));
+  b.rig.proc.start();
+  ASSERT_TRUE(b.run());
+  EXPECT_TRUE(b.rig.proc.opened());
+  EXPECT_LT(b.watchPeakMnm, 300.0);
+}
+
+TEST(WheelPack, ALockThatOpensTowardHigherNumbersOpensToo) {
+  sim::LockModelParams p;
+  p.openDir = 1;
+  Bench b(p);
+  b.rig.set(Key::OpenUp, 1);
+  b.rig.trial(35000, 80000, 53000);
+  b.rig.proc.start();
+  ASSERT_TRUE(b.run());
+  EXPECT_TRUE(b.rig.proc.opened());
+  // 20 degrees past the high contact point at 8.17.
+  EXPECT_NEAR(b.lock.dialNum(), 13.7, 0.5);
 }
 
 }  // namespace

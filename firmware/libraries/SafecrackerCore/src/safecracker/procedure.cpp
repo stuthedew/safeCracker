@@ -25,55 +25,317 @@ int32_t median(const int32_t* v, int n) {
       (static_cast<int64_t>(sorted[n / 2 - 1]) + sorted[n / 2]) / 2);
 }
 
+ProcStep goTo(const DialMove& m) {
+  ProcStep st{};
+  st.kind = ProcStep::Kind::GoToNumber;
+  st.mnum = m.mnum;
+  st.dir = m.dir;
+  st.turns = m.turns;
+  return st;
+}
+
 }  // namespace
 
 Procedure::Procedure(const Settings& settings, Reporter& out,
-                     const DialUnits& units)
-    : settings_(settings), out_(out), units_(units) {}
+                     const DialUnits& units, const TorqueLevels& torque)
+    : settings_(settings), out_(out), units_(units), torque_(torque) {}
+
+bool Procedure::addTrial(const int32_t* mnum, int count) {
+  SAFECRACKER_ASSERT(mnum != nullptr);
+  if (trialCount_ >= kMaxTrials || count < kMinWheels ||
+      count > kMaxCombination) {
+    return false;
+  }
+  for (int i = 0; i < count; ++i) {
+    trials_[trialCount_][i] = mnum[i];
+  }
+  trialLen_[trialCount_] = static_cast<int8_t>(count);
+  ++trialCount_;
+  return true;
+}
+
+// What the settings table cannot check by itself: a value that depends on
+// another setting. The reasons follow the state machine's: `over_limit:` and
+// the setting's name for a speed above the maximum dial speed.
+const char* Procedure::startRefusal() const {
+  const int32_t grad = settings_.get(Key::Graduations);
+  const int64_t full = static_cast<int64_t>(grad) * 1000;
+  for (int t = 0; t < trialCount_; ++t) {
+    // One number for each wheel (Blaze 2004 p. 15).
+    if (trialLen_[t] != settings_.get(Key::Wheels)) {
+      return "trial_wheels";
+    }
+    for (int i = 0; i < trialLen_[t]; ++i) {
+      if (trials_[t][i] < 0 || trials_[t][i] >= full) {
+        return "trial_out_of_range";
+      }
+    }
+  }
+  // 0.001 number/s over the graduations is 0.001 rev/s.
+  if (settings_.isSet(Key::FinalMnps) &&
+      settings_.get(Key::FinalMnps) >
+          static_cast<int64_t>(settings_.get(Key::MaxSpeedMrps)) * grad) {
+    return "over_limit:fin_mnps";
+  }
+  return nullptr;
+}
+
+DialSequence Procedure::sequence() const {
+  return DialSequence(settings_.get(Key::Wheels),
+                      settings_.get(Key::OpenUp) != 0 ? 1 : -1,
+                      settings_.get(Key::Graduations) * 1000);
+}
+
+int32_t Procedure::middle(const DialSequence& seq) const {
+  return seq.wrap(settings_.get(Key::CrMidMnum));
+}
 
 void Procedure::start() {
-  atMid_ = false;
-  done_ = false;
+  opened_ = false;
   hold_ = nullptr;
-  side_ = 0;
-  index_ = 0;
-  repeats_ = 0;
+  regionKnown_ = false;
+  for (int i = 0; i < kMaxCombination; ++i) {
+    isKnown_[i] = false;
+  }
+  enter(trialCount_ > 0 ? Phase::Trials : Phase::ContactRegion);
 }
 
 void Procedure::resume() {
-  atMid_ = false;
   hold_ = nullptr;
+  if (phase_ == Phase::Trials || phase_ == Phase::LastNumber) {
+    // Where the wheels stand after a stop in the middle of a move is not
+    // known for sure, so the combination is dialed again from its Reset.
+    stage_ = 0;
+  } else if (phase_ == Phase::ContactRegion) {
+    if (!entered_) {
+      parked_ = false;
+    }
+    atMid_ = false;
+  }
 }
 
-// Each reading starts from the middle of the contact region and turns toward
-// one side of it.
+void Procedure::enter(Phase p) {
+  phase_ = p;
+  if (p == Phase::Trials || p == Phase::LastNumber) {
+    trialIndex_ = 0;
+    beginTrial();
+  } else if (p == Phase::ContactRegion) {
+    parked_ = false;
+    entered_ = false;
+    atMid_ = false;
+    side_ = 0;
+    index_ = 0;
+    repeats_ = 0;
+  }
+}
+
+int Procedure::trialsInPhase() const {
+  return phase_ == Phase::Trials ? trialCount_ : kLastNumberTrials;
+}
+
+// Works out the moves of the trial combination `trialIndex_` of the phase.
+void Procedure::beginTrial() {
+  SAFECRACKER_ASSERT(phase_ == Phase::Trials || phase_ == Phase::LastNumber);
+  SAFECRACKER_ASSERT(trialIndex_ >= 0 && trialIndex_ < trialsInPhase());
+  const DialSequence seq = sequence();
+  const int n = seq.wheels();
+  for (int i = 0; i < n; ++i) {
+    if (phase_ == Phase::Trials) {
+      combo_[i] = trials_[trialIndex_][i];
+    } else if (isKnown_[i]) {
+      combo_[i] = known_[i];
+    } else {
+      combo_[i] = static_cast<int32_t>(static_cast<int64_t>(trialIndex_) *
+                                       seq.fullMnum() / kLastNumberTrials);
+    }
+  }
+  seq.combination(combo_, moves_);
+  int32_t start = 0;
+  int32_t region = 0;
+  int32_t zone = 0;
+  watchZone(seq, start, region, zone);
+  plan_ = seq.finalTurn(combo_[n - 1], start, region, zone);
+  stage_ = 0;
+}
+
+// Where the watched part of a Final turn starts, how far into it the
+// contact region ends, and how long it is.
+//  - It starts the watch margin before the contact region: no hard stop can
+//    come earlier, because the bolt can only move once "the cam gate moves
+//    under the lever nose" (Blaze 2004 pp. 9-10; dial speeds document,
+//    stage 6).
+//  - While the lock profile holds no opening stop position it ends
+//    fin_past_mnum past the contact region (dialing-procedure.md, "Where the
+//    watch zone ends").
+//  - With one, it ends the watch margin past that position. The margin on
+//    this side has no source: it is the same length as on the other.
+// Before phase 2 has measured the contact points, the contact region is the
+// one the run settings give.
+void Procedure::watchZone(const DialSequence& seq, int32_t& startMnum,
+                          int32_t& regionMnum, int32_t& zoneMnum) const {
+  const int64_t mid = settings_.get(Key::CrMidMnum);
+  const int64_t span = settings_.get(Key::CrSpanMnum);
+  const int32_t low = regionKnown_ ? leftMnum_ : seq.wrap(mid - span);
+  const int32_t high = regionKnown_ ? rightMnum_ : seq.wrap(mid + span);
+  // The side of the region the dial comes to first, and the other one.
+  const int32_t first = seq.openDir() < 0 ? high : low;
+  const int32_t second = seq.openDir() < 0 ? low : high;
+  const int64_t margin = settings_.get(Key::FinalMarginMnum);
+  startMnum = seq.wrap(first - seq.openDir() * margin);
+  int64_t region = margin + seq.ahead(first, second);
+  int64_t zone = margin;
+  if (settings_.isSet(Key::OpenStopMnum)) {
+    zone += seq.ahead(first, seq.wrap(settings_.get(Key::OpenStopMnum)));
+    zone += margin;
+  } else {
+    zone += seq.ahead(first, second);
+    zone += settings_.get(Key::FinalPastMnum);
+  }
+  // Less than one turn: "It will not be a full revolution" (S&G).
+  if (zone >= seq.fullMnum()) {
+    zone = seq.fullMnum() - 1;
+  }
+  zoneMnum = zone < 1 ? 1 : static_cast<int32_t>(zone);
+  regionMnum = region > zoneMnum ? zoneMnum : static_cast<int32_t>(region);
+}
+
+ProcStep Procedure::trialStep() const {
+  const int n = settings_.get(Key::Wheels);
+  SAFECRACKER_ASSERT(stage_ >= 0 && stage_ <= n + 2);
+  if (stage_ < n) {
+    return goTo(moves_[stage_]);
+  }
+  if (stage_ == n + 1) {
+    return goTo(plan_.toStart);
+  }
+  ProcStep st{};
+  st.kind = ProcStep::Kind::Watch;
+  st.travelMnum = stage_ == n ? plan_.firstMnum : plan_.travelMnum;
+  // The watch speed is the measurement feed rate unless the lock profile
+  // sets one (dial speeds document, stage 6).
+  st.speedMnps = settings_.isSet(Key::FinalMnps) ? settings_.get(Key::FinalMnps)
+                                                 : settings_.get(Key::FeedMnps);
+  return st;
+}
+
+// Phase 2. Every wheel is parked opposite the contact region with a Reset
+// against the opening direction, so that the turn into the region and the
+// readings move no wheel (Blaze p. 28; dialing-procedure.md, "The four
+// moves"). Each reading then starts from the middle of the region and turns
+// toward one side of it.
+ProcStep Procedure::regionStep() const {
+  SAFECRACKER_ASSERT(side_ >= 0 && side_ <= 1);
+  const DialSequence seq = sequence();
+  const int32_t mid = middle(seq);
+  if (!parked_) {
+    return goTo(seq.park(seq.outOfTheWay(mid)));
+  }
+  if (!atMid_) {
+    // The first turn into the region goes the opening way. Later returns
+    // are shorter than the reading's travel and take the shorter way.
+    return goTo(entered_ ? DialMove{mid, 0, 0} : seq.toContactRegion(mid));
+  }
+  const int32_t span = settings_.get(Key::CrSpanMnum);
+  ProcStep st{};
+  st.kind = ProcStep::Kind::Reading;
+  st.side = side_;
+  st.travelMnum = side_ == 0 ? -span : span;
+  return st;
+}
+
 ProcStep Procedure::step() const {
-  SAFECRACKER_ASSERT(side_ >= 0 && side_ <= 2);
   ProcStep st{};
   if (hold_ != nullptr) {
     st.kind = ProcStep::Kind::Hold;
     st.why = hold_;
-  } else if (done_) {
-    st.kind = ProcStep::Kind::Complete;
-  } else if (!atMid_) {
-    st.kind = ProcStep::Kind::GoToNumber;
-    st.mnum = settings_.get(Key::CrMidMnum);
-  } else {
-    const int32_t span = settings_.get(Key::CrSpanMnum);
-    st.kind = ProcStep::Kind::Reading;
-    st.side = side_;
-    st.travelMnum = side_ == 0 ? -span : span;
+    return st;
   }
+  switch (phase_) {
+    case Phase::Trials:
+    case Phase::LastNumber:
+      return trialStep();
+    case Phase::ContactRegion:
+      return regionStep();
+    case Phase::Done:
+      break;
+  }
+  st.kind = ProcStep::Kind::Complete;
   return st;
 }
 
 void Procedure::moveDone() {
-  SAFECRACKER_ASSERT(!atMid_ && !done_ && hold_ == nullptr);
-  atMid_ = true;
+  SAFECRACKER_ASSERT(phase_ != Phase::Done && hold_ == nullptr);
+  if (phase_ == Phase::ContactRegion) {
+    SAFECRACKER_ASSERT(!atMid_);
+    if (!parked_) {
+      parked_ = true;
+    } else {
+      entered_ = true;
+      atMid_ = true;
+    }
+    return;
+  }
+  const int n = settings_.get(Key::Wheels);
+  SAFECRACKER_ASSERT(stage_ < n || stage_ == n + 1);
+  ++stage_;
+  if (stage_ == n && plan_.firstMnum == 0) {
+    ++stage_;  // the last number lies before the watch zone
+  }
+  if (stage_ == n || stage_ == n + 2) {
+    beginWatch();
+  }
+}
+
+// A watched part of the Final turn starts. It ends when the load is as far
+// from the reference tare value as the stop level (moves.h, FinalTurn).
+void Procedure::beginWatch() {
+  final_.begin(settings_.get(Key::LcRefTare),
+               FinalTurn::level(torque_.runningPeakCounts(),
+                                torque_.torqueLimitCounts()));
+}
+
+bool Procedure::watchSample(const Sample& s) { return final_.sample(s); }
+
+void Procedure::watchDone(uint32_t seq) {
+  const int n = settings_.get(Key::Wheels);
+  SAFECRACKER_ASSERT(phase_ == Phase::Trials || phase_ == Phase::LastNumber);
+  SAFECRACKER_ASSERT(stage_ == n || stage_ == n + 2);
+  // The turn ended at the hard stop of the retracted bolt, or at the end of
+  // the watch zone without one.
+  if (final_.stopped()) {
+    endTrial(true, seq);
+  } else if (stage_ == n && plan_.rapid) {
+    ++stage_;  // on to the start of the zone
+  } else {
+    endTrial(false, seq);
+  }
+}
+
+// Reports the trial combination, then ends the run, dials the next one or
+// goes on to the next phase.
+void Procedure::endTrial(bool opened, uint32_t seq) {
+  out_.trial(phase_ == Phase::Trials ? kPhaseTrials : kPhaseLastNumber, combo_,
+             settings_.get(Key::Wheels), opened,
+             opened ? units_.mdegToMnum(final_.stopMdeg()) : 0, seq);
+  if (opened) {
+    opened_ = true;
+    enter(Phase::Done);
+  } else if (++trialIndex_ < trialsInPhase()) {
+    beginTrial();
+  } else {
+    enter(phase_ == Phase::Trials ? Phase::ContactRegion : Phase::Done);
+  }
+}
+
+void Procedure::know(int k, int32_t mnum) {
+  SAFECRACKER_ASSERT(k >= 1 && k <= settings_.get(Key::Wheels));
+  isKnown_[k - 1] = true;
+  known_[k - 1] = sequence().wrap(mnum);
 }
 
 void Procedure::readingDone(const ReadingOutcome& o) {
   const int n = settings_.get(Key::ReadingsPerPoint);
+  SAFECRACKER_ASSERT(phase_ == Phase::ContactRegion && atMid_);
   SAFECRACKER_ASSERT(side_ == 0 || side_ == 1);
   SAFECRACKER_ASSERT(index_ >= 0 && index_ < kMaxReadings);
   SAFECRACKER_ASSERT(n >= 1 && n <= kMaxReadings);
@@ -98,13 +360,21 @@ void Procedure::readingDone(const ReadingOutcome& o) {
     index_ = 0;
     ++side_;
   }
-  if (side_ >= 2) {
-    // Keep the median of the readings on each side.
-    out_.position(settings_.get(Key::CrMidMnum),
-                  units_.mdegToMnum(median(cp_[0], n)),
-                  units_.mdegToMnum(median(cp_[1], n)), o.seq);
-    done_ = true;
+  if (side_ < 2) {
+    return;
   }
+  // Keep the median of the readings on each side.
+  leftMnum_ = units_.mdegToMnum(median(cp_[0], n));
+  rightMnum_ = units_.mdegToMnum(median(cp_[1], n));
+  regionKnown_ = true;
+  out_.position(middle(sequence()), leftMnum_, rightMnum_, o.seq);
+  // The last number is searched once every other number is known.
+  int known = 0;
+  for (int i = 0; i < settings_.get(Key::Wheels); ++i) {
+    known += isKnown_[i] ? 1 : 0;
+  }
+  enter(known == settings_.get(Key::Wheels) - 1 ? Phase::LastNumber
+                                                : Phase::Done);
 }
 
 }  // namespace safecracker
