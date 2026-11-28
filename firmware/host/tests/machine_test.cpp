@@ -200,6 +200,7 @@ TEST(Manual, JogStopsWhenTheButtonIsReleased) {
 // Speeds: two machine limits in the robot settings, and the speeds of the
 // lock profile in the run settings (dial speeds document, "Settings").
 struct SpeedRig : Rig {
+  using Rig::Rig;
   // Idle in Manual mode, with the settings of a run but no speeds.
   void toManualIdle() {
     toIdle();
@@ -279,6 +280,147 @@ TEST(Speeds, NotSetMeansMaxAndTheQuarterTurnRule) {
   JsonDocument d;
   ASSERT_TRUE(r.last("done", nullptr, d));
   EXPECT_STREQ(d["why"], "target");
+}
+
+// Torque-limited rapid speed (dial speeds document, "Torque-limited speed"):
+// with the rapid speed at "Max", each move at the rapid speed runs at the
+// fastest speed where the motor has twice the highest running torque logged
+// in the run. The simulated lock's free-running torque stands for that
+// running torque.
+struct TorqueRig : SpeedRig {
+  explicit TorqueRig(const sim::LockParams& p) : SpeedRig(p) {}
+  explicit TorqueRig(double dragMnm) : SpeedRig(lockWithDrag(dragMnm)) {}
+  static sim::LockParams lockWithDrag(double dragMnm) {
+    sim::LockParams p;
+    p.dragMnm = dragMnm;
+    p.slopeMnmPerDeg = 0.0;  // no contact rise on the way, so one torque
+    return p;
+  }
+  // Idle in Manual mode with the motor's rated current and a torque limit
+  // above the lock's running torque.
+  void toIdleAtRatedCurrent() {
+    toManualIdle();
+    ASSERT_TRUE(set("run_cur_ma", 1680));
+    ASSERT_TRUE(set("torque_lim_unm", 390000));
+    ASSERT_TRUE(set("feed_mnps", 1000));
+  }
+  int32_t eventValue(const char* code, const char* field) {
+    JsonDocument d;
+    return last("evt", code, d) ? d[field].as<int32_t>() : -1;
+  }
+  void gotoNumber(int n) {
+    ASSERT_TRUE(
+        cmd("\"op\":\"goto\",\"to\":" + std::to_string(n) + ",\"dir\":1"));
+    keepAlive(600);
+  }
+};
+
+// A running torque of 0.114 N.m allows 3.6 rev/s. The first move has no log
+// and runs at 2.4 rev/s; it is not sped up on the way. The next move takes
+// the new speed, and its acceleration follows by the quarter-turn rule.
+TEST(Speeds, MaxFollowsTheHighestRunningTorqueLogged) {
+  TorqueRig r(114.0);
+  r.toIdleAtRatedCurrent();
+  r.startAndGoto();
+  EXPECT_DOUBLE_EQ(r.w().stepper.speedSps(), 2.4 * 3200);
+  EXPECT_EQ(r.eventValue("rapid_limit", "mrps"), 3600);
+  EXPECT_EQ(r.count("evt", "rapid_slowed"), 0);
+  EXPECT_EQ(r.count("evt", "torque_margin"), 0);
+  r.keepAlive(1000);
+  r.gotoNumber(0);
+  EXPECT_DOUBLE_EQ(r.w().stepper.speedSps(), 3.6 * 3200);
+  EXPECT_DOUBLE_EQ(r.w().stepper.accelSps2(), 25.92 * 3200);
+  r.keepAlive(1000);
+  EXPECT_EQ(r.m().state(), State::Execute);
+  EXPECT_EQ(r.count("evt", "rapid_limit"), 1);
+}
+
+// A light lock would allow 6.7 rev/s, so the maximum dial speed decides.
+TEST(Speeds, MaxOnALightLockIsTheMaximumDialSpeed) {
+  TorqueRig r(20.0);
+  r.toIdleAtRatedCurrent();
+  ASSERT_TRUE(r.set("max_speed_mrps", 3000));
+  r.startAndGoto();
+  EXPECT_EQ(r.eventValue("rapid_limit", "mrps"), 3000);
+  r.keepAlive(1000);
+  r.gotoNumber(0);
+  EXPECT_DOUBLE_EQ(r.w().stepper.speedSps(), 3.0 * 3200);
+}
+
+// A lock heavier than the specification allows: twice its running torque
+// of 0.2 N.m needs 1.82 A, more than the run current. The move slows down
+// on the way to the speed at which the motor still gets its whole run
+// current, the host is told once, and the move still reaches its target
+// inside its motion timeout.
+TEST(Speeds, AHeavyLockSlowsTheMoveDownAndWarns) {
+  TorqueRig r(200.0);
+  r.toIdleAtRatedCurrent();
+  r.startAndGoto();
+  EXPECT_DOUBLE_EQ(r.w().stepper.speedSps(), 2.1 * 3200);
+  EXPECT_EQ(r.eventValue("rapid_limit", "mrps"), 2100);
+  EXPECT_EQ(r.eventValue("rapid_slowed", "mrps"), 2100);
+  EXPECT_EQ(r.eventValue("torque_margin", "need_ma"), 1817);
+  r.keepAlive(1500);
+  EXPECT_EQ(r.m().state(), State::Execute);
+  JsonDocument d;
+  ASSERT_TRUE(r.last("done", nullptr, d));
+  EXPECT_STREQ(d["why"], "target");
+  r.gotoNumber(0);
+  r.keepAlive(1500);
+  EXPECT_EQ(r.count("evt", "torque_margin"), 1);
+  EXPECT_EQ(r.count("evt", "rapid_slowed"), 1);
+}
+
+// A reading presses on the contact point on purpose, so its torque is not
+// running torque. This lock's contact rise is steep: counted, the reading's
+// 40 mN.m would lower the rapid speed from 3.6 to 2.7 rev/s. The moves at
+// the rapid speed turn the other way and do not meet the contact rise.
+TEST(Speeds, AReadingDoesNotCountAsRunningTorque) {
+  sim::LockParams p = TorqueRig::lockWithDrag(114.0);
+  p.slopeMnmPerDeg = 10.0;
+  TorqueRig r(p);
+  r.toIdleAtRatedCurrent();
+  ASSERT_TRUE(r.cmd("\"op\":\"start\"")) << r.lastWhy;
+  ASSERT_TRUE(r.w().runUntil(State::Execute, 3000));
+  ASSERT_TRUE(r.cmd("\"op\":\"dial\",\"n\":0"));
+  ASSERT_TRUE(r.cmd("\"op\":\"goto\",\"to\":15,\"dir\":-1"));
+  r.keepAlive(2500);
+  ASSERT_EQ(r.eventValue("rapid_limit", "mrps"), 3600);
+  ASSERT_TRUE(r.cmd("\"op\":\"read\",\"to\":25,\"dir\":1,\"stop_mNm\":40"));
+  r.keepAlive(8000);
+  JsonDocument d;
+  ASSERT_TRUE(r.last("done", nullptr, d));
+  EXPECT_STREQ(d["why"], "torque_stop");
+  ASSERT_TRUE(r.cmd("\"op\":\"goto\",\"to\":12,\"dir\":-1"));
+  r.keepAlive(2000);
+  EXPECT_EQ(r.count("evt", "rapid_limit"), 1);
+}
+
+// A rapid speed set in the lock profile is used as it is.
+TEST(Speeds, ASetRapidSpeedIsNotTorqueLimited) {
+  TorqueRig r(200.0);
+  r.toIdleAtRatedCurrent();
+  ASSERT_TRUE(r.set("rapid_mrps", 2400));
+  r.startAndGoto();
+  EXPECT_DOUBLE_EQ(r.w().stepper.speedSps(), 2.4 * 3200);
+  EXPECT_EQ(r.count("evt", "rapid_limit"), 0);
+  EXPECT_EQ(r.count("evt", "torque_margin"), 0);
+}
+
+// The log belongs to the run: the next run starts again at 2.4 rev/s.
+TEST(Speeds, ANewRunForgetsTheRunningTorque) {
+  TorqueRig r(114.0);
+  r.toIdleAtRatedCurrent();
+  r.startAndGoto();
+  r.keepAlive(1000);
+  ASSERT_EQ(r.eventValue("rapid_limit", "mrps"), 3600);
+  ASSERT_TRUE(r.cmd("\"op\":\"stop\""));
+  ASSERT_TRUE(r.w().runUntil(State::Stopped, 2000));
+  ASSERT_TRUE(r.cmd("\"op\":\"reset\""));
+  ASSERT_TRUE(r.w().runUntil(State::Idle, 2000));
+  r.startAndGoto();
+  EXPECT_DOUBLE_EQ(r.w().stepper.speedSps(), 2.4 * 3200);
+  EXPECT_EQ(r.count("evt", "rapid_limit"), 2);
 }
 
 TEST(Speeds, MaxIsNeverAboveTheMachineLimits) {

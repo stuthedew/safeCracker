@@ -157,6 +157,16 @@ int32_t Machine::unmToCounts(int64_t unm) const {
   return c > INT32_MAX ? INT32_MAX : static_cast<int32_t>(c);
 }
 
+int32_t Machine::countsToUnm(int64_t counts) const {
+  SAFECRACKER_ASSERT(counts >= 0);
+  const int64_t perMnm = settings_.get(Key::LcCountsPerMnm);
+  if (perMnm <= 0) {
+    return 0;  // the calibration factor is not set
+  }
+  const int64_t unm = counts * 1000 / perMnm;
+  return unm > INT32_MAX ? INT32_MAX : static_cast<int32_t>(unm);
+}
+
 // -------------------------------------------------------- state machine
 
 void Machine::enter(State s) {
@@ -365,6 +375,7 @@ Status Machine::beginMove(MoveKind kind, uint32_t id, int32_t deltaMdeg,
   move_.id = id;
   move_.s0 = d_.sampler.nextSeq();
   move_.startMdeg = d_.sampler.angleMdeg();
+  move_.endSteps = d_.stepper.pulsePosition() + steps;
   move_.dir = dir;
   move_.speedMHz = speedMHz;
   // Every reversal starts at the measurement feed rate, and its first degree
@@ -584,6 +595,10 @@ void Machine::tickStarting() {
     }
     tareSum_ = 0;
     tareN_ = 0;
+    // A new run has logged no running torque yet.
+    runTorqueUnm_ = 0;
+    torqueRapidMrps_ = 0;
+    marginWarned_ = false;
     step_ = 1;
     return;
   }
@@ -876,6 +891,76 @@ void Machine::onSample(const Sample& s) {
       (s.flags & (kFlagUnpaired | kFlagNotForFit)) == 0) {
     readingSample(s);
   }
+  if (move_.kind == MoveKind::Goto && s.seq >= move_.s0 &&
+      !settings_.isSet(Key::RapidMrps)) {
+    runningTorqueSample(s);
+  }
+}
+
+// One sample of a move at the rapid speed, when the lock profile leaves that
+// speed at "Max". The rapid speed is then the fastest speed at which the
+// motor still has kTorqueSafetyFactor times the highest running torque
+// logged in the run (dial speeds document, "Torque-limited speed").
+//  - Highest, not mean: Atlas Copco's prevailing torque monitor takes "the
+//    mean or peak torque value" over its window (ToolsTalk 2, "PrT -
+//    Prevailing Torque"), and the peak is the safe one of the two here.
+//  - Every sample of the move counts, its speeding up and slowing down too:
+//    "The required torque is calculated by multiplying the sum of load
+//    torque and acceleration torque by the safety factor" (Oriental Motor,
+//    motor sizing calculations). The load cell reads that sum.
+//  - A reading is left out: it presses on the contact point on purpose.
+void Machine::runningTorqueSample(const Sample& s) {
+  SAFECRACKER_ASSERT(move_.kind == MoveKind::Goto);
+  const int32_t unm = countsToUnm(iabs(static_cast<int64_t>(s.raw) - runTare_));
+  if (unm <= runTorqueUnm_) {
+    return;
+  }
+  runTorqueUnm_ = unm;
+  const SpeedForTorque f =
+      fastestSpeedForTorque(cfg_.motor, settings_.get(Key::RunCurrentMa),
+                            static_cast<int64_t>(kTorqueSafetyFactor) * unm);
+  if (!f.reached && !marginWarned_) {
+    // The run current cannot give the safety factor at any speed. The robot
+    // goes on at the fastest speed that still gets the whole run current;
+    // a stall would show as a following error.
+    marginWarned_ = true;
+    out_.eventValue("torque_margin", s.seq, "need_ma", f.neededMa);
+  }
+  const int32_t max = settings_.get(Key::MaxSpeedMrps);
+  int32_t mrps =
+      (f.mrps + kRapidStepMrps / 2) / kRapidStepMrps * kRapidStepMrps;
+  mrps = mrps < kRapidStepMrps ? kRapidStepMrps : mrps;
+  mrps = mrps > max ? max : mrps;
+  if (mrps == torqueRapidMrps_) {
+    return;
+  }
+  torqueRapidMrps_ = mrps;
+  out_.eventValue("rapid_limit", s.seq, "mrps", mrps);
+  slowRapidMove();
+}
+
+// The running torque rose during a move at the rapid speed, and the speed it
+// allows is now below the speed of the move: the move slows down to it. A
+// move never speeds up on the way; the next move takes the new speed.
+void Machine::slowRapidMove() {
+  SAFECRACKER_ASSERT(move_.kind == MoveKind::Goto);
+  const uint32_t mHz = rapidMHz();
+  if (mHz >= move_.speedMHz) {
+    return;
+  }
+  move_.speedMHz = mHz;
+  if (!move_.slowStart) {  // still in the reversal zone: applied at its end
+    const Status st = d_.stepper.setSpeedInMilliHz(mHz);
+    if (st != Status::Ok && st != Status::Latched) {
+      fail(Fault::DriverComm);
+      return;
+    }
+  }
+  // The rest of the move takes longer, so its motion timeout moves with it.
+  move_.deadlineUs = moveDeadline(
+      d_.clock.nowUs(), move_.endSteps - d_.stepper.pulsePosition(),
+      feedMHz(settings_.get(Key::FeedMnps)), accelSps2());
+  out_.eventValue("rapid_slowed", lastSeq_, "mrps", torqueRapidMrps_);
 }
 
 // One sample of a reading, past the reversal zone. It goes to the fit. The
@@ -1145,11 +1230,17 @@ uint32_t Machine::maxSpeedMHz() const {
 // The rapid speed of the lock profile. Not set is "Max": the machine's
 // maximum, as a CNC controller's rapid rate is its maximum rate and not a
 // value in the program (Grbl: "This max rate setting also sets the G0 seek
-// rates"). The torque limit of the dial speeds document lowers it.
+// rates"). The motor's torque sets it below that maximum: 2.4 rev/s until
+// the run has logged a running torque, then the speed that torque allows
+// (runningTorqueSample).
 uint32_t Machine::rapidMHz() const {
   const int32_t max = settings_.get(Key::MaxSpeedMrps);
-  int32_t mrps = settings_.isSet(Key::RapidMrps) ? settings_.get(Key::RapidMrps)
-                                                 : kRapidBeforeTorqueLogMrps;
+  int32_t mrps = kRapidBeforeTorqueLogMrps;
+  if (settings_.isSet(Key::RapidMrps)) {
+    mrps = settings_.get(Key::RapidMrps);
+  } else if (torqueRapidMrps_ > 0) {
+    mrps = torqueRapidMrps_;
+  }
   mrps = mrps > max ? max : mrps;
   SAFECRACKER_ASSERT(mrps >= 1);  // both settings have a minimum of 1
   const int64_t mHz = static_cast<int64_t>(mrps) * cfg_.stepsPerRev;
