@@ -60,7 +60,7 @@ named by local date and time. Its `datapackage.json` describes each file
 | `meta.json` | The robot's `hello`, the link, the dashboard version |
 | `samples.csv` | Every sample: number, robot time, motor steps, angle (degrees), load cell counts, flags |
 | `events.csv` | Every event |
-| `readings.csv` | Every reading: its first and last sample, the robot's fit and contact point, the laptop's fit and contact point |
+| `readings.csv` | Every reading: its first and last sample, the robot's fit, contact point and angle, the sample that reached the stop rise, the line and slope check values, the laptop's fit and contact point |
 | `contacts.csv` | Left and right contact points and width at each position of a run |
 | `labels.csv` | Labels given on the Readings screen (real contact, false contact, unclear) and notes |
 
@@ -72,7 +72,7 @@ named by local date and time. Its `datapackage.json` describes each file
 | Header: state, faults, Start, Pause, Resume, Reset, Clear fault, Stop | Trial combination editor |
 | Manual mode: dial position and Set zero, hold-to-run jog, Go to, one reading | Runs page, replay and reject-rate drift |
 | Automatic run (wheel count, contact region, Mapping, Narrowing) with its holds | Result screen |
-| Readings: plot of each reading with the laptop fit, live trace, labels | Wi-Fi setup and firmware update dialogs |
+| Readings: plot of each reading with the robot's two lines and the laptop fit, the stop-rise sample, the confirmation travel and both false-contact checks against their limits; live trace; labels | Wi-Fi setup and firmware update dialogs |
 | Contact point graph by position | Resume and copying a run |
 | Settings table; TMC2209 registers read as Klipper's [`DUMP_TMC`](https://www.klipper3d.org/G-Codes.html#dump_tmc) lists them | Phone layout |
 | Console of every line (pings and samples hidden unless asked) | |

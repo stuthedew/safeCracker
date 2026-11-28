@@ -9,7 +9,6 @@ import asyncio
 import bisect
 import contextlib
 import itertools
-import statistics
 import time
 from collections import deque
 from collections.abc import Callable
@@ -42,9 +41,9 @@ class Reading:
     laptop: dict | None = None  # analysis.fit_reading() result
     label: str | None = None
     note: str = ""
-    span_found: bool = False  # True when s0 was found from the step counts
-    loc: bool = False  # locating reading: left out of the position's median (PR #94)
-    bo: float | None = None  # free-running line of the position, degrees (PR #94)
+    loc: bool = False  # locating reading: left out of the position's median
+    bo: float | None = None  # free-running line of the position, degrees
+    detail: dict | None = None  # the robot's `fit` event for a reading of a run
     recorded: bool = False  # written to readings.csv
     t: float = field(default_factory=time.time)
 
@@ -68,6 +67,7 @@ class Robot:
         self._runner: asyncio.Task | None = None
         self._jog: asyncio.Task | None = None
         self._background: set[asyncio.Task] = set()
+        self._pending: Reading | None = None  # a run's reading waiting for its `fit` event
         self._hello = asyncio.Event()
         self.on_reading: list[Callable[[Reading], None]] = []
         self.on_position: list[Callable[[dict, list[Reading]], None]] = []
@@ -139,6 +139,7 @@ class Robot:
 
     async def _close_link(self) -> None:
         was = self.connected
+        self._flush_pending()
         self.connected = False
         for t in self._tasks:
             t.cancel()
@@ -256,6 +257,8 @@ class Robot:
 
     def _handle(self, m: dict) -> None:
         t = m["t"]
+        if self._pending is not None and not (t == "evt" and m.get("code") == "fit"):
+            self._flush_pending()
         if t == "d":
             self._sample(m)
         elif t == "pong":
@@ -335,12 +338,15 @@ class Robot:
         elif code == "wifi":
             self.wifi = m
         elif code == "reading":
-            s1 = m["s"]
-            found = "s0" not in m  # until the event carries its first sample
-            s0 = self._reading_start(s1) if found else m["s0"]
-            self._add_reading(Reading(len(self.readings) + 1, "run", m["side"], s0, s1,
-                                      robot_fit=m["fit"], robot_cp=m.get("cp"), i=m.get("i"),
-                                      span_found=found, loc=bool(m.get("loc")), bo=m.get("bo")))
+            # Held back until its `fit` event, which comes next when the load
+            # rose; any other line hands it on without one (_handle).
+            self._pending = Reading(len(self.readings) + 1, "run", m["side"], m["s0"], m["s"],
+                                    robot_fit=m["fit"], robot_cp=m.get("cp"), i=m.get("i"),
+                                    loc=bool(m.get("loc")), bo=m.get("bo"))
+        elif code == "fit":
+            if self._pending is not None and self._pending.s1 == m["s"]:
+                self._pending.detail = m
+                self._flush_pending()
         elif code == "position":
             self.positions.append(m)
             if self.recorder:
@@ -372,46 +378,15 @@ class Robot:
         self.trials.clear()
         self._note("run_start")
 
+    def _flush_pending(self) -> None:
+        r, self._pending = self._pending, None
+        if r is not None:
+            self._add_reading(r)
+
     def _add_reading(self, r: Reading) -> None:
         self.readings.append(r)
         for fn in list(self.on_reading):
             fn(r)
-
-    def _reading_start(self, s_end: int) -> int:
-        """First sample of a run's reading, found from the step counts.
-
-        The `reading` event has no start sample yet (asked of the dialing
-        thread). Walks back from the end while the motor turns the same way
-        at no more than 1.6 times the reading's own speed, the measurement
-        feed rate; the rapid move before it is faster, and a back-off turns
-        the other way.
-        """
-        rows = self.samples
-        end = bisect.bisect_right(rows, (s_end, float("inf"))) - 1
-        if end < 1:
-            return s_end
-        w = 8  # 100 ms windows: at the feed rate a step comes only every few samples
-        i, lo = end, max(w, end - 160)
-        while i > lo and rows[i][2] == rows[i - 1][2]:  # the stopped tail
-            i -= 1
-        last = i
-        if last - 3 * w < w:
-            return rows[max(0, last - w)][0]
-        direction = 1 if rows[last][2] >= rows[last - w][2] else -1
-        speeds = [abs(rows[k][2] - rows[k - w][2]) for k in range(last - 3 * w, last + 1)]
-        ref = max(statistics.median(speeds), 1)
-        k, still = last, 0
-        while k - w > 0 and last - k < 80 * 120:
-            v = (rows[k][2] - rows[k - w][2]) * direction
-            if v < 0 or v > 1.6 * ref + 1:
-                break
-            still = still + 1 if rows[k][2] == rows[k - 1][2] else 0
-            if still > 2 * w:
-                break
-            if rows[k][0] - rows[k - 1][0] != 1:
-                break  # a gap in the samples kept here
-            k -= 1
-        return rows[k][0]
 
     def _note(self, what: str, **info) -> None:
         msg = {"note": what, **info}

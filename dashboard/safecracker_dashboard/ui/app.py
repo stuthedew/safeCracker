@@ -36,6 +36,12 @@ RUN_SETTINGS = [
     ("rd_bo_lo_mdeg", "Free-running line, short", "°", 1000),
     ("rd_bo_hi_mdeg", "Free-running line, long", "°", 1000),
     ("rd_bo_cycle", "Take short, set, long in turn by position (1 yes, 0 no)", "", 1),
+    ("rd_confirm_mdeg", "Confirmation travel past the stop rise (0: none)", "°", 1000),
+    ("rd_line_max", "Line check: largest RMS from the rising line, in tare noise (0: off)", "", 1000),
+    ("rd_slope_lo", "Slope check: lowest rising slope over the side's earlier one", "", 1000),
+    ("rd_slope_hi", "Slope check: highest rising slope over the side's earlier one (0: off)", "", 1000),
+    ("rd_slope_min", "Slope check, first reading of a side: lowest rising slope", "µN·m/°", 1),
+    ("rd_slope_max", "Slope check, first reading of a side: highest rising slope", "µN·m/°", 1),
     ("feed_mnps", "Measurement feed rate", "numbers/s", 1000),
     ("rapid_mrps", "Rapid speed (not set: Max)", "rev/s", 1000),
     ("accel_mrps2", "Acceleration (not set: ¼-turn rule)", "rev/s²", 1000),
@@ -308,6 +314,7 @@ class Dashboard:
                                                 ).classes("sc-sub sc-hidden")
                     self.reading_title = ui.label("").classes("sc-sub")
                     self.reading_chart = self.chart("420px")
+                    self.fit_facts = ui.html("", sanitize=False)
                     with ui.element("div").classes("sc-row"):
                         for key, n in (("real", 1), ("false", 2), ("unclear", 3)):
                             ix.Button(f"{LABEL_WORDS[key]} ({n})", lambda k=key: self.label(k), "secondary")
@@ -340,6 +347,47 @@ class Dashboard:
         self.frozen = not self.frozen
         self.freeze_b.text("Unfreeze" if self.frozen else "Freeze")
         self.frozen_note.classes(remove="sc-hidden") if self.frozen else self.frozen_note.classes(add="sc-hidden")
+
+    def fit_table(self, sel: Reading | None) -> str:
+        """The robot's fit details and its two false-contact checks, each
+        with the limit it was held to (firmware/README.md, `fit` event)."""
+        d = (sel.detail if sel else None) or {}
+        if "trig" not in d:
+            return ""
+        r, per = self.r, self.r.setting("lc_cnt_per_mnm")
+        rows = []
+        if "x" in d:
+            unm = (lambda c: f" ({c / per * 1000:.0f} µN·m)") if per else (lambda c: "")
+            slope = (lambda c: f"{c / per * 1000:.0f} µN·m/°") if per else (lambda c: f"{c} counts/°")
+            rows.append(("Robot's fit", f"{d['nf']} samples free-running, {d['nr']} rising; "
+                                        f"RMS from the two lines {d['rs']} counts{unm(d['rs'])}"))
+            rows.append(("Slopes", f"free-running {slope(d['mf'])}, rising {slope(d['mr'])}"))
+        if "lc" in d:
+            lim = r.setting("rd_line_max")
+            verdict = ("check off" if not lim else
+                       "within the limit" if d["lc"] <= lim / 1000 else "over the limit")
+            rows.append(("Line check", f"{d['lc']:.3f} times the tare noise ({d['nz']} counts); "
+                                       f"limit {fmt(lim / 1000 if lim else None)}: {verdict}"))
+        if "sc" in d:
+            lo, hi = r.setting("rd_slope_lo"), r.setting("rd_slope_hi")
+            verdict = ("check off" if not hi else
+                       "inside the range" if lo / 1000 <= d["sc"] <= hi / 1000 else "outside the range")
+            rows.append(("Slope check", f"{d['sc']:.3f} of this side's earlier slope; range "
+                                        f"{fmt(lo / 1000 if lo else None)} to {fmt(hi / 1000 if hi else None)}: "
+                                        f"{verdict}"))
+        elif "x" in d:
+            lo, hi = r.setting("rd_slope_min"), r.setting("rd_slope_max")
+            if lo is None or hi is None or not per:
+                rows.append(("Slope check", "none: no earlier slope on this side, and the first-reading "
+                                            "range (rd_slope_min, rd_slope_max) is not set"))
+            else:
+                v = d["mr"] / per * 1000
+                rows.append(("Slope check", f"first reading of this side: rising slope {v:.0f} µN·m/°; range "
+                                            f"{lo} to {hi}: {'inside' if lo <= v <= hi else 'outside'} the range"))
+        if "x" not in d:
+            rows.append(("Robot's fit", "rejected: no contact point, so no lines"))
+        return ('<table class="sc-table">' + "".join(
+            f"<tr><td>{html.escape(k)}</td><td>{html.escape(v)}</td></tr>" for k, v in rows) + "</table>")
 
     def readings_table(self) -> str:
         f = self.filter.value
@@ -735,11 +783,12 @@ class Dashboard:
             if sel:
                 where = (f"{charts.PHASES.get(sel.phase, '')} position {fmt(sel.pos, 2)}, "
                          if sel.phase is not None else "")
+                fit = protocol.FIT_TEXT.get(sel.robot_fit, sel.robot_fit)
                 self.reading_title.set_text(
-                    f"Reading {sel.n}: {where}{sel.side or sel.source} side, robot fit {sel.robot_fit}, "
-                    f"robot {fmt(sel.robot_cp)}, laptop {fmt((sel.laptop or {}).get('cp'))}"
-                    + (" (start found from the step counts)" if sel.span_found else "")
+                    f"Reading {sel.n}: {where}{sel.side or sel.source} side{' (locating)' if sel.loc else ''}, "
+                    f"robot: {fit}, robot {fmt(sel.robot_cp)}, laptop {fmt((sel.laptop or {}).get('cp'))}"
                     + ("" if self.selected else ". Following the newest reading."))
+            self.fit_facts.set_content(self.fit_table(sel))
             self.set_chart(self.reading_chart, charts.reading_options(r, sel))
         if r.samples and self.changed("trace_r", r.samples[-1][0] // 4):
             self.set_chart(self.trace_r, charts.trace_options(r))

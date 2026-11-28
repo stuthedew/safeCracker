@@ -153,8 +153,16 @@ def test_a_whole_run_on_the_wheel_pack(simulator, tmp_path):
     assert gate and gate[-1]["n"] == 53
     run = [x for x in r.readings if x.source == "run"]
     assert run and all(x.phase in (2, 4, 5) for x in run)
+    # Every reading of this run rose by the stop rise, so each has its fit
+    # event, with the confirmation travel after the stop-rise sample.
+    assert all(x.detail and x.s0 < x.detail["trig"] < x.s1 and "x" in x.detail for x in run)
     diffs = [abs(x.laptop["cp"] - x.robot_cp) for x in run if x.laptop.get("cp") is not None and x.robot_cp]
     assert len(diffs) == len(run)
+    # The same comparison in degrees, against the robot's contact angle `x`:
+    # 0.036° and 0.216° are the 0.01 and 0.06 numbers below at 100 graduations.
+    angle = sorted(abs(x.laptop["bp_deg"] - x.detail["x"]) for x in run)
+    assert angle[len(angle) // 2] < 0.036, angle[len(angle) // 2]
+    assert angle[-1] < 0.216, angle[-1]
     # Two fitting methods on the same noisy samples: the robot's own and
     # piecewise-regression. Runs of this test gave medians of 0.005 numbers
     # and largest differences of 0.017 to 0.038; the limits are sanity checks.
