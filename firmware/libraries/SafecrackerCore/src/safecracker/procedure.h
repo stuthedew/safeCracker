@@ -59,15 +59,15 @@ class DialUnits {
   virtual int32_t mdegToMnum(int32_t mdeg) const = 0;
 };
 
-// Torque levels the state machine knows, as distances from the reference
-// tare value in load cell counts. The torque limit is measured from the same
-// value (sampler.h).
+// Torque in load cell counts, which only the state machine can convert.
 class TorqueLevels {
  public:
   virtual ~TorqueLevels() = default;
-  // The highest load of the run's moves at the rapid speed so far.
-  virtual int32_t runningPeakCounts() const = 0;
+  // The torque limit, as a distance from the reference tare value: the limit
+  // is measured from that value (sampler.h).
   virtual int32_t torqueLimitCounts() const = 0;
+  // A torque in micronewton metres, as load cell counts.
+  virtual int32_t unmToCounts(int64_t unm) const = 0;
 };
 
 // What the state machine does next.

@@ -164,9 +164,9 @@ void Procedure::beginTrial() {
 //    come earlier, because the bolt can only move once "the cam gate moves
 //    under the lever nose" (Blaze 2004 pp. 9-10; dial speeds document,
 //    stage 6).
-//  - While the lock profile holds no opening stop position it ends
-//    fin_past_mnum past the contact region (dialing-procedure.md, "Where the
-//    watch zone ends").
+//  - While the lock profile holds no opening stop position it is just under
+//    one turn long, or ends fin_past_mnum past the contact region when that
+//    is set (dialing-procedure.md, "Where the watch zone ends").
 //  - With one, it ends the watch margin past that position. The margin on
 //    this side has no source: it is the same length as on the other.
 // Before phase 2 has measured the contact points, the contact region is the
@@ -187,9 +187,11 @@ void Procedure::watchZone(const DialSequence& seq, int32_t& startMnum,
   if (settings_.isSet(Key::OpenStopMnum)) {
     zone += seq.ahead(first, seq.wrap(settings_.get(Key::OpenStopMnum)));
     zone += margin;
-  } else {
+  } else if (settings_.isSet(Key::FinalPastMnum)) {
     zone += seq.ahead(first, second);
     zone += settings_.get(Key::FinalPastMnum);
+  } else {
+    zone = seq.fullMnum();  // anywhere in the turn
   }
   // Less than one turn: "It will not be a full revolution" (S&G).
   if (zone >= seq.fullMnum()) {
@@ -286,12 +288,16 @@ void Procedure::moveDone() {
   }
 }
 
-// A watched part of the Final turn starts. It ends when the load is as far
-// from the reference tare value as the stop level (moves.h, FinalTurn).
+// A watched part of the Final turn starts. It ends when the load has risen
+// by the stop rise above that part's own baseline (moves.h, FinalTurn).
 void Procedure::beginWatch() {
-  final_.begin(settings_.get(Key::LcRefTare),
-               FinalTurn::level(torque_.runningPeakCounts(),
-                                torque_.torqueLimitCounts()));
+  int32_t rise = 0;  // not set: half the room below the torque limit
+  if (settings_.isSet(Key::FinalStopUnm)) {
+    rise = torque_.unmToCounts(settings_.get(Key::FinalStopUnm));
+    rise = rise < 1 ? 1 : rise;
+  }
+  final_.begin(rise, static_cast<int32_t>(settings_.get(Key::LcRefTare)),
+               torque_.torqueLimitCounts());
 }
 
 bool Procedure::watchSample(const Sample& s) { return final_.sample(s); }

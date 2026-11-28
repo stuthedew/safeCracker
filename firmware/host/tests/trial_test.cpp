@@ -23,14 +23,16 @@ sim::LockParams wheelPack() {
 
 // Idle in Production mode with the dial position set and the run settings
 // of the wheel-pack model: contact region 5.5 to 12.5.
-void toRunIdle(Rig& r) {
+void toRunIdle(Rig& r, bool shortZone = true) {
   r.toProductionIdle();
   ASSERT_TRUE(r.cmd("\"op\":\"set\",\"k\":\"cr_mid_mnum\",\"v\":9000"));
   ASSERT_TRUE(r.cmd("\"op\":\"set\",\"k\":\"cr_span_mnum\",\"v\":6000"));
   ASSERT_TRUE(r.cmd("\"op\":\"set\",\"k\":\"n_read\",\"v\":1"));
-  // A watch zone of 21 numbers, 16 down to 95, keeps the test short. The
-  // model's hard stop is at 2.1.
-  ASSERT_TRUE(r.cmd("\"op\":\"set\",\"k\":\"fin_past_mnum\",\"v\":8000"));
+  if (shortZone) {
+    // A watch zone of 21 numbers, 16 down to 95, keeps the test short. The
+    // model's hard stop is at 2.1.
+    ASSERT_TRUE(r.cmd("\"op\":\"set\",\"k\":\"fin_past_mnum\",\"v\":8000"));
+  }
 }
 
 // The highest load in a sample of the run, in mN.m from the tare value.
@@ -70,11 +72,12 @@ TEST(Trial, TheRunDialsTheListAndEndsAtTheHardStopOfTheRightCombination) {
   EXPECT_NEAR(d["stop"].as<double>(), 2.1, 0.5);
   EXPECT_TRUE(r.w().wheelPack->gatesAligned());
   EXPECT_NEAR(r.w().wheelPack->dialNum(), 2.1, 0.5);
-  // The turn ended on the stop level, 225 mN.m: halfway between the running
-  // torque of 150 mN.m and the torque limit of 300 mN.m.
+  // The turn ended 135 mN.m above its own baseline of 30 mN.m, the drive
+  // cam's running torque: half the room below the torque limit of 300 mN.m.
+  // That is 165 mN.m, the highest load of the run.
   const double peak = peakMnm(r, p);
-  EXPECT_GT(peak, 224.0);
-  EXPECT_LT(peak, 240.0);
+  EXPECT_GT(peak, 164.0);
+  EXPECT_LT(peak, 180.0);
   EXPECT_FALSE(r.w().stepper.enabled());
   EXPECT_EQ(r.count("evt", "position"), 0);  // the run ended at the opening
 }
@@ -99,9 +102,8 @@ TEST(Trial, AListThatDoesNotOpenTheLockLeadsIntoTheContactRegion) {
   for (int k = 1; k <= 3; ++k) {
     EXPECT_NEAR(r.w().wheelPack->wheelNum(k), 59.0, 0.1) << "wheel " << k;
   }
-  // No load came near the stop level of 225 mN.m: the highest was the
-  // running torque of the Reset, 150 mN.m, plus the climb out of the cam
-  // gate.
+  // The highest load was the running torque of the Reset, 150 mN.m. The
+  // watched travel stayed far below its stop rise.
   EXPECT_LT(peakMnm(r, p), 160.0);
 }
 
@@ -131,6 +133,52 @@ TEST(Trial, AHoldDuringTheFinalTurnDialsTheCombinationAgain) {
   JsonDocument d;
   ASSERT_TRUE(r.last("evt", "trial", d));
   EXPECT_EQ(d["opened"], true);
+}
+
+TEST(Trial, WithNoWatchZoneSettingTheTurnIsWatchedRoundToTheLastNumber) {
+  // The watched part starts at 13.5 and goes round to 32, 2 numbers before
+  // the drive cam would pick the last wheel up again at 30.
+  const sim::LockParams p = wheelPack();
+  Rig r(p);
+  toRunIdle(r, false);
+  ASSERT_TRUE(r.cmd("\"op\":\"trial\",\"n\":[10,20,30]"));
+  ASSERT_TRUE(r.cmd("\"op\":\"trial\",\"n\":[35,80,53]"));
+  r.w().capture.lines.clear();
+  EXPECT_TRUE(r.cmd("\"op\":\"start\"")) << r.lastWhy;
+  int ms = 0;
+  while (ms < 400000 && r.count("evt", "trial") == 0) {
+    for (int i = 0; i < 100; ++i) r.w().step();
+    ms += 100;
+  }
+  ASSERT_LT(ms, 400000);
+  JsonDocument d;
+  ASSERT_TRUE(r.last("evt", "trial", d));
+  EXPECT_EQ(d["opened"], false);
+  EXPECT_NEAR(r.w().wheelPack->wheelNum(3), 30.0, 0.01);
+  // The right combination then opens the lock inside the same zone.
+  ASSERT_TRUE(r.w().runUntil(State::Complete, 400000));
+  ASSERT_TRUE(r.last("evt", "trial", d));
+  EXPECT_EQ(d["opened"], true);
+  EXPECT_NEAR(d["stop"].as<double>(), 2.1, 0.5);
+  EXPECT_EQ(r.count("evt", "fault"), 0);
+}
+
+TEST(Trial, ASetStopRiseEndsTheFinalTurnCloserToItsBaseline) {
+  // fin_stop_unm 20 mN.m on a baseline of 30 mN.m: the turn ends at 50 mN.m,
+  // so the highest load of the run is the Reset's running torque.
+  const sim::LockParams p = wheelPack();
+  Rig r(p);
+  toRunIdle(r);
+  ASSERT_TRUE(r.cmd("\"op\":\"set\",\"k\":\"fin_stop_unm\",\"v\":20000"));
+  ASSERT_TRUE(r.cmd("\"op\":\"trial\",\"n\":[35,80,53]"));
+  r.w().capture.lines.clear();
+  EXPECT_TRUE(r.cmd("\"op\":\"start\"")) << r.lastWhy;
+  ASSERT_TRUE(r.w().runUntil(State::Complete, 200000));
+  JsonDocument d;
+  ASSERT_TRUE(r.last("evt", "trial", d));
+  EXPECT_EQ(d["opened"], true);
+  EXPECT_NEAR(d["stop"].as<double>(), 2.1, 0.5);
+  EXPECT_LT(peakMnm(r, p), 160.0);
 }
 
 TEST(Trial, TheListChangesInIdleOnly) {
@@ -178,8 +226,9 @@ TEST(Trial, TheDialingSettingsHaveTheirDefaultsAndRanges) {
   EXPECT_EQ(r.m().settings().get(safecracker::Key::OpenUp), 0);
   EXPECT_EQ(r.m().settings().get(safecracker::Key::Wheels), 3);
   EXPECT_EQ(r.m().settings().get(safecracker::Key::FinalMarginMnum), 1000);
-  EXPECT_EQ(r.m().settings().get(safecracker::Key::FinalPastMnum), 26000);
+  EXPECT_FALSE(r.m().settings().isSet(safecracker::Key::FinalPastMnum));
   EXPECT_FALSE(r.m().settings().isSet(safecracker::Key::FinalMnps));
+  EXPECT_FALSE(r.m().settings().isSet(safecracker::Key::FinalStopUnm));
   EXPECT_FALSE(r.m().settings().isSet(safecracker::Key::OpenStopMnum));
   EXPECT_FALSE(r.cmd("\"op\":\"set\",\"k\":\"wheels\",\"v\":5"));
   EXPECT_EQ(r.lastWhy, "out_of_range");

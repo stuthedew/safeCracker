@@ -611,7 +611,6 @@ void Machine::tickStarting() {
     tareN_ = 0;
     // A new run has logged no running torque yet.
     runTorqueUnm_ = 0;
-    runPeakCounts_ = 0;
     torqueRapidMrps_ = 0;
     marginWarned_ = false;
     step_ = 1;
@@ -927,20 +926,14 @@ void Machine::onSample(const Sample& s) {
     d_.stepper.stopMove();
   }
   // The watched part of a Final turn ends when the procedure says the dial
-  // has met the hard stop of the retracted bolt.
+  // has met the hard stop of the retracted bolt. As in a reading, samples of
+  // the reversal zone are left out: the turn's baseline comes after it.
   if (move_.kind == MoveKind::Watch && !move_.stopping && s.seq >= move_.s0 &&
-      (s.flags & kFlagUnpaired) == 0 && proc_.watchSample(s)) {
+      (s.flags & (kFlagUnpaired | kFlagNotForFit)) == 0 &&
+      proc_.watchSample(s)) {
     move_.stopping = true;
     move_.why = "torque_stop";
     d_.stepper.stopMove();
-  }
-  if (move_.kind == MoveKind::Goto && s.seq >= move_.s0) {
-    const int64_t load =
-        iabs(static_cast<int64_t>(s.raw) - settings_.get(Key::LcRefTare));
-    if (load > runPeakCounts_) {
-      runPeakCounts_ =
-          load > INT32_MAX ? INT32_MAX : static_cast<int32_t>(load);
-    }
   }
   if (move_.kind == MoveKind::Goto && s.seq >= move_.s0 &&
       !settings_.isSet(Key::RapidMrps)) {

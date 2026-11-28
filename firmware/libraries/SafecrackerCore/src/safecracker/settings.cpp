@@ -78,13 +78,20 @@ const SettingDef kDefs[kKeyCount] = {
     //    procedure handles (moves.h).
     //  - fin_margin_mnum 1000: the Final turn "runs fast to 1 number before
     //    the contact region" (dial speeds document, stage 6).
-    //  - fin_past_mnum 26000: S&G locks stop up to 26 numbers past the
-    //    contact region ("Where the watch zone ends").
+    //  - fin_past_mnum not set: the zone is just under one turn, the whole
+    //    range the stop can be in. Homing in Grbl, Marlin, Klipper and
+    //    LinuxCNC searches the whole travel, and LinuxCNC's rule for a
+    //    continuous rotary joint is "a little over one revolution" ("Where
+    //    the watch zone ends").
+    //  - fin_stop_unm not set: half the room between the turn's baseline and
+    //    the torque limit, preliminary ("How the Final turn sees the hard
+    //    stop").
     {"open_up", "", N, true, 0, 0, 1},
     {"wheels", "", N, true, 3, 2, 4},
     {"fin_margin_mnum", "0.001 number", N, true, 1000, 0, kMax},
-    {"fin_past_mnum", "0.001 number", N, true, 26000, 0, kMax},
+    {"fin_past_mnum", "0.001 number", N, false, 0, 0, kMax},
     {"fin_mnps", "0.001 number/s", N, false, 0, 1, kMax},
+    {"fin_stop_unm", "uN.m", N, false, 0, 1, kMax},
     {"open_stop_mnum", "0.001 number", N, false, 0, 0, kMax},
 };
 

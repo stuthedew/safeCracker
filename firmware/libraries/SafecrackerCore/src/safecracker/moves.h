@@ -34,20 +34,24 @@ struct DialMove {
 // The Final turn of a trial combination, in up to three parts. Every part
 // goes in the opening direction, and travel is negative toward lower
 // numbers.
-//  - The last number lies before the watch zone: a rapid move to the start
-//    of the zone, then the zone is watched.
-//  - It lies inside the zone, in the contact region or before it: the rest
-//    of the zone is watched from there.
-//  - It lies inside the zone past the contact region: the rest of the zone
-//    is watched from there, and if no hard stop came, the dial goes on at
-//    the rapid speed to the start of the zone and the whole zone is watched.
-//    The lock can only open after the dial has passed the contact region
-//    (Blaze 2004 pp. 9-10), which from there is most of a turn away. The
-//    first part is watched all the same, so that no travel inside the zone
-//    is ever at the rapid speed.
+//  - The last number lies in the contact region or in the watch margin
+//    before it: the rest of the zone is watched from there.
+//  - It lies anywhere else: a rapid move to the start of the zone, then the
+//    zone is watched. The lock can only open once the dial has reached the
+//    contact region, because the bolt moves only when "the cam gate moves
+//    under the lever nose" (Blaze 2004 pp. 9-10), and "The final turn runs
+//    fast to 1 number before the contact region" (dial speeds document,
+//    stage 6).
+// The whole Final turn stays the pickup tolerance short of one turn from the
+// last number, so the drive cam never picks the last wheel up again: the
+// load would step up by that wheel's running torque. A lock whose last
+// number obeys its maker's rule stops the dial before that. The rule keeps
+// the last number out of the "forbidden zone", the part of the dial past the
+// contact region (Blaze 2004 p. 15; Sparrows manual p. 11: "Never select
+// 0 - 20 for the final number").
 struct FinalTurnPlan {
   int32_t firstMnum = 0;   // watched travel from the last number; 0: none
-  bool rapid = false;      // then toStart
+  bool rapid = false;      // otherwise toStart
   DialMove toStart;        // in the opening direction, no full turn
   int32_t travelMnum = 0;  // then the watched travel of the zone; 0: none
 };
@@ -113,32 +117,47 @@ class DialSequence {
   int32_t full_;
 };
 
-// The watched part of a Final turn. The turn ends when the load is as far
-// from the reference tare value as the stop level: the dial has met the hard
-// stop of the retracted bolt (S&G: "until it comes to a positive stop,
-// indicating the bolt has retracted"). The level lies between the highest
-// running torque of the run and the torque limit, so a wrong combination
-// passes the drive cam gate below it and an opening stays below the limit.
+// The watched part of a Final turn. The turn ends when the load has risen by
+// the stop rise above the turn's own baseline: the dial has met the hard stop
+// of the retracted bolt (S&G: "until it comes to a positive stop, indicating
+// the bolt has retracted").
+//  - The baseline is the mean load over the first degree of watched travel,
+//    as in a reading (reading.h): Klipper's load cell probe "tares itself
+//    with the current reading" when a move starts and measures its trigger
+//    force "from that tare value", with a separate safety limit from the
+//    reference tare value. Until the baseline is known, and always, the
+//    torque limit protects the lock.
+//  - The stop rise is the run setting fin_stop_unm. Not set, it is half the
+//    room between the baseline and the torque limit. That half has no
+//    source and is preliminary: the first logged opening sets fin_stop_unm
+//    (dialing-procedure.md, "How the Final turn sees the hard stop").
 class FinalTurn {
  public:
-  // The stop level, as a distance from the reference tare value in load cell
-  // counts: halfway between the two. Preliminary and without a source; the
-  // first logged opening sets it.
-  static int32_t level(int32_t runningPeakCounts, int32_t limitCounts);
-
-  void begin(int32_t tareCounts, int32_t levelCounts);
-  // One good sample of the turn. True when the move must stop now.
+  // A watched part starts. `riseCounts` is the stop rise in load cell
+  // counts, or 0 for half the room below the torque limit, which is
+  // `limitCounts` either side of `refTareCounts`.
+  void begin(int32_t riseCounts, int32_t refTareCounts, int32_t limitCounts);
+  // One sample of the turn, past the reversal zone. True when the move must
+  // stop now.
   bool sample(const Sample& s);
   // The turn met the hard stop.
   bool stopped() const { return stopped_; }
   // The dial angle of the sample that ended the turn.
   int32_t stopMdeg() const { return stopMdeg_; }
+  // The stop rise in use, once the baseline is known; 0 before.
+  int32_t riseCounts() const { return baseSet_ ? rise_ : 0; }
 
  private:
-  int32_t tare_ = 0;
-  int32_t level_ = 0;
+  int32_t rise_ = 0;
+  int32_t refTare_ = 0;
+  int32_t limit_ = 0;
   bool watching_ = false;
   bool stopped_ = false;
+  bool baseSet_ = false;
+  int32_t baseStartMdeg_ = 0;
+  int32_t baseN_ = 0;
+  int64_t baseSum_ = 0;
+  int32_t base_ = 0;
   int32_t stopMdeg_ = 0;
 };
 

@@ -253,10 +253,9 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   int32_t deltaToNumber(int32_t toMnum, int32_t dir, int32_t turns) const;
   int32_t mdegToMnum(int32_t mdeg) const override;
   // TorqueLevels, for the procedure's Final turn (procedure.h).
-  int32_t runningPeakCounts() const override { return runPeakCounts_; }
   int32_t torqueLimitCounts() const override;
   uint32_t feedMHz(int32_t mnps) const;
-  int32_t unmToCounts(int64_t unm) const;
+  int32_t unmToCounts(int64_t unm) const override;
   int32_t countsToUnm(int64_t counts) const;
 
   void reportSettings();
@@ -319,11 +318,6 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   int32_t runTorqueUnm_ = 0;
   int32_t torqueRapidMrps_ = 0;
   bool marginWarned_ = false;
-  // The highest load of this run's moves at the rapid speed, as a distance
-  // from the reference tare value in counts. Logged on every such move,
-  // whatever the rapid speed setting: the Final turn's stop level is set
-  // from it (procedure.h, TorqueLevels).
-  int32_t runPeakCounts_ = 0;
 
   // What the run does next
   Procedure proc_;

@@ -125,11 +125,12 @@ Dialing settings, all in the Run layer (`docs/firmware/dialing-procedure.md`):
 | `open_up` | Direction of the turn that opens the lock: 0 toward lower numbers (to the right), 1 toward higher numbers. 0 until you change it. Every other direction of the dialing sequence follows from it |
 | `wheels` | Wheel count, 2 to 4. 3 until you change it. A trial combination has one number for each wheel |
 | `fin_margin_mnum` | Final-turn watch margin, in 0.001 number: the Final turn goes at the rapid speed to this far before the contact region, and is watched from there. 1000 until you change it |
-| `fin_past_mnum` | How far past the contact region the watched part of a Final turn goes while the lock profile holds no opening stop position, in 0.001 number. 26000 until you change it |
+| `fin_past_mnum` | How far past the contact region the watched part of a Final turn goes while the lock profile holds no opening stop position, in 0.001 number. Not set means just under one whole turn |
 | `fin_mnps` | Final-turn watch speed, in 0.001 number/s. Not set means the measurement feed rate. Start is refused with `over_limit:fin_mnps` when it is above the maximum dial speed |
+| `fin_stop_unm` | Final-turn stop rise, in µN·m: the rise of the load above the Final turn's own baseline (its first 1° of watched travel) that ends the turn as a hard stop. Not set means half the room between that baseline and the torque limit |
 | `open_stop_mnum` | Opening stop position, in 0.001 number: where the dial stopped when the lock opened (`stop` of the `trial` event). Not set means not known. With it, the watched part of a Final turn ends the watch margin past it |
 
-A Final turn ends at a hard stop when the load reaches a level halfway between the highest load of the run's moves at the rapid speed and the torque limit, both measured from the reference tare value. The trial combinations are kept in memory only, as the run values are.
+A Final turn ends at a hard stop when the load has risen by the Final-turn stop rise above the turn's own baseline, as a reading ends on its stop rise. The trial combinations are kept in memory only, as the run values are.
 
 Robot to host:
 
@@ -286,7 +287,7 @@ Several threads write the firmware at the same time. Each has a work package wit
 
 The state machine (`machine.*`) carries out moves and owns the PackML states. Two classes decide and measure, and neither commands motion or reads a clock, so both are tested with scripted input:
 
-- `Procedure` (`procedure.h`) is a sequencer. The state machine asks `step()` what to do next and gets one of five answers: go to a dial number, take a reading with a given travel, watch a given travel for a hard stop (the Final turn), hold with a cause, or complete. It reports the end of a move with `moveDone()`, the outcome of a reading with `readingDone()` and the end of a watched travel with `watchDone()`; during a watched travel it passes every sample to `watchSample()`, which says when the move must stop. After a hold it calls `resume()`, and the interrupted reading or trial combination starts again. `Procedure` reads two torque levels from the state machine through `TorqueLevels`: the highest load of the run's moves at the rapid speed, and the torque limit.
+- `Procedure` (`procedure.h`) is a sequencer. The state machine asks `step()` what to do next and gets one of five answers: go to a dial number, take a reading with a given travel, watch a given travel for a hard stop (the Final turn), hold with a cause, or complete. It reports the end of a move with `moveDone()`, the outcome of a reading with `readingDone()` and the end of a watched travel with `watchDone()`; during a watched travel it passes every sample past the reversal zone to `watchSample()`, which says when the move must stop. After a hold it calls `resume()`, and the interrupted reading or trial combination starts again. `Procedure` gets the torque limit in load cell counts, and any torque converted to counts, from the state machine through `TorqueLevels`.
 - `Reading` (`reading.h`) takes the samples of one reading's move. It keeps them for the fit, finds the baseline, says when the move must stop, and gives the outcome. The `read` command in Manual mode uses the same class.
 
 A new kind of step, or a new input a step needs from the state machine, is a change to `ProcStep` in `procedure.h` plus a few lines in `Machine::tickProcedure`: the Dialing procedure thread sends the Integration thread those lines.

@@ -96,7 +96,8 @@
                "enc_age_ms", "move_margin_ms", "resume_tol_mdeg", "auto_resume",
                "grad", "n_read", "cr_mid_mnum", "cr_span_mnum", "rd_stop_unm",
                "feed_mnps", "rapid_mrps", "accel_mrps2", "open_up", "wheels",
-               "fin_margin_mnum", "fin_past_mnum", "fin_mnps", "open_stop_mnum"]
+               "fin_margin_mnum", "fin_past_mnum", "fin_mnps", "fin_stop_unm",
+               "open_stop_mnum"]
     },
 
     "hello": {

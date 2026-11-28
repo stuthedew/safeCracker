@@ -28,13 +28,15 @@ class Dial : public safecracker::DialUnits {
   }
 };
 
-// Running torque 100 mN.m and a torque limit of 300 mN.m: the Final turn's
-// stop level is then 200 mN.m from the reference tare value.
+// A torque limit of 300 mN.m. With a load of 30 mN.m in the first degree of
+// a Final turn's watched travel the room is 270 mN.m, and the stop rise of a
+// run that sets none is half of it, 135 mN.m.
 class Torque : public safecracker::TorqueLevels {
  public:
-  int32_t runningPeakCounts() const override { return peak; }
   int32_t torqueLimitCounts() const override { return limit; }
-  int32_t peak = 100 * kCountsPerMnm;
+  int32_t unmToCounts(int64_t unm) const override {
+    return static_cast<int32_t>(unm * kCountsPerMnm / 1000);
+  }
   int32_t limit = 300 * kCountsPerMnm;
 };
 
@@ -46,6 +48,8 @@ struct ProcRig {
     set(Key::ReadingsPerPoint, 3);
     set(Key::FeedMnps, 750);
     set(Key::LcRefTare, kTare);
+    // S&G's largest figure. A run that sets none watches a whole turn.
+    set(Key::FinalPastMnum, 26000);
   }
   void set(Key k, int32_t v) {
     EXPECT_EQ(settings.set(k, v), safecracker::Status::Ok);
@@ -82,14 +86,22 @@ struct ProcRig {
         {contact, false, contact ? "no_breakpoint" : "no_contact", 0, ++seq});
   }
   // The watched part of a Final turn: with `stopMdeg` below 0 the dial meets
-  // no hard stop, otherwise the load reaches the stop level at that angle.
+  // no hard stop, otherwise the load has risen by the stop rise at that
+  // angle. The first degree of travel, at 30 mN.m, gives the baseline.
   void watch(int32_t stopMdeg) {
     ASSERT_EQ(proc.step().kind, ProcStep::Kind::Watch);
+    const int32_t from = stopMdeg < 0 ? 5000 : stopMdeg + 5000;
     safecracker::Sample s{};
-    s.raw = kTare - 150 * kCountsPerMnm;  // below the level of 200 mN.m
+    s.raw = kTare - 30 * kCountsPerMnm;
+    s.angleMdeg = from;
+    EXPECT_FALSE(proc.watchSample(s));
+    s.angleMdeg = from - 1000;
+    EXPECT_FALSE(proc.watchSample(s));
+    s.raw = kTare - 164 * kCountsPerMnm;  // a rise of 134 mN.m
+    s.angleMdeg = from - 2000;
     EXPECT_FALSE(proc.watchSample(s));
     if (stopMdeg >= 0) {
-      s.raw = kTare - 200 * kCountsPerMnm;
+      s.raw = kTare - 165 * kCountsPerMnm;
       s.angleMdeg = stopMdeg;
       EXPECT_TRUE(proc.watchSample(s));
     }
@@ -252,11 +264,12 @@ TEST(Procedure, ATrialCombinationIsDialedThenWatchedThroughTheWatchZone) {
   EXPECT_EQ(st.mnum, 26000);
   EXPECT_EQ(st.dir, -1);
   EXPECT_EQ(st.turns, 0);
-  // Watched: that 1 number, the 20 of the region and 26 past it, at the
-  // measurement feed rate.
+  // Watched at the measurement feed rate: that 1 number, the 20 of the
+  // region and 25 past it. The zone is 26 past, to 79; the watch ends at
+  // 80, 2 numbers before the last number.
   st = r.proc.step();
   ASSERT_EQ(st.kind, ProcStep::Kind::Watch);
-  EXPECT_EQ(st.travelMnum, -47000);
+  EXPECT_EQ(st.travelMnum, -46000);
   EXPECT_EQ(st.speedMnps, 750);
 }
 
@@ -305,26 +318,22 @@ TEST(Procedure, ALastNumberInsideTheContactRegionIsWatchedFromThere) {
 
 TEST(Procedure, ALastNumberPastTheContactRegionGoesRoundToTheRegion) {
   // 90 lies in the watch zone, 26 down to 79, past the contact region. The
-  // rest of the zone is watched, then the dial goes round to 26 at the
-  // rapid speed and the whole zone is watched.
+  // lock cannot open before the dial reaches the region: the dial goes
+  // round to 26 at the rapid speed, and the zone is watched down to 92, 2
+  // numbers before the last wheel would be picked up.
   ProcRig r;
   r.trial(45000, 23000, 90000);
   r.proc.start();
   for (int i = 0; i < 3; ++i) (void)r.move();
-  ProcStep st = r.proc.step();
-  ASSERT_EQ(st.kind, ProcStep::Kind::Watch);
-  EXPECT_EQ(st.travelMnum, -11000);
-  r.watch(-1);
-  EXPECT_FALSE(r.sent(R"("code":"trial")"));  // the Final turn is not over
-  st = r.move();
+  ProcStep st = r.move();
   EXPECT_EQ(st.mnum, 26000);
   EXPECT_EQ(st.dir, -1);
   EXPECT_EQ(st.turns, 0);
   st = r.proc.step();
   ASSERT_EQ(st.kind, ProcStep::Kind::Watch);
-  EXPECT_EQ(st.travelMnum, -47000);
-  r.watch(331200);
-  EXPECT_TRUE(r.sent(R"("n":[45,23,90],"opened":true,"stop":92})"));
+  EXPECT_EQ(st.travelMnum, -34000);
+  r.watch(342000);
+  EXPECT_TRUE(r.sent(R"("n":[45,23,90],"opened":true,"stop":95})"));
 }
 
 TEST(Procedure, AKnownOpeningStopPositionShortensTheWatchZone) {
@@ -341,21 +350,59 @@ TEST(Procedure, AKnownOpeningStopPositionShortensTheWatchZone) {
   EXPECT_EQ(st.speedMnps, 500);      // the profile's watch speed
 }
 
-TEST(Procedure, AWatchZoneIsAlwaysShorterThanOneTurn) {
+TEST(Procedure, WithNoWatchZoneSettingTheTurnIsWatchedRoundToTheLastNumber) {
+  // No opening stop position and no fin_past_mnum: the stop can be anywhere
+  // in the turn. The watch goes from 26 round to 80, 2 numbers before the
+  // last number, 78.
+  ProcRig r;
+  r.settings.unset(Key::FinalPastMnum);
+  r.trial(45000, 23000, 78000);
+  r.proc.start();
+  for (int i = 0; i < 3; ++i) (void)r.move();
+  ProcStep st = r.move();
+  EXPECT_EQ(st.mnum, 26000);
+  EXPECT_EQ(st.dir, -1);
+  st = r.proc.step();
+  ASSERT_EQ(st.kind, ProcStep::Kind::Watch);
+  EXPECT_EQ(st.travelMnum, -46000);
+  r.watch(-1);
+  EXPECT_TRUE(r.sent(R"("n":[45,23,78],"opened":false})"));
+}
+
+TEST(Procedure, AFinalTurnIsAlwaysShorterThanOneTurn) {
+  // A zone setting of five turns: the watch still ends at 80.
   ProcRig r;
   r.set(Key::FinalPastMnum, 500000);
   r.trial(45000, 23000, 78000);
   r.proc.start();
   for (int i = 0; i < 3; ++i) (void)r.move();
-  ProcStep st = r.proc.step();
-  ASSERT_EQ(st.kind, ProcStep::Kind::Watch);
-  // 78 lies 48 numbers into the zone that starts at 26.
-  EXPECT_EQ(st.travelMnum, -(kFull - 1 - 48000));
-  r.watch(-1);
   (void)r.move();
-  st = r.proc.step();
+  const ProcStep st = r.proc.step();
   ASSERT_EQ(st.kind, ProcStep::Kind::Watch);
-  EXPECT_EQ(st.travelMnum, -(kFull - 1));
+  EXPECT_EQ(st.travelMnum, -46000);
+}
+
+TEST(Procedure, ASetStopRiseEndsTheFinalTurn) {
+  // fin_stop_unm 20 mN.m: a load 20 mN.m from the baseline of 30 ends it.
+  ProcRig r;
+  r.set(Key::FinalStopUnm, 20000);
+  r.trial(45000, 23000, 78000);
+  r.proc.start();
+  for (int i = 0; i < 4; ++i) (void)r.move();
+  ASSERT_EQ(r.proc.step().kind, ProcStep::Kind::Watch);
+  safecracker::Sample s{};
+  s.raw = kTare - 30 * kCountsPerMnm;
+  s.angleMdeg = 90000;
+  EXPECT_FALSE(r.proc.watchSample(s));
+  s.angleMdeg = 89000;
+  EXPECT_FALSE(r.proc.watchSample(s));
+  s.raw = kTare - 49 * kCountsPerMnm;
+  s.angleMdeg = 36000;
+  EXPECT_FALSE(r.proc.watchSample(s));
+  s.raw = kTare - 50 * kCountsPerMnm;
+  EXPECT_TRUE(r.proc.watchSample(s));
+  r.proc.watchDone(++r.seq);
+  EXPECT_TRUE(r.sent(R"("n":[45,23,78],"opened":true,"stop":10})"));
 }
 
 TEST(Procedure, ALockThatOpensTowardHigherNumbersMirrorsTheSequence) {
@@ -433,7 +480,6 @@ struct Bench {
     rig.set(Key::CrMidMnum, 9000);  // the model's region is 5.5 to 12.5
     rig.set(Key::CrSpanMnum, 6000);
     rig.set(Key::ReadingsPerPoint, 1);
-    rig.torque.peak = 0;
   }
   int32_t dialMnum() const {
     return static_cast<int32_t>(((at % kFull) + kFull) % kFull);
@@ -451,9 +497,7 @@ struct Bench {
       d -= (st.dir == 0 && d > kFull / 2) ? kFull : 0;
       d += static_cast<int64_t>(st.turns) * kFull;
     }
-    const double mnm = fabs(turn(d));
-    const auto counts = static_cast<int32_t>(lround(mnm * kCountsPerMnm));
-    rig.torque.peak = counts > rig.torque.peak ? counts : rig.torque.peak;
+    goPeakMnm = fmax(goPeakMnm, fabs(turn(d)));
     rig.proc.moveDone();
   }
   // The dial stops 1 number past the contact point, as a reading does.
@@ -515,11 +559,13 @@ struct Bench {
   int64_t at = 0;  // the dial's travel so far, in thousandths of a number
   uint32_t seq = 0;
   double watchPeakMnm = 0;
+  double goPeakMnm = 0;
 };
 
 TEST(WheelPack, AWrongTrialCombinationPassesAndTheRightOneOpens) {
-  // The model's lock: 35-80-53, running torque 150 mN.m with three wheels
-  // carried, so the stop level is 225 mN.m.
+  // The model's lock: 35-80-53. The watched travel begins at the drive cam's
+  // running torque of 30 mN.m, so the stop rise is half of 270 mN.m and the
+  // turn ends at 165 mN.m.
   Bench b;
   b.rig.trial(10000, 20000, 30000);
   b.rig.trial(35000, 80000, 53000);
@@ -533,8 +579,10 @@ TEST(WheelPack, AWrongTrialCombinationPassesAndTheRightOneOpens) {
   // The bolt's travel is 20 degrees past the contact point at 7.67: the
   // hard stop is at 2.1. The turn ended there, below the torque limit.
   EXPECT_NEAR(b.lock.dialNum(), 2.1, 0.5);
-  EXPECT_GE(b.watchPeakMnm, 225.0);
-  EXPECT_LT(b.watchPeakMnm, 300.0);
+  EXPECT_GE(b.watchPeakMnm, 165.0);
+  EXPECT_LT(b.watchPeakMnm, 175.0);
+  // The Resets before it carried all three wheels at 150 mN.m.
+  EXPECT_NEAR(b.goPeakMnm, 150.0, 5.0);
 }
 
 TEST(WheelPack, TrialCombinationsThatAllFailLeadIntoTheContactRegion) {
@@ -543,7 +591,8 @@ TEST(WheelPack, TrialCombinationsThatAllFailLeadIntoTheContactRegion) {
   b.rig.proc.start();
   ASSERT_TRUE(b.run());
   EXPECT_FALSE(b.rig.proc.opened());
-  // The wrong combination climbed out of the cam gate far below the level.
+  // The wrong combination climbed out of the cam gate far below the stop
+  // rise.
   EXPECT_LT(b.watchPeakMnm, 40.0);
   EXPECT_TRUE(b.rig.sent(R"("code":"position","s":)"));
   EXPECT_TRUE(b.rig.sent(R"("left":5.5,"right":12.5)"));

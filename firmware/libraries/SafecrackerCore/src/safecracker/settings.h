@@ -55,8 +55,11 @@ enum class Key : uint8_t {
   Wheels,           // wheel count of the lock
   FinalMarginMnum,  // Final turn: the watch zone starts this far before the
                     // contact region
-  FinalPastMnum,    // and ends this far past it while the stop is not known
+  FinalPastMnum,    // and ends this far past it while the stop is not known;
+                    // not set: the zone is just under one turn
   FinalMnps,        // watch speed of a Final turn; not set: the feed rate
+  FinalStopUnm,     // rise above the turn's baseline that ends it; not set:
+                    // half the room below the torque limit
   OpenStopMnum,     // where the dial stops when the lock opens, once known
   Count
 };
