@@ -1,6 +1,7 @@
 #include "target_run_store.h"
 
 #include <LittleFS.h>
+#include <stdio.h>
 
 namespace target {
 
@@ -110,6 +111,39 @@ Status LittleFsFileSystem::remove(const char* path) {
     return Status::NotReady;
   }
   return LittleFS.remove(path) ? Status::Ok : Status::IoError;
+}
+
+Status LittleFsFileSystem::rename(const char* from, const char* to) {
+  if (!mounted_) {
+    return Status::NotReady;
+  }
+  return LittleFS.rename(from, to) ? Status::Ok : Status::IoError;
+}
+
+Status LittleFsFileSystem::list(Entry* out, size_t max, size_t& count) {
+  count = 0;
+  if (!mounted_) {
+    return Status::NotReady;
+  }
+  fs::File root = LittleFS.open("/");
+  if (!root || !root.isDirectory()) {
+    return Status::IoError;
+  }
+  Status s = Status::Ok;
+  for (fs::File f = root.openNextFile(); f; f = root.openNextFile()) {
+    if (f.isDirectory()) {
+      continue;
+    }
+    if (count == max) {
+      s = Status::Full;
+      break;
+    }
+    (void)snprintf(out[count].name, sizeof out[count].name, "%s", f.name());
+    out[count].bytes = static_cast<uint32_t>(f.size());
+    ++count;
+  }
+  root.close();
+  return s;
 }
 
 uint32_t LittleFsFileSystem::freeBytes() {

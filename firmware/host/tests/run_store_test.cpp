@@ -674,7 +674,30 @@ class MemFs : public safecracker::FileSystem {
     files.erase(path);
     return Status::Ok;
   }
-  uint32_t freeBytes() override { return 1u << 20; }
+  Status rename(const char* from, const char* to) override {
+    if (!power.spend()) return Status::IoError;
+    auto it = files.find(from);
+    if (it == files.end()) return Status::NotReady;
+    files[to] = it->second;  // one step, as littlefs's atomic rename
+    files.erase(from);
+    return Status::Ok;
+  }
+  uint32_t freeBytes() override {
+    size_t used = working.size();
+    for (const auto& [name, f] : files) used += f.size();
+    return used >= capacity ? 0 : static_cast<uint32_t>(capacity - used);
+  }
+  Status list(Entry* out, size_t max, size_t& count) override {
+    count = 0;
+    for (const auto& [name, f] : files) {
+      if (count == max) return Status::Full;
+      const char* n = name.c_str() + (name[0] == '/' ? 1 : 0);
+      snprintf(out[count].name, sizeof out[count].name, "%s", n);
+      out[count].bytes = static_cast<uint32_t>(f.size());
+      ++count;
+    }
+    return Status::Ok;
+  }
   void restart() {
     openPath.clear();
     working.clear();
@@ -685,6 +708,7 @@ class MemFs : public safecracker::FileSystem {
   std::string openPath;
   std::vector<uint8_t> working;
   int failOpens = 0;  // the next opens fail, as a flash error would
+  size_t capacity = size_t{1} << 22;
 };
 
 // The ring's bytes in memory, with every write counted by `power`.
@@ -1573,4 +1597,184 @@ TEST(SampleCodec, ABlockThatDoesNotFitIsRefused) {
   EXPECT_EQ(safecracker::encodeSampleBlock(1, v.data(), v.size(), 4096,
                                            codecWork, buf.data(), buf.size()),
             0u);
+}
+
+// ------------------------------------------------------------ full flash
+
+namespace {
+
+// A robot with `capacity` bytes of flash and old runs already stored.
+struct Flash {
+  Power power;
+  MemFs fs{power};
+  CutRingStore ringMem{
+      power, safecracker::kRingBase + kRingSlots* safecracker::kSlotBytes};
+  std::unique_ptr<Robot> r;
+  explicit Flash(size_t capacity) {
+    fs.capacity = capacity;
+    r = std::make_unique<Robot>(power, fs, ringMem, 64 * 1024);
+    safecracker::RecoveryReport rep{};
+    EXPECT_EQ(r->ring.open(rep), Status::Ok);
+    Checkpoint cp{};
+    CheckpointReport crep{};
+    r->cps.load(cp, crep);
+  }
+  void oldRun(uint32_t id, size_t bytes, bool copied) {
+    char p[safecracker::kRunPathBytes];
+    if (copied) {
+      safecracker::copiedRunPath(id, p, sizeof p);
+    } else {
+      safecracker::runPath(id, p, sizeof p);
+    }
+    fs.files[p] = std::vector<uint8_t>(bytes, static_cast<uint8_t>(id));
+  }
+  bool has(const char* p) const { return fs.files.count(p) != 0; }
+  std::string path(uint32_t id, bool copied) const {
+    char p[safecracker::kRunPathBytes];
+    if (copied) {
+      safecracker::copiedRunPath(id, p, sizeof p);
+    } else {
+      safecracker::runPath(id, p, sizeof p);
+    }
+    return p;
+  }
+};
+
+}  // namespace
+
+TEST(FullFlash, ListsOnlyRunFiles) {
+  Flash x(1 << 20);
+  x.oldRun(3, 10, false);
+  x.oldRun(0xABCDEF01, 20, true);
+  x.fs.files["/ckpt0.bin"] = std::vector<uint8_t>(5);
+  x.fs.files["/run_0000000G.scr"] = std::vector<uint8_t>(5);
+  x.fs.files["/run_00000001.txt"] = std::vector<uint8_t>(5);
+  safecracker::RunEntry runs[8];
+  size_t n = 0;
+  ASSERT_EQ(x.r->store.listRuns(runs, 8, n), Status::Ok);
+  ASSERT_EQ(n, 2u);
+  std::map<uint32_t, safecracker::RunEntry> by;
+  for (size_t i = 0; i < n; ++i) by[runs[i].runId] = runs[i];
+  EXPECT_FALSE(by.at(3).copied);
+  EXPECT_EQ(by.at(3).bytes, 10u);
+  EXPECT_TRUE(by.at(0xABCDEF01).copied);
+  EXPECT_EQ(x.r->store.listRuns(runs, 1, n), Status::Full);
+  EXPECT_EQ(n, 1u);
+}
+
+TEST(FullFlash, RunIdsGoUpWithoutAClock) {
+  Flash x(1 << 20);
+  EXPECT_EQ(x.r->store.nextRunId(0), 1u);
+  EXPECT_EQ(x.r->store.nextRunId(41), 42u);  // the checkpoint's run
+  x.oldRun(7, 10, true);
+  x.oldRun(5, 10, false);
+  EXPECT_EQ(x.r->store.nextRunId(0), 8u);
+}
+
+TEST(FullFlash, ACopyIsMarkedOnlyWhenItsCrcMatches) {
+  Flash x(1 << 20);
+  ASSERT_EQ(x.r->store.openRun(9, kInfo, 4), Status::Ok);
+  Checkpoint cp{};
+  cp.status = RunStatus::Ended;
+  ASSERT_EQ(x.r->store.commit(cp), Status::Ok);
+  uint32_t bytes = 0, crc = 0;
+  ASSERT_EQ(x.r->store.fileCrc(9, bytes, crc), Status::Ok);
+  const std::vector<uint8_t>& f = x.fs.files[x.path(9, false)];
+  EXPECT_EQ(bytes, f.size());
+  EXPECT_EQ(crc, safecracker::crc32(f.data(), f.size()));
+  // Still open: the robot may write to it.
+  EXPECT_EQ(x.r->store.markCopied(9, bytes, crc), Status::Refused);
+  x.r->store.closeRun();
+  EXPECT_EQ(x.r->store.markCopied(9, bytes, crc ^ 1), Status::Invalid);
+  EXPECT_EQ(x.r->store.markCopied(9, bytes + 1, crc), Status::Invalid);
+  EXPECT_TRUE(x.has(x.path(9, false).c_str()));
+  ASSERT_EQ(x.r->stepper.enable(), Status::Ok);
+  ASSERT_EQ(x.r->stepper.runForward(), Status::Ok);
+  EXPECT_EQ(x.r->store.markCopied(9, bytes, crc), Status::Refused);
+  x.r->stepper.forceStop();
+  EXPECT_EQ(x.r->store.markCopied(9, bytes, crc), Status::Ok);
+  EXPECT_FALSE(x.has(x.path(9, false).c_str()));
+  EXPECT_TRUE(x.has(x.path(9, true).c_str()));
+  EXPECT_EQ(x.r->store.markCopied(9, bytes, crc), Status::NotReady);
+  EXPECT_EQ(x.r->store.markCopied(10, bytes, crc), Status::NotReady);
+}
+
+TEST(FullFlash, MakeRoomDeletesCopiedRunsOldestFirst) {
+  const size_t kRun = 100 * 1024;
+  Flash x(safecracker::kFlashMarginBytes + 5 * kRun);
+  x.oldRun(4, kRun, true);
+  x.oldRun(2, kRun, true);
+  x.oldRun(1, kRun, false);  // not copied: never deleted
+  x.oldRun(3, kRun, true);
+  x.oldRun(6, kRun, true);  // kept: the run named
+  uint32_t deleted = 0;
+  // Two runs' room: runs 2 and 3 go, the oldest copied ones.
+  ASSERT_EQ(x.r->store.makeRoom(2 * kRun, 6, deleted), Status::Ok);
+  EXPECT_EQ(deleted, 2u);
+  EXPECT_FALSE(x.has(x.path(2, true).c_str()));
+  EXPECT_FALSE(x.has(x.path(3, true).c_str()));
+  EXPECT_TRUE(x.has(x.path(4, true).c_str()));
+  EXPECT_TRUE(x.has(x.path(1, false).c_str()));
+  EXPECT_TRUE(x.has(x.path(6, true).c_str()));
+  // Enough room already: nothing deleted.
+  ASSERT_EQ(x.r->store.makeRoom(kRun, 6, deleted), Status::Ok);
+  EXPECT_EQ(deleted, 0u);
+  // More than the copied runs can free: run 4 goes, then Full.
+  EXPECT_EQ(x.r->store.makeRoom(4 * kRun, 6, deleted), Status::Full);
+  EXPECT_EQ(deleted, 1u);
+  EXPECT_TRUE(x.has(x.path(1, false).c_str()));
+  EXPECT_TRUE(x.has(x.path(6, true).c_str()));
+}
+
+// A save in a run that outgrows the flash deletes copied runs, and holds
+// (Full) only when none is left; the ring keeps the records meanwhile.
+TEST(FullFlash, ASaveMakesRoomOrHoldsWithTheRecordsKept) {
+  const size_t kRun = 40 * 1024;
+  Flash x(safecracker::kFlashMarginBytes + 2 * kRun + 2048);
+  x.oldRun(1, kRun, true);
+  x.oldRun(2, kRun, false);
+  ASSERT_EQ(x.r->store.openRun(3, kInfo, 4), Status::Ok);
+  Taken t;
+  for (int i = 0; i < 40; ++i) ASSERT_TRUE(appendSample(*x.r, t));
+  Checkpoint cp{};
+  cp.status = RunStatus::InProgress;
+  ASSERT_EQ(x.r->store.commit(cp), Status::Ok);  // run 1 deleted
+  EXPECT_FALSE(x.has(x.path(1, true).c_str()));
+  EXPECT_TRUE(x.has(x.path(2, false).c_str()));
+  // Fill the flash: nothing copied is left to delete.
+  x.fs.capacity =
+      x.fs.capacity - x.fs.freeBytes() + safecracker::kFlashMarginBytes + 10;
+  for (int i = 0; i < 40; ++i) ASSERT_TRUE(appendSample(*x.r, t));
+  const uint32_t unsaved = x.r->ring.unsavedCount();
+  EXPECT_EQ(x.r->store.commit(cp), Status::Full);
+  EXPECT_EQ(x.r->ring.unsavedCount(), unsaved);
+  // The laptop copies run 2; the next save deletes it and goes on.
+  uint32_t bytes = 0, crc = 0;
+  ASSERT_EQ(x.r->store.fileCrc(2, bytes, crc), Status::Ok);
+  ASSERT_EQ(x.r->store.markCopied(2, bytes, crc), Status::Ok);
+  ASSERT_EQ(x.r->store.commit(cp), Status::Ok);
+  EXPECT_FALSE(x.has(x.path(2, true).c_str()));
+  EXPECT_EQ(x.r->ring.unsavedCount(), 0u);
+  const ParsedRun run = parseRun(x.fs.files[x.path(3, false)]);
+  EXPECT_EQ(run.records.size(), t.records.size());
+  EXPECT_EQ(run.dupes, 0);
+}
+
+// A power cut during the mark or a delete leaves each run under one name.
+TEST(FullFlash, ACutDuringMarkOrDeleteLeavesOneName) {
+  for (size_t cut = 0; cut < 4; ++cut) {
+    Flash x(1 << 20);
+    x.oldRun(5, 1000, false);
+    x.oldRun(4, 1000, true);
+    uint32_t bytes = 0, crc = 0;
+    ASSERT_EQ(x.r->store.fileCrc(5, bytes, crc), Status::Ok);
+    x.power.budget = cut;
+    (void)x.r->store.markCopied(5, bytes, crc);
+    uint32_t deleted = 0;
+    (void)x.r->store.makeRoom(1 << 20, 5, deleted);  // run 4 may go
+    x.power.restart();
+    EXPECT_NE(x.has(x.path(5, false).c_str()), x.has(x.path(5, true).c_str()))
+        << cut;
+    EXPECT_LE(x.fs.files.size(), 2u);
+  }
 }

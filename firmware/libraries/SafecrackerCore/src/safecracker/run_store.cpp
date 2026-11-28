@@ -113,6 +113,48 @@ void runPath(uint32_t runId, char* out, size_t size) {
                  static_cast<unsigned long>(runId));
 }
 
+void copiedRunPath(uint32_t runId, char* out, size_t size) {
+  SAFECRACKER_ASSERT(size >= kRunPathBytes);
+  (void)snprintf(out, size, "/run_%08lX.cpy",
+                 static_cast<unsigned long>(runId));
+}
+
+namespace {
+
+// "run_0000002A.scr" or "run_0000002A.cpy", with or without the leading /.
+bool parseRunName(const char* name, uint32_t& runId, bool& copied) {
+  if (name[0] == '/') {
+    ++name;
+  }
+  if (strlen(name) != 16 || strncmp(name, "run_", 4) != 0 || name[12] != '.') {
+    return false;
+  }
+  uint32_t id = 0;
+  for (size_t i = 4; i < 12; ++i) {
+    const char c = name[i];
+    uint32_t d = 0;
+    if (c >= '0' && c <= '9') {
+      d = static_cast<uint32_t>(c - '0');
+    } else if (c >= 'A' && c <= 'F') {
+      d = static_cast<uint32_t>(c - 'A' + 10);
+    } else {
+      return false;
+    }
+    id = (id << 4) | d;
+  }
+  if (strcmp(name + 12, ".scr") == 0) {
+    copied = false;
+  } else if (strcmp(name + 12, ".cpy") == 0) {
+    copied = true;
+  } else {
+    return false;
+  }
+  runId = id;
+  return true;
+}
+
+}  // namespace
+
 // ---- checkpoint copies as files ---------------------------------------------
 
 namespace {
@@ -788,6 +830,16 @@ Status RunStore::writeStaged() {
     return Status::Ok;
   }
   d_.flashMutex.lock();
+  const uint32_t freeNow = d_.fs.freeBytes();
+  d_.flashMutex.unlock();
+  if (freeNow < used_ + kFlashMarginBytes) {
+    uint32_t deleted = 0;
+    const Status r = makeRoom(static_cast<uint32_t>(used_), runId_, deleted);
+    if (r != Status::Ok) {
+      return r;  // Full: the records stay in the ring; the machine holds
+    }
+  }
+  d_.flashMutex.lock();
   Status s = d_.fs.open(path_, false);
   if (s == Status::Ok) {
     s = d_.fs.append(stage_, used_);
@@ -964,6 +1016,144 @@ bool saveDue(const SampleLog& log) {
   const uint64_t unsaved = log.unsavedCount();
   SAFECRACKER_ASSERT(unsaved <= cap);  // the ring's own invariant
   return cap > 0 && unsaved * 100 >= cap * kSaveDuePercent;
+}
+
+// ---- Run files and full flash
+// -------------------------------------------------
+
+Status RunStore::listRuns(RunEntry* out, size_t max, size_t& count) {
+  count = 0;
+  FileSystem::Entry* entries = entries_;
+  size_t n = 0;
+  d_.flashMutex.lock();
+  const Status s = d_.fs.list(entries, kMaxRuns, n);
+  d_.flashMutex.unlock();
+  if (s != Status::Ok && s != Status::Full) {
+    return s;
+  }
+  bool more = s == Status::Full;
+  for (size_t i = 0; i < n; ++i) {
+    RunEntry e{};
+    if (!parseRunName(entries[i].name, e.runId, e.copied)) {
+      continue;
+    }
+    if (count == max) {
+      more = true;
+      break;
+    }
+    e.bytes = entries[i].bytes;
+    out[count++] = e;
+  }
+  return more ? Status::Full : Status::Ok;
+}
+
+uint32_t RunStore::nextRunId(uint32_t atLeast) {
+  RunEntry* runs = runs_;
+  size_t n = 0;
+  (void)listRuns(runs, kMaxRuns, n);
+  uint32_t top = atLeast;
+  for (size_t i = 0; i < n; ++i) {
+    top = runs[i].runId > top ? runs[i].runId : top;
+  }
+  SAFECRACKER_ASSERT(top < UINT32_MAX);  // four billion runs
+  return top + 1;
+}
+
+Status RunStore::fileCrc(uint32_t runId, uint32_t& bytes, uint32_t& crc) {
+  if (d_.stepper.isRunning()) {
+    return Status::Refused;
+  }
+  char path[kRunPathBytes];
+  runPath(runId, path, sizeof path);
+  d_.flashMutex.lock();
+  Status s = d_.fs.size(path, bytes);
+  d_.flashMutex.unlock();
+  if (s != Status::Ok) {
+    return s;
+  }
+  uint32_t state = kCrc32Start;
+  uint32_t at = 0;
+  // One read of scratch_ at a time; the file's size bounds the loop.
+  const uint32_t reads = bytes / sizeof scratch_ + 1;
+  for (uint32_t i = 0; i < reads && at < bytes; ++i) {
+    size_t got = 0;
+    d_.flashMutex.lock();
+    s = d_.fs.read(path, at, scratch_, sizeof scratch_, got);
+    d_.flashMutex.unlock();
+    if (s != Status::Ok || got == 0) {
+      return s != Status::Ok ? s : Status::IoError;
+    }
+    state = crc32Update(state, scratch_, got);
+    at += static_cast<uint32_t>(got);
+  }
+  crc = crc32Final(state);
+  return at == bytes ? Status::Ok : Status::IoError;
+}
+
+Status RunStore::markCopied(uint32_t runId, uint32_t bytes, uint32_t crc) {
+  if (d_.stepper.isRunning() || (open_ && runId == runId_)) {
+    return Status::Refused;
+  }
+  uint32_t have = 0;
+  uint32_t sum = 0;
+  const Status s = fileCrc(runId, have, sum);
+  if (s != Status::Ok) {
+    return s;  // NotReady: no uncopied file of that run
+  }
+  if (have != bytes || sum != crc) {
+    return Status::Invalid;
+  }
+  char from[kRunPathBytes];
+  char to[kRunPathBytes];
+  runPath(runId, from, sizeof from);
+  copiedRunPath(runId, to, sizeof to);
+  d_.flashMutex.lock();
+  const Status r = d_.fs.rename(from, to);
+  d_.flashMutex.unlock();
+  return r;
+}
+
+Status RunStore::makeRoom(uint32_t needBytes, uint32_t keepRunId,
+                          uint32_t& deleted) {
+  deleted = 0;
+  if (d_.stepper.isRunning()) {
+    return Status::Refused;
+  }
+  const uint64_t want = static_cast<uint64_t>(needBytes) + kFlashMarginBytes;
+  RunEntry* runs = runs_;
+  size_t n = 0;
+  (void)listRuns(runs, kMaxRuns, n);
+  // Each pass deletes one file or stops; the list bounds the loop.
+  for (size_t pass = 0; pass <= n; ++pass) {
+    d_.flashMutex.lock();
+    const uint32_t freeNow = d_.fs.freeBytes();
+    d_.flashMutex.unlock();
+    if (freeNow >= want) {
+      return Status::Ok;
+    }
+    size_t oldest = n;
+    for (size_t i = 0; i < n; ++i) {
+      if (runs[i].copied && runs[i].runId != keepRunId &&
+          (oldest == n || runs[i].runId < runs[oldest].runId)) {
+        oldest = i;
+      }
+    }
+    if (oldest == n) {
+      return Status::Full;
+    }
+    char path[kRunPathBytes];
+    copiedRunPath(runs[oldest].runId, path, sizeof path);
+    d_.flashMutex.lock();
+    const Status s = d_.fs.remove(path);
+    d_.flashMutex.unlock();
+    if (s != Status::Ok) {
+      return s;
+    }
+    ++deleted;
+    runs[oldest] = runs[n - 1];
+    --n;
+  }
+  return Status::Full;
 }
 
 // ---- Resume ----------------------------------------------------------------
