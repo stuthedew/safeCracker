@@ -28,25 +28,6 @@ const Key kRunKeys[] = {
     Key::CrSpanMnum,    Key::ReadStopUnm,
 };
 
-int32_t median(const int32_t* v, int n) {
-  SAFECRACKER_ASSERT(v != nullptr);
-  SAFECRACKER_ASSERT(n >= 1 && n <= kMaxReadings);
-  int32_t sorted[kMaxReadings];
-  for (int i = 0; i < n; ++i) {
-    int j = i;
-    while (j > 0 && sorted[j - 1] > v[i]) {
-      sorted[j] = sorted[j - 1];
-      --j;
-    }
-    sorted[j] = v[i];
-  }
-  if (n % 2 == 1) {
-    return sorted[n / 2];
-  }
-  return static_cast<int32_t>(
-      (static_cast<int64_t>(sorted[n / 2 - 1]) + sorted[n / 2]) / 2);
-}
-
 }  // namespace
 
 const char* resetReasonName(ResetReason r) {
@@ -69,9 +50,8 @@ const char* resetReasonName(ResetReason r) {
 }
 
 Machine::Machine(const Deps& deps, const MachineConfig& config)
-    : d_(deps), cfg_(config), out_(deps.links) {
+    : d_(deps), cfg_(config), out_(deps.links), proc_(settings_, out_, *this) {
   d_.sampler.setFaultSink(this);
-  memset(cp_, 0, sizeof(cp_));
 }
 
 void Machine::begin(ResetReason reason, const char* assertPlace) {
@@ -449,31 +429,17 @@ bool Machine::moveFinished(int64_t now) {
       move_.stopping = true;
     }
     if (move_.stopping) {
-      move_.collecting = false;
+      reading_.cancel();
       d_.stepper.stopMove();
     }
   }
   return !d_.stepper.isRunning();
 }
 
-// The outcome of the reading that has just ended. A reading that reached the
-// end of its travel without the load rising found no contact point, and is
-// not fitted. A CNC probing move ends the same way: "If the probe is not
-// tripped before the destination is reached G38.2 and G38.4 will signal an
-// error" (LinuxCNC G-code reference, G38.n).
+// The outcome of the reading that has just ended (reading.h).
 const char* Machine::readingResult(FitResult& r, bool& ok) const {
   SAFECRACKER_ASSERT(move_.kind == MoveKind::Read);
-  SAFECRACKER_ASSERT(nPoints_ <= kFitMaxPoints);
-  ok = false;
-  if (!move_.triggered) {
-    return "no_contact";
-  }
-  if (move_.overflow) {
-    return "too_long";
-  }
-  r = fitContactPoint(points_, nPoints_);
-  ok = r.status == FitStatus::Ok;
-  return fitStatusName(r.status);
+  return reading_.result(r, ok);
 }
 
 void Machine::reportMoveDone(const char* why) {
@@ -651,10 +617,7 @@ void Machine::tickStarting() {
     return;
   }
   out_.eventValue("tare", lastSeq_, "counts", runTare_);
-  procStep_ = 0;
-  side_ = 0;
-  index_ = 0;
-  repeats_ = 0;
+  proc_.start();
   complete();
 }
 
@@ -665,92 +628,63 @@ void Machine::tickManual(int64_t now) {
   }
 }
 
-// Readings at one position: the steps of "One reading" in the design. The
-// reset move and the other phases of the procedure are not written yet.
-// Turns toward one side of the contact region at the measurement feed rate.
-Status Machine::procStartReading() {
-  SAFECRACKER_ASSERT(side_ == 0 || side_ == 1);
-  nPoints_ = 0;
-  const int32_t span = mnumToMdeg(settings_.get(Key::CrSpanMnum)) *
-                       settings_.get(Key::DialSign) * (side_ == 0 ? -1 : 1);
+// The procedure's move "Reading": turns by `travelMnum`, negative toward
+// lower dial numbers, at the measurement feed rate (procedure.h, ProcStep).
+Status Machine::procStartReading(int32_t travelMnum) {
+  const int32_t span = mnumToMdeg(travelMnum < 0 ? -travelMnum : travelMnum) *
+                       settings_.get(Key::DialSign) * (travelMnum < 0 ? -1 : 1);
   const Status s =
       beginMove(MoveKind::Read, 0, span, feedMHz(settings_.get(Key::FeedMnps)));
-  move_.collecting = true;
-  move_.stopCounts = unmToCounts(settings_.get(Key::ReadStopUnm));
+  reading_.begin(unmToCounts(settings_.get(Key::ReadStopUnm)));
   return s;
 }
 
-// Fits the reading that has just ended, then repeats it, moves on to the
-// next reading, or completes the position.
+// Gives the procedure the reading that has just ended, then does what it
+// asks for in the same tick.
 void Machine::procFinishReading() {
-  const int32_t mid = settings_.get(Key::CrMidMnum);
-  const int n = settings_.get(Key::ReadingsPerPoint);
-  SAFECRACKER_ASSERT(side_ == 0 || side_ == 1);
-  SAFECRACKER_ASSERT(index_ >= 0 && index_ < kMaxReadings);
-  SAFECRACKER_ASSERT(n >= 1 && n <= kMaxReadings);
+  ReadingOutcome o{};
   FitResult r{};
-  bool ok = false;
-  const bool contact = move_.triggered;
-  const char* fit = readingResult(r, ok);
+  o.contact = reading_.triggered();
+  o.fit = readingResult(r, o.ok);
+  o.breakpointMdeg = r.breakpointMdeg;
   endMove(move_.why);
-  out_.reading(side_, index_, fit, ok, ok ? mdegToMnum(r.breakpointMdeg) : 0,
-               lastSeq_);
-  procStep_ = 0;
-  if (ok) {
-    cp_[side_][index_++] = r.breakpointMdeg;
-    repeats_ = 0;
-  } else if (!contact || ++repeats_ > kMaxRepeats) {
-    // Hold and ask on the dashboard. A reading that found no contact point
-    // is not repeated: the same move would end the same way, and a CNC
-    // controller reports a probing move that met nothing at once (Grbl alarm
-    // 5, LinuxCNC G38.2, Klipper "No trigger on probe after full movement").
-    // A reading whose fit is rejected is repeated first (kMaxRepeats).
-    repeats_ = 0;
-    out_.event("reading_rejected", lastSeq_);
-    holdWhy_ = kHoldReadingRejected;
+  o.seq = lastSeq_;
+  proc_.readingDone(o);
+  procEnd(proc_.step());
+}
+
+// A step that is not a move: hold and ask on the dashboard, or complete.
+void Machine::procEnd(const ProcStep& st) {
+  if (st.kind == ProcStep::Kind::Hold) {
+    SAFECRACKER_ASSERT(st.why != nullptr);
+    holdWhy_ = st.why;
     command(Command::Hold, 0, false);
-    return;
-  }
-  if (index_ >= n) {
-    index_ = 0;
-    ++side_;
-  }
-  if (side_ >= 2) {
-    // Keep the median of the readings on each side.
-    out_.position(mid, mdegToMnum(median(cp_[0], n)),
-                  mdegToMnum(median(cp_[1], n)), lastSeq_);
+  } else if (st.kind == ProcStep::Kind::Complete) {
     complete();
   }
 }
 
+// Carries out the procedure's steps (procedure.h): starts the move a step
+// asks for, and tells the procedure when it has ended.
 void Machine::tickProcedure(int64_t now) {
-  SAFECRACKER_ASSERT(procStep_ >= 0 && procStep_ <= 3);
   Status s = Status::Ok;
-  switch (procStep_) {
-    case 0:  // go to the middle of the contact region
-      s = beginMove(MoveKind::Goto, 0,
-                    deltaToNumber(settings_.get(Key::CrMidMnum), 0, 0),
+  if (move_.kind == MoveKind::None) {
+    const ProcStep st = proc_.step();
+    if (st.kind == ProcStep::Kind::GoToNumber) {
+      s = beginMove(MoveKind::Goto, 0, deltaToNumber(st.mnum, st.dir, st.turns),
                     rapidMHz());
-      procStep_ = 1;
-      break;
-    case 1:
-      if (moveFinished(now) && state_ == State::Execute) {
-        endMove("target");
-        procStep_ = 2;
-      }
-      break;
-    case 2:
-      s = procStartReading();
-      procStep_ = 3;
-      break;
-    case 3:
-      if (moveFinished(now) && state_ == State::Execute) {
-        procFinishReading();
-      }
-      break;
-    default:
-      procStep_ = 0;
-      break;
+    } else if (st.kind == ProcStep::Kind::Reading) {
+      s = procStartReading(st.travelMnum);
+    } else {
+      procEnd(st);
+    }
+  } else if (moveFinished(now) && state_ == State::Execute) {
+    if (move_.kind == MoveKind::Read) {
+      procFinishReading();
+    } else {
+      endMove("target");
+      proc_.moveDone();
+    }
   }
   // The driver check before the move has passed (a failed check has left
   // Execute), so what refused the move is the step pulse generator.
@@ -865,7 +799,7 @@ void Machine::tickUnholding() {
     out_.selfTest(drv, enc, lc, 0, lastSeq_);
     fail(Fault::SelfTest);
   } else {
-    procStep_ = 0;  // the interrupted reading starts again
+    proc_.resume();  // the interrupted reading starts again
     complete();
   }
 }
@@ -955,9 +889,13 @@ void Machine::onSample(const Sample& s) {
   }
   // A sample taken before the move began can still arrive here, because it
   // waits up to 1 ms for its dial angle. It is not part of the reading.
-  if (move_.kind == MoveKind::Read && move_.collecting && s.seq >= move_.s0 &&
-      (s.flags & (kFlagUnpaired | kFlagNotForFit)) == 0) {
-    readingSample(s);
+  if (move_.kind == MoveKind::Read && reading_.collecting() &&
+      s.seq >= move_.s0 && (s.flags & (kFlagUnpaired | kFlagNotForFit)) == 0 &&
+      reading_.sample(s)) {
+    // The load has risen by the stop setting: the reading ends here.
+    move_.stopping = true;
+    move_.why = "torque_stop";
+    d_.stepper.stopMove();
   }
   if (move_.kind == MoveKind::Goto && s.seq >= move_.s0 &&
       !settings_.isSet(Key::RapidMrps)) {
@@ -1029,41 +967,6 @@ void Machine::slowRapidMove() {
       d_.clock.nowUs(), move_.endSteps - d_.stepper.pulsePosition(),
       feedMHz(settings_.get(Key::FeedMnps)), accelSps2());
   out_.eventValue("rapid_slowed", lastSeq_, "mrps", torqueRapidMrps_);
-}
-
-// One sample of a reading, past the reversal zone. It goes to the fit. The
-// first degree of travel sets the reading's baseline; after that the reading
-// ends when the load is the stop setting away from the baseline. Until the
-// baseline is known, and always, the torque limit protects the lock.
-void Machine::readingSample(const Sample& s) {
-  SAFECRACKER_ASSERT(move_.kind == MoveKind::Read && move_.collecting);
-  SAFECRACKER_ASSERT(move_.stopCounts > 0);
-  if (nPoints_ < kFitMaxPoints) {
-    points_[nPoints_++] = {s.angleMdeg, s.raw};
-  } else {
-    move_.overflow = true;
-  }
-  if (!move_.baseSet) {
-    if (move_.baseN == 0) {
-      move_.baseStartMdeg = s.angleMdeg;
-    }
-    move_.baseSum += s.raw;
-    ++move_.baseN;
-    if (iabs(static_cast<int64_t>(s.angleMdeg) - move_.baseStartMdeg) >=
-        kBaselineMdeg) {
-      move_.baseCounts = static_cast<int32_t>(move_.baseSum / move_.baseN);
-      move_.baseSet = true;
-    }
-    return;
-  }
-  if (iabs(static_cast<int64_t>(s.raw) - move_.baseCounts) >=
-      move_.stopCounts) {
-    move_.collecting = false;
-    move_.triggered = true;
-    move_.stopping = true;
-    move_.why = "torque_stop";
-    d_.stepper.stopMove();
-  }
 }
 
 // ------------------------------------------------------------- host link
@@ -1450,10 +1353,8 @@ const char* Machine::cmdGotoOrRead(const Message& m, Status& s) {
   if (stopCounts < 1) {
     return "stop_too_small";  // below one load cell count: never reached
   }
-  nPoints_ = 0;
   s = beginMove(MoveKind::Read, m.id, deltaToNumber(m.toMnum, m.dir, 0), speed);
-  move_.collecting = true;
-  move_.stopCounts = stopCounts;
+  reading_.begin(stopCounts);
   return nullptr;
 }
 

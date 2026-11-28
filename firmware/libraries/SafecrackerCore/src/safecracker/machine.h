@@ -16,7 +16,9 @@
 #include "safecracker/links.h"
 #include "safecracker/motor_model.h"
 #include "safecracker/packml.h"
+#include "safecracker/procedure.h"
 #include "safecracker/protocol.h"
+#include "safecracker/reading.h"
 #include "safecracker/sampler.h"
 #include "safecracker/settings.h"
 #include "safecracker/update_guard.h"
@@ -84,32 +86,16 @@ constexpr int64_t kSelfTestUs = 250000;
 // takes it (load_cell.py, avg_counts: num_samples is the samples per
 // second).
 constexpr int32_t kTareSamples = 80;
-// Repeats of a reading whose fit is rejected, before the robot holds and
-// asks. Marlin retries a failed bed levelling as often (G29_MAX_RETRIES 3),
-// and Voron's Klipper configuration sets samples_tolerance_retries to 3;
-// Klipper's own default is 0. A reading that found no contact point is not
-// repeated (procFinishReading).
-constexpr int32_t kMaxRepeats = 3;
 // Causes of a hold, sent as `why` with the Holding and Held state lines.
 // RepRapFirmware tells its host the cause of a pause the same way
 // (PrintPausedReason: user, gcode, stall, lowVoltage, driverError).
+// The procedure's own causes are in procedure.h.
 constexpr char kHoldCommand[] = "command";  // the host's hold command
-constexpr char kHoldReadingRejected[] = "reading_rejected";
 // The newest 10 s of samples, kept in RAM for `resend` (controller document;
 // design document, "What the controller document fixes", item 6).
 constexpr size_t kResendSamples = 800;
-constexpr int kMaxReadings = 9;
-// A reading ends when the load has risen by the stop setting above that
-// reading's own baseline: the mean load over the first degree of dial travel
-// after the reversal zone. Klipper's load cell probe does the same ("When a
-// homing move starts the endstop tares itself with the current reading ...
-// trigger_force is measured from that tare value") and averages its tare over
-// whole mains cycles (tare_time). One degree at 1 number/s is 22 samples and
-// 17 cycles of 60 Hz; the mean's noise is 0.11 / sqrt(22) = 0.023 mN.m.
-// Source and calculation: docs/firmware-architecture.md, "One reading".
-constexpr int32_t kBaselineMdeg = 1000;
 
-class Machine : public FaultSink {
+class Machine : public FaultSink, private DialUnits {
  public:
   struct Deps {
     Clock& clock;
@@ -191,17 +177,8 @@ class Machine : public FaultSink {
     int32_t endSteps = 0;  // pulse counter position at the target
     int32_t dir = 0;
     uint32_t speedMHz = 0;
-    bool slowStart = false;   // reversal: starts at the measurement feed rate
-    bool collecting = false;  // a reading: samples go to the fit
-    bool overflow = false;
+    bool slowStart = false;  // reversal: starts at the measurement feed rate
     bool stopping = false;   // a controlled stop was already asked for
-    int32_t stopCounts = 0;  // load rise above the baseline that ends it
-    bool baseSet = false;    // the reading's baseline is known
-    bool triggered = false;  // the load rose by the stop setting
-    int32_t baseStartMdeg = 0;
-    int32_t baseN = 0;
-    int64_t baseSum = 0;
-    int32_t baseCounts = 0;
     const char* why = "target";
   };
 
@@ -240,13 +217,13 @@ class Machine : public FaultSink {
   void tickStarting();
   void tickManual(int64_t now);
   void tickProcedure(int64_t now);
-  Status procStartReading();
+  Status procStartReading(int32_t travelMnum);
   void procFinishReading();
+  void procEnd(const ProcStep& st);
   void tickSupervision(int64_t now);
   void releaseLog();
   void tickControlledStop(bool disable);
   void tickUnholding();
-  void readingSample(const Sample& s);
   void tickClearing();
   bool selfTestNow(bool& drv, bool& enc, bool& lc);
   Fault enableDriver();
@@ -270,7 +247,7 @@ class Machine : public FaultSink {
   int32_t grad() const { return settings_.get(Key::Graduations); }
   int32_t mnumToMdeg(int64_t mnum) const;
   int32_t deltaToNumber(int32_t toMnum, int32_t dir, int32_t turns) const;
-  int32_t mdegToMnum(int32_t mdeg) const;
+  int32_t mdegToMnum(int32_t mdeg) const override;
   uint32_t feedMHz(int32_t mnps) const;
   int32_t unmToCounts(int64_t unm) const;
   int32_t countsToUnm(int64_t counts) const;
@@ -321,8 +298,7 @@ class Machine : public FaultSink {
   Move move_;
   int32_t lastDir_ = 0;
   bool flashHeld_ = false;
-  FitPoint points_[kFitMaxPoints];
-  size_t nPoints_ = 0;
+  Reading reading_;
 
   // Self-test and tare
   int32_t stMin_ = 0, stMax_ = 0, stCount_ = 0;
@@ -337,12 +313,8 @@ class Machine : public FaultSink {
   int32_t torqueRapidMrps_ = 0;
   bool marginWarned_ = false;
 
-  // Procedure: readings at one position
-  int procStep_ = 0;
-  int side_ = 0;
-  int index_ = 0;
-  int repeats_ = 0;
-  int32_t cp_[2][kMaxReadings];
+  // What the run does next
+  Procedure proc_;
 
   // Newest samples, for `resend`
   Sample recent_[kResendSamples];
