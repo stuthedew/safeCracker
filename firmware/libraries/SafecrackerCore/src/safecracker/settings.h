@@ -66,6 +66,13 @@ enum class Key : uint8_t {
                     // 0: with `wheels`, and holds if the measured one differs
   CountRiseUnm,     // wheel count: the smallest rise in running torque from
                     // one turn to the next that counts as a pickup
+  // Run settings, short back-off (docs/firmware/dialing-procedure.md)
+  ReadBackoffMdeg,    // free-running line of a repeated reading; 0: every
+                      // reading starts from the middle of the contact region
+  ReadBackoffLoMdeg,  // the shorter and the longer line of the cycle of
+  ReadBackoffHiMdeg,  // variants
+  ReadBackoffCycle,   // 1: the positions of a phase take the three lines in
+                      // turn
   Count
 };
 constexpr size_t kKeyCount = static_cast<size_t>(Key::Count);

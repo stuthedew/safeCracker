@@ -150,7 +150,8 @@ TEST(Reporter, EveryMessageIsValidAndFits) {
   r.eventText("assert", 4294967295u, "at",
               "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn:2147483647");
   r.selfTest(false, false, false, 16777215, 4294967295u);
-  r.reading(1, 8, "too_few_points", true, 99999, 4294967295u);
+  r.reading(1, 8, "too_few_points", true, 99999, 90000, true, 4294967295u,
+            4294967295u);
   const int32_t four[4] = {99999, 99999, 99999, 99999};
   r.position(5, 99999, four, 4, 99999, 99999, 4294967295u);
   r.lowPoint(5, true, 99999, 99999, 99999, 4294967295u);

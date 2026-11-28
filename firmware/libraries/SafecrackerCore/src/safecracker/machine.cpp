@@ -693,6 +693,7 @@ void Machine::procFinishReading() {
   o.contact = reading_.triggered();
   o.fit = readingResult(r, o.ok);
   o.breakpointMdeg = r.breakpointMdeg;
+  o.firstSeq = move_.s0;
   endMove(move_.why);
   o.seq = lastSeq_;
   proc_.readingDone(o);

@@ -122,7 +122,13 @@ class Reporter {
   void updateStatus(uint32_t seq, const char* last, const char* keyId);
   void selfTest(bool driver, bool encoder, bool loadCell, int32_t noiseCounts,
                 uint32_t seq);
+  // One reading of a position. `backoffMdeg` is the free-running line of the
+  // position's repeated readings (0: every reading starts from the middle of
+  // the contact region); `locating`: this reading only located the contact
+  // point, and the median leaves it out. `firstSeq` is the first sample of
+  // the reading's move.
   void reading(int side, int index, const char* fit, bool hasCp, int32_t cpMnum,
+               int32_t backoffMdeg, bool locating, uint32_t firstSeq,
                uint32_t seq);
   // Both contact points of one position. `phase` is the design's number of
   // the phase, `posMnum` the number under test (in phase 2 the middle of the

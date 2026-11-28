@@ -42,6 +42,10 @@ namespace safecracker {
 // Klipper's own default is 0. A reading that found no contact point is not
 // repeated (Procedure::readingDone).
 constexpr int32_t kMaxRepeats = 3;
+// The shortest free-running line of a repeated reading: the shortest one the
+// short back-off review refits a logged reading with (1.5 degrees). A
+// reading's baseline takes the first degree of it (reading.h).
+constexpr int32_t kMinBackoffMdeg = 1500;
 // The most readings at one position on one side (setting rd_per_pt).
 constexpr int kMaxReadings = 9;
 // Cause of a hold the procedure asks for, sent as `why` with the Holding and
@@ -136,6 +140,7 @@ struct ReadingOutcome {
   const char* fit = "";        // the fit's status name, for the host
   int32_t breakpointMdeg = 0;  // the contact point, when ok
   uint32_t seq = 0;            // the newest sample's sequence number
+  uint32_t firstSeq = 0;       // the first sample of the reading's move
 };
 
 class Procedure {
@@ -155,9 +160,9 @@ class Procedure {
 
   // A run starts.
   void start();
-  // The run goes on after a hold: the interrupted reading starts again from
-  // the middle of the contact region, and an interrupted trial combination
-  // is dialed again from its Reset.
+  // The run goes on after a hold: the interrupted side of a position starts
+  // again with a reading from the middle of the contact region, and an
+  // interrupted trial combination is dialed again from its Reset.
   void resume();
   // What the state machine does now. The same answer until moveDone(),
   // readingDone() or watchDone() reports the step's end.
@@ -227,6 +232,8 @@ class Procedure {
   int32_t positionMnum(const DialSequence& seq) const;
   void beginPosition();
   ProcStep positionStep() const;
+  int32_t backoffMdeg() const;
+  int32_t readingStart(const DialSequence& seq, int32_t& travelMnum) const;
   void positionDone(int32_t leftMnum, int32_t rightMnum, uint32_t seq);
   void endMapping(uint32_t seq);
   void endNarrowing(uint32_t seq);
@@ -269,11 +276,20 @@ class Procedure {
   int posIndex_ = 0;      // which position of the phase
   int moveCount_ = 0;     // moves that dial the wheels to their numbers
   bool entered_ = false;  // the dial has turned into the region since
-  bool atMid_ = false;    // the dial is at the middle of the region
+  bool atStart_ = false;  // the dial is where the next reading starts
   int side_ = 0;
   int index_ = 0;
   int repeats_ = 0;
   int32_t cp_[2][kMaxReadings] = {};
+  // Short back-off. The next reading on this side only locates the contact
+  // point, and the median leaves it out.
+  bool locating_ = false;
+  // The contact point the next reading on each side starts before: the last
+  // position's, then this position's locating reading. Not known at the
+  // start of a run, after a hold, and after a locating reading is rejected:
+  // the reading then starts from the middle of the region.
+  bool expectKnown_[2] = {};
+  int32_t expectMnum_[2] = {};
   bool regionKnown_ = false;
   int32_t leftMnum_ = 0;  // the contact points phase 2 found
   int32_t rightMnum_ = 0;

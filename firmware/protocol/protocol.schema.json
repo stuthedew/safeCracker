@@ -100,7 +100,8 @@
                "grad", "n_read", "cr_mid_mnum", "cr_span_mnum", "rd_stop_unm",
                "feed_mnps", "rapid_mrps", "accel_mrps2", "open_up", "wheels",
                "fin_margin_mnum", "fin_past_mnum", "fin_mnps", "fin_stop_unm",
-               "open_stop_mnum", "count_wheels", "count_rise_unm"]
+               "open_stop_mnum", "count_wheels", "count_rise_unm",
+               "rd_bo_mdeg", "rd_bo_lo_mdeg", "rd_bo_hi_mdeg", "rd_bo_cycle"]
     },
 
     "hello": {
@@ -301,18 +302,22 @@
       "additionalProperties": false
     },
     "evt_reading": {
-      "description": "One reading of a run; left is the contact point reached turning toward falling numbers",
+      "description": "One reading of a run; left is the contact point reached turning toward falling numbers. s0 is the first sample of the reading's move and s the newest sample when the reading ended. i counts the readings kept for the median on this side. bo is the free-running line of this position's repeated readings in degrees, absent when every reading starts from the middle of the contact region (rd_bo_mdeg 0). loc true: a locating reading, which says where the repeats start and is left out of the median; its i is that of the next kept reading",
       "type": "object",
       "properties": {
         "t": { "const": "evt" },
         "code": { "const": "reading" },
         "s": { "$ref": "#/$defs/seq" },
+        "s0": { "$ref": "#/$defs/seq" },
         "side": { "enum": ["left", "right"] },
         "i": { "type": "integer", "minimum": 0 },
         "fit": { "$ref": "#/$defs/fit_result" },
-        "cp": { "$ref": "#/$defs/dial_number" }
+        "cp": { "$ref": "#/$defs/dial_number" },
+        "bo": { "type": "number", "minimum": 1.5, "maximum": 90 },
+        "loc": { "const": true }
       },
-      "required": ["t", "code", "s", "side", "i", "fit"],
+      "required": ["t", "code", "s", "s0", "side", "i", "fit"],
+      "dependentRequired": { "loc": ["bo"] },
       "if": { "properties": { "fit": { "const": "ok" } } },
       "then": { "required": ["cp"] },
       "additionalProperties": false

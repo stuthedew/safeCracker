@@ -580,7 +580,7 @@ These steps are the design document's "How the robot reads one contact point".
 1. Go to the middle of the contact region.
 2. Turn at the measurement feed rate toward one side of the drive cam gate. Every sample carries dial angle and load. The turn ends as set out in What ends a reading. After the reversal, samples are marked as not for fitting until the encoder has moved 1° (see Backlash at reversals).
 3. Fit one line to the free-running samples and one to the rising samples. The breakpoint where they meet is the contact point. This is segmented regression ([Muggeo, segmented](https://search.r-project.org/CRAN/refmans/segmented/html/segmented.html)).
-4. Back off and repeat. The number of readings per contact point is a setting, 3 to 5 in the design document. Keep the median.
+4. Back off and repeat. The number of readings per contact point is a setting, 3 to 5 in the design document. Keep the median. With the short back-off (run setting `rd_bo_mdeg`, 5° to start with) the first reading on a side only locates the contact point, and each repeat starts the reversal zone plus that free-running line before it; the median is of the repeats (`firmware/dialing-procedure.md`, "Short back-off").
 5. Repeat on the other side. Store the position, the left contact point and the right contact point.
 
 ### What ends a reading
