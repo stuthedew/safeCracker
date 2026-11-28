@@ -22,7 +22,10 @@ Not done yet, in the design's bring-up order: the AS5600, HX711, TMC2209 and FRA
 | `libraries/SafecrackerCore/src/safecracker/` | Core. Plain C++20 with no Arduino, ESP-IDF or FreeRTOS headers, so it builds for the robot and for the host. `hal.h` holds the HAL interfaces. The folder has the name of the code's namespace, `safecracker`: headers in `src/` itself are a library's public face, and the Arduino library specification says to "place internal header files in a subfolder of the src/ folder" |
 | `libraries/Improv/` | The Improv Wi-Fi C++ SDK 1.2.7, an unchanged copy (Apache 2.0). Its `README.md` says where it came from |
 | `safecracker/` | Target layer: the Arduino sketch, the board header, the build profile (`sketch.yaml`), `target_net.h` (Wi-Fi, USB port, TCP server, service discovery), `target_ota.h` (firmware update over Wi-Fi) and `update_sign.h` (switches on the signature check for the build) |
+| `libraries/SafecrackerDevices/src/safecracker/devices/` | Device drivers, one header and one source file per chip. Plain C++ like the Core. A driver reaches its chip through a small transport interface declared in its own header. The Target layer implements that interface with the Arduino core, and the host tests implement it with a simulated chip |
 | `host/sim/` | Simulation layer: simulated lock, motor and sensors, and the simulator program |
+| `host/tests/devices/` | Host tests of the device drivers, with their simulated chips |
+| `../docs/firmware/` | One design note per work package (see Working in parallel) |
 | `host/tests/` | Host tests |
 | `tools/` | `update.sh` (builds and installs on the robot), `build.sh` (robot build, signs the update image), `update_robot.py` (finds the robot and sends the image), `update_key.py` (the key that signs update images), `check.sh` (every host check), `assert_density.py` (the assertion report that `check.sh` prints) and `reading_stop_check.py` (the calculation behind the stop rise of a reading) |
 
@@ -198,6 +201,25 @@ Failed assertions have not run on a board either. With the same bare Nano ESP32:
 2. With a meter on the driver's enable pin (`kPinEnableCommand`), expect the disabled level before the restart.
 
 Until the FreeRTOS tasks exist the network runs in the same loop as everything else, and a stalled TCP client can hold that loop for seconds. That is acceptable only while no motor driver is fitted.
+
+## Working in parallel
+
+Several threads write the firmware at the same time. Each has a work package with files of its own, so that pull requests do not collide. GitHub runs no checks on this repository yet, so each thread runs them itself.
+
+| Work package | Files it owns | Design note |
+| --- | --- | --- |
+| Integration | `libraries/SafecrackerCore/`, `host/sim/`, `host/tests/` outside `devices/`, `safecracker/safecracker.ino` and the `target_*` files of today, `tools/`, this README, `docs/firmware-architecture.md` | The design document |
+| Sensors | `as5600.*` and `hx711.*` in the devices folder and in `host/tests/devices/`, `safecracker/target_as5600.*`, `safecracker/target_hx711.*` | `docs/firmware/sensors.md` |
+| Motor driver | `tmc2209*` in the devices folder and in `host/tests/devices/`, `safecracker/target_tmc2209.*` | `docs/firmware/motor-driver.md` |
+| Sample log | `fram*` and `sample_ring*` in the devices folder and in `host/tests/devices/`, `safecracker/target_fram.*` | `docs/firmware/sample-log.md` |
+| Protocol schema and GitHub checks | `firmware/protocol/`, `host/tests/schema_*`, `.github/` | `docs/firmware/protocol-schema.md` |
+
+1. Change only the files of your package. Two shared files take additions: a block of your own in `safecracker/board_nano_carrier.h` for your pins, and one line in `safecracker/sketch.yaml` for a library you need, pinned to a version.
+2. A change in a file you do not own goes to the Integration thread as a message with the exact change and the reason. The HAL interfaces in `hal.h`, the protocol and the Core are what the other packages build against, so one thread changes them.
+3. One step per pull request, from your own branch. Before you merge it, merge `origin/main` into the branch and run `firmware/tools/check.sh` and `firmware/tools/build.sh`. Put both results in the pull request, then merge it yourself (Stuart, 28 Nov: "Merge each step on its own pull request automatically").
+4. A driver class implements its HAL interface from `hal.h`. Its code for the Arduino core goes in `safecracker/target_<chip>.h` and `.cpp`. Arduino CLI compiles every `.cpp` in the sketch folder, so `build.sh` checks that code before anything uses it. The Integration thread connects the drivers to the sketch when it writes the FreeRTOS tasks.
+5. Write your decisions, their sources and your on-target checks in your design note. The Integration thread links it from the design document and carries the on-target checks into this README.
+6. Everything else in this README and in the design document applies: the coding rules, the assertion rules, and "has not run on a board" stated wherever it is true.
 
 ## Coding rules
 

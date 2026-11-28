@@ -56,6 +56,22 @@ target_include_directories(safecracker_core SYSTEM PUBLIC ${SAFECRACKER_DEPS_DIR
 target_link_libraries(safecracker_core PUBLIC improv)
 target_compile_options(safecracker_core PRIVATE ${SAFECRACKER_WARNINGS})
 
+# Device drivers: plain C++ behind a transport interface each, so that the
+# same code runs on the robot and against a simulated device here. The
+# library is empty until the first driver is written.
+set(SAFECRACKER_DEVICES_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../libraries/SafecrackerDevices/src)
+file(GLOB SAFECRACKER_DEVICE_SOURCES CONFIGURE_DEPENDS ${SAFECRACKER_DEVICES_DIR}/safecracker/devices/*.cpp)
+if(SAFECRACKER_DEVICE_SOURCES)
+  add_library(safecracker_devices STATIC ${SAFECRACKER_DEVICE_SOURCES})
+  target_include_directories(safecracker_devices PUBLIC ${SAFECRACKER_DEVICES_DIR})
+  target_link_libraries(safecracker_devices PUBLIC safecracker_core)
+  target_compile_options(safecracker_devices PRIVATE ${SAFECRACKER_WARNINGS})
+else()
+  add_library(safecracker_devices INTERFACE)
+  target_include_directories(safecracker_devices INTERFACE ${SAFECRACKER_DEVICES_DIR})
+  target_link_libraries(safecracker_devices INTERFACE safecracker_core)
+endif()
+
 add_executable(safecracker_simulator sim/sim_main.cpp)
 target_include_directories(safecracker_simulator PRIVATE sim)
 target_link_libraries(safecracker_simulator PRIVATE safecracker_core)
@@ -65,13 +81,17 @@ if(SAFECRACKER_CLANG_TIDY)
   find_program(SAFECRACKER_CLANG_TIDY_EXE NAMES clang-tidy REQUIRED)
   set_target_properties(safecracker_core safecracker_simulator PROPERTIES
     CXX_CLANG_TIDY "${SAFECRACKER_CLANG_TIDY_EXE};--warnings-as-errors=*")
+  if(SAFECRACKER_DEVICE_SOURCES)
+    set_target_properties(safecracker_devices PROPERTIES
+      CXX_CLANG_TIDY "${SAFECRACKER_CLANG_TIDY_EXE};--warnings-as-errors=*")
+  endif()
 endif()
 
 enable_testing()
-file(GLOB SAFECRACKER_TEST_SOURCES CONFIGURE_DEPENDS tests/*.cpp)
+file(GLOB SAFECRACKER_TEST_SOURCES CONFIGURE_DEPENDS tests/*.cpp tests/devices/*.cpp)
 add_executable(safecracker_tests ${SAFECRACKER_TEST_SOURCES})
 target_include_directories(safecracker_tests PRIVATE sim tests)
-target_link_libraries(safecracker_tests PRIVATE safecracker_core GTest::gtest GTest::gtest_main)
+target_link_libraries(safecracker_tests PRIVATE safecracker_core safecracker_devices GTest::gtest GTest::gtest_main)
 target_compile_options(safecracker_tests PRIVATE ${SAFECRACKER_WARNINGS})
 include(GoogleTest)
 gtest_discover_tests(safecracker_tests)
