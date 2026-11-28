@@ -494,6 +494,38 @@ void Reporter::trial(int phase, const int32_t* mnum, int count, bool opened,
   ReporterAccess::send(*this, doc);
 }
 
+void Reporter::wheelCount(int used, int measured, int32_t parkedMnum,
+                          const int32_t* levelUnm, int turns,
+                          const int32_t* pickMnum, const bool* pickFound,
+                          uint32_t seq) {
+  SAFECRACKER_ASSERT(levelUnm != nullptr && pickMnum != nullptr &&
+                     pickFound != nullptr);
+  SAFECRACKER_ASSERT(measured >= 0 && measured <= kMaxCombination);
+  SAFECRACKER_DOC("evt");
+  doc["code"] = "wheel_count";
+  doc["s"] = seq;
+  doc["n"] = used;
+  if (measured > 0) {
+    doc["meas"] = measured;
+  } else {
+    doc["meas"] = nullptr;
+  }
+  doc["at"] = milli(parkedMnum);
+  JsonArray unm = doc["unm"].to<JsonArray>();
+  for (int i = 0; i < turns; ++i) {
+    unm.add(levelUnm[i]);
+  }
+  JsonArray pick = doc["pick"].to<JsonArray>();
+  for (int i = 0; i < measured; ++i) {
+    if (pickFound[i]) {
+      pick.add(milli(pickMnum[i]));
+    } else {
+      pick.add(nullptr);
+    }
+  }
+  ReporterAccess::send(*this, doc);
+}
+
 void Reporter::pong(uint32_t n) {
   SAFECRACKER_DOC("pong");
   doc["n"] = n;

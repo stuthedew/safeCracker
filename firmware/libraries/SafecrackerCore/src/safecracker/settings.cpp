@@ -96,6 +96,15 @@ const SettingDef kDefs[kKeyCount] = {
     {"fin_mnps", "0.001 number/s", N, false, 0, 1, kMax},
     {"fin_stop_unm", "uN.m", N, false, 0, 1, kMax},
     {"open_stop_mnum", "0.001 number", N, false, 0, 0, kMax},
+    //  - count_wheels 1: the measured count is the default, and `wheels` is
+    //    your override (user requirement U6).
+    //  - count_rise_unm 2000: preliminary, the value of a reading's stop
+    //    rise in the design. The rule for it is Currie's critical level for
+    //    paired observations, 2.33 x the standard deviation of a turn mean
+    //    with no pickup, which the first logged wheel counts supply
+    //    (dialing-procedure.md, "3. Wheel count").
+    {"count_wheels", "", N, true, 1, 0, 1},
+    {"count_rise_unm", "uN.m", N, true, 2000, 1, kMax},
 };
 
 }  // namespace

@@ -99,11 +99,15 @@ TEST(Trial, AListThatDoesNotOpenTheLockLeadsIntoTheContactRegion) {
   ASSERT_TRUE(r.last("evt", "position", d));
   EXPECT_NEAR(d["left"].as<double>(), 5.5, 0.125);
   EXPECT_NEAR(d["right"].as<double>(), 12.5, 0.125);
+  // Phase 3 then counted the three wheels and left them carried together.
+  ASSERT_TRUE(r.last("evt", "wheel_count", d));
+  EXPECT_EQ(d["n"], 3);
   for (int k = 1; k <= 3; ++k) {
-    EXPECT_NEAR(r.w().wheelPack->wheelNum(k), 59.0, 0.1) << "wheel " << k;
+    EXPECT_NEAR(r.w().wheelPack->wheelNum(k), r.w().wheelPack->dialNum(), 0.01)
+        << "wheel " << k;
   }
-  // The highest load was the running torque of the Reset, 150 mN.m. The
-  // watched travel stayed far below its stop rise.
+  // The highest load was the running torque of all three wheels, 150 mN.m.
+  // The watched travel stayed far below its stop rise.
   EXPECT_LT(peakMnm(r, p), 160.0);
 }
 

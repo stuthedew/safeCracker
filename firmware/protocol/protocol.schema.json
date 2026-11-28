@@ -25,6 +25,7 @@
         { "$ref": "#/$defs/evt_position" },
         { "$ref": "#/$defs/evt_reading_rejected" },
         { "$ref": "#/$defs/evt_trial" },
+        { "$ref": "#/$defs/evt_wheel_count" },
         { "$ref": "#/$defs/evt_otpw" },
         { "$ref": "#/$defs/evt_assert" },
         { "$ref": "#/$defs/evt_update_status" },
@@ -98,7 +99,7 @@
                "grad", "n_read", "cr_mid_mnum", "cr_span_mnum", "rd_stop_unm",
                "feed_mnps", "rapid_mrps", "accel_mrps2", "open_up", "wheels",
                "fin_margin_mnum", "fin_past_mnum", "fin_mnps", "fin_stop_unm",
-               "open_stop_mnum"]
+               "open_stop_mnum", "count_wheels", "count_rise_unm"]
     },
 
     "hello": {
@@ -222,7 +223,7 @@
     },
 
     "evt_state": {
-      "description": "State change, with the PackML state value and the unit mode. Holding and Held add why, the cause of the hold: command (the host's hold command) or reading_rejected (the robot held after a reading_rejected event)",
+      "description": "State change, with the PackML state value and the unit mode. Holding and Held add why, the cause of the hold: command (the host's hold command), reading_rejected (the robot held after a reading_rejected event) or wheel_count (count_wheels is 0 and the measured wheel count of the wheel_count event differs from the wheels setting)",
       "type": "object",
       "properties": {
         "t": { "const": "evt" },
@@ -231,7 +232,7 @@
         "sv": { "type": "integer", "minimum": 1, "maximum": 17 },
         "mode": { "enum": ["Production", "Manual"] },
         "s": { "$ref": "#/$defs/seq" },
-        "why": { "enum": ["command", "reading_rejected"] }
+        "why": { "enum": ["command", "reading_rejected", "wheel_count"] }
       },
       "required": ["t", "code", "name", "sv", "mode", "s"],
       "if": { "properties": { "name": { "enum": ["Holding", "Held"] } } },
@@ -355,6 +356,31 @@
       "if": { "properties": { "opened": { "const": true } } },
       "then": { "required": ["stop"] },
       "else": { "not": { "required": ["stop"] } },
+      "additionalProperties": false
+    },
+    "evt_wheel_count": {
+      "description": "The wheel count of a run has ended (phase 3): six turns from the parked number against the opening direction. n is the count the run goes on with. meas is the count the turns gave, or null when they gave no clear count; n is then the wheels setting. at is the parked number. unm is the mean running torque of each of the six turns in uN.m, measured from the reference tare value. pick is the dial number at which each of the meas wheels was picked up, in steps of a hundredth of a turn, or null for one that was not located",
+      "type": "object",
+      "properties": {
+        "t": { "const": "evt" },
+        "code": { "const": "wheel_count" },
+        "s": { "$ref": "#/$defs/seq" },
+        "n": { "type": "integer", "minimum": 2, "maximum": 4 },
+        "meas": { "type": ["integer", "null"], "minimum": 2, "maximum": 4 },
+        "at": { "$ref": "#/$defs/dial_number" },
+        "unm": {
+          "type": "array",
+          "items": { "type": "integer" },
+          "minItems": 6,
+          "maxItems": 6
+        },
+        "pick": {
+          "type": "array",
+          "items": { "type": ["number", "null"] },
+          "maxItems": 4
+        }
+      },
+      "required": ["t", "code", "s", "n", "meas", "at", "unm", "pick"],
       "additionalProperties": false
     },
     "evt_otpw": {
