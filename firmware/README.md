@@ -96,8 +96,10 @@ Speeds are set in two layers (design, "Speeds and accelerations"):
 | `max_speed_mrps` | Robot | Maximum dial speed, in 0.001 rev/s. 4000 until you change it |
 | `max_accel_mrps2` | Robot | Maximum acceleration, in 0.001 rev/s². 32000 until you change it |
 | `feed_mnps` | Run | Measurement feed rate, in 0.001 number/s. Start is refused with `not_set:feed_mnps` without it, in both modes |
-| `rapid_mrps` | Run | Rapid speed, in 0.001 rev/s. `goto` and the fast moves of a run use it. Not set means Max: 2.4 rev/s, or the maximum dial speed if that is lower |
+| `rapid_mrps` | Run | Rapid speed, in 0.001 rev/s. `goto` and the fast moves of a run use it. Not set means Max: the torque-limited speed described below |
 | `accel_mrps2` | Run | Acceleration, in 0.001 rev/s². Not set means the ¼-turn rule: speed² ÷ 0.5 rev, at most the maximum acceleration |
+
+With the rapid speed at Max, the robot sets it from the lock's running torque: the highest load cell torque of the moves at the rapid speed since Start. The speed is the fastest one at which the motor still has twice that torque, rounded to 0.1 rev/s and never above the maximum dial speed. Before the first such move it is 2.4 rev/s. The robot sends `rapid_limit` when the speed changes. A move that is under way only ever slows down (`rapid_slowed`); the next move takes the new speed. The motor's data is compiled in (`motor_model.h`, `board::kMotor`).
 
 Start is refused with `over_limit:` and the setting's name when one of the three run values is above its machine limit. `jog` and `read` with a speed above the maximum dial speed are refused with `too_fast`. The run values are kept in memory only, so the host sends them again after the robot restarts.
 
@@ -116,6 +118,9 @@ Robot to host:
 | `{"t":"evt","code":"reading","side":"left","i":0,"fit":"ok","cp":9.984,…}` | One reading of a run. `left` is the contact point reached turning toward falling numbers |
 | `{"t":"evt","code":"position","pos":15,"left":9.984,"right":19.983,…}` | Both contact points at one position (median of the readings) |
 | `{"t":"evt","code":"reading_rejected",…}` | A reading failed four times in a row; the robot is holding |
+| `{"t":"evt","code":"rapid_limit","mrps":3600,…}` | Rapid speed at Max: the speed the logged running torque now allows, in 0.001 rev/s |
+| `{"t":"evt","code":"rapid_slowed","mrps":2100,…}` | Warning: the running torque rose during a move at the rapid speed, and the move slowed down to this speed |
+| `{"t":"evt","code":"torque_margin","need_ma":1817,…}` | Warning, once per run: the motor run current cannot give twice the running torque at any speed. `need_ma` is the run current that would; the dashboard names it as the fix, with the note that the driver module needs its fan above 1.2 A. The robot goes on at the fastest speed at which the motor still gets its whole run current |
 | `{"t":"set","k":"grad","v":null,"u":"graduations","layer":"run"}` | One setting. `null` means not set |
 | `{"t":"pong","n":7}` | Answer to `ping` |
 | `{"t":"evt","code":"assert","at":"machine.cpp:811",…}` | The restart that `hello` reports as `"reset":"panic"` followed a failed assertion at this file and line. Sent after each `hello` until the next restart |
@@ -186,6 +191,12 @@ The firmware update has not run on a board either. With the same bare Nano ESP32
 10. In Manual mode with the driver enabled (needs the driver, later): `update.sh` reports after 10 s that the robot did not take the update, exit code 6.
 11. Stop a USB install part-way (Ctrl-C during `update.sh --usb`). Expect the previous firmware after a restart. Restart the robot before the next USB install: the core's USB code ignores the stop (`tud_dfu_abort_cb` in `dfu_callbacks.cpp`) and would carry on from the stopped transfer.
 
+The torque-limited rapid speed needs the motor, the driver, the load cell and a lock:
+
+1. With the rapid speed at Max, Start and send a `goto` of four turns. Expect the move at 2.4 rev/s and one or more `rapid_limit` lines. Compare the last one with the dial speeds document's table for the torque the load cell shows.
+2. Send the same `goto` back. Expect the new speed, no following error fault, and the dial on the number.
+3. Set the run current so low that twice the running torque is out of reach. Expect `torque_margin` once, and `rapid_slowed` if the first move was faster than the new speed. This also checks that the driver module changes the speed of a move that is under way.
+
 The hardware Stop button needs the carrier board, the driver and the button (design, "Hardware Stop button"). The driver module is a later step, so none of this can run yet:
 
 1. Press during a jog. Expect the motor to drop out at once, `evt` `fault` with `"fault":"stop_button"`, and state Aborted.
@@ -237,7 +248,7 @@ Formatting is the [Google C++ Style Guide](https://google.github.io/styleguide/c
 
 ## Values that are judgment, not sourced
 
-Each is a named constant with a comment saying so: 250 ms of load cell samples in the self-test, 80 samples for the tare, 3 repeats of a rejected reading before the robot holds, 10 s of samples kept for `resend` (`machine.h`); two TCP clients, and port number 50505 inside the range the port rules allow (`links.h`); 10 s for a Wi-Fi scan and at most 32 networks read from it (`improv_serial.h`); the fixed host name `safecracker` (`target_net.h`). Two behaviours are also mine: after a failed attempt with new Wi-Fi settings the robot rejoins the network it had, and the `wifi` event that tells the host the robot's address. The simulated lock's numbers (`host/sim/sim.h`) are test inputs, not measurements.
+Each is a named constant with a comment saying so: 250 ms of load cell samples in the self-test, 80 samples for the tare, 3 repeats of a rejected reading before the robot holds, 10 s of samples kept for `resend`, and the rounding of the torque-limited rapid speed to 0.1 rev/s (`machine.h`); two TCP clients, and port number 50505 inside the range the port rules allow (`links.h`); 10 s for a Wi-Fi scan and at most 32 networks read from it (`improv_serial.h`); the fixed host name `safecracker` (`target_net.h`). Two behaviours are also mine: after a failed attempt with new Wi-Fi settings the robot rejoins the network it had, and the `wifi` event that tells the host the robot's address. The simulated lock's numbers (`host/sim/sim.h`) are test inputs, not measurements.
 
 ## Open design points
 

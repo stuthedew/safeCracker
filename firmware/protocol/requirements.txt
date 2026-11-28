@@ -1,0 +1,4 @@
+# Python package the protocol schema test needs (host/tests/schema_test.py):
+#   pip install -r firmware/protocol/requirements.txt
+# Without it the test is skipped (exit code 77). Checked with 4.26.0.
+jsonschema>=4.26

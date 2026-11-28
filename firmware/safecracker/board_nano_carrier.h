@@ -5,6 +5,7 @@
 // driver that uses them.
 #pragma once
 #include <Arduino.h>
+#include <SafecrackerCore.h>
 
 namespace board {
 
@@ -26,6 +27,29 @@ constexpr uint8_t kDriverUartAddress = 3;
 constexpr int32_t kMotorFullSteps = 200;
 constexpr int32_t kMicrosteps = 16;
 constexpr int32_t kStepsPerRev = kMotorFullSteps * kMicrosteps;
+// The motor, the driver and the supply at the driver, for the torque-limited
+// rapid speed (dial speeds document).
+constexpr safecracker::MotorModel kMotor = safecracker::kMotor17Hs19OnTmc2209;
+
+// ---- Sensors work package (docs/firmware/sensors.md)
+// AS5600 dial angle sensor on the Qwiic connector J8: I2C on A4 (SDA) and
+// A5 (SCL), 4.7 kOhm pull-ups R7 and R8 to 3.3 V (circuit board drawings
+// v6, frames 4 and 9). A4 and A5 are also the core's default SDA and SCL
+// (variants/arduino_nano_nora/pins_arduino.h).
+constexpr uint8_t kPinI2cSda = A4;
+constexpr uint8_t kPinI2cScl = A5;
+// 400 kHz, the clock the design's read time (about 118 us) assumes
+// (docs/firmware-architecture.md, Numbers). The AS5600 takes up to 1 MHz
+// (AS5600 datasheet v1-02, p. 12).
+constexpr uint32_t kI2cClockHz = 400000;
+
+// HX711 load cell amplifier U5 (board drawings v6, frames 4 and 7): DOUT on
+// D6, PD_SCK on D7, RATE on D9 with the 10 kOhm pull-up R4. XI is grounded,
+// so the internal oscillator runs: RATE high = 80 samples/s (HX711
+// datasheet V2.0, p. 2).
+constexpr uint8_t kPinHxDout = D6;
+constexpr uint8_t kPinHxSck = D7;
+constexpr uint8_t kPinHxRate = D9;
 
 // Sample log: MB85RS2MTA FRAM on the Nano's default SPI bus, D11 data out
 // (COPI), D12 data in (CIPO), D13 clock (circuit board document, pin

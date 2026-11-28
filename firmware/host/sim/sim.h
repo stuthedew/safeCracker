@@ -359,9 +359,11 @@ class World {
         rng_(p.seed),
         log(logBuf_, kLogSamples),
         sampler(stepper, angle, log, spin),
-        machine(safecracker::Machine::Deps{clock, stepper, angle, loadCell, log,
-                                           store, links, sampler, flash},
-                safecracker::MachineConfig{kStepsPerRev, "sim", true}) {
+        machine(
+            safecracker::Machine::Deps{clock, stepper, angle, loadCell, log,
+                                       store, links, sampler, flash},
+            safecracker::MachineConfig{kStepsPerRev, "sim", true,
+                                       safecracker::kMotor17Hs19OnTmc2209}) {
     (void)links.add(link != nullptr ? *link : capture);
   }
 

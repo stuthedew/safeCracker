@@ -246,6 +246,11 @@ def main():
         r.cmd("dial", n=0)
         cid = r.cmd("goto", to=15)
         r.wait(lambda m: m["t"] == "done" and m["id"] == cid, 5, "goto done")
+        # Rapid speed at "Max": the move logged the lock's running torque, and
+        # this light lock then allows the maximum dial speed.
+        limit = [m for m in r.msgs
+                 if m["t"] == "evt" and m.get("code") == "rapid_limit"][-1]
+        assert limit["mrps"] == 4000, limit
         cid = r.cmd("read", to=22, dir=1, stop_mNm=2.0)
         done = r.wait(lambda m: m["t"] == "done" and m["id"] == cid, 5, "read done")
         assert done["why"] == "torque_stop" and done["fit"] == "ok", done
