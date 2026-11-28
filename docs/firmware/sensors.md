@@ -87,8 +87,8 @@ These follow from the datasheet's interface and are pinned by tests, so a change
 
 ### What the tasks must do
 
-- **Start-up:** `GpioHx711Pins::begin()`, then `Hx711::restart()`. Then attach the data-ready interrupt on DOUT's falling edge (design, step 2).
-- **Load cell task, on each notification:** call `read(counts)`.
+- **Start-up:** `GpioHx711Pins::begin()`, then `Hx711::restart()`. Then attach the data-ready interrupt on DOUT's falling edge (design, step 2). `begin()` turns on the processor's pull-up on DOUT, so that the pin reads "not ready" when no HX711 is connected (a bare board, or a breadboard wire that came loose) and does not pick up noise that looks like samples. Klipper sets the pull-up ([sensor\_hx71x.c](https://github.com/Klipper3d/klipper/blob/master/src/sensor_hx71x.c), `gpio_in_setup(args[2], 1)`), and so does Rob Tillaart's library ([HX711.cpp](https://github.com/RobTillaart/HX711/blob/master/HX711.cpp), `INPUT_PULLUP`). bogde's library sets it on every chip but Espressif's, with the comment "ESP8266 doesn't read values between 0x20000 and 0x30000 when DOUT is pulled up" ([HX711.cpp](https://github.com/bogde/HX711/blob/master/src/HX711.cpp)). The robot's chip is an ESP32-S3, not an ESP8266, and check 7 below covers that range.
+- **Load cell task, on each notification:** call `read(counts)`. `Hx711Reader` (`hx711_reader.h`) does the steps below in this order, and the host tests in `hx711_reader_test.cpp` run them against the simulated chip; the Target layer supplies the interrupt and the wait.
   - `Ok`: pass the sample on with `Sampler::onLoadCell(t, Status::Ok, counts, late)`.
   - `Invalid`: pass it on with its status; the Core counts bad samples (`lc_bad_max`).
   - `NotReady`: there is no sample. Do not call `onLoadCell`. It comes from a notification while DOUT is already high again, or from a sample inside the 50 ms settling time after `restart()`.
@@ -106,3 +106,4 @@ Each needs the carrier board with the HX711 and a load cell connected.
 4. **Saturation.** Disconnect one signal wire of the load cell (J3). Expect samples at 800000h or 7FFFFFh reported as bad, and the load cell fault after `lc_bad_max` of them in a row.
 5. **No chip.** With the HX711's DOUT held high (or the chip unpowered), expect no samples and a self-test failure with `Timeout`.
 6. **Reset.** After `begin()`, the samples of the first 50 ms are discarded and the first one kept is within the noise of the values 1 s later.
+7. **Pull-up.** Load the cell until the counts pass through 0x20000 to 0x30000 (131,072 to 196,608), or shift the range there with a resistor across one arm of the bridge. The counts must change smoothly through the range, with no bad samples. If they do not, set DOUT to `INPUT` in `GpioHx711Pins::begin()` and repeat.

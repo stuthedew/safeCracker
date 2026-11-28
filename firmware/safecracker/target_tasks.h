@@ -5,7 +5,10 @@
 // network tasks, and never calls a network function. The Communication task
 // runs on core 0 and does everything that can wait for a host: the USB
 // port, the TCP server, Wi-Fi setup, service discovery and the update
-// service. Two things pass between them:
+// service. The Encoder task and the Load cell task (target_sensors.h) run
+// on core 1 above both. Whatever reaches the Procedure task also wakes it
+// through its task notification, so it runs on each event and at least once
+// a tick. Four things pass between the tasks:
 //
 // - Calls. The Communication task hands the Procedure task one call at a
 //   time and waits until it has run (ProcedureCalls, MachineCalls). lwIP,
@@ -22,6 +25,14 @@
 //   ESPHome with a message it logs as "dropped, TCP buffer full"
 //   (api_connection.cpp, log_dropped_message). The host fills a gap in the
 //   samples with `resend` (firmware/README.md, "Host protocol").
+// - Samples. The Load cell task puts each paired sample in a queue for the
+//   state machine (SampleQueue). The sample is in the sample ring by then.
+// - Faults. The task that finds a fault has already stopped the motor. It
+//   sets the fault's bit in the Procedure task's notification value
+//   (FaultNotifier): bits set this way are "a faster and lighter-weight
+//   alternative to an event group" (FreeRTOS kernel book, chapter 10), a
+//   fault never waits behind samples, and it is not lost when a queue is
+//   full (design, "Fault reaction", step 4).
 //
 // Nothing in this file has run on a board. firmware/README.md lists the
 // on-target checks.
@@ -45,10 +56,35 @@ constexpr BaseType_t kProcedureCore = 1;
 constexpr UBaseType_t kProcedurePriority = 10;
 constexpr BaseType_t kCommunicationCore = 0;
 constexpr UBaseType_t kCommunicationPriority = 5;
-// Both tasks run code that ran in the Arduino loop task until now, so each
-// gets that task's stack: CONFIG_ARDUINO_LOOP_STACK_SIZE is 8192 bytes in
-// the Nano ESP32's sdkconfig.h. ESP-IDF counts a task's stack in bytes.
+constexpr BaseType_t kSensorCore = 1;
+constexpr UBaseType_t kEncoderPriority = 21;
+constexpr UBaseType_t kLoadCellPriority = 20;
+// The Procedure and Communication tasks run code that ran in the Arduino
+// loop task before, so each gets that task's stack:
+// CONFIG_ARDUINO_LOOP_STACK_SIZE is 8192 bytes in the Nano ESP32's
+// sdkconfig.h. ESP-IDF counts a task's stack in bytes. The two sensor tasks
+// get the same until the on-target check has recorded what they use.
 constexpr uint32_t kTaskStackBytes = 8192;
+
+// Bits of the Procedure task's notification value. A fault uses its own bit
+// (faults.h, faultBit), so the two wake bits sit above every fault's.
+constexpr uint32_t kWakeCall = 1u << 31;
+constexpr uint32_t kWakeSample = 1u << 30;
+static_assert(static_cast<uint32_t>(safecracker::Fault::Count) <= 30,
+              "every fault needs its own notification bit");
+
+// A spinlock, for the Sampler: the Encoder task and the Load cell task
+// share the newest encoder samples for a few instructions at a time. On a
+// two-core chip a critical section takes a spinlock and masks interrupts
+// on its own core (ESP-IDF FreeRTOS, "Critical sections").
+class SpinLock : public safecracker::Lockable {
+ public:
+  void lock() override { portENTER_CRITICAL(&mux_); }
+  void unlock() override { portEXIT_CRITICAL(&mux_); }
+
+ private:
+  portMUX_TYPE mux_ = portMUX_INITIALIZER_UNLOCKED;
+};
 
 // A FreeRTOS mutex, for the flash mutex. It has priority inheritance and is
 // not recursive (semphr.h, xSemaphoreCreateMutex); the task that locks it
@@ -92,16 +128,21 @@ class ProcedureCalls {
     (void)xSemaphoreTake(callers_, portMAX_DELAY);  // one caller at a time
     const Call c{function, context};
     (void)xQueueSend(queue_, &c, portMAX_DELAY);
+    (void)xTaskNotify(owner, kWakeCall, eSetBits);
     (void)xSemaphoreTake(done_, portMAX_DELAY);
     (void)xSemaphoreGive(callers_);
   }
 
-  // On the Procedure task: runs the call that waits, or the one that
-  // arrives within `wait` ticks. One call a pass, so that a tick of the
-  // state machine follows every call.
+  // On the Procedure task: waits up to `wait` ticks for a call, a sample
+  // or a fault, then runs the call that waits, if there is one. One call a
+  // pass, so that a tick of the state machine follows every call.
+  // The wait is on the task's own notification, so nothing the Procedure
+  // task calls may wait on that notification too.
   void serve(TickType_t wait) {
+    uint32_t bits = 0;
+    (void)xTaskNotifyWait(0, UINT32_MAX, &bits, wait);
     Call c{};
-    if (xQueueReceive(queue_, &c, wait) == pdTRUE) {
+    if (xQueueReceive(queue_, &c, 0) == pdTRUE) {
       c.function(c.context);
       (void)xSemaphoreGive(done_);
     }
@@ -119,6 +160,70 @@ class ProcedureCalls {
   QueueHandle_t queue_ = nullptr;
   SemaphoreHandle_t done_ = nullptr;
   SemaphoreHandle_t callers_ = nullptr;
+  std::atomic<TaskHandle_t> owner_{nullptr};
+};
+
+// Paired samples from the Load cell task to the state machine. A sample
+// that finds the queue full is counted and left out of the live stream; it
+// is already in the sample ring (Sampler::service).
+//
+// The length is judgment: one second of samples. The Procedure task takes
+// samples on every pass, so the queue fills only while one call holds that
+// task: a save to flash at standstill is the longest, and its time is not
+// measured yet (docs/firmware/run-storage.md, on-target check 1).
+constexpr size_t kSampleQueueLength = 80;
+
+class SampleQueue {
+ public:
+  void begin() {
+    queue_ = xQueueCreateStatic(kSampleQueueLength, sizeof(safecracker::Sample),
+                                storage_, &buffer_);
+  }
+  void attach(TaskHandle_t procedureTask) { owner_.store(procedureTask); }
+
+  // Load cell task. Never waits.
+  void post(const safecracker::Sample& s) {
+    if (xQueueSend(queue_, &s, 0) != pdTRUE) {
+      dropped_.fetch_add(1);
+      return;
+    }
+    const TaskHandle_t owner = owner_.load();
+    if (owner != nullptr) {
+      (void)xTaskNotify(owner, kWakeSample, eSetBits);
+    }
+  }
+  // Procedure task.
+  bool take(safecracker::Sample& s) {
+    return xQueueReceive(queue_, &s, 0) == pdTRUE;
+  }
+  uint32_t dropped() const { return dropped_.load(); }
+
+ private:
+  static_assert(std::is_trivially_copyable_v<safecracker::Sample>,
+                "a queue copies its items byte by byte");
+  StaticQueue_t buffer_;
+  uint8_t storage_[kSampleQueueLength * sizeof(safecracker::Sample)];
+  QueueHandle_t queue_ = nullptr;
+  std::atomic<TaskHandle_t> owner_{nullptr};
+  std::atomic<uint32_t> dropped_{0};
+};
+
+// Passes a fault from the task that found it to the state machine, and
+// wakes the Procedure task with the fault's bit.
+class FaultNotifier : public safecracker::FaultSink {
+ public:
+  explicit FaultNotifier(safecracker::FaultSink& machine) : machine_(machine) {}
+  void attach(TaskHandle_t procedureTask) { owner_.store(procedureTask); }
+  void faultRaised(safecracker::Fault f) override {
+    machine_.faultRaised(f);
+    const TaskHandle_t owner = owner_.load();
+    if (owner != nullptr) {
+      (void)xTaskNotify(owner, safecracker::faultBit(f), eSetBits);
+    }
+  }
+
+ private:
+  safecracker::FaultSink& machine_;
   std::atomic<TaskHandle_t> owner_{nullptr};
 };
 

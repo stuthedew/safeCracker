@@ -11,10 +11,20 @@ namespace target {
 // driver holds PD_SCK high until it starts measuring
 // (sensor_hx71x.c, command_config_hx71x). 1 ms is the shortest delay()
 // step and is well over 60 us.
+//
+// DOUT has the processor's pull-up on, so that with no HX711 connected the
+// pin reads high, "not ready", and does not pick up noise that would look
+// like samples. Klipper sets it (sensor_hx71x.c, gpio_in_setup(args[2], 1);
+// the second argument is pull_up, generic/gpio.h) and so does Rob Tillaart's
+// HX711 library (HX711.cpp, INPUT_PULLUP). bogde/HX711 sets it too, except
+// on Espressif chips, with the comment "ESP8266 doesn't read values between
+// 0x20000 and 0x30000 when DOUT is pulled up" (HX711.cpp). This chip is an
+// ESP32-S3, not an ESP8266; on-target check 7 of docs/firmware/sensors.md
+// reads that range with the pull-up on.
 void GpioHx711Pins::begin() {
   pinMode(board::kPinHxRate, OUTPUT);
   digitalWrite(board::kPinHxRate, HIGH);
-  pinMode(board::kPinHxDout, INPUT);
+  pinMode(board::kPinHxDout, INPUT_PULLUP);
   pinMode(board::kPinHxSck, OUTPUT);
   digitalWrite(board::kPinHxSck, HIGH);
   delay(1);

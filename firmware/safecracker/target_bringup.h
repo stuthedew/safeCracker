@@ -2,10 +2,9 @@
 // version, and answers over USB and then over Wi-Fi"
 // (docs/firmware-architecture.md, Next steps, step 2). The clock and the
 // settings store here are real, and target_net.h holds the USB port and the
-// network. The sensors and the motor driver are stand-ins that report "not
-// fitted", so the self-test fails and the state machine stays in Aborted
-// with the driver disabled. Their real drivers and the FreeRTOS tasks come
-// in the next steps.
+// network. The motor driver is a stand-in that reports "not fitted", so the
+// self-test fails and the state machine stays in Aborted with the driver
+// disabled. Its real driver comes in the next step.
 #pragma once
 #include <Arduino.h>
 #include <Preferences.h>
@@ -20,12 +19,6 @@ namespace target {
 class EspClock : public safecracker::Clock {
  public:
   int64_t nowUs() const override { return esp_timer_get_time(); }
-};
-
-class NoLock : public safecracker::Lockable {
- public:
-  void lock() override {}
-  void unlock() override {}
 };
 
 // Robot settings in non-volatile storage, through the Preferences library.
@@ -52,32 +45,6 @@ class NvsStore : public safecracker::SettingsStore {
 
  private:
   Preferences prefs_;
-};
-
-class NoAngleSensor : public safecracker::AngleSensor {
- public:
-  const char* name() const override { return "none"; }
-  uint32_t countsPerRev() const override { return 4096; }
-  safecracker::Status configure(int32_t) override {
-    return safecracker::Status::IoError;
-  }
-  safecracker::Status read(uint16_t&) override {
-    return safecracker::Status::IoError;
-  }
-  safecracker::Status selfTest() override {
-    return safecracker::Status::IoError;
-  }
-};
-
-class NoLoadCell : public safecracker::LoadCellAdc {
- public:
-  const char* name() const override { return "none"; }
-  safecracker::Status read(int32_t&) override {
-    return safecracker::Status::IoError;
-  }
-  safecracker::Status selfTest() override {
-    return safecracker::Status::IoError;
-  }
 };
 
 // Holds the driver disabled. It refuses every enable and every move.
