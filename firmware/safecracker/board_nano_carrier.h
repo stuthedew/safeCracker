@@ -27,4 +27,16 @@ constexpr int32_t kMotorFullSteps = 200;
 constexpr int32_t kMicrosteps = 16;
 constexpr int32_t kStepsPerRev = kMotorFullSteps * kMicrosteps;
 
+// ---- Sensors work package (docs/firmware/sensors.md)
+// AS5600 dial angle sensor on the Qwiic connector J8: I2C on A4 (SDA) and
+// A5 (SCL), 4.7 kOhm pull-ups R7 and R8 to 3.3 V (circuit board drawings
+// v6, frames 4 and 9). A4 and A5 are also the core's default SDA and SCL
+// (variants/arduino_nano_nora/pins_arduino.h).
+constexpr uint8_t kPinI2cSda = A4;
+constexpr uint8_t kPinI2cScl = A5;
+// 400 kHz, the clock the design's read time (about 118 us) assumes
+// (docs/firmware-architecture.md, Numbers). The AS5600 takes up to 1 MHz
+// (AS5600 datasheet v1-02, p. 12).
+constexpr uint32_t kI2cClockHz = 400000;
+
 }  // namespace board
