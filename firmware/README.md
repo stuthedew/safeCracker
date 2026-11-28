@@ -15,7 +15,9 @@ Done (steps 1 and 2 of the design's "Next steps"):
 
 Done by the Sensors work package, tested on the host against simulated chips and **not run on a board yet**: the AS5600 and HX711 drivers (`docs/firmware/sensors.md`). The sketch does not use them yet; the FreeRTOS tasks will.
 
-Not done yet, in the design's bring-up order: the TMC2209 and FRAM drivers; the FreeRTOS tasks; run storage, checkpoints and resume; procedure phases 1 and 3 to 8 (the Core does phase 2, the readings at one position); the check of every message against the dashboard's JSON Schema.
+Done by the Protocol schema and GitHub checks work package: the protocol's JSON Schema (`protocol/protocol.schema.json`), a test that checks every protocol example in this README and every line the simulator test and the unit tests produce against it, and a GitHub workflow that runs `check.sh` and `build.sh` on every pull request that changes the firmware (`docs/firmware/protocol-schema.md`).
+
+Not done yet, in the design's bring-up order: the TMC2209 and FRAM drivers; the FreeRTOS tasks; run storage, checkpoints and resume; procedure phases 1 and 3 to 8 (the Core does phase 2, the readings at one position).
 
 ## Layout
 
@@ -29,6 +31,7 @@ Not done yet, in the design's bring-up order: the TMC2209 and FRAM drivers; the 
 | `host/tests/devices/` | Host tests of the device drivers, with their simulated chips |
 | `../docs/firmware/` | One design note per work package (see Working in parallel) |
 | `host/tests/` | Host tests |
+| `protocol/` | The host protocol's JSON Schema, the machine-readable form of "Host protocol" below |
 | `tools/` | `update.sh` (builds and installs on the robot), `build.sh` (robot build, signs the update image), `update_robot.py` (finds the robot and sends the image), `update_key.py` (the key that signs update images), `check.sh` (every host check), `assert_density.py` (the assertion report that `check.sh` prints) and `reading_stop_check.py` (the calculation behind the stop rise of a reading) |
 
 ## Commands
@@ -49,7 +52,7 @@ Run from the repository root.
 
 `check.sh` runs three things and stops at the first failure: formatting (clang-format), the build with warnings as errors followed by the tests, and static analysis (clang-tidy, findings as errors). It then prints the assertion report, which never fails the check. It takes about a minute.
 
-Tools: [Arduino CLI](https://docs.arduino.cc/arduino-cli/installation/) 1.3.0 or later (built with 1.6.0), CMake 3.20 or later, a C++20 compiler, clang-format and clang-tidy (checked with LLVM 18), Python 3 with the packages in `tools/requirements.txt` (`pip install -r firmware/tools/requirements.txt`: `cryptography` and `keyring` for the update key, `zeroconf` to find the robot). The first robot build downloads the board package and the libraries pinned in `safecracker/sketch.yaml`. The first host build downloads ArduinoJson, and GoogleTest when it is not installed. The simulator test compares the robot's fit with the dashboard's package when `piecewise-regression` is installed (`pip install piecewise-regression`) and skips that comparison otherwise.
+Tools: [Arduino CLI](https://docs.arduino.cc/arduino-cli/installation/) 1.3.0 or later (built with 1.6.0), CMake 3.20 or later, a C++20 compiler, clang-format and clang-tidy (checked with LLVM 18), Python 3 with the packages in `tools/requirements.txt` (`pip install -r firmware/tools/requirements.txt`: `cryptography` and `keyring` for the update key, `zeroconf` to find the robot) and in `protocol/requirements.txt` (`pip install -r firmware/protocol/requirements.txt`: `jsonschema` for the protocol schema test, which is skipped without it). The first robot build downloads the board package and the libraries pinned in `safecracker/sketch.yaml`. The first host build downloads ArduinoJson, and GoogleTest when it is not installed. The simulator test compares the robot's fit with the dashboard's package when `piecewise-regression` is installed (`pip install piecewise-regression`) and skips that comparison otherwise.
 
 ## Simulator
 
@@ -71,6 +74,8 @@ One line is for the simulator alone: `{"t":"sim","op":"stop_button","pressed":tr
 ## Host protocol
 
 JSON Lines, one object per line, at most 256 bytes ([dashboard document](https://claude.ai/artifact/VrA8VVpLCVSadChkMRLEP4)). The message types are that document's. The command names below are this implementation's and are the reference for the dashboard.
+
+`protocol/protocol.schema.json` is the same protocol as a JSON Schema. The check `schema_protocol` holds this section, the schema and the firmware together: every example below, every line of the simulator test and every line the firmware writes in a unit test must fit the schema, and the schema refuses a message type, an event code or a field it does not know. A pull request that adds or changes a message, a field or a value therefore changes the schema and this section in the same pull request.
 
 Host to robot:
 
@@ -114,7 +119,7 @@ Robot to host:
 | `{"t":"done","id":11,"why":"target","s0":15692,"s1":15732}` | A move ended: `target`, `torque_stop`, `released`, `heartbeat`, `stopped`, `held` or `fault`, with its first and last sample numbers. A reading adds `fit` and `cp`; `fit` is `ok`, `no_contact` (the turn reached `to` without the rise), `too_few_points`, `no_breakpoint`, `out_of_range` or `too_long` |
 | `{"t":"d","s":801,"us":10025000,"st":0,"a":0,"raw":123731,"f":0}` | One sample: sequence number, time in µs, step count, dial angle in 0.001°, load cell counts, flags (1 not for fit, 2 late, 4 bad, 8 gap, 16 unpaired) |
 | `{"t":"evt","code":"state","name":"Idle","sv":4,"mode":"Production","s":800}` | State change, with the PackML state value |
-| `{"t":"evt","code":"fault","fault":"stop_button","bits":512,"state":"Execute","s":…,"us":…,"a":…,"raw":…}` | Fault record: first fault, all fault bits, the state it happened in, sample number, time, angle, load cell counts. The state goes to Aborted. `stop_button` is the hardware Stop button, in any state. A 12 V supply that is off reads the same, so a robot on USB power alone reports it too. Clear while it is still pressed sends the record again |
+| `{"t":"evt","code":"fault","fault":"stop_button","bits":512,"state":"Execute","s":…,"us":…,"a":…,"raw":…}` | Fault record: first fault, all fault bits, the state it happened in, sample number, time, angle, load cell counts. The state goes to Aborted. `stop_button` is the hardware Stop button, in any state. A 12 V supply that is off reads the same, so a robot on USB power alone reports it too. Clear while it is still pressed sends the record again. After the `abort` command the record has `"fault":"none"` and `"bits":0`: the host asked for the stop and no fault was found |
 | `{"t":"evt","code":"self_test","driver":true,"encoder":true,"load_cell":true,"noise":1432,…}` | Self-test result |
 | `{"t":"evt","code":"tare","counts":123448,…}` | Run tare value |
 | `{"t":"evt","code":"reading","side":"left","i":0,"fit":"ok","cp":9.984,…}` | One reading of a run. `left` is the contact point reached turning toward falling numbers |
@@ -219,7 +224,7 @@ Until the FreeRTOS tasks exist the network runs in the same loop as everything e
 
 ## Working in parallel
 
-Several threads write the firmware at the same time. Each has a work package with files of its own, so that pull requests do not collide. GitHub runs no checks on this repository yet, so each thread runs them itself.
+Several threads write the firmware at the same time. Each has a work package with files of its own, so that pull requests do not collide. GitHub runs the checks on every pull request and on every push to `main` (workflow "Firmware checks", `.github/workflows/firmware.yml`). Its jobs are "Find firmware changes", "Host checks (check.sh)" and "Robot build (build.sh)". When a pull request changes no file under `firmware/` and not the workflow, the two check jobs are skipped and report success.
 
 | Work package | Files it owns | Design note |
 | --- | --- | --- |
@@ -230,8 +235,8 @@ Several threads write the firmware at the same time. Each has a work package wit
 | Protocol schema and GitHub checks | `firmware/protocol/`, `host/tests/schema_*`, `.github/` | `docs/firmware/protocol-schema.md` |
 
 1. Change only the files of your package. Two shared files take additions: a block of your own in `safecracker/board_nano_carrier.h` for your pins, and one line in `safecracker/sketch.yaml` for a library you need, pinned to a version.
-2. A change in a file you do not own goes to the Integration thread as a message with the exact change and the reason. The HAL interfaces in `hal.h`, the protocol and the Core are what the other packages build against, so one thread changes them.
-3. One step per pull request, from your own branch. Before you merge it, merge `origin/main` into the branch and run `firmware/tools/check.sh` and `firmware/tools/build.sh`. Put both results in the pull request, then merge it yourself (Stuart, 28 Nov: "Merge each step on its own pull request automatically").
+2. A change in a file you do not own goes to the Integration thread as a message with the exact change and the reason. The HAL interfaces in `hal.h`, the protocol and the Core are what the other packages build against, so one thread changes them. The protocol schema is the exception: whoever changes the protocol changes `protocol/protocol.schema.json` in the same pull request ("Host protocol").
+3. One step per pull request, from your own branch. Merge `origin/main` into the branch before the last push. Merge the pull request yourself once the checks pass on GitHub (Stuart, 28 Nov: "Merge each step on its own pull request automatically"). `main` takes a change only through a pull request whose three checks have passed, with no way around it (`docs/repository-security.md`), so a merge before that is refused. Turn on auto-merge for the pull request and GitHub merges it when they pass. Running `firmware/tools/check.sh` and `firmware/tools/build.sh` before you push finds a failure sooner.
 4. A driver class implements its HAL interface from `hal.h`. Its code for the Arduino core goes in `safecracker/target_<chip>.h` and `.cpp`. Arduino CLI compiles every `.cpp` in the sketch folder, so `build.sh` checks that code before anything uses it. The Integration thread connects the drivers to the sketch when it writes the FreeRTOS tasks.
 5. Write your decisions, their sources and your on-target checks in your design note. The Integration thread links it from the design document and carries the on-target checks into this README.
 6. Everything else in this README and in the design document applies: the coding rules, the assertion rules, and "has not run on a board" stated wherever it is true.

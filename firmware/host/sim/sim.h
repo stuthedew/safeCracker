@@ -8,6 +8,7 @@
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 #include <map>
 #include <random>
@@ -78,10 +79,41 @@ class MemStore : public safecracker::SettingsStore {
   bool failWrites = false;
 };
 
+// Wire log of the unit tests, for the protocol schema test
+// (host/tests/schema_test.py). When the environment variable
+// SAFECRACKER_WIRE_LOG_DIR names a folder, every line the firmware writes to
+// a CaptureLink is added to <folder>/unit.wire with "< " before it, the
+// notation of the simulator test's wire log. Lines the tests send are left
+// out, because many of them are wrong on purpose. The file is opened to
+// append and written one whole line at a time, so that test processes
+// running side by side can share it.
+inline FILE* unitWireLog() {
+  struct Log {
+    Log() {
+      const char* dir = getenv("SAFECRACKER_WIRE_LOG_DIR");
+      if (dir != nullptr && dir[0] != '\0') {
+        file = fopen((std::string(dir) + "/unit.wire").c_str(), "a");
+      }
+      if (file != nullptr) {
+        (void)setvbuf(file, nullptr, _IOLBF, 4096);
+      }
+    }
+    ~Log() {
+      if (file != nullptr) (void)fclose(file);
+    }
+    FILE* file = nullptr;
+  };
+  static Log log;
+  return log.file;
+}
+
 class CaptureLink : public safecracker::HostLink {
  public:
   void writeLine(const char* line, size_t len) override {
     lines.emplace_back(line, len);
+    if (FILE* wire = unitWireLog()) {
+      (void)fprintf(wire, "< %.*s\n", static_cast<int>(len), line);
+    }
   }
   std::vector<std::string> lines;
 };

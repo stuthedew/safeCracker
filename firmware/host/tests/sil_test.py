@@ -12,6 +12,7 @@ Starts the simulator, connects over TCP like the dashboard, and checks:
 Usage: sil_test.py <path to safecracker_simulator>
 """
 import json
+import os
 import socket
 import subprocess
 import sys
@@ -20,6 +21,9 @@ import time
 SPEED = 10  # simulated seconds per real second
 MAX_LINE = 256
 IMPROV = b"IMPROV"
+# Wire log for the protocol schema test (host/tests/schema_test.py): "< " and
+# each line the robot wrote, "> " and each line the host sent.
+WIRE_LOG = os.environ.get("SAFECRACKER_WIRE_LOG")
 
 
 def strings(data):
@@ -72,9 +76,13 @@ class Robot:
         self.next_id = 0
         self.last_ping = 0.0
         self.state = None
+        self.wire = open(WIRE_LOG, "w", encoding="utf-8") if WIRE_LOG else None
 
     def send(self, obj):
-        self.sock.sendall((json.dumps(obj) + "\n").encode())
+        line = json.dumps(obj)
+        if self.wire:
+            self.wire.write("> " + line + "\n")
+        self.sock.sendall((line + "\n").encode())
 
     def pump(self):
         """Reads what has arrived and keeps the host heartbeat going."""
@@ -108,6 +116,8 @@ class Robot:
             assert len(line) <= MAX_LINE, f"line of {len(line)} bytes: {line!r}"
             assert line.startswith(b'{"t":"'), line
             msg = json.loads(line)  # raises if the line is not valid JSON
+            if self.wire:
+                self.wire.write("< " + line.decode() + "\n")
             self.msgs.append(msg)
             if msg["t"] == "evt" and msg.get("code") == "state":
                 self.state = msg["name"]
