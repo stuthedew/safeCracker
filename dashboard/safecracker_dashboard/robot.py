@@ -14,7 +14,7 @@ from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from . import protocol
+from . import firmware_release, protocol
 from .copies import RunCopies
 from .links import Link
 
@@ -399,7 +399,7 @@ class Robot:
             self.resend_from = None
             self._hello.set()
             if self.recorder:
-                self.recorder.meta(hello=m, link=self.link_name)
+                self.recorder.meta(hello=m, link=self.link_name, fw_release=firmware_release(m.get("fw")))
         elif t == "set":
             self.settings[m["k"]] = m
             k = m["k"]

@@ -150,7 +150,7 @@ named by local date and time. Its `datapackage.json` describes each file
 | File | What it holds |
 |---|---|
 | `wire.jsonl` | Every line in and out, with the laptop's time and direction, except `run_data` (a stored run's bytes, which go to `robot-runs/`) and samples with flag 32 |
-| `meta.json` | The robot's `hello` (its `fw` names the firmware's commit), the link, the dashboard version, and `dashboard_git`: the commit of the dashboard's own code, with `-dirty` for uncommitted changes, as `firmware/tools/build.sh` names the firmware (`null` outside a git checkout) |
+| `meta.json` | The robot's `hello` (its `fw` names the firmware's commit), the link, the dashboard version, and `dashboard_git`: the commit of the dashboard's own code, with `-dirty` for uncommitted changes, as `firmware/tools/build.sh` names the firmware (`null` outside a git checkout), and `fw_release`: the firmware's release from this copy's tags, such as `v0.1.0 + 4 commits` (`null` before the first release; firmware README, "Firmware version") |
 | `samples.csv` | Every sample the robot stored (no flag 32): number, robot time, motor steps, angle (degrees), load cell counts, flags, numbering |
 | `events.csv` | Every event |
 | `readings.csv` | Every reading: its first and last sample, the robot's fit, contact point and angle, the sample that reached the stop rise, the line and slope check values, the laptop's fit and contact point, numbering |
