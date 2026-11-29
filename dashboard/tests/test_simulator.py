@@ -114,6 +114,25 @@ def test_jog_repeats_while_held_and_stops_on_release(simulator, tmp_path):
     assert after < 0.5, after  # jog_stop ends it at once; the 0.5 s timeout would add up to 1 number
 
 
+def test_stall_detection_is_off_while_the_angle_is_the_step_count(simulator, tmp_path):
+    """Firmware PR #102: --angle-src 1 stands for the setting and a restart."""
+    async def main():
+        s, r = await start_session(simulator, tmp_path, speed=10, args=["--angle-src", "1"])
+        assert r.stall_check is False and r.angle_from_steps and r.restart_pending is None
+        await manual_execute(r)
+        before = r.number(r.samples[-1][3])
+        r.jog_press(1, 2.0)
+        await asyncio.sleep(0.15)
+        r.jog_release()
+        await asyncio.sleep(0.1)
+        moved = r.number(r.samples[-1][3]) - before
+        await s.close()
+        return moved
+
+    moved = asyncio.run(main())
+    assert 2.0 < moved < 4.5, moved  # the step count turns into dial numbers as the angle sensor does
+
+
 def test_dial_zero_follows_dial_and_hello(simulator, tmp_path):
     async def main():
         s, r = await start_session(simulator, tmp_path, speed=1)

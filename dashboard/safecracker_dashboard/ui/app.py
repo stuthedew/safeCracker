@@ -36,6 +36,7 @@ RUN_SETTINGS = [
     ("rd_bo_lo_mdeg", "Free-running line, short", "°", 1000),
     ("rd_bo_hi_mdeg", "Free-running line, long", "°", 1000),
     ("rd_bo_cycle", "Take short, set, long in turn by position (1 yes, 0 no)", "", 1),
+    ("rd_defer", "Put off a position whose readings keep failing; read it again at the end (1 yes, 0 no)", "", 1),
     ("rd_confirm_mdeg", "Confirmation travel past the stop rise (0: none)", "°", 1000),
     ("rd_line_max", "Line check: largest RMS from the rising line, in tare noise (0: off)", "", 1000),
     ("rd_slope_lo", "Slope check: lowest rising slope over the side's earlier one", "", 1000),
@@ -103,6 +104,10 @@ class Dashboard:
         with ui.element("div").classes("sc-head"):
             ui.label("safeCracker").classes("sc-brand")
             self.sim_tag = ui.label("Simulated robot").classes("sc-tag")
+            self.stall_tag = ui.label("Stall detection off").classes("sc-tag").tooltip(
+                "The dial angle comes from the motor step count, so a stall or a slipping gripper raises "
+                "no fault and the dial numbers are wrong until Set zero. The torque limit and the motion "
+                "time limit still act.")
             with ui.element("div").classes("sc-state"):
                 self.state_name = ui.label("Connecting…").classes("sc-state-name")
                 self.state_sub = ui.label("").classes("sc-sub")
@@ -632,6 +637,7 @@ class Dashboard:
                 sub.append("paused by you" if r.why == "command" else f"paused by the robot: {r.why}")
             self.state_sub.set_text(", ".join(sub))
             self.sim_tag.set_visibility(r.simulated)
+            self.stall_tag.set_visibility(r.stall_check is False)
             ok = r.connected
             self.b_start.enable(ok and st == "Idle")
             self.b_pause.enable(ok and st == "Execute" and r.mode == "Production")
@@ -655,7 +661,7 @@ class Dashboard:
     def _banner(self) -> None:
         r = self.r
         key = (r.state, r.why, (r.fault or {}).get("fault"), len(r.low_points), bool(r.wheel_count),
-               len(r.trials))
+               len(r.trials), len(r.wheel_ids), len(r.deferred), r.restart_pending)
         if not self.changed("banner", key):
             return
         self.banner.clear()
@@ -675,6 +681,10 @@ class Dashboard:
                         if opened else f"Run finished: gate number {gate[-1]['n']}" if gate
                         else "Run finished.")
                 self._bar("info", text + ". Press Reset for another run.", [])
+            if r.restart_pending:
+                self._bar("info", f"The robot reads {r.restart_pending} only when it starts, so it goes on with the "
+                          "old value. Restart it to use the new one: press its reset button, or switch its power "
+                          "off and on.", [])
 
     def _hold_bar(self) -> None:
         r = self.r
@@ -694,9 +704,20 @@ class Dashboard:
                       "Readings, then repeat the mapping, or press Stop.",
                       [("Repeat mapping", lambda: self.unhold())])
         elif why == "reading_rejected":
-            self._bar("warning", "Paused by the robot: a reading found no contact point, or its fit was "
-                      "rejected four times in a row. Look at it under Readings, then Resume or Stop.",
+            self._bar("warning", "Paused by the robot: a reading found no contact point, or it was rejected "
+                      "four times in a row by the fit or a false-contact check. Look at it under Readings, "
+                      "then Resume or Stop.",
                       [("Resume", lambda: self.unhold()), ("Open readings", lambda: self.show("readings"))])
+        elif why == "wheel_unclear":
+            wi = r.wheel_ids[-1] if r.wheel_ids else {}
+            high, low = wi.get("high"), wi.get("low")
+            half = (high + low) / 2 if high is not None and low is not None else None
+            widths = ", ".join(f"wheel {i + 1} {fmt(w)}" for i, w in enumerate(wi.get("w") or []) if w is not None)
+            self._bar("warning", f"Paused by the robot: the wheel tests for gate {wi.get('n')} did not pick out "
+                      f"one wheel. A test reads high above {fmt(half)} numbers, halfway between the Mapping's "
+                      f"high level {fmt(high)} and the narrowest width {fmt(low)}; the widths were {widths}. "
+                      "Dial the tests again, or press Stop.",
+                      [("Dial the tests again", lambda: self.unhold())])
         else:
             self._bar("warning", f"Paused by the robot: {why}.", [("Resume", lambda: self.unhold())])
 
@@ -728,7 +749,7 @@ class Dashboard:
         if r.wheel_count:
             wc = r.wheel_count
             facts.append(("Wheel count", f"{wc.get('n')} (measured {wc.get('meas')})"))
-        for ph, name in charts.PHASES.items():
+        for ph, name in {**charts.PHASES, 6: "Wheel identification"}.items():
             n = sum(1 for p in r.positions if p.get("ph") == ph)
             if n:
                 facts.append((name, f"{n} position{'' if n == 1 else 's'} read"))
@@ -736,6 +757,19 @@ class Dashboard:
             what = "Gate number" if lp.get("ph") == 5 else "Low point (Mapping)"
             facts.append((what, "none stood out" if lp.get("n") is None else
                           f"{lp['n']} (narrowest {fmt(lp.get('w'))}, high level {fmt(lp.get('high'))})"))
+        for wi in r.wheel_ids:
+            facts.append((f"Wheel of gate {wi.get('n')}",
+                          f"wheel {wi['wheel']}" if wi.get("wheel") is not None else "unclear"))
+        p_from = r.mapping_from[0]
+        after = [w for w in r.wheel_ids if w.get("wheel") is not None and w["pos_index"] == p_from]
+        if after:
+            facts.append(("Contact graph", f"the Mapping after gate {after[-1].get('n')} (wheel {after[-1]['wheel']})"))
+        left = r.deferred_now
+        if left:
+            facts.append(("Deferred positions", ", ".join(
+                f"{charts.PHASES.get(e.get('ph'), e.get('ph'))} {fmt(e.get('pos'), 2)} "
+                f"({str(e.get('why', '')).replace('_', ' ')})"
+                for e in left)))
         for t in r.trials[-3:]:
             facts.append(("Trial " + "-".join(str(x) for x in t.get("n", [])),
                           "opened" + (f", stopped at {t.get('stop')}" if t.get("stop") is not None else "")
@@ -753,7 +787,7 @@ class Dashboard:
             n = r.number(s[3])
             tq = r.torque_mnm(s[4])
             self.readout.set_text(fmt(n, 2) if n is not None else f"{s[3]:.2f}°")
-            sub = (f"<div>Angle</div><div>{s[3]:.3f}°</div><div>Torque</div><div>{fmt(tq, 3)} mN·m</div>"
+            sub = (f"<div>Angle{' (step count)' if r.angle_from_steps else ''}</div><div>{s[3]:.3f}°</div><div>Torque</div><div>{fmt(tq, 3)} mN·m</div>"
                    + ("<div>Dial zero</div><div>not known: set the dial position</div>" if n is None else ""))
             if self.changed("readout_sub", sub):
                 self.readout_sub.set_content(sub)

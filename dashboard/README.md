@@ -69,9 +69,9 @@ named by local date and time. Its `datapackage.json` describes each file
 | In this slice | Later |
 |---|---|
 | USB, Wi-Fi and simulator links; reconnects by itself; a line every 125 ms | Lock profiles and the full setup flow |
-| Header: state, faults, Start, Pause, Resume, Reset, Clear fault, Stop | Trial combination editor |
+| Header: state, faults, Start, Pause, Resume, Reset, Clear fault, Stop; "Stall detection off" while the dial angle is the motor step count | Trial combination editor |
 | Manual mode: dial position and Set zero, hold-to-run jog, Go to, one reading | Runs page, replay and reject-rate drift |
-| Automatic run (wheel count, contact region, Mapping, Narrowing) with its holds | Result screen |
+| Automatic run, phases 1 to 8, with its holds (wheel count, no low point, rejected readings, unclear wheel); deferred positions | Result screen |
 | Readings: plot of each reading with the robot's two lines and the laptop fit, the stop-rise sample, the confirmation travel and both false-contact checks against their limits; live trace; labels | Wi-Fi setup and firmware update dialogs |
 | Contact point graph by position | Resume and copying a run |
 | Settings table; TMC2209 registers read as Klipper's [`DUMP_TMC`](https://www.klipper3d.org/G-Codes.html#dump_tmc) lists them | Phone layout |
