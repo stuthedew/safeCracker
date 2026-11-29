@@ -409,3 +409,61 @@ def test_runs_stored_on_the_robot_are_copied_to_the_laptop(simulator, tmp_path):
         assert '"run_data"' not in wire and '"run_read"' in wire
 
     asyncio.run(main())
+
+
+def test_a_full_flash_hold_ends_once_the_laptop_copies_an_older_run(simulator, tmp_path):
+    """Firmware PR #131's simulator line `flash_free` with `kb` 0: the next
+    save of a run fails and the robot holds with `flash_full`. The dashboard
+    copies the older run by itself; the robot's retried save deletes it and
+    the robot carries on (firmware/README.md; firmware test
+    RunCopy.AFullFlashHoldEndsOnceARunIsCopied)."""
+    async def main():
+        s, r = await start_session(simulator, tmp_path, speed=20, args=WHEEL_PACK_ARGS, profile=WHEEL_PACK)
+        seen = []  # the robot's lines that matter here, in order
+
+        def note(way, msg, line):
+            if way == "rx" and msg and (msg.get("t") == "sim" or msg.get("code") in ("state", "save", "run_copied")):
+                seen.append(msg)
+        r.listeners.append(note)
+        await manual_execute(r)  # an older run, not yet copied
+        await ok(r, "goto", to=40)
+        # Long enough (about 34 kB) that deleting it makes room for the run's
+        # next save: a save needs its own size plus a 24 kB margin free
+        # (run_store.cpp writeStaged, kFlashMarginBytes), and 21 kB did not.
+        await asyncio.sleep(8.0)
+        await ok(r, "stop")
+        await to_state(r, "Stopped")
+        await ok(r, "mode", mode="production")
+        await ok(r, "reset")
+        await to_state(r, "Idle")
+        # Start sent straight, without the copy before Start, so the older run stays uncopied.
+        await ok(r, "start", time=protocol.host_time())
+        await to_state(r, "Execute")
+        mark = len(seen)
+        await r.send({"t": "sim", "op": "flash_free", "kb": 0})
+        await until(lambda: any(m.get("t") == "sim" for m in seen[mark:]), 2, "the simulator's reply")
+        if not next(m for m in seen[mark:] if m.get("t") == "sim").get("ok"):
+            await s.close()
+            return  # a simulator before firmware PR #131
+
+        def after_hold():
+            held = next((i for i, m in enumerate(seen) if i >= mark and m.get("name") == "Held"
+                         and m.get("why") == "flash_full"), None)
+            return [] if held is None else seen[held + 1:]
+        await until(lambda: any(m.get("code") == "save" and m.get("ok") for m in after_hold())
+                    and any(m.get("name") == "Execute" for m in after_hold()), 30,
+                    "the copy, the save and the robot carrying on")
+        # The flash is nearly full still: give it room, or the next save holds again.
+        await r.send({"t": "sim", "op": "flash_free", "kb": 9600})
+        codes = [m.get("code") if m.get("code") != "state" else m.get("name") for m in after_hold()]
+        assert codes[:4] == ["run_copied", "save", "Unholding", "Execute"], codes
+        rec = r.copies.copied[0]
+        assert rec["run"] != r.run_in_progress_id and r.copies.hold_saved is True
+        assert (tmp_path / "robot-runs" / rec["file"]).stat().st_size == rec["bytes"]
+        await ok(r, "stop")
+        await to_state(r, "Stopped")
+        listing = await r.copies.list()  # the robot deleted the copied run for the save's room
+        assert rec["run"] not in [x["run"] for x in listing], listing
+        await s.close()
+
+    asyncio.run(main())

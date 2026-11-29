@@ -15,7 +15,7 @@ from nicegui import app, ui
 
 from .. import protocol, tmc2209
 from ..copies import HOLD_RETRY_S, CopyError
-from ..robot import RESTART_WAIT_S, Reading
+from ..robot import RESTART_WAIT_S, RING_FULL_S, Reading
 from ..session import Session
 from . import charts, ix
 
@@ -1089,7 +1089,7 @@ class Dashboard:
                 text = (head + f"The laptop could not {what}: "
                         f"{protocol.COPY_WHY_TEXT.get(h.get('why'), h.get('why'))}. It tries again every "
                         f"{HOLD_RETRY_S:.0f} s. The laptop still records the run in its run folder.")
-            self._bar("warning", text, [("Try the save again", lambda: self.unhold())])
+            self._bar("warning", text + " " + self._ring_full_text(), [("Try the save again", lambda: self.unhold())])
         elif why in ("flash_full", "save_failed"):
             # Unhold tries the save again (firmware/README.md, "Runs stored
             # on the robot"); a format is accepted only once the robot stops.
@@ -1098,10 +1098,21 @@ class Dashboard:
                 "it could not write the run to its flash. ") + "The laptop still records the run in its run "
                 "folder. Try the save again, or press Stop" + (
                 "; once the robot has stopped, Format run storage, under Settings, makes room."
-                if why == "flash_full" else "."),
+                if why == "flash_full" else ".") + " " + self._ring_full_text(),
                 [("Try the save again", lambda: self.unhold())])
         else:
             self._bar("warning", f"Paused by the robot: {why}.", [("Resume", lambda: self.unhold())])
+
+    def _ring_full_text(self) -> str:
+        """In a hold whose saves fail, the robot's sample ring fills about
+        RING_FULL_S after its last good save, and with the driver enabled that
+        is the fault `sample_log` (robot.RING_FULL_S; firmware sampler.cpp).
+        In Stopped the driver is disabled and no fault follows."""
+        t = self.r.last_save_ok_t
+        when = (f"At about {time.strftime('%H:%M:%S', time.localtime(t + RING_FULL_S))}, {RING_FULL_S:.0f} s"
+                if t is not None and t + RING_FULL_S > time.time() else f"About {RING_FULL_S:.0f} s")
+        return (when + " after its last save, the robot's memory for unsaved samples fills, and it stops with a "
+                "fault unless a save has gone through or Stop has been pressed.")
 
     def _bar(self, kind: str, text: str, buttons) -> None:
         color = {"alarm": "var(--theme-color-alarm)", "warning": "var(--theme-color-warning)",

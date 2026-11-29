@@ -122,7 +122,10 @@ uncopied runs by itself, one at a time: after each confirmed copy the robot
 tries its save again, and the dashboard waits for that save's answer. Saved,
 the robot carries on by itself; still full, the next run is copied. `runs` is
 served in Held since firmware PR #129; with older firmware the list from
-before Start stands in. The run fact "Stored on the robot" adds "copied to the
+before Start stands in. A hold whose saves fail (`flash_full`, `save_failed`)
+ends in the fault `sample_log` about 100 s after the robot's last good save,
+when its ring of unsaved samples is full; the hold bar gives that time (firmware
+thread, 29 Nov; the fix is Stuart's choice). The run fact "Stored on the robot" adds "copied to the
 laptop", and Settings shows the robot's last list and free room. How fast a
 copy is over USB and Wi-Fi is not measured yet (firmware on-target check 14);
 the simulator sends a file at once. The run file format (chunks, compressed
@@ -179,8 +182,9 @@ manual reading, a jog, the dial zero after `hello`, a whole wheel-pack run
 hold, a reconnect, a restart that applies the step-count angle and gets
 the run values back, a format of the robot's run storage, and a Start with the
 laptop's clock that makes a run file and saves it, a resume, a restart with
-the run in progress and End run, and a copy of a stored run that the robot
-confirms. `test_copies.py` checks the copy against a stand-in robot: every
+the run in progress and End run, a copy of a stored run that the robot
+confirms, and a `flash_full` hold that ends once the dashboard has copied an
+older run (the simulator's `flash_free` line, firmware PR #131). `test_copies.py` checks the copy against a stand-in robot: every
 uncopied run, a copy that goes on from where it stopped, a mismatch, a run in
 progress, Stop, and a `flash_full` hold, where the stand-in saves after each
 copy and refuses commands `busy` meanwhile, as the firmware does. The tests skip themselves when the simulator is not built;

@@ -28,6 +28,13 @@ RECONNECT_S = 1.0
 # come back: the chip's start, then Wi-Fi joining again; a USB link is back
 # sooner. A wait, not a limit the robot is held to.
 RESTART_WAIT_S = 30.0
+# The robot's sample ring never overwrites a record that is not saved, and a
+# full ring with the driver enabled is the fault `sample_log` (firmware
+# sampler.cpp). It holds 102 s of samples (firmware/README.md), less the
+# events and commands stored beside them: in a hold whose saves fail
+# (`flash_full`, `save_failed`) the robot faults about this long after its
+# last good save (simulator, firmware PR #131: 101 s and 100 s).
+RING_FULL_S = 100.0
 FORMAT_WAIT_S = 60.0  # a format erases the data partition; a wait, not a limit
 
 
@@ -73,6 +80,7 @@ class Robot:
         self.run_file: dict | None = None
         self.save_n = 0
         self.last_save: dict | None = None
+        self.last_save_ok_t: float | None = None  # laptop time of the last save that went through, any run
         # A run in progress in the robot's checkpoint (run storage step 3):
         # Stopped then offers Resume (`run_resume`) and End run (`reset` in
         # Production mode). None until the robot has said.
@@ -554,6 +562,8 @@ class Robot:
         elif code == "save":
             self.save_n += 1
             self.last_save = m
+            if m.get("ok"):
+                self.last_save_ok_t = time.time()
             self.copies.on_event(m)  # in a flash_full hold, the save after a copy (copies.py)
             # `end` true: that run's file is finished. A Manual session's own
             # file ends at its Stop; the run in progress ends only with its
