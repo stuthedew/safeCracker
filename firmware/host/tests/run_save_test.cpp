@@ -571,8 +571,11 @@ TEST(RunSave, TheNextMoveWaitsForACopyInCourse) {
   quietSamples(r);
   toRunIdle(r);
   // Slow turns: the dialing of one trial combination lasts longer than
-  // three quarters of the ring.
-  ASSERT_TRUE(r.cmd("\"op\":\"set\",\"k\":\"rapid_mrps\",\"v\":100"));
+  // three quarters of the ring, and the move under way when the copy is
+  // asked ends before the last quarter fills (with the Storage task held
+  // back here, the ring cannot be given more room). At 0.15 rev/s both
+  // hold for the 63 s ring.
+  ASSERT_TRUE(r.cmd("\"op\":\"set\",\"k\":\"rapid_mrps\",\"v\":150"));
   ASSERT_TRUE(r.cmd("\"op\":\"start\"")) << r.lastWhy;
   ASSERT_TRUE(r.w().runUntil(State::Execute, 3000));
   r.w().storageRuns = false;  // the Storage task does not get to its job

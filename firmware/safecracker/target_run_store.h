@@ -17,11 +17,11 @@
 
 namespace target {
 
-// The run store's stage buffer, in PSRAM: as large as the 256 KB sample
-// ring, so that stage() can copy ahead of a save for as long as the ring
-// can hold unsaved records. The size is judgment. A smaller buffer loses
-// nothing: a full one only leaves the rest of the copy to the save
-// (run_store.h, stage()).
+// The run store's stage buffer, in PSRAM: as large as the 256 KB FRAM
+// chip, more than the sample ring on it, so that stage() can copy ahead of
+// a save for as long as the ring can hold unsaved records. The size is
+// judgment. A smaller buffer loses nothing: a full one only leaves the rest of
+// the copy to the save (run_store.h, stage()).
 constexpr size_t kStageBytes = 256 * 1024;
 
 // The run store and the checkpoint copies, about 28 KB together. build()

@@ -126,7 +126,18 @@ void Machine::begin(ResetReason reason, const char* assertPlace) {
   d_.storage.begin(d_.angle.countsPerRev());
   // The ring may hold samples from before this start, and the sequence
   // numbers go on from them (hal.h, SampleLog).
-  const uint32_t nextSeq = d_.log.nextSeq();
+  uint32_t nextSeq = d_.log.nextSeq();
+  if (window_ != nullptr) {
+    // The seconds before the restart, which may be a power cut, are kept
+    // as a fault's are: frozen until the next save puts them in a run's
+    // file (design, "The fault window as built").
+    (void)window_->freeze();
+  }
+  if (window_ != nullptr && window_->nextSeq() > nextSeq) {
+    // Samples that were only kept in the fault window are newer than the
+    // ring's: the count goes on above them, so no number repeats.
+    nextSeq = window_->nextSeq();
+  }
   d_.sampler.continueFrom(nextSeq);
   lastSeq_ = nextSeq > 0 ? nextSeq - 1 : 0;
   resetReason_ = reason;
@@ -313,6 +324,7 @@ void Machine::abortWith(uint32_t bits) {
     return;  // already Aborting or Aborted: the first fault stays on record
   }
   d_.stepper.faultReaction();
+  d_.sampler.freezeWindow();
   fault_ = Fault::None;
   for (uint8_t i = 1; i < static_cast<uint8_t>(Fault::Count); ++i) {
     if ((bits & (1u << i)) != 0) {

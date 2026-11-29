@@ -40,11 +40,12 @@ inline void waitForSensorPowerUp() {
 
 // The memory of the ring in RAM, which the robot uses when no FRAM chip
 // answers or the chip is one the driver does not know (a breadboard with no
-// FRAM, or with a smaller part). It is as large as the board's 2 Mbit chip,
-// so the ring holds as much and the rule that saves at 75% full acts as
-// often. It sits in the Nano ESP32's PSRAM (design, "Firmware parts",
-// SampleLog), allocated once at initialization (Power of Ten, rule 3). If
-// the PSRAM gives no block, a small block of internal RAM is used: 512
+// FRAM, or with a smaller part). It is as large as the board's 2 Mbit chip
+// and shared in the same way between the ring and the fault window
+// (sample_window.h), so the ring holds as much and the rule that saves at
+// 75% full acts as often. It sits in the Nano ESP32's PSRAM (design, "Firmware
+// parts", SampleLog), allocated once at initialization (Power of Ten, rule 3).
+// If the PSRAM gives no block, a small block of internal RAM is used: 512
 // slots, 6.4 s of samples.
 constexpr uint32_t kRamRingBytes = 256 * 1024;
 constexpr uint32_t kSmallRingSlots = 512;

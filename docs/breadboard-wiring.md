@@ -97,7 +97,7 @@ Stall detection is then off: a missed step or a slipping gripper raises no fault
 
 The first run will have no FRAM (Stuart, 28 Nov 2026). Skip this section until the chip arrives.
 
-The firmware reads the chip's ID at start-up and needs no setting. It uses an SPI part of 1, 2 or 4 Mbit with a RAMXEED (Fujitsu) ID (`docs/firmware/sample-log.md`). Anything else, or no chip, puts the sample ring in PSRAM at the same 8,190 slots (about 102 s at 80 samples/s). The only loss without FRAM: a reset or power cut loses unsaved samples and the fault data.
+The firmware reads the chip's ID at start-up and needs no setting. It uses an SPI part of 1, 2 or 4 Mbit with a RAMXEED (Fujitsu) ID (`docs/firmware/sample-log.md`). Anything else, or no chip, puts the sample ring in PSRAM at the same 5,038 slots (about 63 s at 80 samples/s), with the 60 s fault window beside it as on the chip. The only loss without FRAM: a reset or power cut loses unsaved samples and the fault data.
 
 | FRAM board pin | Connect to |
 | --- | --- |
@@ -111,12 +111,14 @@ The firmware reads the chip's ID at start-up and needs no setting. It uses an SP
 
 An I²C FRAM board is not used by the firmware; leave it off the AS5600's bus.
 
-| Part | Ring at 80 samples/s |
-| --- | --- |
-| 2 Mbit SPI ([Adafruit 4718](https://www.adafruit.com/product/4718), same chip as the carrier board) | 102 s |
-| 4 Mbit SPI ([Adafruit 4719](https://www.adafruit.com/product/4719)) | 205 s |
-| 1 Mbit SPI | 51 s (the 60 s of fault data does not fit) |
-| 64 Kbit SPI, any I²C part, or none | PSRAM, 102 s, lost at power-off |
+| Part | Ring at 80 samples/s | Fault window |
+| --- | --- | --- |
+| 2 Mbit SPI ([Adafruit 4718](https://www.adafruit.com/product/4718), same chip as the carrier board) | 63 s | 60 s |
+| 4 Mbit SPI ([Adafruit 4719](https://www.adafruit.com/product/4719)) | 63 s; the firmware leaves the rest of the chip unused | 60 s |
+| 1 Mbit SPI | 51 s | None: the chip ends before the window's area |
+| 64 Kbit SPI, any I²C part, or none | PSRAM, 63 s, lost at power-off | 60 s, lost at power-off |
+
+My arithmetic from `sample_window.h`: the ring takes the first 161,296 bytes of the chip, or the whole of a smaller chip, at 32 bytes a slot; the window the 100,848 bytes after it.
 
 ## What differs from the carrier board
 

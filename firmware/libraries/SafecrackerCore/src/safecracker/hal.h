@@ -371,6 +371,40 @@ class HostLink {
   virtual size_t room() const { return SIZE_MAX; }
 };
 
+// The newest samples that were not stored (kFlagNotStored), kept so that a
+// fault in a state that waits has the seconds before it (design, "The fault
+// window as built"). On the robot it is an area of the FRAM chip beside the
+// sample ring, so it survives a power cut; with the ring in RAM it is in
+// RAM too. A crash recorder's rule: the memory of an event "must be locked
+// to prevent any future overwriting of the data" (49 CFR 563.9), so a
+// fault freezes it until its samples are in the run's file.
+//
+// Tasks: add() from the task that runs Sampler::service(); freeze() from
+// any task; count(), read() and release() from the Storage task, which
+// reads only while it is frozen, when add() writes nothing.
+class FaultWindow {
+ public:
+  virtual ~FaultWindow() = default;
+  virtual bool survivesPowerLoss() const = 0;
+  // Samples it holds when full.
+  virtual uint32_t capacity() const = 0;
+  // Keeps `s` in place of the oldest when full. Status::Refused while
+  // frozen; Status::Invalid when s.seq is not above every sample it held.
+  virtual Status add(const Sample& s) = 0;
+  // A fault: nothing is added until release(). Stored, so that a restart
+  // finds it frozen. Does nothing when it holds no sample.
+  virtual Status freeze() = 0;
+  virtual bool frozen() const = 0;
+  // Samples held, oldest first: index 0 to count() - 1.
+  virtual uint32_t count() const = 0;
+  virtual Status read(uint32_t index, Sample& out) const = 0;
+  // One above the newest sample it ever held, 0 for none. The Sampler
+  // counts on from here and from the ring, so no number repeats.
+  virtual uint32_t nextSeq() const = 0;
+  // The samples are in the run's file: it empties and takes samples again.
+  virtual Status release() = 0;
+};
+
 // What the Target layer measures about the robot's own running, for the
 // health record (design, "What is saved besides samples"). The counts run
 // from start-up; the state machine reports their change between records.

@@ -19,6 +19,7 @@
 #include <safecracker/devices/fram.h>
 #include <safecracker/devices/hx711.h>
 #include <safecracker/devices/sample_ring.h>
+#include <safecracker/devices/sample_window.h>
 #include <safecracker/devices/tmc2209.h>
 
 #include "target_as5600.h"
@@ -70,16 +71,32 @@ safecracker::Hx711 loadCell(loadCellPins);
 target::MotorDriver motor;
 safecracker::Tmc2209& stepper = motor.driver();
 safecracker::LinkSwitch links;
-// The sample ring: on the FRAM chip when one answers, in RAM otherwise.
-// setup() chooses.
+// The sample ring and the fault window: on the FRAM chip when one answers,
+// in RAM otherwise. setup() chooses. The chip holds the ring first and the
+// window after it (sample_window.h); the block in RAM is shared the same
+// way.
 target::SpiFramBus framBus;
 safecracker::FramChip framChip(framBus);
-safecracker::FramLog framLog(framChip, logLock, target::ringId);
+safecracker::RegionStore framRingArea(framChip, 0, safecracker::kFramRingBytes);
+safecracker::RegionStore framWindowArea(framChip, safecracker::kFramRingBytes,
+                                        safecracker::kFramWindowBytes);
+safecracker::SampleRing framLog(framRingArea, logLock, "fram", true,
+                                target::ringId);
+safecracker::SampleWindow framWindow(framWindowArea, logLock, true);
+// The ring as firmware from before the fault window laid it out, over the
+// whole chip. openFramRing() reads it once, when a chip still holds it.
+safecracker::SampleRing wholeChipLog(framChip, logLock, "fram", true,
+                                     target::ringId);
 target::RamRingStore ramStore;
+safecracker::RegionStore ramRingArea(ramStore, 0, safecracker::kFramRingBytes);
+safecracker::RegionStore ramWindowArea(ramStore, safecracker::kFramRingBytes,
+                                       safecracker::kFramWindowBytes);
 // The ring in RAM is blank after a power cut, and its record numbers start
 // again at 1. Its id must then be a new one, or a run that is resumed
 // would store records under numbers its file already holds.
-safecracker::SampleRing ramLog(ramStore, logLock, "ram", false, target::ringId);
+safecracker::SampleRing ramLog(ramRingArea, logLock, "ram", false,
+                               target::ringId);
+safecracker::SampleWindow ramWindow(ramWindowArea, logLock, false);
 target::LogSwitch sampleLog(ramLog);
 // What the firmware reads the dial angle from: the AS5600, or the step count
 // when the robot setting angle_src is 1 (Machine::begin() chooses).
@@ -220,7 +237,7 @@ void storageTask(void*) {
 // formatting it deletes every stored run: the robot reports it (`storage`
 // after each hello) and stores no runs. The same holds for a board whose
 // PSRAM gave no block for the run store.
-void openRunStorage() {
+void openRunStorage(safecracker::FaultWindow* window) {
   const safecracker::FileSystemState found = flashFs.start();
   switch (found) {
     case safecracker::FileSystemState::Ready:
@@ -242,6 +259,7 @@ void openRunStorage() {
   target::RunStorage* built =
       target::RunStorage::build(flashFs, sampleLog, flashMutex, stepper);
   if (built != nullptr) {
+    built->runs.setFaultWindow(window);
     storage.attach(built->runs, built->checkpoints);
   } else {
     log_w("no PSRAM block for the run store: runs are not stored");
@@ -251,20 +269,57 @@ void openRunStorage() {
 void encoderTask(void*) { encoder.run(); }
 void loadCellTask(void*) { loadCellReader.run(); }
 
-// Chooses the sample ring, before any task exists: the FRAM chip's when
-// the chip answers and its ring opens, the ring in RAM otherwise. A chip
-// whose ring has another layout is left as it is, because its records may
-// not be saved yet (docs/firmware/sample-log.md, Decisions).
-void openSampleLog() {
+// Opens the ring and the window on the FRAM chip. A chip formatted by
+// firmware from before the fault window holds one ring over the whole chip.
+// When all its records are saved, the chip is laid out afresh. When some
+// are not, that ring is used this time, without a window, so that the next
+// run files them; the start after that lays the chip out afresh. A firmware
+// update is refused while the ring holds unsaved records (Machine), so only
+// a flash over USB can meet the second case.
+safecracker::Status openFramRing(safecracker::RecoveryReport& report,
+                                 safecracker::FaultWindow*& window) {
+  safecracker::Status ring = framLog.open(report);
+  safecracker::RecoveryReport old{};
+  if (ring == safecracker::Status::Refused && report.otherLayout &&
+      wholeChipLog.open(old) == safecracker::Status::Ok) {
+    if (old.unsaved > 0) {
+      log_w("the FRAM ring of the earlier layout holds %u unsaved records",
+            static_cast<unsigned>(old.unsaved));
+      report = old;
+      sampleLog.use(wholeChipLog);
+      return safecracker::Status::Ok;
+    }
+    ring = framLog.erase();
+    report = safecracker::RecoveryReport{};
+    if (ring == safecracker::Status::Ok) {
+      ring = framLog.open(report);
+      report.formatted = true;
+    }
+  }
+  if (ring == safecracker::Status::Ok) {
+    sampleLog.use(framLog);
+    if (framWindow.open() == safecracker::Status::Ok) {
+      window = &framWindow;
+    }
+  }
+  return ring;
+}
+
+// Chooses the sample ring and the fault window, before any task exists:
+// the FRAM chip's when the chip answers and its ring opens, the ring in RAM
+// otherwise. A chip whose ring has another layout, not the one before the
+// fault window, is left as it is, because its records may not be saved yet
+// (docs/firmware/sample-log.md, Decisions). Returns the window, nullptr
+// when there is none: the small ring in internal RAM has none.
+safecracker::FaultWindow* openSampleLog() {
   safecracker::RecoveryReport report{};
+  safecracker::FaultWindow* window = nullptr;
   framBus.begin();
   const safecracker::Status chip = framChip.begin();
   const safecracker::Status ring = chip == safecracker::Status::Ok
-                                       ? framLog.open(report)
+                                       ? openFramRing(report, window)
                                        : safecracker::Status::IoError;
-  if (ring == safecracker::Status::Ok) {
-    sampleLog.use(framLog);
-  } else {
+  if (ring != safecracker::Status::Ok) {
     log_w("no FRAM ring (chip status %d, ring status %d): the ring is in RAM",
           static_cast<int>(chip), static_cast<int>(ring));
     report = safecracker::RecoveryReport{};
@@ -276,12 +331,18 @@ void openSampleLog() {
     if (ramLog.open(report) != safecracker::Status::Ok) {
       log_e("the sample ring did not open");  // every append is then refused
     }
+    if (ramWindow.open() == safecracker::Status::Ok) {
+      window = &ramWindow;
+    }
   }
   log_i("sample ring %s: %u slots, %u records, %u unsaved, formatted %d",
         sampleLog.name(), static_cast<unsigned>(sampleLog.capacity()),
         static_cast<unsigned>(report.records),
         static_cast<unsigned>(report.unsaved),
         static_cast<int>(report.formatted));
+  log_i("fault window: %u samples",
+        static_cast<unsigned>(window != nullptr ? window->capacity() : 0));
+  return window;
 }
 
 // Everything that can wait for a host. vTaskDelay(1) lets the idle task of
@@ -389,8 +450,9 @@ void setup() {
       reason == safecracker::ResetReason::Panic &&
       safecracker::assertPlace(assertRecord, place, sizeof(place));
   safecracker::clearAssert(assertRecord);
-  openSampleLog();
-  openRunStorage();  // before machine.begin(), which reads the checkpoint
+  safecracker::FaultWindow* window = openSampleLog();
+  machine.setFaultWindow(window);
+  openRunStorage(window);  // before machine.begin(), which reads the checkpoint
   // The sensors. Their tasks start at the end of setup().
   target::waitForSensorPowerUp();
   if (!angleBus.begin()) {

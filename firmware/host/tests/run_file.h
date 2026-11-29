@@ -39,6 +39,9 @@ struct ParsedRun {
   int sampleChunks = 0;
   uint32_t lastRecord = 0;
   std::map<uint32_t, safecracker::Sample> samples;  // from Samples chunks
+  // From Window chunks, by sequence number: the fault window's samples.
+  std::map<uint32_t, safecracker::Sample> window;
+  int windowChunks = 0;
 };
 
 inline uint32_t le32(const uint8_t* p) {
@@ -115,6 +118,22 @@ inline ParsedRun parseRun(const std::vector<uint8_t>& f) {
           if (!out.inRing.insert(number).second) ++out.dupes;
           out.records[number] = Want{true, block[i].seq, ""};
           out.samples[number] = block[i];
+        }
+        break;
+      }
+      case 6: {
+        uint32_t first = 0;
+        size_t count = 0;
+        std::vector<safecracker::Sample> block(safecracker::kSampleBlockMax);
+        static safecracker::SampleCodecWork windowWork;
+        if (!safecracker::decodeSampleBlock(payload, len, first, block.data(),
+                                            block.size(), count, windowWork)) {
+          ++out.badChunks;
+          break;
+        }
+        ++out.windowChunks;
+        for (size_t i = 0; i < count; ++i) {
+          if (!out.window.emplace(block[i].seq, block[i]).second) ++out.dupes;
         }
         break;
       }
