@@ -56,6 +56,7 @@ Status As5600::configure(int32_t filter) {
   }
   uint8_t conf[2] = {0, 0};
   Status s = readRegs(as5600::kRegConfHigh, conf, 2);
+  answered_.store(s == Status::Ok);
   if (s != Status::Ok) {
     return s;
   }
@@ -84,6 +85,7 @@ Status As5600::configure(int32_t filter) {
 Status As5600::read(uint16_t& counts) {
   uint8_t b[kMaxRead] = {0, 0, 0};
   const Status s = readRegs(as5600::kRegStatus, b, kMaxRead);
+  answered_.store(s == Status::Ok);
   if (s != Status::Ok) {
     return s;
   }
@@ -94,10 +96,29 @@ Status As5600::read(uint16_t& counts) {
 Status As5600::selfTest() {
   uint8_t status = 0;
   const Status s = readRegs(as5600::kRegStatus, &status, 1);
+  answered_.store(s == Status::Ok);
   if (s != Status::Ok) {
     return s;
   }
   return judgeMagnet(status);
+}
+
+const char* As5600::problem() const {
+  if (!answered_.load()) {
+    return "no_answer";
+  }
+  switch (magnet_.load()) {
+    case Magnet::Missing:
+      return "no_magnet";
+    case Magnet::TooWeak:
+      return "magnet_weak";
+    case Magnet::TooStrong:
+      return "magnet_strong";
+    case Magnet::Unknown:
+    case Magnet::Ok:
+      return nullptr;
+  }
+  return nullptr;
 }
 
 Status As5600::readAgc(uint8_t& agc) {

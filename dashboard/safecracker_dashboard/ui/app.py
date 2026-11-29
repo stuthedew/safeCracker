@@ -1274,7 +1274,7 @@ class Dashboard:
     def _header(self) -> None:
         r = self.r
         st = r.state
-        fault_key = ((r.fault or {}).get("fault"), (r.fault or {}).get("bits"))
+        fault_key = ((r.fault or {}).get("fault"), (r.fault or {}).get("bits"), (r.fault or {}).get("why"))
         if self.changed("head", (r.connected, st, r.mode, r.why, fault_key, r.simulated,
                                  r.run_in_progress, r.copies.busy)):
             self.state_name.set_text(r.state_label)
@@ -1284,7 +1284,7 @@ class Dashboard:
             if r.fault:
                 n_other = len([c for c in protocol.fault_codes(int(r.fault.get("bits") or 0))
                                if c != r.fault.get("fault")])
-                sub.append(protocol.fault_title(r.fault.get("fault"))
+                sub.append(protocol.record_title(r.fault)
                            + (f" +{n_other}" if n_other else ""))
             elif st in ("Held", "Holding") and r.why:
                 sub.append("paused by you" if r.why == "command" else f"paused by the robot: {r.why}")
@@ -1334,7 +1334,8 @@ class Dashboard:
 
     def _banner(self) -> None:
         r = self.r
-        key = (r.state, r.why, (r.fault or {}).get("fault"), (r.fault or {}).get("bits"), len(r.low_points),
+        key = (r.state, r.why, (r.fault or {}).get("fault"), (r.fault or {}).get("bits"),
+               (r.fault or {}).get("why"), len(r.low_points),
                bool(r.wheel_count), len(r.trials), len(r.wheel_ids), len(r.deferred), r.restart_pending, r.storage_n,
                r.mode, r.run_in_progress, len(r.resumes), r.copies.notice, str(r.copies.hold), len(r.faults),
                str(r.self_test))
@@ -1454,13 +1455,7 @@ class Dashboard:
         Writing One; PlainLanguage.gov)."""
         r = self.r
         code = r.fault.get("fault")
-        title, what, todo = protocol.FAULT_HELP.get(code, (str(code), "", "Press Clear fault once the cause is gone."))
-        st = r.self_test
-        if code == "self_test" and st:
-            names = {"driver": "motor driver", "encoder": "angle sensor", "load_cell": "load cell"}
-            failed = [n for k, n in names.items() if st.get(k) is False]
-            if failed:
-                todo = f"Check the {' and '.join(failed)}, then press Clear fault."
+        title, what, todo = protocol.fault_help(r.fault)
         lines = [todo]
         # A fault raised in Clearing is a Clear that did not hold. Each try
         # makes a new record, so the time changes with every press: an alarm
@@ -1469,7 +1464,8 @@ class Dashboard:
         if r.fault.get("state") == "Clearing" and r.faults and r.faults[-1]["host_t"] >= self.clear_sent_t:
             at = datetime.fromtimestamp(r.faults[-1]["host_t"]).strftime("%H:%M:%S")
             lines.append(f"Clear at {at} failed: the cause is still there.")
-        details = [what, f"Code {code}, in state {r.fault.get('state')}."]
+        why = r.fault.get("why")
+        details = [what, f"Code {code}{f' ({why})' if why else ''}, in state {r.fault.get('state')}."]
         others = [c for c in protocol.fault_codes(int(r.fault.get("bits") or 0)) if c != code]
         if others:
             details.append("Also on record: " + ", ".join(f"{protocol.fault_title(c)} ({c})" for c in others) + ".")

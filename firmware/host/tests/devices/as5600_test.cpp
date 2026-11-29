@@ -65,6 +65,31 @@ TEST(As5600, NoAnswerIsAnIoErrorEverywhere) {
   EXPECT_EQ(r.enc.configure(-1), Status::IoError);
 }
 
+// The cause the fault record carries (AngleSensor::problem).
+TEST(As5600, ProblemNamesTheCauseOfTheLastFailure) {
+  Rig r;
+  uint16_t counts = 0;
+  EXPECT_EQ(r.enc.problem(), nullptr);
+  r.chip.noAnswer = true;
+  EXPECT_EQ(r.enc.read(counts), Status::IoError);
+  EXPECT_STREQ(r.enc.problem(), "no_answer");
+  r.chip.noAnswer = false;
+  const struct {
+    Magnet magnet;
+    const char* code;
+  } cases[] = {{Magnet::Missing, "no_magnet"},
+               {Magnet::TooWeak, "magnet_weak"},
+               {Magnet::TooStrong, "magnet_strong"}};
+  for (const auto& c : cases) {
+    r.chip.setMagnet(c.magnet);
+    EXPECT_EQ(r.enc.selfTest(), Status::Invalid);
+    EXPECT_STREQ(r.enc.problem(), c.code);
+  }
+  r.chip.setMagnet(Magnet::Ok);
+  EXPECT_EQ(r.enc.read(counts), Status::Ok);
+  EXPECT_EQ(r.enc.problem(), nullptr);
+}
+
 TEST(As5600, ATimeoutIsPassedOn) {
   Rig r;
   r.chip.timeout = true;

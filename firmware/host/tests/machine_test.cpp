@@ -766,6 +766,99 @@ TEST(Faults, EncoderReadErrorAndStuckEncoderTask) {
   }
 }
 
+// The fault record names the angle sensor's cause, taken when the fault is
+// raised, and keeps it in the copy sent after the next hello. A Clear that
+// works ends it.
+TEST(Faults, EncoderFaultRecordCarriesTheSensorsCause) {
+  Rig r;
+  r.toManualExecute();
+  r.w().angle.readResult = safecracker::Status::IoError;
+  r.w().angle.problemCode = "no_answer";
+  r.w().runMs(5);
+  expectAborted(r, Fault::Encoder);
+  JsonDocument d;
+  ASSERT_TRUE(r.last("evt", "fault", d));
+  EXPECT_STREQ(d["why"] | "", "no_answer");
+  r.w().angle.problemCode = "no_magnet";  // a later read says something else
+  r.w().send(R"({"t":"hello","proto":1})");
+  r.w().runMs(2);
+  ASSERT_TRUE(r.last("evt", "fault", d));
+  EXPECT_STREQ(d["why"] | "", "no_answer");
+  r.w().angle.readResult = safecracker::Status::Ok;
+  r.w().angle.problemCode = nullptr;
+  EXPECT_TRUE(r.cmd("\"op\":\"clear\""));
+  EXPECT_TRUE(r.w().runUntil(State::Stopped, 100));
+  r.w().stepper.pressStopButton();
+  r.w().runMs(50);
+  expectAborted(r, Fault::StopButton);
+  ASSERT_TRUE(r.last("evt", "fault", d));
+  EXPECT_STREQ(d["why"] | "", "supply_off");  // the button's own cause
+}
+
+// Each fault record names one cause where the robot can tell which.
+std::string faultWhy(Rig& r) {
+  JsonDocument d;
+  if (!r.last("evt", "fault", d)) return "(no fault record)";
+  return d["why"].isNull() ? "(none)" : std::string(d["why"] | "");
+}
+
+TEST(Faults, EachRecordNamesItsCause) {
+  {
+    Rig r;
+    r.toManualExecute();
+    r.w().loadCell.readResult = safecracker::Status::Invalid;
+    r.w().runMs(100);
+    expectAborted(r, Fault::LoadCellData);
+    EXPECT_EQ(faultWhy(r), "bad_samples");
+  }
+  {
+    Rig r;
+    r.toManualExecute();
+    r.w().loadCellRuns = false;
+    r.w().runMs(100);
+    expectAborted(r, Fault::LoadCellData);
+    EXPECT_EQ(faultWhy(r), "stale");
+  }
+  {
+    Rig r;
+    r.toManualExecute();
+    r.w().encoderRuns = false;
+    r.w().runMs(40);
+    expectAborted(r, Fault::Encoder);
+    EXPECT_EQ(faultWhy(r), "stale");
+  }
+  {
+    Rig r;
+    r.toManualExecute();
+    r.w().stepper.status.shortToGround = true;
+    r.w().runMs(1100);
+    expectAborted(r, Fault::Driver);
+    EXPECT_EQ(faultWhy(r), "short_to_ground");
+  }
+  {
+    Rig r;
+    r.toManualExecute();
+    r.w().stepper.statusResult = safecracker::Status::Timeout;
+    r.w().runMs(1100);
+    expectAborted(r, Fault::DriverComm);
+    EXPECT_EQ(faultWhy(r), "no_answer");
+  }
+  {
+    Rig r;
+    r.toIdle();
+    EXPECT_TRUE(r.cmd("\"op\":\"abort\""));
+    ASSERT_TRUE(r.w().runUntil(State::Aborted, 200));
+    EXPECT_TRUE(r.cmd("\"op\":\"clear\""));
+    ASSERT_TRUE(r.w().runUntil(State::Stopped, 200));
+    r.w().angle.magnetOk = false;
+    r.w().loadCell.selfTestResult = safecracker::Status::IoError;
+    EXPECT_TRUE(r.cmd("\"op\":\"reset\""));
+    ASSERT_TRUE(r.w().runUntil(State::Aborted, 1000));  // after the 250 ms
+    expectAborted(r, Fault::SelfTest);
+    EXPECT_EQ(faultWhy(r), "encoder,load_cell");
+  }
+}
+
 TEST(Sampling, TheEncodersOwnReadingIsKeptFromTheLastGoodRead) {
   Rig r;
   r.toIdle();

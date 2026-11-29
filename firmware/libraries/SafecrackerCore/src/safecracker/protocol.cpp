@@ -487,7 +487,7 @@ void Reporter::state(State st, UnitMode mode, uint32_t seq, const char* why) {
 }
 
 void Reporter::fault(Fault f, uint32_t bits, State st, uint32_t seq, int64_t us,
-                     int32_t angleMdeg, int32_t raw) {
+                     int32_t angleMdeg, int32_t raw, const char* why) {
   SAFECRACKER_ASSERT(f < Fault::Count);  // faultCode has a name for each
   SAFECRACKER_DOC("evt");
   doc["code"] = "fault";
@@ -498,6 +498,9 @@ void Reporter::fault(Fault f, uint32_t bits, State st, uint32_t seq, int64_t us,
   doc["us"] = us;
   doc["a"] = milli(angleMdeg);
   doc["raw"] = raw;
+  if (why != nullptr) {
+    doc["why"] = why;
+  }
   ReporterAccess::send(*this, doc);
 }
 
