@@ -102,6 +102,15 @@ bool Storage::work() {
       SAFECRACKER_ASSERT(runs_ != nullptr);  // request() checked ready()
       status_ = runs_->stageAhead();
       break;
+    case Job::Tail:
+      status_ = saveTail();
+      break;
+    case Job::Resume:
+      status_ = resume();
+      break;
+    case Job::EndRun:
+      status_ = endRun();
+      break;
     case Job::None:
       SAFECRACKER_ASSERT(false);  // request() takes no such job
       status_ = Status::Invalid;
@@ -199,6 +208,7 @@ Status Storage::openRun() {
   SAFECRACKER_ASSERT(runs_ != nullptr && checkpoints_ != nullptr);
   openRunId_ = 0;
   deletedRuns_ = 0;
+  ringLost_ = false;
   const bool had = report_.found == CheckpointFound::Valid;
   // Until a run can be resumed, a new Start ends the run before it. The
   // checkpoint says so before anything of the new run is written, so a
@@ -252,6 +262,85 @@ Status Storage::save() {
   if (saveAtRest_) {
     survey();
   }
+  return s;
+}
+
+// After a restart with a run in progress: the ring may hold records that
+// the last save before the restart did not reach (a sample ring in FRAM
+// keeps them through a power cut), and it holds this start's boot record.
+// They belong to the run, so they go into its file now. Left in the ring
+// they would be released unsaved once the ring is half full
+// (Machine::releaseLog), because no run is being stored while the robot
+// waits for Resume or End run. The checkpoint keeps its dial position and
+// its procedure block: only where the copy from the ring has got changes.
+// The file stays open, as it does after a Stop.
+//
+// A write-ahead log is treated the same way after a crash: "If the last
+// connection to a database crashed, then the first new connection to open
+// the database will start a recovery process" (SQLite, write-ahead
+// logging, https://www.sqlite.org/wal.html).
+Status Storage::saveTail() {
+  SAFECRACKER_ASSERT(runs_ != nullptr);
+  if (!runPending()) {
+    return Status::NotReady;
+  }
+  const Status s = runs_->reopenRun(checkpoint_.runId);
+  if (s != Status::Ok) {
+    openRunId_ = 0;
+    return s;
+  }
+  openRunId_ = checkpoint_.runId;
+  // The save puts this ring's id into the checkpoint, so the fact that the
+  // ring is another one is kept here for the resume's report.
+  ringLost_ = checkpoint_.ringId != runs_->ringId();
+  draft_ = checkpoint_;
+  return saveDraft();
+}
+
+// The resume checks (docs/firmware/run-storage.md, "Resume"). On Ok the
+// run's file is open again. The stored run settings are checked on this
+// class's own copy, so nothing the state machine reads changes here.
+Status Storage::resume() {
+  SAFECRACKER_ASSERT(runs_ != nullptr && resumeCheck_ != nullptr);
+  resumeSettings_ = Settings();
+  resumePlan_ = planResume(checkpoint_, report_, resumeNow_, *resumeCheck_,
+                           *runs_, resumeSettings_);
+  resumePlan_.ringChanged = resumePlan_.ringChanged || ringLost_;
+  const bool ok = resumePlan_.why == ResumeWhy::Ok;
+  // A refusal after the file was opened leaves it open, as a Stop does.
+  openRunId_ = runs_->isOpen() ? checkpoint_.runId : 0;
+  return ok ? Status::Ok : Status::Refused;
+}
+
+// End run. The order is that of a save that ends a run: the ring's records
+// into the file, then the checkpoint with "ended". When the file cannot be
+// opened again the checkpoint alone is saved, so that the run is not
+// offered again; its last records then stay in the ring for the next
+// run's file.
+Status Storage::endRun() {
+  SAFECRACKER_ASSERT(runs_ != nullptr && checkpoints_ != nullptr);
+  if (!runPending()) {
+    return Status::Ok;  // nothing to end
+  }
+  const uint32_t id = checkpoint_.runId;
+  const bool open = (runs_->isOpen() && runs_->runId() == id) ||
+                    runs_->reopenRun(id) == Status::Ok;
+  draft_ = checkpoint_;
+  draft_.status = RunStatus::Ended;
+  Status s = Status::Ok;
+  if (open) {
+    s = saveDraft();
+  } else {
+    s = checkpoints_->save(draft_);
+    if (s == Status::Ok) {
+      checkpoint_ = draft_;
+    }
+  }
+  if (s == Status::Ok) {
+    runs_->closeRun();
+    openRunId_ = 0;
+  }
+  survey();
   return s;
 }
 

@@ -44,6 +44,7 @@ enum class Op : uint8_t {
   Restart,        // restart the robot, as its reset button does
   Runs,           // list the run files in flash
   StorageFormat,  // format the flash file system: every run is lost
+  RunResume,      // go on with the run in progress from its checkpoint
 };
 
 // One parsed line from the host. Numbers arrive as JSON numbers in the units
@@ -264,6 +265,15 @@ class Reporter {
   // `deleted`: copied runs deleted to make room. `ms`: how long it took.
   void runFile(uint32_t seq, bool ok, const char* why, uint32_t runId,
                uint32_t deleted, uint32_t ms);
+  // The answer to `run_resume`, or to the robot's own resume after a power
+  // loss: the run goes on (`ok`), or the first check that failed (`why`,
+  // resumeWhyName in run_store.h, or the reason of a refused Start).
+  // `zeroSet`: this start-up's dial position was used. Otherwise the
+  // checkpoint's was, and `movedMdeg` is how far the dial stood from where
+  // the checkpoint left it. `gap`: the sample ring was formatted since the
+  // last save, so records after it are lost.
+  void runResume(uint32_t seq, bool ok, const char* why, uint32_t runId,
+                 bool zeroSet, int32_t movedMdeg, bool gap);
   // A save to flash has ended. `end`: it was the run's last, and its file is
   // finished.
   void save(uint32_t seq, uint32_t runId, bool ok, const char* why, bool end,

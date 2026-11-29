@@ -17,6 +17,12 @@ struct Rig {
       sim::presetSettings(world->store, p.wheelPack.has_value());
     }
   }
+  // The same robot after a restart (sim.h, World): begin() has not run yet.
+  // The command ids go on from those of `before`.
+  Rig(Rig& before, bool ringKept)
+      : world(std::make_unique<sim::World>(before.w().lock, nullptr,
+                                           &before.w(), ringKept)),
+        nextId(before.nextId) {}
   sim::World& w() { return *world; }
   safecracker::Machine& m() { return world->machine; }
 

@@ -206,7 +206,10 @@ TEST(RunList, HelloReportsRunStorageAsStartUpFoundIt) {
   ASSERT_EQ(saveCheckpoint(saved.w(), cp), Status::Ok);
   // The other copy is torn, as a power cut during its save leaves it.
   saved.w().fs.files["/ckpt1.bin"] = {1, 2, 3};
-  saved.toIdle();
+  // A run in progress: the robot waits in Stopped for Resume or End run.
+  saved.m().begin(safecracker::ResetReason::PowerOn);
+  saved.w().runMs(500);
+  EXPECT_EQ(saved.m().state(), safecracker::State::Stopped);
   saved.w().send("{\"t\":\"hello\",\"proto\":1}");
   ASSERT_TRUE(saved.last("evt", "storage", doc));
   EXPECT_EQ(doc["ck"], "valid");
@@ -235,7 +238,8 @@ TEST(StorageFormat, EmptiesFlashAndReportsStorageAgain) {
   cp->status = safecracker::RunStatus::InProgress;
   cp->runId = 3;
   ASSERT_EQ(saveCheckpoint(r.w(), *cp), Status::Ok);
-  r.toIdle();
+  r.m().begin(safecracker::ResetReason::PowerOn);
+  r.w().runMs(500);  // Stopped: the run is in progress
   JsonDocument before;
   r.w().send("{\"t\":\"hello\",\"proto\":1}");
   ASSERT_TRUE(r.last("evt", "storage", before));

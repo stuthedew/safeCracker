@@ -876,7 +876,8 @@ TEST(RunStore, ANewRingNumberingStartsANewSegment) {
   const ParsedRun run = parseRun(fs.files[path]);
   // Record number 1 appears twice, once per ring: the chunks' ring ids
   // tell the two apart. The copy was not skipped as a duplicate.
-  EXPECT_EQ(run.dupes, 1);
+  EXPECT_EQ(run.rings, 2);
+  EXPECT_EQ(run.dupes, 0);  // none within one ring id
   EXPECT_EQ(run.records.size(), before);
   EXPECT_EQ(run.records.at(1).seq, t2.nextSeq - 1);
 }

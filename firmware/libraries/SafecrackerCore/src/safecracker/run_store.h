@@ -383,6 +383,12 @@ struct ResumePlan {
   bool rezeroed = false;    // the zero comes from Set zero after the restart
 };
 
+// Checks 1 to 3, which need only the checkpoint: a valid record of a run
+// in progress that holds a dial position. The state machine asks this
+// before it accepts the `resume` command; planResume() asks it again.
+ResumeWhy checkResumeRecord(const Checkpoint& cp,
+                            const CheckpointReport& report);
+
 // Runs the checks in order and stops at the first failure. On Ok the run's
 // file is open again in `store` and the run settings are in `settings`.
 ResumePlan planResume(const Checkpoint& cp, const CheckpointReport& report,

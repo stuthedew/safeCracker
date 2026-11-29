@@ -75,7 +75,10 @@ target::SpiFramBus framBus;
 safecracker::FramChip framChip(framBus);
 safecracker::FramLog framLog(framChip, logLock, target::ringId);
 target::RamRingStore ramStore;
-safecracker::SampleRing ramLog(ramStore, logLock, "ram", false);
+// The ring in RAM is blank after a power cut, and its record numbers start
+// again at 1. Its id must then be a new one, or a run that is resumed
+// would store records under numbers its file already holds.
+safecracker::SampleRing ramLog(ramStore, logLock, "ram", false, target::ringId);
 target::LogSwitch sampleLog(ramLog);
 // What the firmware reads the dial angle from: the AS5600, or the step count
 // when the robot setting angle_src is 1 (Machine::begin() chooses).

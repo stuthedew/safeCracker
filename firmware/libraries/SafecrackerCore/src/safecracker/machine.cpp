@@ -94,6 +94,24 @@ Machine::Machine(const Deps& deps, const MachineConfig& config)
   d_.sampler.setFaultSink(this);
 }
 
+namespace {
+
+// The run setting auto_resume as the checkpoint holds it. The run settings
+// in RAM are at their defaults after a restart, and they go back only once
+// the resume checks have passed.
+bool storedAutoResume(const Checkpoint& cp) {
+  const char* name = Settings::def(Key::AutoResume).name;
+  for (size_t i = 0; i < cp.settingCount && i < kSavedSettingsMax; ++i) {
+    const SavedSetting& s = cp.settings[i];
+    if (strncmp(s.name, name, kSettingNameBytes) == 0) {
+      return s.set && s.value == 1;
+    }
+  }
+  return false;
+}
+
+}  // namespace
+
 void Machine::begin(ResetReason reason, const char* assertPlace) {
   settings_.load(d_.store);  // all settings are in memory from here on
   // The source of the dial angle is chosen here, once, before a task reads
@@ -115,9 +133,17 @@ void Machine::begin(ResetReason reason, const char* assertPlace) {
   (void)snprintf(assertPlace_, sizeof(assertPlace_), "%s",
                  assertPlace == nullptr ? "" : assertPlace);
   d_.stepper.disable();  // F10: safe state at power-up
+  // A run in progress in the checkpoint: what the ring still holds of it
+  // goes into its file (resumeService), and the robot waits in Stopped.
+  const bool pending = d_.storage.runPending();
+  tailDue_ = pending;
   if (reason == ResetReason::PowerOn || reason == ResetReason::Software) {
     state_ = State::Stopped;
-    autoReset_ = true;  // Stopped, then Resetting and Idle, without a command
+    // Stopped, then Resetting and Idle, without a command. With a run in
+    // progress: "Stopped, with Resume and End run offered. Automatic resume
+    // is a setting, default off" (design, "Initial state").
+    autoReset_ = !pending;
+    autoResumeDue_ = pending && storedAutoResume(d_.storage.checkpoint());
   } else {
     // Watchdog reset, panic, brownout or an unexplained restart is a fault.
     fault_ = Fault::ResetReason;
@@ -287,6 +313,11 @@ void Machine::abortWith(uint32_t bits) {
   }
   faultState_ = state_;
   autoReset_ = false;  // after a fault, Reset is the operator's command
+  // A resume or an End run in course ends here; the run stays in progress.
+  resume_ = ResumeStep::None;
+  resumedStart_ = false;
+  endRunWanted_ = false;
+  autoResumeDue_ = false;
   enter(State::Aborting);
 }
 
@@ -333,7 +364,8 @@ const char* Machine::storageRefusal() const {
   // that check is switched off (AP_Arming.cpp, logging_checks), and PX4
   // with "Missing FMU SD Card" (sdcardCheck.cpp). The setting run_store at
   // 0 is this robot's switch.
-  if (!storesRuns()) {
+  // A run that goes on has its file already.
+  if (!storesThisStart() || resume_ == ResumeStep::Start) {
     return nullptr;
   }
   if (!d_.storage.ready()) {
@@ -390,6 +422,18 @@ bool Machine::startAllowed(StartRefusal& r) const {
   return true;
 }
 
+// The reason of a refused Start as it is sent. When the refusal names a
+// setting, the reason is `why:name`, written into `text`.
+const char* Machine::startRefusalText(const StartRefusal& r, char* text,
+                                      size_t size) {
+  SAFECRACKER_ASSERT(r.why != nullptr);
+  if (r.key == Key::Count) {
+    return r.why;
+  }
+  const int n = snprintf(text, size, "%s:%s", r.why, Settings::def(r.key).name);
+  return (n > 0 && static_cast<size_t>(n) < size) ? text : r.why;
+}
+
 void Machine::command(Command c, uint32_t id, bool fromHost) {
   // The firmware's own commands carry no id, so they get no reply.
   SAFECRACKER_ASSERT(fromHost || id == 0);
@@ -412,15 +456,9 @@ void Machine::command(Command c, uint32_t id, bool fromHost) {
   if (c == Command::Start) {
     StartRefusal r;
     if (!startAllowed(r)) {
-      char text[40];
-      const char* why = r.why;
-      if (r.key != Key::Count) {  // the reason names the setting
-        const int n = snprintf(text, sizeof(text), "%s:%s", r.why,
-                               Settings::def(r.key).name);
-        why = (n > 0 && n < static_cast<int>(sizeof(text))) ? text : r.why;
-      }
+      char text[kStartRefusalMax];
       if (fromHost) {
-        out_.ack(id, false, why);
+        out_.ack(id, false, startRefusalText(r, text, sizeof(text)));
       }
       return;
     }
@@ -437,6 +475,21 @@ void Machine::command(Command c, uint32_t id, bool fromHost) {
     d_.stepper.faultReaction();
     fault_ = Fault::None;
     faultState_ = state_;
+  }
+  if (c == Command::Stop || c == Command::Abort) {
+    // A resume or an End run in course is given up: the run stays in
+    // progress, and Stopped offers both again.
+    resume_ = ResumeStep::None;
+    resumedStart_ = false;
+    endRunWanted_ = false;
+  } else if (c == Command::Reset) {
+    // "End run: Reset, in Stopped or Complete: Resetting, then Idle"
+    // (design, "Commands"). The host's Reset in Production mode ends a run
+    // that is in progress. In Manual mode it leaves the run alone, so that
+    // the dial can be jogged and its position set before a resume; and the
+    // Reset that the robot issues for a resume is not End run.
+    endRunWanted_ = fromHost && mode_ == UnitMode::Production &&
+                    resume_ == ResumeStep::None;
   }
   enter(t.next);
 }
@@ -723,11 +776,15 @@ Fault Machine::enableDriver() {
 }
 
 void Machine::tickResetting(int64_t now) {
-  SAFECRACKER_ASSERT(step_ == 0 || step_ == 1);
+  SAFECRACKER_ASSERT(step_ >= 0 && step_ <= 2);
   if (step_ == 0) {
     d_.stepper.disable();  // no hazardous motion in this state
     stCount_ = 0;
     step_ = 1;
+    return;
+  }
+  if (step_ == 2) {
+    resetStorage(now);
     return;
   }
   if (now - stateT0_ < kSelfTestUs) {
@@ -738,10 +795,51 @@ void Machine::tickResetting(int64_t now) {
   lc = lc && stCount_ > 0;  // load cell samples arrived
   out_.selfTest(drv, enc, lc, stCount_ > 0 ? stMax_ - stMin_ : 0, lastSeq_);
   if (drv && enc && lc) {
-    complete();
+    step_ = 2;
+    resetStorage(now);
   } else {
     fail(Fault::SelfTest);
   }
+}
+
+// Resetting, with the self-test passed: the storage job this Reset needs.
+// A resume asks for its checks, which open the run's file again ("Before it
+// resumes, the firmware repeats the self-test and compares the dial angle
+// with the checkpoint", design, "Checkpoints and resume"). End run asks for
+// the run to be ended. Any other Reset has none and goes on to Idle.
+void Machine::resetStorage(int64_t now) {
+  SAFECRACKER_ASSERT(state_ == State::Resetting && step_ == 2);
+  if (resetAsked_ || d_.storage.busy() || save_ != SaveStep::None) {
+    return;  // storageService() goes on, or an earlier job ends first
+  }
+  if (resume_ == ResumeStep::Reset) {
+    ResumeNow n{};
+    n.selfTestOk = true;
+    n.angleMdeg = d_.sampler.angleMdeg();
+    n.encCounts = d_.sampler.encCounts();
+    const uint32_t cpr = d_.angle.countsPerRev();
+    n.encCpr = cpr <= UINT16_MAX ? static_cast<uint16_t>(cpr) : 0;
+    n.tolMdeg = settings_.get(Key::ResumeTolMdeg);
+    n.zeroSet = zeroSet_;
+    n.zeroMdeg = zeroMdeg_;
+    d_.storage.setResume(n, proc_);
+    saveT0_ = now;
+    if (!d_.storage.request(Storage::Job::Resume)) {
+      resumeRefused(kNoStorage);
+      return;
+    }
+    resume_ = ResumeStep::Plan;
+    resetAsked_ = true;
+    return;
+  }
+  const bool end = endRunWanted_ && d_.storage.runPending();
+  endRunWanted_ = false;
+  saveT0_ = now;
+  if (end && d_.storage.request(Storage::Job::EndRun)) {
+    resetAsked_ = true;
+    return;
+  }
+  complete();
 }
 
 // Starting, the run's file made: enables the driver and begins the tare.
@@ -761,17 +859,37 @@ void Machine::startEnable() {
   step_ = kStartTare;
 }
 
+// Starting, first step. A new run begins and asks for its file; a run that
+// is resumed has its procedure restored and its file open (resumePlanned).
+void Machine::startFile() {
+  SAFECRACKER_ASSERT(state_ == State::Starting && step_ == kStartFile);
+  if (resumedStart_) {
+    resumedStart_ = false;
+    storing_ = d_.storage.openRunId() != 0;
+    stageSpent_ = false;
+    unsaved_ = false;  // the first save takes what the ring holds
+    saveFailed_ = false;
+    blockCheck_ = false;
+    step_ = kStartEnable;
+    return;
+  }
+  // The run begins here, so that the first checkpoint holds its block.
+  proc_.start();
+  if (storesThisStart()) {
+    askRunFile();  // "Opens the run log with the driver still disabled"
+    return;
+  }
+  step_ = kStartEnable;
+}
+
 void Machine::tickStarting() {
   static_assert(kTareSamples > 0, "the tare is a mean over these samples");
   SAFECRACKER_ASSERT(step_ >= kStartFile && step_ <= kStartTare);
   if (step_ == kStartFile) {
-    // The run begins here, so that the first checkpoint holds its block.
-    proc_.start();
-    if (storesRuns()) {
-      askRunFile();  // "Opens the run log with the driver still disabled"
+    startFile();
+    if (step_ != kStartEnable) {
       return;
     }
-    step_ = kStartEnable;
   }
   if (step_ == kStartWait) {
     return;  // runOpened() goes on, or raises the fault run_store
@@ -1053,7 +1171,7 @@ void Machine::tickUnholding() {
 // the run's file. After a run's last save has failed the ring also keeps
 // its records, for the next run's file or until a format.
 void Machine::releaseLog() {
-  if (storing_ || unsaved_ || openAsked_) {
+  if (storing_ || unsaved_ || openAsked_ || tailDue_ || tailAsked_) {
     return;
   }
   const uint32_t capacity = d_.log.capacity();
@@ -1100,6 +1218,7 @@ void Machine::tick() {
   tickSupervision(now);
   releaseLog();
   storageService();
+  resumeService();
   saveService(now);
   switch (state_) {
     case State::Resetting:
@@ -1973,7 +2092,13 @@ void Machine::storageService() {
     } else if (job == Storage::Job::Format) {
       storageReportDue_ = true;  // the answer to storage_format
       unsaved_ = false;          // the run's file went with the rest
-    } else if (listAsked_) {     // false: a `hello` came since, nobody waits
+    } else if (job == Storage::Job::Resume) {
+      resumePlanned();
+    } else if (job == Storage::Job::EndRun) {
+      runEnded(status);
+    } else if (job == Storage::Job::Tail) {
+      tailSaved(status);
+    } else if (listAsked_) {  // false: a `hello` came since, nobody waits
       SAFECRACKER_ASSERT(job == Storage::Job::ListRuns);
       listAsked_ = false;
       listSending_ = true;
@@ -2022,6 +2147,211 @@ void Machine::storageService() {
 // The robot setting run_store: 1, a run is stored on the robot; 0, it is
 // not, and Start does not need run storage.
 bool Machine::storesRuns() const { return settings_.get(Key::RunStore) == 1; }
+
+// This Start makes a run file. A Manual session while a run waits for
+// Resume or End run makes none: a file of its own would put its checkpoint
+// in place of the run's, and the session is how the dial is jogged and its
+// position set before the run goes on (docs/firmware/run-storage.md, "If
+// the dial moved"). Its lines and samples stay in the ring, and the run's
+// next save takes those the ring still holds. Asked only while the Storage
+// task is idle.
+bool Machine::storesThisStart() const {
+  return storesRuns() &&
+         !(mode_ == UnitMode::Manual && d_.storage.runPending());
+}
+
+// ------------------------------------------------- resume and End run
+//
+// A run that was stopped, met a fault or lost power stays in progress in
+// its checkpoint until it completes, End run ends it, or a new run starts.
+// Stopped offers Resume and End run (design, "Commands" and "Initial
+// state"):
+//  - Resume is the command `run_resume`. The robot issues Reset and then
+//    Start itself ("Resume, after a stop or a fault: Reset, then Start"),
+//    and between the two it runs the resume checks. Marlin and
+//    RepRapFirmware have a command of its own for this too, M1000 and
+//    M916.
+//  - End run is the host's Reset in Production mode.
+
+// Why `run_resume` is refused, or nullptr. The checks that need the file
+// follow in Resetting and are answered by the `run_resume` event.
+const char* Machine::resumeRefusal() const {
+  if (state_ != State::Stopped || mode_ != UnitMode::Production) {
+    return "wrong_state";
+  }
+  if (startHold_ != nullptr) {
+    return startHold_;  // an update, or a restart that was asked for
+  }
+  if (d_.storage.busy() || save_ != SaveStep::None || tailDue_) {
+    return kBusy;
+  }
+  if (!d_.storage.ready()) {
+    return kNoStorage;
+  }
+  const ResumeWhy w =
+      checkResumeRecord(d_.storage.checkpoint(), d_.storage.checkpointReport());
+  if (w != ResumeWhy::Ok) {
+    return resumeWhyName(w);
+  }
+  if (!settings_.isSet(Key::ResumeTolMdeg)) {
+    return "not_set:resume_tol_mdeg";
+  }
+  // The step-count stand-in for the angle sensor starts at 0 at every
+  // start-up and cannot say where the dial stands (design, "Angle from the
+  // step count"). Without a dial position set since, there is nothing to
+  // compare with the checkpoint.
+  if (d_.angle.fromSteps() && !zeroSet_) {
+    return "dial_position_not_set";
+  }
+  return nullptr;
+}
+
+void Machine::cmdRunResume(const Message& m) {
+  SAFECRACKER_ASSERT(m.op == Op::RunResume);
+  const char* why = resumeRefusal();
+  if (why != nullptr) {
+    out_.ack(m.id, false, why);
+    return;
+  }
+  out_.ack(m.id, true, nullptr);
+  autoResumeDue_ = false;
+  startResume();
+}
+
+void Machine::startResume() {
+  SAFECRACKER_ASSERT(state_ == State::Stopped && resume_ == ResumeStep::None);
+  resume_ = ResumeStep::Reset;
+  command(Command::Reset, 0, false);
+  SAFECRACKER_ASSERT(state_ == State::Resetting);  // Stopped accepts Reset
+}
+
+// What a resume and a restart with a run in progress do between the
+// states' own activities.
+void Machine::resumeService() {
+  if (tailDue_) {
+    if (!storageAtRest() || d_.storage.busy() || save_ != SaveStep::None) {
+      return;
+    }
+    // After a restart: the ring's records go into the run's file first.
+    tailDue_ = false;
+    saveT0_ = d_.clock.nowUs();
+    tailAsked_ =
+        d_.storage.runPending() && d_.storage.request(Storage::Job::Tail);
+    return;
+  }
+  if (autoResumeDue_ && !tailAsked_ && state_ == State::Stopped) {
+    // The run's auto_resume setting: "the one case where motion starts
+    // without a command" (design, "Initial state", F10).
+    autoResumeDue_ = false;
+    const char* why = resumeRefusal();
+    if (why == nullptr) {
+      startResume();
+    } else {
+      resumeRefused(why);
+    }
+    return;
+  }
+  if (resume_ == ResumeStep::Start && state_ == State::Idle) {
+    StartRefusal r;
+    if (!startAllowed(r)) {
+      char text[kStartRefusalMax];
+      resumeRefused(startRefusalText(r, text, sizeof(text)));
+      return;
+    }
+    resume_ = ResumeStep::None;
+    resumedStart_ = true;
+    command(Command::Start, 0, false);
+    SAFECRACKER_ASSERT(state_ == State::Starting);  // startAllowed() said so
+  }
+}
+
+// The Storage task has ended Job::Resume: the plan says whether the run
+// can go on. The run's settings and the procedure are put back here, in
+// the task that owns them.
+void Machine::resumePlanned() {
+  resetAsked_ = false;
+  if (resume_ != ResumeStep::Plan || state_ != State::Resetting) {
+    resume_ = ResumeStep::None;  // a Stop or a fault came meanwhile
+    return;
+  }
+  const ResumePlan& plan = d_.storage.resumePlan();
+  const Checkpoint& cp = d_.storage.checkpoint();
+  ResumeWhy why = plan.why;
+  if (why == ResumeWhy::Ok) {
+    why = restoreRun(cp);
+  }
+  if (why != ResumeWhy::Ok) {
+    resumeRefused(resumeWhyName(why));
+    return;
+  }
+  zeroSet_ = true;
+  zeroMdeg_ = plan.zeroMdeg;
+  savedCrc_ = blockCrc(cp.procedure);
+  out_.runResume(lastSeq_, true, nullptr, cp.runId, plan.rezeroed,
+                 plan.movedMdeg, plan.ringChanged);
+  reportSettings();  // the run's settings are back in force
+  resume_ = ResumeStep::Start;
+  complete();  // Idle; resumeService() issues Start on the next pass
+}
+
+// Checks 10 and 11 of the resume: the run's settings go back, then the
+// procedure. A refusal leaves the settings as they were ("a later Start
+// does not run with the old run's settings", run-storage.md, "Resume").
+ResumeWhy Machine::restoreRun(const Checkpoint& cp) {
+  SAFECRACKER_ASSERT(!d_.storage.busy());
+  Checkpoint& before = d_.storage.draft();  // free while no job is asked for
+  captureRunSettings(settings_, before);
+  size_t bad = 0;
+  if (restoreRunSettings(cp, settings_, bad) != Status::Ok) {
+    return ResumeWhy::SettingsInvalid;
+  }
+  if (!proc_.restore(cp.procedure)) {
+    const Status back = restoreRunSettings(before, settings_, bad);
+    SAFECRACKER_ASSERT(back == Status::Ok);  // they were in force just now
+    return ResumeWhy::ProcedureRejected;
+  }
+  return ResumeWhy::Ok;
+}
+
+// The run does not go on. Stopped offers Resume and End run again; from
+// Resetting or Idle the way there is PackML's Stop.
+void Machine::resumeRefused(const char* why) {
+  SAFECRACKER_ASSERT(why != nullptr);
+  resume_ = ResumeStep::None;
+  resetAsked_ = false;
+  const bool known =
+      !d_.storage.busy() &&
+      d_.storage.checkpointReport().found == CheckpointFound::Valid;
+  out_.runResume(lastSeq_, false, why,
+                 known ? d_.storage.checkpoint().runId : 0, false, 0, false);
+  if (state_ != State::Stopped) {
+    command(Command::Stop, 0, false);
+  }
+}
+
+// The Storage task has ended Job::EndRun.
+void Machine::runEnded(Status status) {
+  resetAsked_ = false;
+  const bool ok = status == Status::Ok;
+  out_.save(lastSeq_, d_.storage.draft().runId, ok, saveWhy(status), true,
+            sinceSaveAskedMs());
+  if (ok) {
+    unsaved_ = false;  // the ring's records went into the run's file
+  }
+  // Idle follows whatever the result: a run that could not be ended is
+  // ended by the next Start (Storage::openRun).
+  if (state_ == State::Resetting && step_ == 2) {
+    complete();
+  }
+}
+
+// The Storage task has ended Job::Tail.
+void Machine::tailSaved(Status status) {
+  SAFECRACKER_ASSERT(tailAsked_);
+  tailAsked_ = false;
+  out_.save(lastSeq_, d_.storage.checkpoint().runId, status == Status::Ok,
+            saveWhy(status), false, sinceSaveAskedMs());
+}
 
 // The run header (run-storage.md, "The run file": Info), as key=value
 // lines: what the robot is, how it is set up, and the clocks. PX4 puts the
@@ -2334,6 +2664,9 @@ void Machine::handleCommand(const Message& m) {
       break;
     case Op::StorageFormat:
       cmdStorageFormat(m);
+      break;
+    case Op::RunResume:
+      cmdRunResume(m);
       break;
     default:
       cmdManual(m);
