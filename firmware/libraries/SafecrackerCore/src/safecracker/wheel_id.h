@@ -29,9 +29,12 @@ struct WheelIdResult {
 //  - `high` is the Mapping's high level and `lowest` the narrowest width of
 //    the Narrowing that gave the gate number.
 //  - A test whose width is at or below the level halfway between the two
-//    still shows the low point: that is the rule that puts a position in the
-//    low area (low_point.h, IEEE Std 181's 50% reference level). Above it,
-//    the test reads high.
+//    still shows the low point; above it, the test reads high. Halfway is
+//    the Bayes decision between two known levels with the same normal
+//    noise, equal priors and equal costs: decide the upper one when
+//    y > sigma^2 ln(eta) / mu + mu / 2 with eta = 1 (S. H. Chan, Purdue
+//    ECE 645 lecture 1, Example 3). Moore (US 4,803,860) judges the same
+//    test against the low reading and the reference one.
 //  - The gate belongs to the one tested wheel whose test reads high. None,
 //    or more than one, is not a clear result.
 WheelIdResult identifyWheel(const int32_t* width, const bool* tested, int n,
