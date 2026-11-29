@@ -137,3 +137,10 @@ def test_run_values_lost_in_a_restart_wait_for_idle():
         assert sent == [{"grad": 100}]
 
     asyncio.run(main())
+
+
+def test_the_newest_storage_line_is_kept():
+    r = Robot(lambda: None)
+    r._handle({"t": "evt", "code": "storage", "s": 1, "fs": False, "fs_state": "damaged", "ck": "none",
+               "ck_other_bad": False})
+    assert r.storage["fs_state"] == "damaged" and r.storage_n == 1
