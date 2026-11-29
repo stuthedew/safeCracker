@@ -80,9 +80,9 @@ def test_manual_session_fit_and_recording(simulator, tmp_path, schema_check):
         # sil_test.py's limit: the two fits agree well inside the 0.036 number the design allows.
         assert abs(reading.laptop["cp"] - done["cp"]) < 0.02
         await s.close()
-        return s, sent
+        return s, sent, {x[0]: x[5] for x in r.samples}
 
-    s, sent = asyncio.run(main())
+    s, sent, live = asyncio.run(main())
     for m in sent:
         schema_check(m)
     folder = s.recorder.folder
@@ -93,7 +93,12 @@ def test_manual_session_fit_and_recording(simulator, tmp_path, schema_check):
     assert {w["dir"] for w in wire} >= {"rx", "tx", "host"}
     samples = list(csv.DictReader((folder / "samples.csv").open()))
     seqs = [int(x["s"]) for x in samples]
-    assert seqs == list(range(seqs[0], seqs[-1] + 1)), "a sample is missing"
+    # The run folder leaves out the samples the robot did not store (flag 32,
+    # firmware PR #137): every number missing from it is one of those.
+    missing = sorted(set(range(seqs[0], seqs[-1] + 1)) - set(seqs))
+    assert all(live.get(n, 0) & protocol.F_NOT_STORED for n in missing), "a stored sample is missing"
+    assert not any(int(x["f"]) & protocol.F_NOT_STORED for x in samples)
+    assert not [w for w in wire if w.get("msg", {}).get("t") == "d" and w["msg"]["f"] & protocol.F_NOT_STORED]
     assert json.loads((folder / "meta.json").read_text())["hello"]["sim"] is True
     rows = list(csv.DictReader((folder / "readings.csv").open()))
     assert rows and rows[0]["laptop_fit"] == "ok"

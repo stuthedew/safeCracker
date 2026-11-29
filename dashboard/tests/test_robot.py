@@ -274,3 +274,50 @@ def test_the_boot_count_in_hello_settles_a_restart():
     r._handle({"t": "hello", "proto": 1, "reset": "power_on", "log": "ram", "boot_n": 18})
     r._handle(_d(150, 1_500_000))  # numbers and time both ahead, yet a new start
     assert len(r.restarts) == 1 and r.restarts[0]["renumbered"] is True and r.sample_epoch == 1
+
+
+class _Lines:
+    """A link that gives the read loop these lines, then ends."""
+    time_scale = 1.0
+
+    def __init__(self, lines):
+        self.lines = [x.encode() for x in lines]
+
+    async def readline(self):
+        return self.lines.pop(0) if self.lines else None
+
+
+def test_samples_the_robot_did_not_store_stay_out_of_the_run_folder(tmp_path):
+    """Firmware: a sample taken outside the active states carries flag 32 and
+    is not stored (Stuart, 29 Nov). The laptop shows it and records it nowhere."""
+    from safecracker_dashboard.recorder import Recorder
+    rec = Recorder(tmp_path)
+    r = Robot(lambda: None, rec)
+    r.link = _Lines(['{"t":"d","s":10,"us":0,"st":0,"a":0,"raw":0,"f":0}',
+                     '{"t":"d","s":11,"us":12500,"st":0,"a":0,"raw":0,"f":32}',
+                     '{"t":"d","s":12,"us":25000,"st":0,"a":0,"raw":0,"f":40}'])
+    asyncio.run(r._read_loop())
+    rec.close()
+    assert [x[0] for x in r.samples] == [10, 11, 12]  # all shown live
+    rows = (rec.folder / "samples.csv").read_text().splitlines()
+    assert [x.split(",")[0] for x in rows[1:]] == ["10"]
+    wire = (rec.folder / "wire.jsonl").read_text()
+    assert '"s":10' in wire and '"s":11' not in wire and '"s":12' not in wire
+
+
+def test_a_fram_restart_repeats_only_numbers_the_robot_did_not_store():
+    """A ring in FRAM goes on from its last stored record, so the numbers of
+    samples sent but not stored (flag 32) come again after a restart."""
+    r = Robot(lambda: None)
+    r._handle({"t": "hello", "proto": 1, "reset": "power_on", "log": "fram", "boot_n": 4})
+    for s in range(100, 110):
+        r._handle({**_d(s, 1_000_000 + s), "f": 0 if s < 105 else 32})  # Execute, then Idle
+    r._handle({"t": "hello", "proto": 1, "reset": "software", "log": "fram", "boot_n": 5})
+    r._handle(_d(105, 2_000))
+    assert len(r.restarts) == 1 and r.restarts[0]["renumbered"] is False and r.sample_epoch == 0
+    assert [x[0] for x in r.samples] == [100, 101, 102, 103, 104, 105] and r.samples[-1][5] == 0
+    assert r.resend_from is None and r.newest_s == 105
+    # A stored number that comes again is a new numbering.
+    r._handle({"t": "hello", "proto": 1, "reset": "software", "log": "fram", "boot_n": 6})
+    r._handle(_d(103, 3_000))
+    assert r.restarts[-1]["renumbered"] is True and r.sample_epoch == 1 and [x[0] for x in r.samples] == [103]

@@ -18,6 +18,11 @@ F_LATE = 2
 F_BAD = 4
 F_GAP = 8
 F_UNPAIRED = 16
+# Not stored by the robot: taken in Stopped, Idle, Held, Complete or Aborted
+# with the motor still (firmware, Stuart's rule of 29 Nov: "If we are in a hold
+# state or whatever and aren't looking at them then we shouldn't" store them).
+# The laptop shows these live and leaves them out of the run folder too.
+F_NOT_STORED = 32
 
 # PackML state names as the robot sends them, and the words the dashboard
 # shows (design document, HMI rules: Hold, Stop and Abort shown as Paused,
