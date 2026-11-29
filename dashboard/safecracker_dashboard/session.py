@@ -57,7 +57,11 @@ class Session:
         task.add_done_callback(self._fits.discard)
 
     async def _fit(self, r: Reading) -> None:
-        rows = self.robot.samples_between(r.s0, r.s1)
+        # The robot fits up to the sample that reached the stop rise; the
+        # confirmation travel after it is held against the rising line, not
+        # fitted (firmware/README.md, `fit` event, rd_confirm_mdeg).
+        end = (r.detail or {}).get("trig", r.s1)
+        rows = self.robot.samples_between(r.s0, end)
         r.laptop = await asyncio.to_thread(analysis.fit_reading, rows, self.robot.number)
         self._maybe_record(r)
         for fn in list(self.on_fit):
