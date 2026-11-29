@@ -110,6 +110,7 @@ class Dashboard:
         # data"); Wi-Fi setup is offered only here.
         self.local = local
         self.r = session.robot
+        self.clear_sent_t = float("inf")  # when this page last sent Clear
         self.theme = ix.THEMES["classic-dark" if dark else "classic-light"]
         self.view = "run"
         self.selected: Reading | None = None
@@ -1068,6 +1069,8 @@ class Dashboard:
         if op == "start":
             # Firmware without run storage ignores the field.
             args["time"] = protocol.host_time()
+        if op == "clear":
+            self.clear_sent_t = time.time()  # for the banner's "did not hold"
         await self.command(op, what={"hold": "Pause", "unhold": "Resume"}.get(op, op.capitalize()), **args)
 
     async def stop(self) -> None:
@@ -1330,7 +1333,7 @@ class Dashboard:
         r = self.r
         key = (r.state, r.why, (r.fault or {}).get("fault"), (r.fault or {}).get("bits"), len(r.low_points),
                bool(r.wheel_count), len(r.trials), len(r.wheel_ids), len(r.deferred), r.restart_pending, r.storage_n,
-               r.mode, r.run_in_progress, len(r.resumes), r.copies.notice, str(r.copies.hold))
+               r.mode, r.run_in_progress, len(r.resumes), r.copies.notice, str(r.copies.hold), len(r.faults))
         if not self.changed("banner", key):
             return
         self.banner.clear()
@@ -1342,8 +1345,18 @@ class Dashboard:
                 code = r.fault.get("fault")
                 others = [c for c in protocol.fault_codes(int(r.fault.get("bits") or 0)) if c != code]
                 also = f" Other faults since the last Clear that worked: {', '.join(others)}." if others else ""
+                # A fault raised in Clearing is a Clear that did not hold. Each
+                # try makes a new record, so the time below changes with every
+                # press: the operator sees that the Clear was tried and why it
+                # failed, as an alarm system answers a reset of an alarm whose
+                # condition is still active with an error, not with silence.
+                retry = ""
+                if (r.fault.get("state") == "Clearing" and r.faults
+                        and r.faults[-1]["host_t"] >= self.clear_sent_t):
+                    at = datetime.fromtimestamp(r.faults[-1]["host_t"]).strftime("%H:%M:%S")
+                    retry = f" Your Clear at {at} did not hold: the fault came back at once, so its cause is still there."
                 self._bar("alarm", f"Fault: {protocol.FAULT_TEXT.get(code, code)} ({code}, in state "
-                          f"{r.fault.get('state')}).{also} Clear fault acknowledges it once the cause is gone.",
+                          f"{r.fault.get('state')}).{also}{retry} Clear fault acknowledges it once the cause is gone.",
                           [("Clear fault", lambda: self.packml("clear"))])
             elif st in ("Held", "Holding") and r.why and r.why != "command":
                 self._hold_bar()
