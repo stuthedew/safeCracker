@@ -175,6 +175,9 @@ TEST(Reporter, EveryMessageIsValidAndFits) {
   const int32_t four[4] = {99999, 99999, 99999, 99999};
   r.position(5, 99999, four, 4, 99999, 99999, 4294967295u);
   r.lowPoint(5, true, 99999, 99999, 99999, 4294967295u);
+  r.deferred(5, 99999, 40, safecracker::kHoldReadingRejected, 4294967295u);
+  r.redo(5, 40, 4294967295u);
+  r.redone(5, 99999, false, 40, 4294967295u);
   const int32_t turns[6] = {-2147483647, -2147483647, -2147483647,
                             -2147483647, -2147483647, -2147483647};
   const bool found[4] = {true, true, true, true};
@@ -194,7 +197,7 @@ TEST(Reporter, EveryMessageIsValidAndFits) {
               i % 2 == 0, -2147483647);
   }
   EXPECT_EQ(r.dropped(), 0u);
-  ASSERT_EQ(link.lines.size(), 26u + safecracker::kKeyCount);
+  ASSERT_EQ(link.lines.size(), 29u + safecracker::kKeyCount);
   for (const std::string& line : link.lines) {
     EXPECT_LE(line.size(), safecracker::kMaxLine) << line;
     EXPECT_EQ(line.rfind("{\"t\":\"", 0), 0u) << line;

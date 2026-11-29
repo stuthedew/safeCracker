@@ -637,6 +637,43 @@ void Reporter::lowPoint(int phase, bool found, int32_t lowMnum,
   ReporterAccess::send(*this, doc);
 }
 
+void Reporter::deferred(int phase, int32_t posMnum, int count, const char* why,
+                        uint32_t seq) {
+  SAFECRACKER_ASSERT(count >= 1);
+  SAFECRACKER_ASSERT(why != nullptr);
+  SAFECRACKER_DOC("evt");
+  doc["code"] = "deferred";
+  doc["s"] = seq;
+  doc["ph"] = phase;
+  doc["pos"] = milli(posMnum);
+  doc["n"] = count;
+  doc["why"] = why;
+  ReporterAccess::send(*this, doc);
+}
+
+void Reporter::redo(int phase, int count, uint32_t seq) {
+  SAFECRACKER_ASSERT(count >= 1);
+  SAFECRACKER_DOC("evt");
+  doc["code"] = "redo";
+  doc["s"] = seq;
+  doc["ph"] = phase;
+  doc["n"] = count;
+  ReporterAccess::send(*this, doc);
+}
+
+void Reporter::redone(int phase, int32_t posMnum, bool ok, int left,
+                      uint32_t seq) {
+  SAFECRACKER_ASSERT(left >= 0);
+  SAFECRACKER_DOC("evt");
+  doc["code"] = "redone";
+  doc["s"] = seq;
+  doc["ph"] = phase;
+  doc["pos"] = milli(posMnum);
+  doc["ok"] = ok;
+  doc["n"] = left;
+  ReporterAccess::send(*this, doc);
+}
+
 void Reporter::wheelId(int32_t gateMnum, const int32_t* widthMnum,
                        const bool* tested, int count, int wheel,
                        int32_t highMnum, int32_t lowMnum, uint32_t seq) {

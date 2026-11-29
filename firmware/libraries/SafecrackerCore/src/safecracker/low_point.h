@@ -49,12 +49,18 @@ bool standsOut(int32_t below, int32_t mad);
 //    (standsOut) on a graph with the scatter `mad`.
 //  - The low area is the run of positions next to the narrowest one whose
 //    width is at or below the level halfway between `high` and the narrowest
-//    width. Its centre is the mean of its first and last position. IEEE Std
-//    181 measures a pulse the same way: its duration between the two 50%
-//    reference level instants, and "pulse center instant is the average of
-//    two instants used to calculate the pulse duration" (Paulter, Larson and
-//    Blair, IEEE Trans. Instrum. Meas. 53(4), 2004). Blaze asks for "the
-//    center of the gate" (p. 28).
+//    width. Its centre is the mean of its first and last position. Blaze
+//    asks for "the center of the gate" (p. 28); no lock source gives a
+//    level. The rule is the centre of the full width at half maximum, an
+//    analog from two other fields of measurement. IEEE Std 181 measures a
+//    pulse so: its duration between the two 50% reference level instants,
+//    and "pulse center instant is the average of two instants used to
+//    calculate the pulse duration" (Paulter, Larson and Blair, IEEE Trans.
+//    Instrum. Meas. 53(4), 2004). Spectral peak tracking does the same:
+//    with the threshold at 3 dB the method "coincides with the evaluation
+//    of the center of the FWHM" (Tosi, Sensors 17(10):2368, 2017, section
+//    3.1.2). What does not fit is in docs/firmware/dialing-procedure.md,
+//    "4. Mapping", The low point.
 //  - `round`: the positions go round the whole dial, so the run can pass
 //    from the last position to the first.
 LowPoint lowPoint(const int32_t* width, int n, bool round, int32_t high,

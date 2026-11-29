@@ -49,6 +49,13 @@ constexpr int32_t kMaxRepeats = 3;
 // short back-off review refits a logged reading with (1.5 degrees). A
 // reading's baseline takes the first degree of it (reading.h).
 constexpr int32_t kMinBackoffMdeg = 1500;
+// Defer (run setting rd_defer): the position at which this many positions in
+// a row have failed is not deferred, and the robot holds. The dashboard
+// design document's rule ("When a reading fails", option C): "Escalates to
+// Hold after 3 consecutive rejected positions, or when a deferred retry
+// fails". OpenPnP's test branch disables a feeder after 3 failed cycles
+// (same section).
+constexpr int kDeferInRow = 3;
 // The most readings at one position on one side (setting rd_per_pt).
 constexpr int kMaxReadings = 9;
 // Cause of a hold the procedure asks for, sent as `why` with the Holding and
@@ -86,6 +93,8 @@ constexpr int kMapPositions = 40;
 // identified low point" (Blaze p. 28): hundredths of a turn, 5 either side.
 constexpr int kNarrowPositions = 11;
 static_assert(kMapPositions <= kMaxGraph, "a graph holds the Mapping");
+static_assert(kMapPositions <= 64 && kNarrowPositions <= 64,
+              "one bit for each position in Procedure::deferred_");
 // Wheel identification moves the wheel under test this many hundredths of a
 // turn off the gate number: "the test number is spaced ten digits from the
 // true number, i.e., 26 or 46" (US 4,905,490, a dial with 100 graduations).
@@ -107,6 +116,10 @@ class DialUnits {
   // The dial number at the opening index, in thousandths of a number, for a
   // cumulative dial angle in 0.001 degree.
   virtual int32_t mdegToMnum(int32_t mdeg) const = 0;
+  // Angle travel after a reversal before samples count again, in 0.001
+  // degree: the reversal zone. It is longer when the dial angle comes from
+  // the step count (Machine::reversalMdeg).
+  virtual int32_t reversalMdeg() const = 0;
 };
 
 // Torque in load cell counts, which only the state machine can convert.
@@ -264,6 +277,9 @@ class Procedure {
   int32_t backoffMdeg() const;
   const char* checkShape(const ReadingOutcome& o, FitReport& report) const;
   void afterReading(uint32_t seq);
+  bool deferPosition(uint32_t seq);
+  int deferredCount() const;
+  void afterPosition(uint32_t seq);
   int32_t readingStart(const DialSequence& seq, int32_t& travelMnum) const;
   void positionDone(int32_t leftMnum, int32_t rightMnum, uint32_t seq);
   void endMapping(uint32_t seq);
@@ -329,6 +345,12 @@ class Procedure {
   // position is complete the first accepted reading's. 0: none yet.
   int32_t slope_[2][kMaxReadings] = {};
   int32_t slopeRef_[2] = {};
+  // Defer. One bit for each position of the phase that was left out and is
+  // still to be read again; how many positions in a row have failed; and
+  // whether the phase is reading its deferred positions again.
+  uint64_t deferred_ = 0;
+  int failedInRow_ = 0;
+  bool redo_ = false;
   bool regionKnown_ = false;
   int32_t leftMnum_ = 0;  // the contact points phase 2 found
   int32_t rightMnum_ = 0;
