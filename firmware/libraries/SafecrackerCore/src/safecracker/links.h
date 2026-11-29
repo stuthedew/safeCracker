@@ -53,17 +53,16 @@ constexpr size_t kMaxLinks = 3;
 // kQueuedLineOverhead: 4 bytes in which a FreeRTOS message buffer stores
 // the length on a 32-bit processor (message_buffer.h), and 1 for the link.
 //
-// The size is judgment inside two bounds. The lower bound is the largest
-// answer to one message, the answer to `hello`: about 2.7 kB with today's
-// settings, and a host test fails when it no longer fits. Above that, a
-// larger queue only means fewer live samples dropped while the sending task
-// is held up, and the host asks for those again with `resend`. The queue is
-// the next power of two above the TCP send buffer it empties into
-// (CONFIG_LWIP_TCP_SND_BUF_DEFAULT is 5744 in the Nano ESP32's
-// sdkconfig.h). ArduPilot likewise counts at most 8192 bytes of transmit
-// space for telemetry in one loop (GCS.h, "MIN(_port->txspace(), 8192U)").
+// The size follows from the largest answer to one message, the answer to
+// `hello`, which lists every setting: 4.2 kB with the 55 settings of
+// 28 Nov, about 58 bytes a setting. That answer must fit the half of the
+// queue that kAnswerReserveBytes keeps free, and a host test fails when it
+// no longer does. The queue is the next power of two that gives such a
+// half. It was 8192 bytes until the settings outgrew its half. Above the
+// bound, a larger queue only means fewer live samples dropped while the
+// sending task is held up, and the host asks for those again with `resend`.
 constexpr size_t kQueuedLineOverhead = 5;
-constexpr size_t kOutboundQueueBytes = 8192;
+constexpr size_t kOutboundQueueBytes = 16384;
 // The part of the queue that a long answer sent in portions (`resend`)
 // leaves free, so that the answer to a message that arrives meanwhile
 // still fits. It is the queue's lower bound above, and the same host test
