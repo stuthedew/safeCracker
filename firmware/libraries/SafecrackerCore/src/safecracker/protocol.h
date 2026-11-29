@@ -129,9 +129,25 @@ struct FitReport {
 };
 
 // Writes messages to one link. One Reporter per task that writes.
+// Takes the lines the robot keeps in its own log beside the samples
+// (design, "What is saved besides samples").
+class LineStore {
+ public:
+  virtual ~LineStore() = default;
+  virtual void storeLine(const char* line, size_t len) = 0;
+};
+
 class Reporter {
  public:
   explicit Reporter(HostLink& link) : link_(link) {}
+
+  // Where the lines that record what the robot did are kept: every `evt`,
+  // `done` and `ack` line, as sent. Samples (`d`) are stored as samples, and
+  // `hello`, `pong` and `set` only answer the host. setStoring(false)
+  // leaves out lines that repeat a status for a host that has just
+  // connected.
+  void setStore(LineStore* store) { store_ = store; }
+  void setStoring(bool on) { storing_ = on; }
 
   void hello(const HelloInfo& h);
   void ack(uint32_t id, bool ok, const char* why);
@@ -232,6 +248,13 @@ class Reporter {
   void storage(uint32_t seq, bool fileSystem, const char* fsState,
                const char* checkpoint, bool otherCopyDamaged, bool hasRun,
                uint32_t runId, bool runEnded);
+  // The first line after every restart: the count of starts (kept in
+  // settings memory), why the chip restarted, the place of a failed
+  // assertion (nullptr or "": none), the firmware version, and the sample
+  // ring with the slots it still holds unsaved from before the restart.
+  void boot(uint32_t seq, uint32_t count, const char* reset,
+            const char* assertPlace, const char* fw, const char* logName,
+            uint32_t unsaved);
   // One run file in flash, in the answer to `runs`.
   void run(uint32_t seq, uint32_t runId, uint32_t bytes, bool copied);
   // The end of that answer: how many `run` lines came before it, whether
@@ -250,6 +273,9 @@ class Reporter {
  private:
   friend struct ReporterAccess;
   HostLink& link_;
+  LineStore* store_ = nullptr;
+  bool storing_ = true;
+  bool storedType_ = false;  // the line being built is of a stored type
   uint32_t dropped_ = 0;
   uint8_t arena_[kJsonArenaBytes];
   char line_[kMaxLine + 1];

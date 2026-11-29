@@ -274,6 +274,13 @@ struct ReporterAccess {
     }
     const size_t n = serializeJson(doc, r.line_, sizeof(r.line_));
     r.link_.writeLine(r.line_, n);
+    if (r.store_ != nullptr && r.storing_ && r.storedType_) {
+      r.store_->storeLine(r.line_, n);
+    }
+  }
+  static void kind(Reporter& r, const char* t) {
+    r.storedType_ = strcmp(t, "evt") == 0 || strcmp(t, "done") == 0 ||
+                    strcmp(t, "ack") == 0;
   }
   static uint8_t* arena(Reporter& r) { return r.arena_; }
 };
@@ -285,7 +292,8 @@ double milli(int32_t v) { return static_cast<double>(v) / 1000.0; }
 #define SAFECRACKER_DOC(type)                                 \
   Arena arena(ReporterAccess::arena(*this), kJsonArenaBytes); \
   JsonDocument doc(&arena);                                   \
-  doc["t"] = type
+  doc["t"] = type;                                            \
+  ReporterAccess::kind(*this, type)
 
 void Reporter::hello(const HelloInfo& h) {
   SAFECRACKER_ASSERT(h.fw != nullptr && h.resetReason != nullptr);
@@ -437,6 +445,24 @@ void Reporter::storage(uint32_t seq, bool fileSystem, const char* fsState,
     doc["run"] = runId;
     doc["ended"] = runEnded;
   }
+  ReporterAccess::send(*this, doc);
+}
+
+void Reporter::boot(uint32_t seq, uint32_t count, const char* reset,
+                    const char* assertPlace, const char* fw,
+                    const char* logName, uint32_t unsaved) {
+  SAFECRACKER_ASSERT(reset != nullptr && fw != nullptr && logName != nullptr);
+  SAFECRACKER_DOC("evt");
+  doc["code"] = "boot";
+  doc["s"] = seq;
+  doc["n"] = count;
+  doc["reset"] = reset;
+  if (assertPlace != nullptr && assertPlace[0] != '\0') {
+    doc["at"] = assertPlace;
+  }
+  doc["fw"] = fw;
+  doc["log"] = logName;
+  doc["unsaved"] = unsaved;
   ReporterAccess::send(*this, doc);
 }
 

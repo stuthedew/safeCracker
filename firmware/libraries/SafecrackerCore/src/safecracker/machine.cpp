@@ -95,7 +95,47 @@ void Machine::begin(ResetReason reason, const char* assertPlace) {
     state_ = State::Aborted;
   }
   stateT0_ = d_.clock.nowUs();
+  // From here on the lines that record what the robot did go into the
+  // sample ring as well as to the host. The boot record is the first.
+  out_.setStore(&sentLines_);
+  bootRecord();
+  reportStorage();
   out_.state(state_, mode_, lastSeq_, holdWhy());
+}
+
+// The key of the count of starts in the settings store. It is not a
+// setting: no command reads or writes it.
+constexpr char kBootCountKey[] = "boot_n";
+
+// "A boot record as the first event after every restart, with a boot count
+// kept in settings memory" (design, "What is saved besides samples"). The
+// count is what 49 CFR 563 calls the ignition cycle: "the number (count) of
+// power cycles applied to the recording device". Memfault records the
+// "reboot reasons". The count is written before a task exists, so the flash
+// write cannot fall into a motion.
+void Machine::bootRecord() {
+  int32_t stored = 0;
+  if (!d_.store.get(kBootCountKey, stored) || stored < 0 ||
+      stored == INT32_MAX) {
+    stored = 0;  // never counted, or a value no count can have
+  }
+  bootCount_ = static_cast<uint32_t>(stored) + 1;
+  // A count that cannot be saved repeats at the next start; the record
+  // still says this start happened.
+  (void)d_.store.put(kBootCountKey, static_cast<int32_t>(bootCount_));
+  out_.boot(lastSeq_, bootCount_, resetReasonName(resetReason_), assertPlace_,
+            cfg_.fwVersion, d_.log.name(), d_.log.unsavedCount());
+}
+
+void Machine::storeLine(const char* line, size_t len, uint8_t source) {
+  SAFECRACKER_ASSERT(line != nullptr);
+  if (d_.log.appendLine(source, d_.clock.nowUs(), line, len) != Status::Ok) {
+    // The ring is full of unsaved records, the line is longer than a ring
+    // line, or the write failed. The line reached the host all the same.
+    // PX4 counts these as "dropouts" (LoggerStatus.msg); the health record
+    // will carry the count.
+    ++linesNotStored_;
+  }
 }
 
 void Machine::faultRaised(Fault f) {
@@ -1180,6 +1220,54 @@ void Machine::resendService() {
   resending_ = resendNext_ <= resendLast_;
 }
 
+// A host has connected or connected again: it is told who the robot is and
+// how it stands.
+void Machine::answerHello() {
+  resending_ = false;  // a resend belongs to the session that asked
+  listAsked_ = false;  // and so does a list of runs
+  listSending_ = false;
+  // The lines below repeat the robot's status for a host that has just
+  // connected. Nothing happened on the robot, so they are not stored;
+  // the `hello` line itself is (storeReceived).
+  out_.setStoring(false);
+  sendHello();
+  out_.state(state_, mode_, lastSeq_, holdWhy());
+  out_.dialZero(lastSeq_, zeroSet_, zeroMdeg_);
+  if (faultBits_ != 0) {
+    out_.fault(fault_, faultBits_, faultState_, lastSeq_, lastHostUs_,
+               d_.sampler.angleMdeg(), d_.sampler.lastRaw());
+  }
+  reportSettings();
+  if (net_.port != 0) {
+    out_.network(net_.online, net_.ip, net_.host, net_.port, lastSeq_);
+  }
+  reportUpdateStatus();
+  // What a storage job is working on is the Storage task's until the
+  // job has ended (storage.h): the report then follows the job.
+  storageReportDue_ = d_.storage.busy();
+  if (!storageReportDue_) {
+    reportStorage();
+  }
+  out_.setStoring(true);
+}
+
+// What the robot was told, with the link it came from: ArduPilot logs CMD,
+// F Prime its COMMAND events "tracing the execution of commands" (design,
+// "What is saved besides samples"). The `ack` that follows says whether it
+// was accepted; a command that could not be understood is stored with its
+// `bad_command` refusal. Heartbeats (`ping`) are not commands and are left
+// out. No command carries the Wi-Fi passphrase: Improv has its own packets
+// on the USB port.
+void Machine::storeReceived(bool parsed, const Message& m, const char* line,
+                            size_t len, size_t link) {
+  const bool told = parsed
+                        ? (m.type == MsgType::Cmd || m.type == MsgType::Hello)
+                        : (m.type == MsgType::Cmd && m.hasId);
+  if (told) {
+    storeLine(line, len, static_cast<uint8_t>(link + 1));
+  }
+}
+
 void Machine::handleLine(const char* line, size_t len, size_t link) {
   // `link` is the number LinkSwitch::add gave the caller. The line itself
   // comes from outside and is checked by the parser.
@@ -1195,6 +1283,7 @@ void Machine::handleLine(const char* line, size_t len, size_t link) {
     }
     d_.links.select(link);
   }
+  storeReceived(parsed == ParseResult::Ok, m, line, len, link);
   if (parsed != ParseResult::Ok) {
     ++badLines_;
     // A command that cannot be understood is refused, not met with silence,
@@ -1208,27 +1297,7 @@ void Machine::handleLine(const char* line, size_t len, size_t link) {
   lastHostUs_ = d_.clock.nowUs();
   switch (m.type) {
     case MsgType::Hello:
-      resending_ = false;  // a resend belongs to the session that asked
-      listAsked_ = false;  // and so does a list of runs
-      listSending_ = false;
-      sendHello();
-      out_.state(state_, mode_, lastSeq_, holdWhy());
-      out_.dialZero(lastSeq_, zeroSet_, zeroMdeg_);
-      if (faultBits_ != 0) {
-        out_.fault(fault_, faultBits_, faultState_, lastSeq_, lastHostUs_,
-                   d_.sampler.angleMdeg(), d_.sampler.lastRaw());
-      }
-      reportSettings();
-      if (net_.port != 0) {
-        out_.network(net_.online, net_.ip, net_.host, net_.port, lastSeq_);
-      }
-      reportUpdateStatus();
-      // What a storage job is working on is the Storage task's until the
-      // job has ended (storage.h): the report then follows the job.
-      storageReportDue_ = d_.storage.busy();
-      if (!storageReportDue_) {
-        reportStorage();
-      }
+      answerHello();
       break;
     case MsgType::Ping:
       out_.pong(m.n);
@@ -1763,22 +1832,26 @@ void Machine::storageService() {
   }
   const size_t count = listOk_ ? d_.storage.runCount() : 0;
   SAFECRACKER_ASSERT(listNext_ <= count && count <= kMaxRuns);
+  // The list answers a question and records nothing the robot did: it is
+  // not stored. The `runs` command and its `ack` are.
+  out_.setStoring(false);
   for (size_t i = 0; i <= kMaxRuns; ++i) {
     if (d_.links.room() <
         kAnswerReserveBytes + kMaxLine + kQueuedLineOverhead) {
-      return;  // the next tick carries on
+      break;  // the next tick carries on
     }
     if (listNext_ == count) {
       out_.runs(lastSeq_, listOk_, static_cast<uint32_t>(count),
                 listOk_ && d_.storage.moreRuns(),
                 listOk_ ? d_.storage.freeBytes() : 0);
       listSending_ = false;
-      return;
+      break;
     }
     const RunEntry& e = d_.storage.run(listNext_);
     out_.run(lastSeq_, e.runId, e.bytes, e.copied);
     ++listNext_;
   }
+  out_.setStoring(true);
 }
 
 void Machine::handleCommand(const Message& m) {
