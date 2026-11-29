@@ -2,6 +2,7 @@
 // mode, an automatic run on the simulated wheel pack, labels, registers.
 //   node dashboard/tests/e2e_browser.js [shots folder] [color scheme] [device scale]
 // Needs Node's playwright package and a built simulator. Starts the dashboard itself.
+// SIM_ARGS adds simulator options, for example SIM_ARGS="--angle-src 1".
 const { chromium } = require('playwright');
 const { spawn } = require('child_process');
 const fs = require('fs'), os = require('os'), path = require('path');
@@ -14,7 +15,7 @@ const out = (n) => path.join(SHOTS, `${n}.png`);
 (async () => {
   fs.mkdirSync(SHOTS, {recursive: true});
   const runs = fs.mkdtempSync(path.join(os.tmpdir(), 'sc-runs-'));
-  const app = spawn('python3', ['-m', 'safecracker_dashboard', '--sim', '--sim-speed', '20', '--sim-args=--wheel-pack',
+  const app = spawn('python3', ['-m', 'safecracker_dashboard', '--sim', '--sim-speed', '20', `--sim-args=--wheel-pack ${process.env.SIM_ARGS || ''}`.trim(),
     '--runs', runs, '--no-browser', '--ui-port', String(PORT)], {cwd: path.join(__dirname, '..'), stdio: 'ignore'});
   process.on('exit', () => app.kill());
   for (let i = 0; i < 100; i++) { try { await fetch(URL); break; } catch (e) { await new Promise(r => setTimeout(r, 200)); } }
@@ -69,7 +70,7 @@ const out = (n) => path.join(SHOTS, `${n}.png`);
   await tab('Run').click();
   await btn('Start').click(); await p.waitForTimeout(8000);
   await p.screenshot({path: out('05-run-mid')});
-  await waitState('Finished', 120000);
+  await waitState('Finished', 480000);  // phases 1 to 8 on the wheel pack: about 60 simulated minutes
   await p.waitForTimeout(1000);
   await p.screenshot({path: out('06-run-done'), fullPage: true});
   await tab('Readings').click(); await p.waitForTimeout(800);

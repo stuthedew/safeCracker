@@ -94,6 +94,8 @@ class Robot:
         self.low_points: list[dict] = []
         self.wheel_count: dict | None = None
         self.trials: list[dict] = []
+        self.wheel_ids: list[dict] = []  # wheel_id events, with where the positions then stood
+        self.deferred: list[dict] = []  # deferred, redo and redone events of this run
         self.driver_regs: dict[int, dict] = {}  # address: newest `driver_reg` event
         self.run_started: float | None = None
 
@@ -365,6 +367,10 @@ class Robot:
             self.wheel_count = m
         elif code == "trial":
             self.trials.append(m)
+        elif code == "wheel_id":
+            self.wheel_ids.append({**m, "pos_index": len(self.positions), "lp_index": len(self.low_points)})
+        elif code in ("deferred", "redo", "redone"):
+            self.deferred.append(m)
         elif code == "driver_reg":
             self.driver_regs[m["reg"]] = {**m, "host_t": time.time()}
         elif code == "dial_zero":
@@ -376,6 +382,8 @@ class Robot:
         self.low_points.clear()
         self.wheel_count = None
         self.trials.clear()
+        self.wheel_ids.clear()
+        self.deferred.clear()
         self._note("run_start")
 
     def _flush_pending(self) -> None:
@@ -438,3 +446,47 @@ class Robot:
     @property
     def simulated(self) -> bool:
         return bool(self.hello and self.hello.get("sim"))
+
+    @property
+    def stall_check(self) -> bool | None:
+        """Whether the following error check (stall detection) runs: False
+        while the dial angle is the step count (`hello` `ferr_check`)."""
+        return self.hello.get("ferr_check") if self.hello else None
+
+    @property
+    def angle_from_steps(self) -> bool:
+        return bool(self.hello and (self.hello.get("sensors") or {}).get("angle", {}).get("name") == "steps")
+
+    @property
+    def restart_pending(self) -> str | None:
+        """The setting that waits for a restart: angle_src, read only when the
+        robot starts, set to a source other than the one `hello` names. Worked
+        out from the state rather than from the `restart_needed` event, so it
+        holds across a reconnect and clears once the robot has restarted."""
+        src = self.setting("angle_src")
+        if src is not None and self.hello and (src == 1) != self.angle_from_steps:
+            return "angle_src"
+        return None
+
+    @property
+    def deferred_now(self) -> list[dict]:
+        """Positions put off and not yet read again, from the newest
+        `deferred` and `redone` lines (the dialing procedure's Defer)."""
+        left: dict[tuple, dict] = {}
+        for e in self.deferred:
+            if e.get("code") == "deferred":
+                left[(e.get("ph"), e.get("pos"))] = e
+            elif e.get("code") == "redone" and e.get("ok"):
+                left.pop((e.get("ph"), e.get("pos")), None)
+        return list(left.values())
+
+    @property
+    def mapping_from(self) -> tuple[int, int]:
+        """Where the positions and low points of the newest Mapping start: the
+        run's start, or the newest wheel_id that found its wheel and has a
+        Mapping after it (phase 7 maps again; phase 8 does not)."""
+        starts = [(0, 0)] + [(w["pos_index"], w["lp_index"]) for w in self.wheel_ids if w.get("wheel") is not None]
+        for p_from, lp_from in reversed(starts):
+            if any(p.get("ph") == 4 for p in self.positions[p_from:]):
+                return p_from, lp_from
+        return 0, 0
