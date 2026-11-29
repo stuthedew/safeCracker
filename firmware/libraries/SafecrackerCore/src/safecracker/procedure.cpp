@@ -96,6 +96,40 @@ const char* Procedure::startRefusal() const {
   return nullptr;
 }
 
+// The hold being asked for, as the checkpoint stores it. The causes are
+// compared by address (chooseCount), so only this file turns a stored code
+// back into one.
+uint8_t Procedure::holdCode() const {
+  if (hold_ == kHoldReadingRejected) {
+    return kProcedureHoldReadingRejected;
+  }
+  if (hold_ == kHoldNoLowPoint) {
+    return kProcedureHoldNoLowPoint;
+  }
+  if (hold_ == kHoldWheelUnclear) {
+    return kProcedureHoldWheelUnclear;
+  }
+  if (hold_ == kHoldWheelCount) {
+    return kProcedureHoldWheelCount;
+  }
+  SAFECRACKER_ASSERT(hold_ == nullptr);
+  return kProcedureHoldNone;
+}
+
+void Procedure::setHold(uint8_t code) {
+  SAFECRACKER_ASSERT(code <= kProcedureHoldWheelCount);
+  hold_ = nullptr;
+  if (code == kProcedureHoldReadingRejected) {
+    hold_ = kHoldReadingRejected;
+  } else if (code == kProcedureHoldNoLowPoint) {
+    hold_ = kHoldNoLowPoint;
+  } else if (code == kProcedureHoldWheelUnclear) {
+    hold_ = kHoldWheelUnclear;
+  } else if (code == kProcedureHoldWheelCount) {
+    hold_ = kHoldWheelCount;
+  }
+}
+
 DialSequence Procedure::sequence() const {
   return DialSequence(wheels_, settings_.get(Key::OpenUp) != 0 ? 1 : -1,
                       settings_.get(Key::Graduations) * 1000);

@@ -2511,4 +2511,377 @@ TEST(WheelPack, OnFixedFlysAGateOnAWheelDialedTheOtherWayHolds) {
   EXPECT_STREQ(st.why, safecracker::kHoldWheelUnclear);
 }
 
+// ------------------------------------------------- the checkpoint's block
+
+using safecracker::ProcedureBlock;
+
+// A second rig takes over a run from the block of the first, as the robot
+// does after a power cut. The run's settings go back first (run_store.h,
+// planResume), which the tests do by giving both rigs the same ones.
+ProcedureBlock saved(const ProcRig& r) {
+  ProcedureBlock b{};
+  r.proc.save(b);
+  return b;
+}
+
+TEST(Block, HoldsItsVersionAndLength) {
+  ProcRig r;
+  const ProcedureBlock b = saved(r);
+  EXPECT_EQ(b.version, safecracker::kProcedureBlockVersion);
+  EXPECT_EQ(b.len, safecracker::kProcedureBlockBytes);
+  EXPECT_LE(b.len, safecracker::kProcedureBlockMax);
+  EXPECT_TRUE(r.proc.accepts(b));
+}
+
+TEST(Block, AnotherVersionOrLengthIsRefused) {
+  ProcRig r;
+  toMapping(r);
+  ProcedureBlock b = saved(r);
+  ProcRig to;
+  b.version = safecracker::kProcedureBlockVersion + 1;
+  EXPECT_FALSE(to.proc.accepts(b));
+  EXPECT_FALSE(to.proc.restore(b));
+  b.version = 0;  // an empty block (checkpoint.h)
+  EXPECT_FALSE(to.proc.accepts(b));
+  b.version = safecracker::kProcedureBlockVersion;
+  b.len = safecracker::kProcedureBlockBytes - 1;
+  EXPECT_FALSE(to.proc.accepts(b));
+  // Nothing was changed by the refused blocks: no run is in hand.
+  EXPECT_EQ(to.proc.step().kind, ProcStep::Kind::Complete);
+}
+
+TEST(Block, AnUnfinishedPositionIsDialedAgainAndTheReadOnesAreKept) {
+  // "A run resumes at the first unfinished position" (design, "Checkpoints
+  // and resume").
+  ProcRig r;
+  toMapping(r);
+  (void)r.position(10250, 19750);  // 0, the low point
+  (void)r.move();                  // the Reset of 2.5
+  r.good(36000);                   // and one reading of it
+  const ProcedureBlock b = saved(r);
+  ProcRig to;
+  ASSERT_TRUE(to.proc.accepts(b));
+  ASSERT_TRUE(to.proc.restore(b));
+  const ProcStep st = to.proc.step();
+  ASSERT_EQ(st.kind, ProcStep::Kind::GoToNumber);
+  EXPECT_EQ(st.mnum, 2500);
+  EXPECT_EQ(st.turns, 4);
+  for (int i = 1; i < safecracker::kMapPositions; ++i) {
+    (void)to.position(10000, 20000);
+  }
+  EXPECT_TRUE(to.sent(R"("code":"low_point","s":)" + std::to_string(to.seq) +
+                      R"(,"ph":4,"n":0,"w":9.5,"high":10})"));
+  EXPECT_FALSE(to.sent(R"("ph":4,"pos":0,)"));
+}
+
+TEST(Block, TheContactRegionAndTheWheelCountComeBack) {
+  ProcRig r;
+  toMapping(r);
+  const ProcedureBlock b = saved(r);
+  ProcRig to;
+  ASSERT_TRUE(to.proc.restore(b));
+  EXPECT_EQ(to.proc.wheels(), 3);
+  // The reading of the left contact point travels from the middle, 15, to
+  // the edge of the region the first rig measured.
+  ProcRig same;
+  toMapping(same);
+  (void)to.move();
+  (void)same.move();
+  to.toMiddle();
+  same.toMiddle();
+  EXPECT_EQ(to.proc.step().travelMnum, same.proc.step().travelMnum);
+}
+
+TEST(Block, TheListOfTrialCombinationsComesBack) {
+  ProcRig r;
+  r.trial(10000, 20000, 30000);
+  r.trial(40000, 50000, 60000);
+  r.proc.start();
+  while (r.proc.step().kind == ProcStep::Kind::GoToNumber) {
+    r.proc.moveDone();
+  }
+  r.watch(-1);
+  ASSERT_TRUE(r.sent(R"("n":[10,20,30],"opened":false})"));
+  const ProcedureBlock b = saved(r);
+  ProcRig to;
+  ASSERT_TRUE(to.proc.restore(b));
+  EXPECT_EQ(to.proc.trialCount(), 2);
+  const ProcStep st = to.move();
+  EXPECT_EQ(st.mnum, 40000);
+  EXPECT_EQ(st.turns, 4);
+}
+
+TEST(Block, ATrialCombinationThatWasNotFinishedIsDialedFromItsReset) {
+  ProcRig r;
+  r.trial(10000, 20000, 30000);
+  r.proc.start();
+  (void)r.move();
+  (void)r.move();
+  const ProcedureBlock b = saved(r);
+  ProcRig to;
+  ASSERT_TRUE(to.proc.restore(b));
+  const ProcStep st = to.move();
+  EXPECT_EQ(st.mnum, 10000);
+  EXPECT_EQ(st.turns, 4);
+}
+
+TEST(Block, AHoldIsAskedForAgain) {
+  // A power cut does not answer the question the robot was holding for.
+  ProcRig r;
+  toMapping(r);
+  (void)r.position(10000, 20000);
+  (void)r.move();
+  r.rejected(false);
+  ASSERT_EQ(r.proc.step().kind, ProcStep::Kind::Hold);
+  const ProcedureBlock b = saved(r);
+  ProcRig to;
+  ASSERT_TRUE(to.proc.restore(b));
+  ProcStep st = to.proc.step();
+  ASSERT_EQ(st.kind, ProcStep::Kind::Hold);
+  EXPECT_STREQ(st.why, safecracker::kHoldReadingRejected);
+  to.proc.resume();
+  st = to.move();
+  EXPECT_EQ(st.mnum, 2500);
+  EXPECT_EQ(st.turns, 4);
+}
+
+TEST(Block, TheWheelCountHoldStillOffersBothCounts) {
+  ProcRig r;
+  r.set(Key::CountWheels, 0);
+  throughTheRegion(r);
+  (void)r.move();
+  const int mnm[safecracker::kCountTurns] = {30, 70, 110, 150, 190, 190};
+  r.countTurns(mnm);
+  ASSERT_EQ(r.proc.step().kind, ProcStep::Kind::Hold);
+  const ProcedureBlock b = saved(r);
+  ProcRig to;
+  to.set(Key::CountWheels, 0);
+  ASSERT_TRUE(to.proc.restore(b));
+  ASSERT_EQ(to.proc.step().kind, ProcStep::Kind::Hold);
+  EXPECT_STREQ(to.proc.step().why, safecracker::kHoldWheelCount);
+  EXPECT_FALSE(to.proc.chooseCount(2, 9000));
+  EXPECT_TRUE(to.proc.chooseCount(4, 9001));
+  EXPECT_TRUE(
+      to.sent(R"("code":"wheel_count","s":9001,"n":4,"meas":4,"at":65,)"));
+  EXPECT_TRUE(to.sent(R"("unm":[30000,70000,110000,150000,190000,190000])"));
+  to.proc.resume();
+  EXPECT_EQ(to.move().turns, 5);  // a Reset of a four-wheel lock
+}
+
+TEST(Block, DeferredPositionsAreStillReadAgain) {
+  // "Deferred positions must survive a power cut: the checkpoint keeps
+  // their list, so a resume still redoes them" (dashboard design document,
+  // "When a reading fails").
+  DeferRig r;
+  r.read(3);
+  r.fail();  // 7.5
+  r.read(2);
+  const ProcedureBlock b = saved(r);
+  ProcRig to;
+  to.set(Key::ReadDefer, 1);
+  ASSERT_TRUE(to.proc.restore(b));
+  EXPECT_EQ(to.proc.step().mnum, 15000);
+  for (int i = 6; i < safecracker::kMapPositions; ++i) {
+    (void)to.position(10000, 20000);
+  }
+  EXPECT_NE(to.last(R"("code":"redo")").find(R"("ph":4,"n":1})"),
+            std::string::npos);
+  EXPECT_EQ(to.proc.step().mnum, 7500);
+  (void)to.position(10250, 19750);
+  EXPECT_TRUE(to.sent(R"("ph":4,"pos":7.5,"ok":true,"n":0})"));
+  EXPECT_TRUE(to.sent(R"("ph":4,"n":7.5,"w":9.5,"high":10})"));
+}
+
+TEST(Block, ADeferredPositionBeingReadAgainIsTakenUpThere) {
+  DeferRig r;
+  r.fail();  // 0
+  r.read(4);
+  r.fail();  // 12.5
+  r.read(34);
+  ASSERT_TRUE(r.sent(R"("code":"redo")"));
+  r.read();  // 0 again
+  const ProcedureBlock b = saved(r);
+  ProcRig to;
+  to.set(Key::ReadDefer, 1);
+  ASSERT_TRUE(to.proc.restore(b));
+  EXPECT_EQ(to.proc.step().mnum, 12500);
+  (void)to.position(10250, 19750);
+  EXPECT_TRUE(to.sent(R"("ph":4,"pos":12.5,"ok":true,"n":0})"));
+  EXPECT_FALSE(to.sent(R"("code":"redo")"));  // it was sent before the cut
+  EXPECT_TRUE(to.sent(R"("ph":4,"n":12.5,)"));
+}
+
+TEST(Block, ANumberOffTheDialIsRefusedByRestore) {
+  // accepts() runs before the run's settings are back and cannot know the
+  // dial; restore() can.
+  ProcRig r;
+  toMapping(r);
+  const ProcedureBlock b = saved(r);  // contact points at 10 and 20
+  ProcRig to;
+  to.set(Key::Graduations, 15);
+  EXPECT_TRUE(to.proc.accepts(b));
+  EXPECT_FALSE(to.proc.restore(b));
+  EXPECT_EQ(to.proc.step().kind, ProcStep::Kind::Complete);
+}
+
+// One simulated run with a wrong trial combination first, and a snapshot
+// of the procedure's block, the lock and the dial at chosen save points.
+struct Snapshot {
+  ProcedureBlock block;
+  sim::LockModel lock;
+  int64_t at;
+  uint32_t seq;
+  size_t lines;
+};
+
+size_t savePoints(const ProcRig& r) {
+  size_t n = 0;
+  for (const std::string& line : r.link.lines) {
+    n += line.find(R"("code":"position")") != std::string::npos ||
+                 line.find(R"("code":"trial")") != std::string::npos ||
+                 line.find(R"("code":"wheel_count")") != std::string::npos
+             ? 1
+             : 0;
+  }
+  return n;
+}
+
+TEST(Block, ARunRestoredAtASavePointGoesOnAsTheRunItCameFrom) {
+  // The robot saves "after each position, while the motor is stopped"
+  // (design, "Checkpoints and resume"). A run taken up from such a save
+  // sends the same lines to its end as the run that was not interrupted.
+  Bench a;
+  a.rig.trial(10000, 20000, 30000);
+  a.rig.proc.start();
+  std::vector<Snapshot> shots;
+  size_t points = 0;
+  for (int i = 0; i < 20000; ++i) {
+    const ProcStep st = a.rig.proc.step();
+    if (st.kind == ProcStep::Kind::Complete) {
+      break;
+    }
+    ASSERT_NE(st.kind, ProcStep::Kind::Hold);
+    if (st.kind == ProcStep::Kind::GoToNumber) {
+      a.goTo(st);
+    } else if (st.kind == ProcStep::Kind::Reading) {
+      a.reading(st);
+    } else {
+      a.watch(st);
+    }
+    const size_t now = savePoints(a.rig);
+    // The first save points, which are the trial combination, the contact
+    // region and the wheel count, and then every seventh.
+    if (now != points && (now <= 4 || now % 7 == 0)) {
+      shots.push_back(
+          {saved(a.rig), a.lock, a.at, a.seq, a.rig.link.lines.size()});
+    }
+    points = now;
+  }
+  ASSERT_TRUE(a.rig.proc.opened());
+  ASSERT_GE(shots.size(), 15u);
+  for (const Snapshot& shot : shots) {
+    Bench b;
+    b.lock = shot.lock;
+    b.at = shot.at;
+    b.seq = shot.seq;
+    ASSERT_TRUE(b.rig.proc.accepts(shot.block));
+    ASSERT_TRUE(b.rig.proc.restore(shot.block));
+    ASSERT_TRUE(b.run()) << "from line " << shot.lines;
+    EXPECT_TRUE(b.rig.proc.opened());
+    const std::vector<std::string> rest(a.rig.link.lines.begin() + shot.lines,
+                                        a.rig.link.lines.end());
+    EXPECT_EQ(b.rig.link.lines, rest) << "from line " << shot.lines;
+  }
+}
+
+TEST(Block, ADamagedBlockIsRefusedOrLeavesAProcedureThatRuns) {
+  // The block is stored data: "a copy that passes its CRC but holds an
+  // impossible value counts as damaged" and is "checked and never asserted"
+  // (run storage note). Blocks from six places of a run get one to three
+  // bytes changed. Each is refused, or restored and run on with scripted
+  // readings without a failed assertion.
+  std::vector<ProcedureBlock> blocks;
+  {
+    ProcRig r;
+    r.trial(10000, 20000, 30000);
+    r.proc.start();
+    blocks.push_back(saved(r));  // trial combinations
+  }
+  {
+    ProcRig r;
+    toMapping(r);
+    blocks.push_back(saved(r));  // Mapping
+  }
+  {
+    DeferRig r;
+    r.fail();
+    r.read(39);
+    blocks.push_back(saved(r));  // Mapping, reading a deferred position
+  }
+  {
+    ProcRig r;
+    toWheelId(r);
+    blocks.push_back(saved(r));  // Wheel identification
+    test(r, false);
+    test(r, false);
+    test(r, true);
+    blocks.push_back(saved(r));  // the next Mapping, wheel 3 known
+  }
+  {
+    ProcRig r;
+    r.set(Key::CountWheels, 0);
+    throughTheRegion(r);
+    (void)r.move();
+    const int mnm[safecracker::kCountTurns] = {30, 70, 110, 150, 190, 190};
+    r.countTurns(mnm);
+    blocks.push_back(saved(r));  // the wheel count hold
+  }
+  uint32_t rnd = 12345;
+  const auto next = [&rnd]() {
+    rnd = rnd * 1664525u + 1013904223u;  // Numerical Recipes' generator
+    return rnd >> 8;
+  };
+  int refused = 0;
+  int ran = 0;
+  for (const ProcedureBlock& good : blocks) {
+    for (int i = 0; i < 1500; ++i) {
+      ProcedureBlock b = good;
+      const int changes = 1 + static_cast<int>(next() % 3);
+      for (int c = 0; c < changes; ++c) {
+        b.bytes[next() % b.len] = static_cast<uint8_t>(next());
+      }
+      ProcRig to;
+      to.link.wireLines = false;
+      to.set(Key::ReadDefer, 1);
+      if (!to.proc.accepts(b) || !to.proc.restore(b)) {
+        ++refused;
+        continue;
+      }
+      ++ran;
+      for (int k = 0; k < 400; ++k) {
+        const ProcStep st = to.proc.step();
+        if (st.kind == ProcStep::Kind::Complete) {
+          break;
+        }
+        if (st.kind == ProcStep::Kind::GoToNumber) {
+          to.proc.moveDone();
+        } else if (st.kind == ProcStep::Kind::Reading) {
+          to.proc.readingDone(
+              {true, true, "ok", (st.side == 0 ? 36000 : 72000), ++to.seq});
+        } else if (st.kind == ProcStep::Kind::Hold) {
+          to.proc.resume();
+        } else if (st.travelMnum > kFull || st.travelMnum < -kFull) {
+          const int mnm[safecracker::kCountTurns] = {30,  70,  110,
+                                                     150, 150, 150};
+          to.countTurns(mnm);
+        } else {
+          to.watch(-1);
+        }
+      }
+    }
+  }
+  EXPECT_GT(refused, 1000);
+  EXPECT_GT(ran, 1000);
+}
+
 }  // namespace
