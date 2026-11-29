@@ -104,11 +104,18 @@ class MemFs : public safecracker::FileSystem {
     files.erase(from);
     return Status::Ok;
   }
-  uint32_t freeBytes() override {
+  size_t usedBytes() const {
     size_t used = working.size();
     for (const auto& [name, f] : files) used += f.size();
+    return used;
+  }
+  uint32_t freeBytes() override {
+    const size_t used = usedBytes();
     return used >= capacity ? 0 : static_cast<uint32_t>(capacity - used);
   }
+  // Makes the flash as large as what it holds now plus `bytes`: 0 is a
+  // flash that is full from here on.
+  void setFreeBytes(size_t bytes) { capacity = usedBytes() + bytes; }
   Status list(Entry* out, size_t max, size_t& count) override {
     count = 0;
     if (failLists > 0) {

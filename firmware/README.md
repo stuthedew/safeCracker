@@ -83,7 +83,7 @@ The TCP stream stands for the robot's USB serial port, so it also answers Improv
 
 The `restart` command starts the simulated firmware again and closes the connection, as the robot's links drop when its chip restarts. The settings, the Wi-Fi credentials, the host name, the dial's position and the Stop button stay as they were.
 
-One line is for the simulator alone: `{"t":"sim","op":"stop_button","pressed":true}` presses the hardware Stop button, and `"pressed":false` releases it. The simulator answers with the same line plus `"ok":true`, or `"ok":false` for a line it does not understand. While the button is pressed the simulated driver does not answer, and after the release it reports a reset, as the real driver does when its supply is cut (design, "Hardware Stop button").
+Two lines are for the simulator alone. `{"t":"sim","op":"flash_free","kb":0}` sets the room left in the simulated flash, in kB from 0 to 9600: with 0 the next save of a run fails and the robot holds with `flash_full`, and copying an older run then frees that run's room. `{"t":"sim","op":"stop_button","pressed":true}` presses the hardware Stop button, and `"pressed":false` releases it. The simulator answers with the same line plus `"ok":true`, or `"ok":false` for a line it does not understand. While the button is pressed the simulated driver does not answer, and after the release it reports a reset, as the real driver does when its supply is cut (design, "Hardware Stop button").
 
 ## Host protocol
 
