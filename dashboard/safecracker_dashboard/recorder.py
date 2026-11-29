@@ -30,7 +30,7 @@ TABLES = {
     "samples": [("s", "integer", "sample number"), ("us", "integer", "robot time, µs"),
                 ("st", "integer", "step count"), ("a", "number", "dial angle, degrees"),
                 ("raw", "integer", "load cell counts"),
-                ("f", "integer", "flags: 1 not for fit, 2 late, 4 bad, 8 gap, 16 unpaired"),
+                ("f", "integer", "flags: 1 not for fit, 2 late, 4 bad, 8 gap, 16 unpaired (32, not stored, never here)"),
                 ("numbering", "integer", "0, 1, ...: the robot's sample numbers started again this many times in this folder, "
                   "as after a restart without FRAM; s and s0/s1 count within one numbering")],
     "events": [("host_t", "number", "laptop time, Unix seconds"), ("s", "integer", "sample number"),
