@@ -374,6 +374,42 @@ The following error limit stays a setting. These terms give its floor at 1 rev/s
 
 Backlash is "the amount of 'play' or lost motion that occurs when direction is reversed" ([LinuxCNC glossary](https://linuxcnc.org/docs/html/common/glossary.html)). Every reversal starts at the measurement feed rate. Samples are marked as not for fitting until the encoder has moved 1° ([one-load-cell review](https://claude.ai/artifact/G86qf3kXFi3g3Z5kmbzMKD)).
 
+### Dial angle from the step count (28 Nov)
+
+A robot with no angle sensor can take the dial angle from the count of step pulses. You agreed to this on 28 Nov, for a test of contact point detection on a breadboard before the AS5600 is fitted. It is a stand-in: the count shows where the motor was told to go, so a stalled motor or a slipping gripper does not show in it.
+
+Machines with stepper motors and no position sensor work this way:
+
+| Source | What it does |
+| --- | --- |
+| LinuxCNC | On its stepper machines "the motors run open-loop (no feedback comes back from the motors)" ([Stepper Configuration](https://linuxcnc.org/docs/html/config/stepper.html)). The step generator's `position-fb` pin is "The current position, in length units", and its function `capture-position` "Captures position feedback value from the high speed code and makes it available on a pin" ([stepgen](https://linuxcnc.org/docs/html/man/man9/stepgen.9.html)) |
+| Grbl | Its position is `sys_position`, "Real-time machine (aka home) position vector in steps" ([system.h](https://github.com/gnea/grbl/blob/master/grbl/system.h)) |
+| Marlin | "Normally M114 reports the 'projected position' which is the last position Marlin was instructed to move to", and with the `R` option the position "comes directly from the steppers in the midst of motion" ([M114](https://marlinfw.org/docs/gcode/M114.html)) |
+
+All three take the position from the steps they issued. None of them fits a torque curve against that position, as a reading does here; whether the step count is good enough for that is what the test on the breadboard shows.
+
+What changes while the stand-in is in use:
+
+| Item | With the angle sensor | With the step count |
+| --- | --- | --- |
+| How it is chosen | The default | The robot setting `angle_src` at 1, read once when the robot starts. A missing AS5600 never selects it: that stays the fault `self_test` |
+| `hello` | The sensor's name and resolution | Name `steps`, resolution 0.1125° (one microstep of 3,200 a turn), latency 0, and `"ferr_check":false` |
+| Self-test of the angle sensor | Magnet status | Passes. The AS5600 is not read |
+| Following error (stall detection, F7) | Checked every 1 ms | Off, and reported as off. The settings `step_sign` and `ferr_lim_mdeg` are not needed |
+| After a reversal | Samples are marked until the encoder has moved 1° | Samples are marked until the commanded travel is 1° plus the setting `rev_play_mdeg`. Its default is 1.2°, the windup and play in Following error. Test T9 measures it |
+| Latency used for pairing | `enc_latency_us` | 0: the counter is read at the moment of the sample and has no filter (my reasoning) |
+
+Where the two choices of method come from:
+
+- **Read once at start, changed by a restart.** ArduPilot marks its sensor choices this way: `RNGFND1_TYPE`, "Type of connected rangefinder", carries "Note: Reboot required after change" ([Copter parameters](https://ardupilot.org/copter/docs/parameters.html)). Klipper reads its hardware from a file at start: "Be sure to issue a RESTART command after every change to the config file to ensure that the change takes effect" ([Configuration checks](https://www.klipper3d.org/Config_checks.html)). The robot sends `restart_needed` when the setting differs from the source in use. There is no restart command yet, so the restart is the reset button on the Nano ESP32 or a power cycle.
+- **The play as a setting that acts at each reversal.** LinuxCNC has `BACKLASH`, "Backlash in machine units" ([INI configuration](https://linuxcnc.org/docs/html/config/ini-config.html)). Marlin "will add extra steps to one or more segments whenever a motor reverses direction" ([M425](https://marlinfw.org/docs/gcode/M425.html)). Both add steps. This firmware adds none: it waits until the play is taken up before it counts samples, which is the rule above with a longer travel.
+
+What the stand-in costs:
+
+1. **A stall or a slip raises no fault.** Every dial number after it is wrong by the lost angle, until the dial position is set again. The torque limit and the motion timeout still act: a host test stalls the simulated motor below the torque limit and finds no fault and a reported angle 44° from the dial, and a second test finds the torque limit fault when the stop is harder.
+2. **The driver's own stall detection does not fill the gap at measuring speed.** StallGuard4 "is developed for operation in conjunction with StealthChop", and "Very low motor velocities (for many motors, less than one revolution per second) generate a low back EMF and make the measurement unstable" ([TMC2209 datasheet](https://www.analog.com/media/en/technical-documentation/data-sheets/TMC2209_datasheet_rev1.09.pdf), sections 11 and 11.5). A measurement feed rate of 1 number a second is 0.01 rev/s on a 100-number dial.
+3. **The windup and play stay in the angle.** The step count leads the dial by the windup in the direction of travel. A contact point approached from the left and one approached from the right can therefore be apart by up to the windup and play, about 1.2°, more than the angle sensor would show (my reasoning from the Following error table).
+
 ### No flash access while the motor turns
 
 The earlier rule covered flash writes. Espressif's documentation extends it to reads.
@@ -836,6 +872,7 @@ The six settings layers are those in the [control-screen review](https://claude.
 | Settings persist across power cycles | Grbl: "All of these settings are persistent and kept in EEPROM" ([Grbl settings](https://github.com/gnea/grbl/blob/master/doc/markdown/settings.md)). Marlin's M500 saves "all configurable settings to EEPROM" ([Marlin M500](https://marlinfw.org/docs/gcode/M500.html)) |
 | The pin map is a compile-time board file | grblHAL: "Pin assignments and board specific config is in `*_map.h` files for each individual board" ([grblHAL ESP32](https://github.com/grblHAL/ESP32)) |
 | Wi-Fi credentials are stored in NVS and never in the code or the repository | F19 |
+| The source of the dial angle (`angle_src`) is read once at initialization. A change is saved and waits for the next restart, and the robot says so with `restart_needed` | Dial angle from the step count |
 | On connection, the firmware reports every robot setting and marks the ones not set | Grbl answers `$$` with "a list of the current system settings" (Grbl settings) |
 
 FluidNC handles the pin map the other way: "There is no need to compile the firmware", and a configuration file on the ESP32 describes the machine ([FluidNC](https://github.com/bdring/FluidNC)). That suits one firmware serving many machines. This robot has one circuit board, and its wiring is fixed by that board (my reasoning), so the pin map stays a board file.

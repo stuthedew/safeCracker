@@ -45,9 +45,13 @@ TABLES = {
                  ("laptop_fit", "string", "laptop's fit result"),
                  ("laptop_cp", "number", "laptop's contact point, dial numbers"),
                  ("laptop_bp_deg", "number", "laptop's breakpoint, degrees"),
-                 ("span_found", "boolean", "true when s0 was found from the step counts"),
                  ("loc", "boolean", "locating reading, left out of the position's median"),
-                 ("bo", "number", "free-running line of the position, degrees")],
+                 ("bo", "number", "free-running line of the position, degrees"),
+                 ("trig", "integer", "sample that reached the stop rise (robot's fit event)"),
+                 ("robot_x_deg", "number", "robot's contact angle, degrees"),
+                 ("robot_rms", "integer", "RMS distance of the samples from the robot's two lines, counts"),
+                 ("line_check", "number", "line check value, times the tare noise"),
+                 ("slope_check", "number", "slope check value, rising slope over the side's earlier one")],
     "labels": [("n", "integer", "reading number"), ("s0", "integer", "first sample"),
                ("s1", "integer", "last sample"), ("label", "string", "real, false or unclear"),
                ("note", "string", "note"), ("host_t", "number", "laptop time, Unix seconds")],
@@ -115,9 +119,10 @@ class Recorder:
 
     def reading(self, r) -> None:
         lap = r.laptop or {}
+        d = r.detail or {}
         self._csv["readings"].writerow([r.n, r.source, r.side, r.i, r.phase, r.pos, r.s0, r.s1, r.robot_fit,
                                         r.robot_cp, lap.get("status"), lap.get("cp"), lap.get("bp_deg"),
-                                        r.span_found, r.loc, r.bo])
+                                        r.loc, r.bo, *(d.get(k) for k in ("trig", "x", "rs", "lc", "sc"))])
         self._maybe_flush()
 
     def label(self, r) -> None:

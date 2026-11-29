@@ -50,6 +50,9 @@ class AngleSensor {
   virtual Status read(uint16_t& counts) = 0;
   // Magnet detected and field strength in range.
   virtual Status selfTest() = 0;
+  // True for a stand-in whose angle is the step count (angle_source.h):
+  // the angle then says nothing about a stalled motor.
+  virtual bool fromSteps() const { return false; }
 };
 
 // Load cell amplifier (HX711 on the robot). Values are sign-extended counts.

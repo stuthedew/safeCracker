@@ -31,6 +31,10 @@ def fmt_cp(lap: dict, bp: float) -> str:
     return f"{lap['cp']:.3f}" if lap.get("cp") is not None else f"{bp:.3f}°"
 
 
+def fmt_robot(r: Reading) -> str:
+    return f"{r.robot_cp:.3f}" if r.robot_cp is not None else f"{r.detail['x']:.3f}°"
+
+
 def x_mapper(robot: Robot, rows: list[tuple]):
     """Angle in degrees to the plot's x: dial numbers when the dial zero is
     known (unwrapped, so a reading over 0 does not jump), else degrees."""
@@ -64,12 +68,16 @@ def reading_options(robot: Robot, r: Reading | None) -> dict:
                                   "they are in samples.csv", "left": "center", "top": "middle",
                           "textStyle": {"fontSize": 13, "fontWeight": "normal"}}, "series": []}
     xmap, xname = x_mapper(robot, rows)
-    base = baseline_counts(rows) or rows[0][4]
+    d = r.detail or {}
+    base = d.get("base", baseline_counts(rows) or rows[0][4])  # the robot's own baseline when sent
     shown = _thin(rows, MAX_POINTS)
     pts = [[round(xmap(s[3]), 4), round((s[4] - base) / per, 4)] for s in shown]
     lap = r.laptop or {}
     marks = []
-    if r.robot_cp is not None and xname == "Dial number":
+    if "x" in d:
+        marks.append({"xAxis": round(xmap(d["x"]), 3), "lineStyle": {"type": "solid"},
+                      "label": {"formatter": f"Robot {fmt_robot(r)}", "position": "start"}})
+    elif r.robot_cp is not None and xname == "Dial number":
         n0 = pts[0][0]
         cp = r.robot_cp
         cp += round((n0 - cp) / (robot.grad or 100)) * (robot.grad or 100)  # same turn as the plot
@@ -78,6 +86,25 @@ def reading_options(robot: Robot, r: Reading | None) -> dict:
     series = [{"name": "Samples", "type": "line", "data": pts, "showSymbol": True, "symbolSize": 3,
                "lineStyle": {"width": 1}, "animation": False, "z": 2,
                "markLine": {"symbol": "none", "silent": True, "data": marks}}]
+    trig_a = next((s[3] for s in rows if s[0] == d.get("trig")), None)
+    if "x" in d:
+        # The robot's two lines: free-running up to the contact angle, rising
+        # from it to the sample that reached the stop rise ('-' breaks the line).
+        x, a0 = d["x"], rows[0][3]
+        a1 = trig_a if trig_a is not None else rows[-1][3]
+
+        def y(level: int, slope: int, a: float) -> float:
+            return round((level + slope * (a - x) - base) / per, 4)
+        series.append({"name": "Robot fit", "type": "line", "showSymbol": False, "animation": False, "z": 3,
+                       "lineStyle": {"width": 1.5},
+                       "data": [[round(xmap(a0), 4), y(d["lf"], d["mf"], a0)],
+                                [round(xmap(x), 4), y(d["lf"], d["mf"], x)],
+                                [round(xmap(x), 4), "-"],
+                                [round(xmap(x), 4), y(d["lr"], d["mr"], x)],
+                                [round(xmap(a1), 4), y(d["lr"], d["mr"], a1)]]})
+    if trig_a is not None:
+        marks.append({"xAxis": round(xmap(trig_a), 3), "lineStyle": {"type": "dotted"},
+                      "label": {"formatter": "Stop rise reached", "position": "insideEndTop"}})
     resid = []
     if lap.get("status") == "ok":
         x0, x1, bp = lap["x0"], lap["x1"], lap["bp_deg"]
@@ -98,15 +125,21 @@ def reading_options(robot: Robot, r: Reading | None) -> dict:
                                                         "position": "insideStartTop"}})
     a0 = rows[0][3]
     one = [s[3] for s in rows if abs(s[3] - a0) <= 1.0]
+    areas = []
     if one:
-        series[0]["markArea"] = {"silent": True, "itemStyle": {"opacity": 0.12},
-                                 "data": [[{"xAxis": round(xmap(one[0]), 3), "name": "Baseline, first 1°"},
-                                           {"xAxis": round(xmap(one[-1]), 3)}]]}
+        areas.append([{"xAxis": round(xmap(one[0]), 3), "name": "Baseline, first 1°"},
+                      {"xAxis": round(xmap(one[-1]), 3)}])
+    if trig_a is not None and rows[-1][0] > d["trig"]:
+        areas.append([{"xAxis": round(xmap(trig_a), 3), "name": "Confirmation travel",
+                       "label": {"position": "insideBottom"}},
+                      {"xAxis": round(xmap(rows[-1][3]), 3)}])
+    if areas:
+        series[0]["markArea"] = {"silent": True, "itemStyle": {"opacity": 0.12}, "data": areas}
     series.append({"name": "Residual", "type": "scatter", "data": resid, "symbolSize": 3, "xAxisIndex": 1,
                    "yAxisIndex": 1, "animation": False})
     return {
         "animation": False,
-        "legend": {"top": 0, "data": ["Samples", "Laptop fit"]},
+        "legend": {"top": 0, "data": ["Samples", "Robot fit", "Laptop fit"]},
         "tooltip": {"trigger": "axis", "axisPointer": {"type": "cross"}},
         "grid": [{"left": 64, "right": 24, "top": 32, "height": "58%"},
                  {"left": 64, "right": 24, "top": "76%", "bottom": 44}],
@@ -145,6 +178,8 @@ def trace_options(robot: Robot) -> dict:
             continue
         t = round((window[i][1] - us_now) / 1e6, 3)
         code = e.get("code")
+        if code == "fit":  # same sample as its reading's mark
+            continue
         text = e.get("name") if code == "state" else (f"{e.get('side', '')} {e.get('fit', '')}".strip()
                                                          if code == "reading" else code)
         marks.append({"xAxis": t, "label": {"formatter": text, "rotate": 90, "fontSize": 10}})

@@ -74,6 +74,7 @@ The TCP stream stands for the robot's USB serial port, so it also answers Improv
 | `--hard-stop N` | Adds a hard stop at N degrees |
 | `--wheel-pack` | Uses the wheel-pack model in place of the single contact region: three wheels with the combination 35-80-53, lost motion, gates and a bolt that retracts (`docs/firmware/lock-simulator.md`). `--left`, `--right` and `--hard-stop` then have no effect, and `--preset` sets the torque limit to 0.3 N·m, twice the model's running torque |
 | `--seed N` | Seed of the simulated noise |
+| `--angle-src 1` | Starts the robot with the setting `angle_src` at 1: the dial angle is the step count, as on a robot without an angle sensor ("Dial angle from the step count" below). The simulator keeps no settings from one start to the next, so the option stands for the setting and the restart that applies it |
 
 One line is for the simulator alone: `{"t":"sim","op":"stop_button","pressed":true}` presses the hardware Stop button, and `"pressed":false` releases it. The simulator answers with the same line plus `"ok":true`, or `"ok":false` for a line it does not understand. While the button is pressed the simulated driver does not answer, and after the release it reports a reset, as the real driver does when its supply is cut (design, "Hardware Stop button").
 
@@ -116,6 +117,23 @@ Speeds are set in two layers (design, "Speeds and accelerations"):
 | `feed_mnps` | Run | Measurement feed rate, in 0.001 number/s. Start is refused with `not_set:feed_mnps` without it, in both modes |
 | `rapid_mrps` | Run | Rapid speed, in 0.001 rev/s. `goto` and the fast moves of a run use it. Not set means Max: the torque-limited speed described below |
 | `accel_mrps2` | Run | Acceleration, in 0.001 rev/s². Not set means the ¼-turn rule: speed² ÷ 0.5 rev, at most the maximum acceleration |
+| `angle_src` | Robot | Where the dial angle comes from: 0 the angle sensor (until you change it), 1 the step count. Read when the robot starts; see "Dial angle from the step count" |
+| `rev_play_mdeg` | Robot | With the step count as the angle: the windup and play taken up after a reversal, in 0.001°. 1200 until you change it |
+
+**Dial angle from the step count.** A robot with no angle sensor (AS5600) can run with the count of step pulses as its dial angle. It is for a test of the contact point detection before the sensor is fitted (design, "Dial angle from the step count").
+
+1. In Idle or Aborted, send `{"t":"cmd","id":1,"op":"set","k":"angle_src","v":1}`. The robot answers with the `set` line and `evt` `restart_needed`.
+2. Restart the robot: press the reset button on the Nano ESP32, or switch its power off and on.
+3. `hello` now shows `"name":"steps"` for the angle sensor and `"ferr_check":false`.
+
+What changes while it is on:
+
+- The following error check is off, so a stalled motor or a slipping gripper raises no fault. The dial numbers are then wrong until the dial position is set again. The torque limit and the motion timeout work as before.
+- `step_sign` and `ferr_lim_mdeg` are not needed for Start. A forward step counts up.
+- After a reversal, samples are marked as not for fitting for 1° plus `rev_play_mdeg` of commanded travel.
+- The self-test passes with no AS5600 connected, and the AS5600 is not read.
+
+With `angle_src` at 0 a missing AS5600 is the fault `self_test`, as before. Nothing switches the robot to the step count except this setting.
 
 With the rapid speed at Max, the robot sets it from the lock's running torque: the highest load cell torque of the moves at the rapid speed since Start. The speed is the fastest one at which the motor still has twice that torque, rounded to 0.1 rev/s and never above the maximum dial speed. Before the first such move it is 2.4 rev/s. The robot sends `rapid_limit` when the speed changes. A move that is under way only ever slows down (`rapid_slowed`); the next move takes the new speed. The motor's data is compiled in (`motor_model.h`, `board::kMotor`).
 
@@ -148,7 +166,7 @@ Robot to host:
 
 | Message | Meaning |
 | --- | --- |
-| `{"t":"hello","proto":1,"fw":"…","sensors":{…},"log":"ram","log_safe":false,"reset":"power_on"}` | Firmware version, sensor names and resolutions, sample log, reset reason. The simulator adds `"sim":true`; the robot leaves `sim` out |
+| `{"t":"hello","proto":1,"fw":"…","sensors":{…},"ferr_check":true,"log":"ram","log_safe":false,"reset":"power_on"}` | Firmware version, sensor names and resolutions, whether the following error check (stall detection) runs, sample log, reset reason. `ferr_check` is `false` while the dial angle is the step count, and `sensors.angle.name` is then `steps`. The simulator adds `"sim":true`; the robot leaves `sim` out |
 | `{"t":"ack","id":5,"ok":false,"why":"wrong_state"}` | Every command is accepted or refused with a reason. A command the robot cannot understand gets `bad_command`. A reading or a Start whose stop rise is below one load cell count gets `stop_too_small`. A `set` or `unset` that would leave two driver settings the TMC2209 rules out as a pair (TOFF 1 with TBL below 2, or HEND − 3 plus HSTRT + 1 above 16) gets `conflict:` with the other setting and the value it has now, as in `conflict:sc_tbl=0`; change that setting first |
 | `{"t":"done","id":11,"why":"target","s0":15692,"s1":15732}` | A move ended: `target`, `torque_stop`, `released`, `heartbeat`, `stopped`, `held` or `fault`, with its first and last sample numbers. A reading adds `fit` and `cp`; `fit` is `ok`, `no_contact` (the turn reached `to` without the rise), `too_few_points`, `no_breakpoint`, `out_of_range` or `too_long` |
 | `{"t":"d","s":801,"us":10025000,"st":0,"a":0,"raw":123731,"f":0}` | One sample: sequence number, time in µs, step count, dial angle in 0.001°, load cell counts, flags (1 not for fit, 2 late, 4 bad, 8 gap, 16 unpaired) |
@@ -172,6 +190,7 @@ Robot to host:
 | `{"t":"pong","n":7}` | Answer to `ping` |
 | `{"t":"evt","code":"driver_reg","reg":6,"v":553648455,…}` | Answer to `driver_reg`, after its `ack`: the register's 32 bits as a number. The simulator answers IOIN with version 0x21 in bits 31 to 24 and DRV_STATUS with the standstill bit (31) while its motor is at rest; every other readable register reads 0 |
 | `{"t":"evt","code":"dial_zero","a":123.456,…}` | The dial position as the robot holds it: `a` is the angle, in the degrees of a sample's `a`, at which the dial shows number 0, and `null` while the dial position is not set. Sent after each `hello` and after each accepted `dial` command, so a host that connects later can turn sample angles into dial numbers: number = (sample `a` − this `a`) × `dial_sign` × `grad` ÷ 360, wrapped to 0 up to `grad` |
+| `{"t":"evt","code":"restart_needed","key":"angle_src",…}` | The setting `key` is read only when the robot starts, and it now differs from the value in use. The robot goes on with the old value until it restarts. Sent after the `set` line of the change |
 | `{"t":"evt","code":"assert","at":"machine.cpp:811",…}` | The restart that `hello` reports as `"reset":"panic"` followed a failed assertion at this file and line. Sent after each `hello` until the next restart |
 | `{"t":"evt","code":"update","phase":"status","last":"none","key":true,"key_id":"…",…}` | Firmware update. `status` follows each `hello`: `last` is `none`, `pending` (a new image is not confirmed yet), `confirmed` or `rolled_back`, `key` says whether this firmware was built with an update key, and `key_id` gives that key's fingerprint (16 hex digits, the value `update_key.py status` prints). With `"key":false` the robot takes no update over Wi-Fi. During an update: `start`, `receiving` with `pct` every 10%, `written` (the restart follows) or `failed` with `why` (`signature` for an image that is unsigned or signed with another key, `auth`, `begin`, `connect`, `receive`, `end`, or `unknown`). The signature is checked after the last byte, so `receiving` reaches 100 before `signature` |
 | `{"t":"evt","code":"wifi","online":true,"ip":"192.168.1.23","host":"safecracker","port":50505,…}` | Where the robot is on the network. Sent on a change and after each `hello`. `ip` is absent while the robot is not online |
@@ -291,7 +310,7 @@ The Encoder and Load cell tasks have not run on a board. Use the same build with
 2. Sample ring with no FRAM chip: the start-up log shows `sample ring ram: 8190 slots`, and `hello` reports the log as `ram`. A line `no PSRAM block` means the ring fell back to 512 slots, which a Nano ESP32 should never show.
 3. Sample ring with the FRAM chip: the start-up log shows `sample ring fram`. With a FRAM part the driver does not know (not 1, 2 or 4 Mbit SPI), expect `ram` and a line with the chip status.
 4. With the HX711 and a load cell connected: `d` lines arrive at about 80 a second, their `raw` value follows a push on the load cell, and the task report shows `data-ready interrupt on core 1` and `samples dropped 0`.
-5. With the AS5600 and its magnet: the angle in the `d` lines follows the dial turned by hand, by 360,000 for one turn, with no jump at the sensor's zero.
+5. With the AS5600 and its magnet: the angle in the `d` lines follows the dial turned by hand, by 360 for one turn, with no jump at the sensor's zero.
 6. Late and bad samples: over 10 minutes with Wi-Fi and USB traffic, count the `d` lines with the late flag (2) or the bad flag (4) set in `f`. Expect none. One or more means a read was held up for a whole sample period, 12.5 ms.
 7. Timing: on a logic analyser, record the time from DOUT falling to the first PD\_SCK pulse, with Wi-Fi and USB traffic. The torque limit check runs right after the read, so this time plus the read is the firmware's part of F6, which allows 12.5 ms from the torque passing the limit to the stop.
 8. Encoder period: toggle a spare pin in the Encoder task for this check and measure the period of the reads, with the same traffic. Expect 1 ms.
@@ -307,6 +326,8 @@ The motor driver in the sketch has not run on a board. Use the same build with t
 5. Fault reaction from the Encoder task: jog and hold the dial until the motor stalls. Expect `following_error` in the same way.
 6. Encoder period with the motor running: repeat check 8 of the sensor tasks during a jog at 2.4 rev/s. FastAccelStepper's task has the highest priority on the same core, so this shows what it takes from the Encoder task.
 7. Stack and time: after a run of several minutes, record `stack free` for the Procedure task, which now also makes the driver's UART calls.
+
+8. Dial angle from the step count, on a board with no AS5600: follow "Dial angle from the step count" under "Host protocol". Expect `hello` to name `steps`, Reset to reach Idle with `"encoder":true` in `self_test`, and after Start a jog to change `a` in the `d` lines by 360 for one turn of the motor, with the same sign as `st`.
 
 Then the motor driver's own 11 checks (`docs/firmware/motor-driver.md`, "On-target checks"). Where a check reads a register, send `driver_reg` with the register's address ("Host protocol"). One check has no command yet: check 10 (the DIAG wire) needs the stall output test switched on and pin A2 read.
 

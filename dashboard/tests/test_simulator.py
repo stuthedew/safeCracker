@@ -151,17 +151,32 @@ def test_a_whole_run_on_the_wheel_pack(simulator, tmp_path):
     s, r = asyncio.run(main())
     # Two Mappings: the second with wheel 3 on its gate (phase 7).
     assert [p["ph"] for p in r.positions].count(4) == 80
+    first_gate = next(i for i, p in enumerate(r.positions) if p["ph"] == 5)
+    assert [p["ph"] for p in r.positions[:first_gate]].count(4) == 40
     gates = [lp["n"] for lp in r.low_points if lp["ph"] == 5]
     assert gates == [53, 80]
     # Wheel identification: 3 test combinations, then 2.
     assert [p["ph"] for p in r.positions].count(6) == 5
     run = [x for x in r.readings if x.source == "run"]
     assert run and all(x.phase in (2, 4, 5, 6) for x in run)
+    # Every reading of this run rose by the stop rise, so each has its fit
+    # event, with the confirmation travel after the stop-rise sample.
+    assert all(x.detail and x.s0 < x.detail["trig"] < x.s1 and "x" in x.detail for x in run)
     # The robot's own contact points: a reading a false-contact check rejected
     # (PR #99) has none, and the robot repeats it.
+    # A laptop fit can fail too: in one run of 432 kept readings
+    # piecewise-regression gave no_breakpoint once (Mapping 82.5, right side,
+    # 146 points). Those are left out of the comparison and counted.
     kept = [x for x in run if x.robot_fit == "ok"]
-    diffs = [abs(x.laptop["cp"] - x.robot_cp) for x in kept if x.laptop.get("cp") is not None and x.robot_cp]
-    assert len(diffs) == len(kept)
+    both = [x for x in kept if x.laptop.get("cp") is not None]
+    assert len(kept) - len(both) <= 2, [x.laptop for x in kept if x not in both]
+    kept = both
+    diffs = [abs(x.laptop["cp"] - x.robot_cp) for x in kept]
+    # The same comparison in degrees, against the robot's contact angle `x`:
+    # 0.036° and 0.216° are the 0.01 and 0.06 numbers below at 100 graduations.
+    angle = sorted(abs(x.laptop["bp_deg"] - x.detail["x"]) for x in kept)
+    assert angle[len(angle) // 2] < 0.036, angle[len(angle) // 2]
+    assert angle[-1] < 0.216, angle[-1]
     # Two fitting methods on the same noisy samples: the robot's own and
     # piecewise-regression. Runs of this test gave medians of 0.005 numbers
     # and largest differences of 0.017 to 0.038; the limits are sanity checks.

@@ -9,6 +9,7 @@
 
 #include <atomic>
 
+#include "safecracker/angle_source.h"
 #include "safecracker/assert_record.h"
 #include "safecracker/faults.h"
 #include "safecracker/fit.h"
@@ -109,7 +110,7 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   struct Deps {
     Clock& clock;
     StepperDriver& stepper;
-    AngleSensor& angle;
+    AngleSource& angle;
     LoadCellAdc& loadCell;
     SampleLog& log;
     SettingsStore& store;
@@ -218,6 +219,9 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
     Key key = Key::Count;
   };
   bool startAllowed(StartRefusal& r) const;
+  int32_t stepSign() const;
+  int32_t reversalMdeg() const;
+  int32_t angleLatencyUs() const;
   bool speedsAllowed(StartRefusal& r) const;
   uint32_t maxSpeedMHz() const;
   uint32_t rapidMHz() const;

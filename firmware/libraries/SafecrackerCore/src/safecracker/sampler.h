@@ -31,6 +31,9 @@ struct SamplerLimits {
   int32_t ferrLimitMdeg;
   int32_t stepSign;  // +1 or -1
   int32_t stepsPerRev;
+  // Angle travel after a reversal before samples count again: kReversalMdeg,
+  // plus the play when the angle is the step count.
+  int32_t reversalMdeg;
   int32_t lcBadMax;
   int64_t lcAgeUs;
   int64_t encAgeUs;

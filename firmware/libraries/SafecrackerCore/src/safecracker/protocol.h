@@ -88,6 +88,8 @@ struct HelloInfo {
   const char* angleName;
   uint32_t angleCountsPerRev;
   int32_t angleLatencyUs;
+  // False with the step count as the angle: it cannot show a stall.
+  bool followingErrorCheck;
   const char* loadName;
   int32_t loadLatencyUs;
   const char* logName;
