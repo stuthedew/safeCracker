@@ -128,6 +128,16 @@ class MemFs : public safecracker::FileSystem {
     }
     return Status::Ok;
   }
+  Status format() override {
+    if (failFormats > 0) {
+      --failFormats;
+      return Status::IoError;
+    }
+    files.clear();
+    openPath.clear();
+    working.clear();
+    return Status::Ok;
+  }
   void restart() {
     openPath.clear();
     working.clear();
@@ -137,8 +147,9 @@ class MemFs : public safecracker::FileSystem {
   std::map<std::string, std::vector<uint8_t>> files;
   std::string openPath;
   std::vector<uint8_t> working;
-  int failOpens = 0;  // the next opens fail, as a flash error would
-  int failLists = 0;  // the next directory listings fail
+  int failOpens = 0;    // the next opens fail, as a flash error would
+  int failLists = 0;    // the next directory listings fail
+  int failFormats = 0;  // the next formats fail
   size_t capacity = size_t{1} << 22;
 };
 

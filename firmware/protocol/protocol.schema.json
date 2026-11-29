@@ -67,7 +67,8 @@
         { "$ref": "#/$defs/cmd_trials_clear" },
         { "$ref": "#/$defs/cmd_driver_reg" },
         { "$ref": "#/$defs/cmd_restart" },
-        { "$ref": "#/$defs/cmd_runs" }
+        { "$ref": "#/$defs/cmd_runs" },
+        { "$ref": "#/$defs/cmd_storage_format" }
       ]
     },
 
@@ -592,20 +593,21 @@
       "additionalProperties": false
     },
     "evt_storage": {
-      "description": "Run storage as the robot found it at start-up; follows each hello. fs false: the flash file system did not mount, so runs are not stored and runs is refused with no_storage. ck: what the two checkpoint copies held. run and ended are sent when ck is valid: the run the checkpoint names, and whether that run has ended",
+      "description": "Run storage as the robot found it at start-up; follows each hello, and each format the command storage_format has run. fs false: runs are not stored and runs is refused with no_storage. fs_state: ready (the file system mounted), formatted (the partition held no file system and was formatted at this start, or storage_format did it since), damaged (a file system is there and does not mount; only storage_format formats it), failed (the partition is missing or the format failed). ck: what the two checkpoint copies held. run and ended are sent when ck is valid: the run the checkpoint names, and whether that run has ended",
       "type": "object",
       "properties": {
         "t": { "const": "evt" },
         "code": { "const": "storage" },
         "s": { "$ref": "#/$defs/seq" },
         "fs": { "type": "boolean" },
+        "fs_state": { "enum": ["ready", "formatted", "damaged", "failed"] },
         "ck": { "enum": ["valid", "none", "damaged", "other_version"] },
         "ck_other_bad": { "type": "boolean",
                           "description": "A checkpoint copy exists that fails its check" },
         "run": { "$ref": "#/$defs/uint32" },
         "ended": { "type": "boolean" }
       },
-      "required": ["t", "code", "s", "fs", "ck", "ck_other_bad"],
+      "required": ["t", "code", "s", "fs", "fs_state", "ck", "ck_other_bad"],
       "dependentRequired": { "run": ["ended"], "ended": ["run"] },
       "if": { "properties": { "ck": { "const": "valid" } } },
       "then": { "required": ["run", "ended"] },
@@ -961,6 +963,17 @@
         "t": { "const": "cmd" },
         "id": { "$ref": "#/$defs/uint32" },
         "op": { "const": "runs" }
+      },
+      "required": ["t", "id", "op"],
+      "additionalProperties": false
+    },
+    "cmd_storage_format": {
+      "description": "Formats the robot's flash file system: every stored run and the checkpoint are deleted. The host asks the person before it sends this. After the ack, a storage event follows when the format has ended. Accepted in Idle, Stopped, Aborted and Complete with the driver disabled, also when the file system did not mount; refused with wrong_state otherwise, with busy while a storage job or a list is in course, and with no_storage when the robot has no memory for the run store. Start and restart are refused with busy until the format has ended",
+      "type": "object",
+      "properties": {
+        "t": { "const": "cmd" },
+        "id": { "$ref": "#/$defs/uint32" },
+        "op": { "const": "storage_format" }
       },
       "required": ["t", "id", "op"],
       "additionalProperties": false
