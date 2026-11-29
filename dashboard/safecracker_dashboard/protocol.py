@@ -65,6 +65,22 @@ FAULT_TEXT = {
 }
 
 # Fit results of a reading (`fit` of `done` and of the `reading` event).
+# Run storage on the robot (`storage` event, firmware/README.md).
+FS_TEXT = {
+    "ready": "Runs are stored on the robot.",
+    "formatted": "Runs are stored on the robot. Its storage was formatted at this start (as on a new board) "
+                 "or by Format run storage.",
+    "damaged": "Runs are not stored on the robot: its file system is there but does not mount. The robot "
+               "never formats it by itself; Format run storage makes it usable.",
+    "failed": "Runs are not stored on the robot: its storage partition is missing or cannot be read, or a "
+              "format failed.",
+}
+CK_TEXT = {
+    "valid": "a checkpoint of run {run}{ended}",
+    "none": "no checkpoint: no run was saved yet",
+    "damaged": "the checkpoint is damaged",
+    "other_version": "the checkpoint was written by firmware with another checkpoint format",
+}
 FIT_TEXT = {
     "ok": "fit",
     "no_contact": "no contact: the turn reached its end without the stop rise",

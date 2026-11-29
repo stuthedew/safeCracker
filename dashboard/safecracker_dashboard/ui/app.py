@@ -446,8 +446,73 @@ class Dashboard:
                                                  "secondary", "refresh")
                     ui.label("The robot reads this only when it starts, so it restarts to apply it. Accepted "
                              "in Ready and in Fault.").classes("sc-sub")
+                self._storage_panel()
                 self._registers_panel()
         return root
+
+    def _storage_panel(self) -> None:
+        with ui.element("div").classes("sc-panel"):
+            ui.html("<h2>Run storage on the robot</h2>", sanitize=False)
+            self.storage_now = ui.label("").classes("sc-sub")
+            with ui.element("div").classes("sc-row"):
+                self.format_b = ix.Button("Format run storage", self.ask_format, "secondary", "trashcan")
+            ui.label("Accepted in Ready, Stopped, Finished and Fault. The laptop keeps its own record of every "
+                     "run in its run folders either way.").classes("sc-sub")
+        # Confirmation before a step that cannot be undone: Siemens iX message
+        # modal ("Use a clear, outcome-oriented title", "Do communicate
+        # consequences clearly for destructive actions", "Close on backdrop
+        # click: Disable for critical decisions"; button label verb and noun
+        # match the heading, "Cancel" to go back); NN/g: no default Yes;
+        # Microsoft: "use the term permanently". iX shows destructive actions
+        # in its danger (red) variant; this HMI keeps red for faults and the
+        # Stop button, so the button is primary.
+        with ui.dialog().props("persistent") as self.format_dialog, ui.card().classes("sc-panel") \
+                .style("max-width: 520px"):
+            ui.html("<h2>Format run storage</h2>", sanitize=False)
+            ui.label("This permanently deletes every run stored on the robot and its checkpoint. The runs this "
+                     "laptop recorded stay in its run folders.")
+            with ui.element("div").classes("sc-row").style("justify-content: flex-end; width: 100%"):
+                ix.Button("Cancel", self.format_dialog.close, "tertiary")
+                ix.Button("Format run storage", self.format_storage, "primary", "trashcan")
+
+    def ask_format(self) -> None:
+        self.format_dialog.open()
+
+    async def format_storage(self) -> None:
+        self.format_dialog.close()
+        ui.notify("Formatting the robot's run storage.")
+        try:
+            why = await self.r.format_storage()
+        except (asyncio.TimeoutError, ConnectionError) as e:
+            ui.notify(f"Format run storage: no answer from the robot ({e.__class__.__name__}).", type="negative")
+            return
+        if why is None:
+            ui.notify("Run storage formatted: runs are stored on the robot again.", type="positive")
+        elif why.startswith("fs_"):
+            ui.notify(protocol.FS_TEXT.get(why[3:], why), type="negative")
+        elif why == "no_answer":
+            ui.notify("Format run storage: the robot did not report the result.", type="negative")
+        else:
+            ui.notify(f"Format run storage refused: {protocol.why_text(why)}.", type="warning")
+
+    def _storage_tick(self) -> None:
+        r = self.r
+        st = r.storage
+        key = (r.connected, r.state, r.storage_n, bool(st))
+        if not self.changed("storage", key):
+            return
+        if not st:
+            self.storage_now.set_text("The robot has not reported its run storage." if r.connected
+                                      else "Not connected.")
+        else:
+            ck = protocol.CK_TEXT.get(st.get("ck"), str(st.get("ck")))
+            if st.get("ck") == "valid":
+                ck = ck.format(run=st.get("run"), ended=", which ended" if st.get("ended") else
+                               ", which had not ended")
+            self.storage_now.set_text(f"{protocol.FS_TEXT.get(st.get('fs_state'), '')} It holds {ck}.".strip()
+                                      if st.get("fs") else protocol.FS_TEXT.get(st.get("fs_state"), ""))
+        # Where `runs` is accepted: the driver is disabled (firmware/README.md).
+        self.format_b.enable(r.connected and bool(st) and r.state in ("Idle", "Stopped", "Aborted", "Complete"))
 
     def _registers_panel(self) -> None:
         with ui.element("div").classes("sc-panel"):
@@ -685,6 +750,7 @@ class Dashboard:
                 self.set_table.set_content(self.settings_table(list(self.r.settings), friendly=False))
                 self.editors["settings"][0].set_text(self.editor_text("settings"))
             self._angle_tick()
+            self._storage_tick()
         elif v == "console":
             self._console_tick()
 
@@ -726,7 +792,7 @@ class Dashboard:
     def _banner(self) -> None:
         r = self.r
         key = (r.state, r.why, (r.fault or {}).get("fault"), len(r.low_points), bool(r.wheel_count),
-               len(r.trials), len(r.wheel_ids), len(r.deferred), r.restart_pending)
+               len(r.trials), len(r.wheel_ids), len(r.deferred), r.restart_pending, r.storage_n)
         if not self.changed("banner", key):
             return
         self.banner.clear()
@@ -746,6 +812,10 @@ class Dashboard:
                         if opened else f"Run finished: gate number {gate[-1]['n']}" if gate
                         else "Run finished.")
                 self._bar("info", text + ". Press Reset for another run.", [])
+            st = r.storage or {}
+            if st and not st.get("fs") and st.get("fs_state") in ("damaged", "failed"):
+                self._bar("info", protocol.FS_TEXT[st["fs_state"]] + " The laptop still records every run.",
+                          [("Format run storage", self.ask_format)])
             if r.restart_pending:
                 self._bar("info", f"The robot reads {r.restart_pending} only when it starts, so it goes on with the "
                           "old value until it restarts. Restart is accepted in Ready, Stopped and Fault.",
