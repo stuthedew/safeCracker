@@ -44,6 +44,9 @@
         { "$ref": "#/$defs/evt_run_file" },
         { "$ref": "#/$defs/evt_save" },
         { "$ref": "#/$defs/evt_run_resume" },
+        { "$ref": "#/$defs/run_data" },
+        { "$ref": "#/$defs/evt_run_read" },
+        { "$ref": "#/$defs/evt_run_copied" },
         { "$ref": "#/$defs/evt_update_status" },
         { "$ref": "#/$defs/evt_update" },
         { "$ref": "#/$defs/evt_wifi" },
@@ -73,7 +76,9 @@
         { "$ref": "#/$defs/cmd_restart" },
         { "$ref": "#/$defs/cmd_runs" },
         { "$ref": "#/$defs/cmd_storage_format" },
-        { "$ref": "#/$defs/cmd_run_resume" }
+        { "$ref": "#/$defs/cmd_run_resume" },
+        { "$ref": "#/$defs/cmd_run_read" },
+        { "$ref": "#/$defs/cmd_run_copied" }
       ]
     },
 
@@ -130,7 +135,7 @@
     },
 
     "hello": {
-      "description": "Robot's hello: firmware version, simulated or not, sensors, sample log, reset reason",
+      "description": "Robot's hello: firmware version, simulated or not, sensors, sample log, reset reason, and boot_n, the number of times the robot has started (the n of the boot record). boot_n goes up by 1 at every restart, so a host can tell a restart from a reconnect. The robot leaves boot_n out where the line would pass 256 characters with it",
       "type": "object",
       "properties": {
         "t": { "const": "hello" },
@@ -149,7 +154,8 @@
         "ferr_check": { "type": "boolean", "description": "Whether the following error check (stall detection) runs. False while the dial angle is the step count (sensors.angle.name is steps)" },
         "log": { "type": "string", "minLength": 1 },
         "log_safe": { "type": "boolean" },
-        "reset": { "enum": ["power_on", "software", "watchdog", "panic", "brownout", "other"] }
+        "reset": { "enum": ["power_on", "software", "watchdog", "panic", "brownout", "other"] },
+        "boot_n": { "$ref": "#/$defs/uint32" }
       },
       "required": ["t", "proto", "fw", "sensors", "ferr_check", "log", "log_safe", "reset"],
       "additionalProperties": false
@@ -243,6 +249,55 @@
         "layer": { "enum": ["robot", "run"] }
       },
       "required": ["t", "k", "v", "u", "layer"],
+      "additionalProperties": false
+    },
+    "run_data": {
+      "description": "A part of a run's file, in the answer to the command run_read: the bytes that stand at byte at of the file of run, as base 64 with padding (RFC 4648, section 4). A line carries at most 144 bytes, 192 characters. The lines of one answer follow one another without a gap. The line has no sample number and is not stored on the robot",
+      "type": "object",
+      "properties": {
+        "t": { "const": "run_data" },
+        "run": { "$ref": "#/$defs/uint32" },
+        "at": { "$ref": "#/$defs/uint32" },
+        "b64": { "type": "string", "minLength": 4, "maxLength": 192, "pattern": "^[A-Za-z0-9+/]+={0,2}$" }
+      },
+      "required": ["t", "run", "at", "b64"],
+      "additionalProperties": false
+    },
+    "evt_run_read": {
+      "description": "The end of the answer to the command run_read. n bytes were sent in run_data lines from byte at on, and the file has bytes bytes (0 when it could not be read). ok false: why says what ended the read early, and the bytes sent before it are good: not_found (flash holds no file of that run), run_open (the robot still writes the file: the run is in progress), wrong_state (the robot went on; ask again later), read_failed, no_storage",
+      "type": "object",
+      "properties": {
+        "t": { "const": "evt" },
+        "code": { "const": "run_read" },
+        "s": { "$ref": "#/$defs/seq" },
+        "run": { "$ref": "#/$defs/uint32" },
+        "ok": { "type": "boolean" },
+        "why": { "enum": ["not_found", "run_open", "wrong_state", "read_failed", "no_storage"] },
+        "at": { "$ref": "#/$defs/uint32" },
+        "n": { "$ref": "#/$defs/uint32" },
+        "bytes": { "$ref": "#/$defs/uint32" }
+      },
+      "required": ["t", "code", "s", "run", "ok", "at", "n", "bytes"],
+      "if": { "properties": { "ok": { "const": false } } },
+      "then": { "required": ["why"] },
+      "else": { "not": { "required": ["why"] } },
+      "additionalProperties": false
+    },
+    "evt_run_copied": {
+      "description": "The answer to the command run_copied. ok true: the run is marked as copied, and the robot may delete its file when a later run needs the room. ok false: copy_mismatch (the size or the CRC-32 differs from the file: copy it again), run_open (the run is in progress), not_found (flash holds no uncopied file of that run), read_failed",
+      "type": "object",
+      "properties": {
+        "t": { "const": "evt" },
+        "code": { "const": "run_copied" },
+        "s": { "$ref": "#/$defs/seq" },
+        "run": { "$ref": "#/$defs/uint32" },
+        "ok": { "type": "boolean" },
+        "why": { "enum": ["copy_mismatch", "run_open", "not_found", "read_failed"] }
+      },
+      "required": ["t", "code", "s", "run", "ok"],
+      "if": { "properties": { "ok": { "const": false } } },
+      "then": { "required": ["why"] },
+      "else": { "not": { "required": ["why"] } },
       "additionalProperties": false
     },
     "pong": {
@@ -689,7 +744,7 @@
       "additionalProperties": false
     },
     "evt_save": {
-      "description": "A save to flash has ended: the ring's unsaved records went into the file of run, and the checkpoint was saved (ok true), or flash could not be written and the ring keeps the records (ok false, with why flash_full or save_failed). A save comes after each finished position or trial combination, when the ring is three quarters unsaved, in Holding, in Stopping, in Completing and after a fault. end true: the run is complete and its file is finished. ms: how long the save took. After a failed save in Execute the robot holds with the same why; in Manual mode the session goes on and is no longer stored",
+      "description": "A save to flash has ended: the ring's unsaved records went into the file of run, and the checkpoint was saved (ok true), or flash could not be written and the ring keeps the records (ok false, with why flash_full or save_failed). A save comes after each finished position or trial combination, when the ring is three quarters unsaved, in Holding, in Stopping, in Completing and after a fault. end true: the file is finished, because the run is complete, End run ended it, or a Manual session stopped; the laptop may then copy it. ms: how long the save took. After a failed save in Execute the robot holds with the same why; in Manual mode the session goes on and is no longer stored",
       "type": "object",
       "properties": {
         "t": { "const": "evt" },
@@ -1077,6 +1132,34 @@
         "op": { "const": "run_resume" }
       },
       "required": ["t", "id", "op"],
+      "additionalProperties": false
+    },
+    "cmd_run_read": {
+      "description": "Sends a part of a run's file: len bytes from byte at of the file of run, or as many as the file has from there. After the ack come run_data lines and a closing run_read event. Accepted in Idle, Stopped, Aborted and Complete with the driver disabled, and in Held with the motor at a stand; refused with wrong_state otherwise, with no_storage, and with busy while a storage job, a list, another read or a run_copied is in course. A hello ends a read. Start, runs, storage_format and run_resume are refused with busy while a read is in course",
+      "type": "object",
+      "properties": {
+        "t": { "const": "cmd" },
+        "id": { "$ref": "#/$defs/uint32" },
+        "op": { "const": "run_read" },
+        "run": { "$ref": "#/$defs/uint32" },
+        "at": { "$ref": "#/$defs/uint32" },
+        "len": { "$ref": "#/$defs/uint32" }
+      },
+      "required": ["t", "id", "op", "run", "at", "len"],
+      "additionalProperties": false
+    },
+    "cmd_run_copied": {
+      "description": "The laptop has copied the whole file of run: bytes is the size of its copy and crc the CRC-32 of its bytes (CRC-32/ISO-HDLC, zlib.crc32 in Python). The robot computes both from its file and marks the run as copied only when they match; the run_copied event says which. Accepted and refused where run_read is",
+      "type": "object",
+      "properties": {
+        "t": { "const": "cmd" },
+        "id": { "$ref": "#/$defs/uint32" },
+        "op": { "const": "run_copied" },
+        "run": { "$ref": "#/$defs/uint32" },
+        "bytes": { "$ref": "#/$defs/uint32" },
+        "crc": { "$ref": "#/$defs/uint32" }
+      },
+      "required": ["t", "id", "op", "run", "bytes", "crc"],
       "additionalProperties": false
     }
   }

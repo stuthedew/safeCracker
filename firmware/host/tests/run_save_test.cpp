@@ -106,7 +106,10 @@ TEST(RunSave, AStopSavesEveryRecordOnce) {
   ASSERT_TRUE(r.last("evt", "save", d));
   EXPECT_EQ(d["ok"], true);
   EXPECT_EQ(d["run"], 1);
-  EXPECT_EQ(d["end"], false);
+  // Nothing resumes a Manual session: its file is finished at the Stop, so
+  // the laptop may copy it.
+  EXPECT_EQ(d["end"], true);
+  EXPECT_FALSE(r.w().runStore.isOpen());
   EXPECT_FALSE(r.w().stepper.enabled());
 
   const ParsedRun f = fileOf(r, kRun1);

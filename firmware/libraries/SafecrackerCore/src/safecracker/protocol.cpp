@@ -5,7 +5,9 @@
 #include <string.h>
 
 #include "safecracker/assert.h"
+#include "safecracker/base64.h"
 #include "safecracker/moves.h"
+#include "safecracker/run_store.h"
 
 namespace safecracker {
 
@@ -92,6 +94,17 @@ bool readInt(JsonObjectConst o, const char* name, int32_t& out, bool required) {
   return true;
 }
 
+// A whole number from 0 to 4,294,967,295.
+bool readU32(JsonObjectConst o, const char* name, uint32_t& out) {
+  SAFECRACKER_ASSERT(name != nullptr);
+  JsonVariantConst v = o[name];
+  if (!v.is<uint32_t>()) {
+    return false;
+  }
+  out = v.as<uint32_t>();
+  return true;
+}
+
 // The numbers of a trial combination: two to kMaxCombination dial numbers.
 bool readCombination(JsonObjectConst o, Message& m) {
   JsonArrayConst a = o["n"].as<JsonArrayConst>();
@@ -135,6 +148,23 @@ bool parseDriverRegCmd(const char* op, JsonObjectConst o, Message& m) {
   return readInt(o, "reg", m.reg, true) && m.reg >= 0 && m.reg <= 127;
 }
 
+// The laptop's copy of a run (docs/firmware/run-storage.md, item 9).
+// `run_read` asks as MAVLink's LOG_REQUEST_DATA does, with the log's id,
+// "Offset into the log" and "Number of bytes" (common.xml, message 119).
+bool parseRunCopyCmd(const char* op, JsonObjectConst o, Message& m) {
+  if (strcmp(op, "run_read") == 0) {
+    m.op = Op::RunRead;
+    return readU32(o, "run", m.run) && readU32(o, "at", m.at) &&
+           readU32(o, "len", m.len);
+  }
+  if (strcmp(op, "run_copied") == 0) {
+    m.op = Op::RunCopied;
+    return readU32(o, "run", m.run) && readU32(o, "bytes", m.len) &&
+           readU32(o, "crc", m.crc);
+  }
+  return false;
+}
+
 // The commands parseCmd does not read itself.
 bool parseOtherCmd(const char* op, JsonObjectConst o, Message& m) {
   if (strcmp(op, "jog_stop") == 0) {
@@ -157,7 +187,8 @@ bool parseOtherCmd(const char* op, JsonObjectConst o, Message& m) {
     m.op = Op::RunResume;
     return true;
   }
-  return parseDriverRegCmd(op, o, m) || parseTrialCmd(op, o, m);
+  return parseDriverRegCmd(op, o, m) || parseTrialCmd(op, o, m) ||
+         parseRunCopyCmd(op, o, m);
 }
 
 // The host's clock in a Start command, as RFC 3339 writes a date and time:
@@ -358,6 +389,18 @@ void Reporter::hello(const HelloInfo& h) {
   doc["log"] = h.logName;
   doc["log_safe"] = h.logSurvivesPowerLoss;
   doc["reset"] = h.resetReason;
+  doc["boot_n"] = h.bootCount;
+  // A host cannot go on without this line, and it can without the count,
+  // which the stored boot record also holds. So the count is left out
+  // whole where the line would not fit, as a DNS server leaves out a set of
+  // extra records: "the entire RRSet that will not fit in the response
+  // should be omitted, and the reply sent as is" (RFC 2181, section 9,
+  // https://www.rfc-editor.org/rfc/rfc2181#section-9). A build from this
+  // repository (version text of 7 characters, 13 with "-dirty") sends the
+  // count while both latency settings are below 1 s (protocol_test.cpp).
+  if (measureJson(doc) > kMaxLine) {
+    doc.remove("boot_n");
+  }
   ReporterAccess::send(*this, doc);
 }
 
@@ -579,6 +622,50 @@ void Reporter::runs(uint32_t seq, bool ok, uint32_t count, bool more,
   doc["n"] = count;
   doc["more"] = more;
   doc["free"] = freeBytes;
+  ReporterAccess::send(*this, doc);
+}
+
+void Reporter::runData(uint32_t runId, uint32_t at, const uint8_t* data,
+                       size_t n) {
+  SAFECRACKER_ASSERT(data != nullptr && n >= 1 && n <= kRunDataBytes);
+  char text[base64Length(kRunDataBytes) + 1];
+  const size_t chars = base64Encode(data, n, text, sizeof text);
+  SAFECRACKER_ASSERT(chars == base64Length(n));
+  SAFECRACKER_DOC("run_data");
+  doc["run"] = runId;
+  doc["at"] = at;
+  doc["b64"] = static_cast<const char*>(text);
+  ReporterAccess::send(*this, doc);
+}
+
+void Reporter::runRead(uint32_t seq, uint32_t runId, bool ok, const char* why,
+                       uint32_t at, uint32_t n, uint32_t bytes) {
+  SAFECRACKER_ASSERT(ok || why != nullptr);
+  SAFECRACKER_DOC("evt");
+  doc["code"] = "run_read";
+  doc["s"] = seq;
+  doc["run"] = runId;
+  doc["ok"] = ok;
+  if (!ok) {
+    doc["why"] = why;
+  }
+  doc["at"] = at;
+  doc["n"] = n;
+  doc["bytes"] = bytes;
+  ReporterAccess::send(*this, doc);
+}
+
+void Reporter::runCopied(uint32_t seq, uint32_t runId, bool ok,
+                         const char* why) {
+  SAFECRACKER_ASSERT(ok || why != nullptr);
+  SAFECRACKER_DOC("evt");
+  doc["code"] = "run_copied";
+  doc["s"] = seq;
+  doc["run"] = runId;
+  doc["ok"] = ok;
+  if (!ok) {
+    doc["why"] = why;
+  }
   ReporterAccess::send(*this, doc);
 }
 

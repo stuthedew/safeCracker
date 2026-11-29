@@ -350,10 +350,10 @@ bool Machine::speedsAllowed(StartRefusal& r) const {
 
 // What run storage has against a Start, or nullptr.
 const char* Machine::storageRefusal() const {
-  if (d_.storage.busy()) {
+  if (d_.storage.busy() || copyBusy()) {
     // Starting enables the driver, and a flash access suspends the sensor
     // tasks (design, "No flash access while the motor turns"): the job ends
-    // first.
+    // first, and so does a run's file that is being read for the laptop.
     return kBusy;
   }
   if (save_ != SaveStep::None) {
@@ -1147,6 +1147,9 @@ void Machine::tickControlledStop(bool disable) {
 
 void Machine::tickUnholding() {
   SAFECRACKER_ASSERT(state_ == State::Unholding);
+  if (copyJob_) {
+    return;  // a part of a run's file is being read from flash: it ends first
+  }
   bool drv = false, enc = false, lc = false;
   const bool moved = iabs(static_cast<int64_t>(d_.sampler.angleMdeg()) -
                           holdMdeg_) > settings_.get(Key::ResumeTolMdeg);
@@ -1387,6 +1390,7 @@ void Machine::sendHello() {
   h.logName = d_.log.name();
   h.logSurvivesPowerLoss = d_.log.survivesPowerLoss();
   h.resetReason = resetReasonName(resetReason_);
+  h.bootCount = bootCount_;
   out_.hello(h);
   if (assertPlace_[0] != '\0') {
     // The restart that `reset` names followed a failed assertion.
@@ -1471,6 +1475,7 @@ void Machine::answerHello() {
   resending_ = false;  // a resend belongs to the session that asked
   listAsked_ = false;  // and so does a list of runs
   listSending_ = false;
+  read_ = ReadStep::None;  // and a run's file that is being sent
   // The lines below repeat the robot's status for a host that has just
   // connected. Nothing happened on the robot, so they are not stored;
   // the `hello` line itself is (storeReceived).
@@ -2041,7 +2046,7 @@ void Machine::cmdRuns(const Message& m) {
     out_.ack(m.id, false, kNoStorage);
   } else if (!storageAtRest()) {
     out_.ack(m.id, false, "wrong_state");
-  } else if (listSending_ || save_ != SaveStep::None ||
+  } else if (listSending_ || save_ != SaveStep::None || copyBusy() ||
              !d_.storage.request(Storage::Job::ListRuns)) {
     out_.ack(m.id, false, kBusy);
   } else {
@@ -2063,7 +2068,7 @@ void Machine::cmdStorageFormat(const Message& m) {
     out_.ack(m.id, false, kNoStorage);  // no memory for the run store
   } else if (!storageAtRest()) {
     out_.ack(m.id, false, "wrong_state");
-  } else if (listSending_ || save_ != SaveStep::None ||
+  } else if (listSending_ || save_ != SaveStep::None || copyBusy() ||
              !d_.storage.request(Storage::Job::Format)) {
     out_.ack(m.id, false, kBusy);
   } else {
@@ -2071,11 +2076,8 @@ void Machine::cmdStorageFormat(const Message& m) {
   }
 }
 
-// Picks up what the Storage task has finished, and sends the list of runs
-// in portions, as a resend goes out (resendService): a portion ends where
-// the link has room only for its reserve. PX4 sends its log list the same
-// way, one entry at a time while "get_free_tx_buf() > MAVLINK_PACKET_SIZE"
-// (mavlink_log_handler.cpp, state_listing).
+// Picks up what the Storage task has finished, then sends what a host
+// waits for: the storage report, a run's bytes, the list of runs.
 void Machine::storageService() {
   Storage::Job job = Storage::Job::None;
   Status status = Status::Ok;
@@ -2098,6 +2100,10 @@ void Machine::storageService() {
       runEnded(status);
     } else if (job == Storage::Job::Tail) {
       tailSaved(status);
+    } else if (job == Storage::Job::ReadRun) {
+      readDone(status);
+    } else if (job == Storage::Job::MarkCopied) {
+      copyDone(status);
     } else if (listAsked_) {  // false: a `hello` came since, nobody waits
       SAFECRACKER_ASSERT(job == Storage::Job::ListRuns);
       listAsked_ = false;
@@ -2111,6 +2117,16 @@ void Machine::storageService() {
     storageReportDue_ = false;
     reportStorage();
   }
+  readService();
+  listService();
+}
+
+// Sends the list of runs in portions, as a resend goes out
+// (resendService): a portion ends where the link has room only for its
+// reserve. PX4 sends its log list the same way, one entry at a time while
+// "get_free_tx_buf() > MAVLINK_PACKET_SIZE" (mavlink_log_handler.cpp,
+// state_listing).
+void Machine::listService() {
   if (!listSending_) {
     return;
   }
@@ -2182,7 +2198,7 @@ const char* Machine::resumeRefusal() const {
   if (startHold_ != nullptr) {
     return startHold_;  // an update, or a restart that was asked for
   }
-  if (d_.storage.busy() || save_ != SaveStep::None || tailDue_) {
+  if (d_.storage.busy() || save_ != SaveStep::None || tailDue_ || copyBusy()) {
     return kBusy;
   }
   if (!d_.storage.ready()) {
@@ -2351,6 +2367,224 @@ void Machine::tailSaved(Status status) {
   tailAsked_ = false;
   out_.save(lastSeq_, d_.storage.checkpoint().runId, status == Status::Ok,
             saveWhy(status), false, sinceSaveAskedMs());
+}
+
+// ------------------------------------------------- the laptop's copy
+//
+// The laptop copies a run in three steps (docs/firmware/run-storage.md,
+// "Full flash"): `run_read` for the file's bytes, its own check of them,
+// and `run_copied` with the copy's size and CRC-32, after which the robot
+// may delete the file when it needs the room.
+//
+// `run_read` follows MAVLink's log download: LOG_REQUEST_DATA asks for a
+// log's id, "Offset into the log" and "Number of bytes", and the answer is
+// a row of LOG_DATA messages with the offset and 90 bytes each (common.xml,
+// messages 119 and 120). Here a line carries kRunDataBytes as base 64, and
+// a closing `run_read` line ends the answer as the closing `runs` line
+// ends the list.
+
+// Where a run's file may be read and marked: where the list is taken, and
+// in Held with the motor at a stand. Held is needed for the hold
+// `flash_full`, which ends once the laptop has copied a run; a download
+// during a run moves "at the end of each position, and in Held, Stopped,
+// Idle and Complete" (design, "Consequence of the flash rule for
+// downloads"). The end of a position is not served yet.
+bool Machine::copyAtStandstill() const {
+  return storageAtRest() || (state_ == State::Held && !d_.stepper.isRunning() &&
+                             move_.kind == MoveKind::None && !updating_);
+}
+
+const char* Machine::runCopyRefusal() const {
+  if (!d_.storage.ready()) {
+    return kNoStorage;
+  }
+  if (!copyAtStandstill()) {
+    return "wrong_state";
+  }
+  // One at a time. ArduPilot drops a second request the same way: "Log
+  // download in progress" (AP_Logger_MAVLinkLogTransfer.cpp,
+  // handle_log_request_data).
+  if (d_.storage.busy() || save_ != SaveStep::None || listAsked_ ||
+      listSending_ || copyBusy() || tailDue_ || tailAsked_) {
+    return kBusy;
+  }
+  return nullptr;
+}
+
+void Machine::cmdRunRead(const Message& m) {
+  SAFECRACKER_ASSERT(m.op == Op::RunRead);
+  const char* why = runCopyRefusal();
+  if (why != nullptr) {
+    out_.ack(m.id, false, why);
+    return;
+  }
+  out_.ack(m.id, true, nullptr);
+  readRun_ = m.run;
+  readFrom_ = m.at;
+  readNext_ = m.at;
+  const uint64_t end = static_cast<uint64_t>(m.at) + m.len;
+  readEnd_ = end > UINT32_MAX ? UINT32_MAX : static_cast<uint32_t>(end);
+  readBytes_ = 0;
+  readWhy_ = nullptr;
+  if (readNext_ >= readEnd_) {
+    read_ = ReadStep::Closing;  // no byte was asked for
+    return;
+  }
+  askRead();
+}
+
+// Asks the Storage task for the next part of the file. With the driver
+// enabled (Held) the sensor tasks miss samples while flash is read, so the
+// Sampler is told, as for a save (saveService).
+void Machine::askRead() {
+  SAFECRACKER_ASSERT(!d_.storage.busy() && !copyJob_);
+  d_.storage.setRead(readRun_, readNext_);
+  if (!d_.storage.request(Storage::Job::ReadRun)) {
+    closeRead(kNoStorage);
+    return;
+  }
+  copyFlagged_ = d_.stepper.enabled();
+  d_.sampler.setFlashBusy(copyFlagged_);
+  copyJob_ = true;
+  read_ = ReadStep::Asked;
+}
+
+namespace {
+// What a read or a mark that failed is called.
+const char* copyWhy(Status s) {
+  switch (s) {
+    case Status::Refused:
+      return "run_open";  // the robot still writes the run's file
+    case Status::NotReady:
+      return "not_found";
+    case Status::Invalid:
+      return kWhyCopyMismatch;
+    default:
+      return "read_failed";
+  }
+}
+}  // namespace
+
+// The Storage task has ended Job::ReadRun.
+void Machine::readDone(Status status) {
+  SAFECRACKER_ASSERT(copyJob_);
+  copyJob_ = false;
+  if (copyFlagged_) {
+    d_.sampler.setFlashBusy(false);
+    copyFlagged_ = false;
+  }
+  if (read_ != ReadStep::Asked) {
+    return;  // a `hello` came since: nobody waits for the answer
+  }
+  if (status != Status::Ok) {
+    closeRead(copyWhy(status));
+    return;
+  }
+  readBytes_ = d_.storage.readFileBytes();
+  readGot_ = d_.storage.readGot();
+  readSent_ = 0;
+  SAFECRACKER_ASSERT(readGot_ <= kRunReadBytes);
+  // Nothing read: the file ends here. The closing line says how far it went.
+  read_ = readGot_ == 0 ? ReadStep::Closing : ReadStep::Sending;
+}
+
+// The read ends before its last byte: the closing line carries `why`.
+void Machine::closeRead(const char* why) {
+  SAFECRACKER_ASSERT(why != nullptr);
+  readWhy_ = why;
+  read_ = ReadStep::Closing;
+}
+
+// Sends the part in hand, a line at a time while the link has room beyond
+// its reserve, then asks for the next part or closes the answer.
+void Machine::readService() {
+  if (read_ != ReadStep::Sending && read_ != ReadStep::Closing) {
+    return;
+  }
+  // The file's bytes answer a question and record nothing the robot did:
+  // they are not stored, as the list of runs is not.
+  out_.setStoring(false);
+  const int64_t startUs = d_.clock.nowUs();
+  for (size_t i = 0; i <= kRunReadBytes / kRunDataBytes; ++i) {
+    // A portion ends as a resend's does (resendService): where the link
+    // has room only for its reserve, or after kResendPassUs.
+    if (d_.links.room() <
+            kAnswerReserveBytes + kMaxLine + kQueuedLineOverhead ||
+        d_.clock.nowUs() - startUs > kResendPassUs) {
+      break;  // the next tick carries on
+    }
+    if (read_ == ReadStep::Closing) {
+      out_.runRead(lastSeq_, readRun_, readWhy_ == nullptr, readWhy_, readFrom_,
+                   readNext_ - readFrom_, readBytes_);
+      read_ = ReadStep::None;
+      break;
+    }
+    if (readSent_ < readGot_ && readNext_ < readEnd_) {
+      size_t n = readGot_ - readSent_;
+      n = n > kRunDataBytes ? kRunDataBytes : n;
+      n = n > readEnd_ - readNext_ ? readEnd_ - readNext_ : n;
+      out_.runData(readRun_, readNext_, d_.storage.readData() + readSent_, n);
+      readSent_ += n;
+      readNext_ += static_cast<uint32_t>(n);
+      continue;
+    }
+    // The part is sent.
+    if (readNext_ >= readEnd_ || readNext_ >= readBytes_) {
+      read_ = ReadStep::Closing;
+    } else if (!copyAtStandstill()) {
+      closeRead("wrong_state");  // the robot moves on: ask again later
+    } else if (!d_.storage.busy() && save_ == SaveStep::None) {
+      askRead();
+      break;
+    } else {
+      break;  // a save comes first
+    }
+  }
+  out_.setStoring(true);
+}
+
+void Machine::cmdRunCopied(const Message& m) {
+  SAFECRACKER_ASSERT(m.op == Op::RunCopied);
+  const char* why = runCopyRefusal();
+  if (why != nullptr) {
+    out_.ack(m.id, false, why);
+    return;
+  }
+  const bool atRest = storageAtRest();
+  d_.storage.setCopied(m.run, m.len, m.crc, atRest);
+  if (!d_.storage.request(Storage::Job::MarkCopied)) {
+    out_.ack(m.id, false, kNoStorage);
+    return;
+  }
+  out_.ack(m.id, true, nullptr);
+  copyRun_ = m.run;
+  copyAsked_ = true;
+  copyJob_ = true;
+  copyFlagged_ = d_.stepper.enabled();
+  d_.sampler.setFlashBusy(copyFlagged_);
+}
+
+// The Storage task has ended Job::MarkCopied.
+void Machine::copyDone(Status status) {
+  SAFECRACKER_ASSERT(copyJob_ && copyAsked_);
+  copyJob_ = false;
+  copyAsked_ = false;
+  if (copyFlagged_) {
+    d_.sampler.setFlashBusy(false);
+    copyFlagged_ = false;
+  }
+  const bool ok = status == Status::Ok;
+  out_.runCopied(lastSeq_, copyRun_, ok, ok ? nullptr : copyWhy(status));
+  // "A save that returns Status::Full: hold with why = flash_full, and
+  // retry the save after each run_copied" (run-storage.md, item 8). The
+  // save deletes the copied run for its room; when it goes through, the
+  // robot unholds by itself (saveDone).
+  if (ok && state_ == State::Held && storing_ && saveFailed_ &&
+      holdWhy_ != nullptr && strcmp(holdWhy_, kWhyFlashFull) == 0) {
+    saveFailed_ = false;
+    unholdAfterSave_ = true;
+    wantSave(SaveKind::Progress);
+  }
 }
 
 // The run header (run-storage.md, "The run file": Info), as key=value
@@ -2565,7 +2799,11 @@ void Machine::saveService(int64_t now) {
   // written: the Sampler pauses its checks for that time and marks the gap
   // (design, "No flash access while the motor turns", item 4).
   const bool enabled = d_.stepper.enabled();
-  d_.storage.setSave(saveKind_ == SaveKind::End, !enabled);
+  // The file is finished when the run is complete, and when a Manual
+  // session stops: nothing resumes a session, so the laptop may copy it.
+  saveEnds_ = saveKind_ == SaveKind::End ||
+              (saveKind_ == SaveKind::Last && mode_ == UnitMode::Manual);
+  d_.storage.setSave(saveEnds_, !enabled);
   d_.sampler.setFlashBusy(enabled);
   saveFlagged_ = enabled;
   saveT0_ = now;
@@ -2587,8 +2825,8 @@ void Machine::saveDone(Status status) {
   const SaveKind kind = saveKind_;
   save_ = SaveStep::None;
   stageSpent_ = false;  // a save empties the stage buffer, or will again
-  out_.save(lastSeq_, d_.storage.draft().runId, ok, saveWhy(status),
-            kind == SaveKind::End, sinceSaveAskedMs());
+  out_.save(lastSeq_, d_.storage.draft().runId, ok, saveWhy(status), saveEnds_,
+            sinceSaveAskedMs());
   saveFailed_ = !ok;
   if (ok) {
     savedCrc_ = draftCrc_;
@@ -2606,6 +2844,15 @@ void Machine::saveDone(Status status) {
     storing_ = false;
     unsaved_ = !ok;
     saveFailed_ = false;
+    return;
+  }
+  const bool unhold = unholdAfterSave_ && ok && state_ == State::Held;
+  unholdAfterSave_ = false;
+  if (unhold) {
+    // The save that held the run has gone through now that the laptop has
+    // copied a run: "It issues Unhold by itself when the condition clears"
+    // (design, "Commands").
+    command(Command::Unhold, 0, false);
     return;
   }
   if (ok) {
@@ -2667,6 +2914,12 @@ void Machine::handleCommand(const Message& m) {
       break;
     case Op::RunResume:
       cmdRunResume(m);
+      break;
+    case Op::RunRead:
+      cmdRunRead(m);
+      break;
+    case Op::RunCopied:
+      cmdRunCopied(m);
       break;
     default:
       cmdManual(m);

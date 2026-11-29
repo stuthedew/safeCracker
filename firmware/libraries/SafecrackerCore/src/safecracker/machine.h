@@ -237,6 +237,24 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   void cmdRuns(const Message& m);
   void cmdStorageFormat(const Message& m);
   void cmdRunResume(const Message& m);
+  // The laptop's copy of a run (design, "Copying a run as built").
+  enum class ReadStep : uint8_t {
+    None,
+    Asked,    // the Storage task reads a part of the file
+    Sending,  // its lines go out as the link has room
+    Closing,  // the closing `run_read` line is owed
+  };
+  bool copyAtStandstill() const;
+  bool copyBusy() const { return read_ != ReadStep::None || copyAsked_; }
+  const char* runCopyRefusal() const;
+  void cmdRunRead(const Message& m);
+  void cmdRunCopied(const Message& m);
+  void askRead();
+  void readDone(Status status);
+  void readService();
+  void listService();
+  void closeRead(const char* why);
+  void copyDone(Status status);
   bool storageAtRest() const;
   void reportStorage();
   void storageService();
@@ -446,6 +464,26 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   bool listSending_ = false;  // its result is being sent
   bool listOk_ = false;
   size_t listNext_ = 0;  // the next run of the list to send
+
+  // The answer to `run_read`: read part by part by the Storage task and
+  // sent in portions.
+  ReadStep read_ = ReadStep::None;
+  uint32_t readRun_ = 0;
+  uint32_t readFrom_ = 0;          // the first byte asked for
+  uint32_t readNext_ = 0;          // the next byte to send
+  uint32_t readEnd_ = 0;           // one past the last byte asked for
+  uint32_t readBytes_ = 0;         // the file's size, once a part was read
+  size_t readGot_ = 0;             // bytes of the part in hand
+  size_t readSent_ = 0;            // of which sent
+  const char* readWhy_ = nullptr;  // what ended the read early, or nullptr
+  // A ReadRun or MarkCopied job is in course. `copyFlagged_`: with the
+  // driver enabled, so the Sampler was told of the flash access.
+  bool copyJob_ = false;
+  bool copyFlagged_ = false;
+  bool copyAsked_ = false;  // `run_copied` waits for its job
+  uint32_t copyRun_ = 0;
+  bool unholdAfterSave_ = false;  // the save a copy made room for is tried
+  bool saveEnds_ = false;         // the save in course finishes the run's file
 
   // Saving the run (docs/firmware/run-storage.md).
   bool storing_ = false;    // a run's file is open and the run is in course

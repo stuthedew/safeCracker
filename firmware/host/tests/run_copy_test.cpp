@@ -1,0 +1,325 @@
+// The laptop's copy of a run, through the state machine on the simulator
+// (docs/firmware/run-storage.md, "Full flash"; design, "Copying a run as
+// built"): `run_read` sends a run file's bytes, `run_copied` marks the run
+// once the laptop's size and CRC-32 match, and a run held by a full flash
+// goes on by itself after that.
+#include <gtest/gtest.h>
+#include <stdint.h>
+
+#include <string>
+#include <vector>
+
+#include "run_rig.h"
+#include "safecracker/crc32.h"
+#include "safecracker/run_store.h"
+
+using safecracker::State;
+using test::kRun1;
+using test::quietSamples;
+using test::Rig;
+using test::stored;
+using test::toRunIdle;
+using test::wheelPack;
+
+namespace {
+
+// Base 64 text back into bytes (RFC 4648, section 4). False for text that
+// is not base 64 with padding.
+bool decoded(const std::string& text, std::vector<uint8_t>& out) {
+  static const std::string alphabet =
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  if (text.size() % 4 != 0) return false;
+  for (size_t i = 0; i < text.size(); i += 4) {
+    uint32_t group = 0;
+    int pad = 0;
+    for (size_t k = 0; k < 4; ++k) {
+      const char c = text[i + k];
+      const size_t v = alphabet.find(c);
+      if (c == '=' && i + 4 == text.size() && k >= 2) {
+        ++pad;
+        group <<= 6;
+      } else if (v == std::string::npos || pad > 0) {
+        return false;
+      } else {
+        group = (group << 6) | static_cast<uint32_t>(v);
+      }
+    }
+    out.push_back(static_cast<uint8_t>(group >> 16));
+    if (pad < 2) out.push_back(static_cast<uint8_t>(group >> 8));
+    if (pad < 1) out.push_back(static_cast<uint8_t>(group));
+  }
+  return true;
+}
+
+// What one `run_read` brought: the bytes of its `run_data` lines, checked
+// to follow one another from `at`, and its closing line.
+struct Read {
+  bool accepted = false;
+  std::vector<uint8_t> bytes;
+  bool closed = false;
+  bool ok = false;
+  std::string why;
+  uint32_t n = 0;
+  uint32_t fileBytes = 0;
+};
+
+Read readRun(Rig& r, uint32_t run, uint32_t at, uint32_t len,
+             int maxMs = 20000) {
+  Read out;
+  const size_t first = r.w().capture.lines.size();
+  out.accepted = r.cmd("\"op\":\"run_read\",\"run\":" + std::to_string(run) +
+                       ",\"at\":" + std::to_string(at) +
+                       ",\"len\":" + std::to_string(len));
+  if (!out.accepted) return out;
+  size_t seen = first;
+  uint32_t next = at;
+  JsonDocument d;
+  for (int ms = 0; ms < maxMs && !out.closed; ++ms) {
+    if (ms % 125 == 0) r.w().send("{\"t\":\"ping\",\"n\":1}");
+    r.w().step();
+    for (; seen < r.w().capture.lines.size(); ++seen) {
+      const std::string& line = r.w().capture.lines[seen];
+      EXPECT_LE(line.size(), safecracker::kMaxLine);
+      if (deserializeJson(d, line) != DeserializationError::Ok) continue;
+      if (d["t"] == "run_data") {
+        EXPECT_EQ(d["run"].as<uint32_t>(), run);
+        EXPECT_EQ(d["at"].as<uint32_t>(), next);
+        const size_t before = out.bytes.size();
+        EXPECT_TRUE(decoded(d["b64"].as<std::string>(), out.bytes));
+        EXPECT_LE(out.bytes.size() - before, safecracker::kRunDataBytes);
+        next = at + static_cast<uint32_t>(out.bytes.size());
+      } else if (d["t"] == "evt" && d["code"] == "run_read") {
+        out.closed = true;
+        out.ok = d["ok"].as<bool>();
+        out.why = d["why"] | "";
+        out.n = d["n"].as<uint32_t>();
+        out.fileBytes = d["bytes"].as<uint32_t>();
+        EXPECT_EQ(d["run"].as<uint32_t>(), run);
+        EXPECT_EQ(d["at"].as<uint32_t>(), at);
+      }
+    }
+  }
+  return out;
+}
+
+// Sends `run_copied` and returns the `run_copied` event's `why`, "" for
+// `ok` true, or "?" when no event came.
+std::string markCopied(Rig& r, uint32_t run, uint32_t bytes, uint32_t crc) {
+  if (!r.cmd("\"op\":\"run_copied\",\"run\":" + std::to_string(run) +
+             ",\"bytes\":" + std::to_string(bytes) +
+             ",\"crc\":" + std::to_string(crc))) {
+    return "refused:" + r.lastWhy;
+  }
+  if (!r.runUntilEvent("run_copied", 5000)) return "?";
+  JsonDocument d;
+  if (!r.last("evt", "run_copied", d)) return "?";
+  EXPECT_EQ(d["run"].as<uint32_t>(), run);
+  return d["ok"].as<bool>() ? "" : (d["why"] | "?");
+}
+
+// A Manual session of a minute, stopped: run 1, whose file is finished.
+void manualSession(Rig& r) {
+  quietSamples(r);
+  r.toManualExecute();
+  r.keepAlive(60000);
+  ASSERT_TRUE(r.cmd("\"op\":\"stop\""));
+  ASSERT_TRUE(r.w().runUntil(State::Stopped, 1000));
+  r.w().runMs(200);
+}
+
+const std::vector<uint8_t>& file(Rig& r, const char* path) {
+  static const std::vector<uint8_t> none;
+  const auto it = r.w().fs.files.find(path);
+  if (it == r.w().fs.files.end()) {
+    ADD_FAILURE() << "no file " << path;
+    return none;
+  }
+  return it->second;
+}
+
+}  // namespace
+
+TEST(RunCopy, AWholeRunComesBackByteForByte) {
+  Rig r;
+  manualSession(r);
+  const std::vector<uint8_t> want = file(r, kRun1);
+  ASSERT_GT(want.size(), safecracker::kRunReadBytes + 1000);  // two parts
+  const Read got = readRun(r, 1, 0, UINT32_MAX);
+  ASSERT_TRUE(got.accepted) << r.lastWhy;
+  ASSERT_TRUE(got.closed);
+  EXPECT_TRUE(got.ok) << got.why;
+  EXPECT_EQ(got.bytes, want);
+  EXPECT_EQ(got.n, want.size());
+  EXPECT_EQ(got.fileBytes, want.size());
+  // The file's bytes are not stored in the ring as lines.
+  EXPECT_EQ(r.m().state(), State::Stopped);
+}
+
+TEST(RunCopy, APartIsReadFromAnyByte) {
+  Rig r;
+  manualSession(r);
+  const std::vector<uint8_t> want = file(r, kRun1);
+  const uint32_t size = static_cast<uint32_t>(want.size());
+  ASSERT_GT(size, 9000u);
+  // A part that starts and ends inside lines and crosses two reads.
+  Read got = readRun(r, 1, 8000, 500);
+  ASSERT_TRUE(got.closed);
+  EXPECT_TRUE(got.ok);
+  EXPECT_EQ(got.bytes,
+            std::vector<uint8_t>(want.begin() + 8000, want.begin() + 8500));
+  EXPECT_EQ(got.fileBytes, size);
+  // The last bytes, with more asked for than the file has.
+  got = readRun(r, 1, size - 10, 1000);
+  ASSERT_TRUE(got.closed);
+  EXPECT_TRUE(got.ok);
+  EXPECT_EQ(got.bytes, std::vector<uint8_t>(want.end() - 10, want.end()));
+  // At the end and past it: no byte, and the size.
+  got = readRun(r, 1, size, 100);
+  ASSERT_TRUE(got.closed);
+  EXPECT_TRUE(got.ok);
+  EXPECT_EQ(got.n, 0u);
+  EXPECT_EQ(got.fileBytes, size);
+  got = readRun(r, 1, 100, 0);  // no byte asked for
+  ASSERT_TRUE(got.closed);
+  EXPECT_TRUE(got.ok);
+  EXPECT_EQ(got.n, 0u);
+}
+
+TEST(RunCopy, ARunIsMarkedOnlyWhenSizeAndCrcMatch) {
+  Rig r;
+  manualSession(r);
+  const std::vector<uint8_t> want = file(r, kRun1);
+  const uint32_t size = static_cast<uint32_t>(want.size());
+  const uint32_t crc = safecracker::crc32(want.data(), want.size());
+  EXPECT_EQ(markCopied(r, 1, size, crc ^ 1U), "copy_mismatch");
+  EXPECT_EQ(markCopied(r, 1, size - 1, crc), "copy_mismatch");
+  EXPECT_EQ(markCopied(r, 7, size, crc), "not_found");
+  EXPECT_EQ(r.w().fs.files.count(kRun1), 1u);
+  EXPECT_EQ(markCopied(r, 1, size, crc), "");
+  EXPECT_EQ(r.w().fs.files.count(kRun1), 0u);
+  EXPECT_EQ(r.w().fs.files.count("/run_00000001.cpy"), 1u);
+  // The list says so, and the copied run can still be read.
+  ASSERT_TRUE(r.cmd("\"op\":\"runs\""));
+  ASSERT_TRUE(r.runUntilEvent("runs", 1000));
+  JsonDocument d;
+  ASSERT_TRUE(r.last("evt", "run", d));
+  EXPECT_EQ(d["run"], 1);
+  EXPECT_EQ(d["copied"], true);
+  const Read again = readRun(r, 1, 0, UINT32_MAX);
+  ASSERT_TRUE(again.closed);
+  EXPECT_EQ(again.bytes, want);
+  // Marked once: the uncopied name is gone.
+  EXPECT_EQ(markCopied(r, 1, size, crc), "not_found");
+}
+
+TEST(RunCopy, IsRefusedWhereFlashMayNotBeRead) {
+  Rig r(wheelPack());
+  quietSamples(r);
+  toRunIdle(r);
+  // Fields missing or out of range.
+  EXPECT_FALSE(r.cmd("\"op\":\"run_read\",\"run\":1,\"at\":0"));
+  EXPECT_EQ(r.lastWhy, "bad_command");
+  EXPECT_FALSE(r.cmd("\"op\":\"run_read\",\"run\":1,\"at\":-1,\"len\":5"));
+  EXPECT_FALSE(r.cmd("\"op\":\"run_copied\",\"run\":1,\"bytes\":5"));
+  // A run that does not exist is answered by the closing line.
+  Read got = readRun(r, 9, 0, 100);
+  ASSERT_TRUE(got.closed);
+  EXPECT_FALSE(got.ok);
+  EXPECT_EQ(got.why, "not_found");
+  // While a read is in course: a second one, the list and Start wait.
+  ASSERT_TRUE(r.cmd("\"op\":\"run_read\",\"run\":1,\"at\":0,\"len\":100000"));
+  EXPECT_FALSE(r.cmd("\"op\":\"run_read\",\"run\":1,\"at\":0,\"len\":10"));
+  EXPECT_EQ(r.lastWhy, "busy");
+  EXPECT_FALSE(r.cmd("\"op\":\"runs\""));
+  EXPECT_EQ(r.lastWhy, "busy");
+  EXPECT_FALSE(r.cmd("\"op\":\"start\""));
+  EXPECT_EQ(r.lastWhy, "busy");
+  ASSERT_TRUE(r.runUntilEvent("run_read", 20000));
+  // In Execute the motor may turn: refused.
+  ASSERT_TRUE(r.cmd("\"op\":\"start\"")) << r.lastWhy;
+  ASSERT_TRUE(r.w().runUntil(State::Execute, 3000));
+  EXPECT_FALSE(r.cmd("\"op\":\"run_read\",\"run\":1,\"at\":0,\"len\":10"));
+  EXPECT_EQ(r.lastWhy, "wrong_state");
+  EXPECT_FALSE(r.cmd("\"op\":\"run_copied\",\"run\":1,\"bytes\":1,\"crc\":1"));
+  EXPECT_EQ(r.lastWhy, "wrong_state");
+  // Stopped with the run in progress: its file is still open for a resume.
+  ASSERT_TRUE(r.cmd("\"op\":\"stop\""));
+  ASSERT_TRUE(r.w().runUntil(State::Stopped, 3000));
+  r.w().runMs(200);
+  got = readRun(r, 2, 0, 100);
+  ASSERT_TRUE(got.closed);
+  EXPECT_FALSE(got.ok);
+  EXPECT_EQ(got.why, "run_open");
+  EXPECT_EQ(markCopied(r, 2, 1, 1), "run_open");
+  // Without a file system nothing is read.
+  Rig bare;
+  bare.w().storage.setFileSystemState(safecracker::FileSystemState::Failed);
+  bare.toIdle();
+  EXPECT_FALSE(bare.cmd("\"op\":\"run_read\",\"run\":1,\"at\":0,\"len\":10"));
+  EXPECT_EQ(bare.lastWhy, "no_storage");
+}
+
+TEST(RunCopy, AHelloEndsARead) {
+  Rig r;
+  manualSession(r);
+  ASSERT_TRUE(r.cmd("\"op\":\"run_read\",\"run\":1,\"at\":0,\"len\":100000"));
+  r.w().runMs(3);
+  const int closings = r.count("evt", "run_read");
+  r.w().send("{\"t\":\"hello\",\"proto\":1}");
+  r.w().runMs(2000);
+  EXPECT_EQ(r.count("evt", "run_read"), closings);  // nobody waits for it
+  const Read got = readRun(r, 1, 0, 10);  // and the next read is taken
+  ASSERT_TRUE(got.accepted) << r.lastWhy;
+  ASSERT_TRUE(got.closed);
+  EXPECT_EQ(got.n, 10u);
+}
+
+// A run outgrows its room, and flash holds one older run that the laptop
+// has not copied. The robot holds with `flash_full`; the laptop copies the
+// old run in Held; the save then deletes it, goes through, and the robot
+// unholds by itself.
+TEST(RunCopy, AFullFlashHoldEndsOnceARunIsCopied) {
+  Rig r(wheelPack());
+  quietSamples(r);
+  // An old run of 100 kB, there before this start: run 1.
+  std::vector<uint8_t> old(100000);
+  for (size_t i = 0; i < old.size(); ++i) {
+    old[i] = static_cast<uint8_t>(i * 7 + i / 251);
+  }
+  r.w().fs.files[kRun1] = old;
+  toRunIdle(r);  // its Manual session is run 2
+  ASSERT_TRUE(r.cmd("\"op\":\"trial\",\"n\":[35,80,53]"));
+  ASSERT_TRUE(r.cmd("\"op\":\"start\"")) << r.lastWhy;
+  ASSERT_TRUE(r.w().runUntil(State::Execute, 3000));
+  ASSERT_TRUE(r.runUntilEvent("trial", 200000));
+  ASSERT_TRUE(r.runUntilEvent("save", 100));
+  // Flash is full from here on.
+  size_t used = 0;
+  for (const auto& [name, bytes] : r.w().fs.files) used += bytes.size();
+  r.w().fs.capacity = used;
+  ASSERT_TRUE(r.runUntilEvent("save", 200000));
+  JsonDocument d;
+  ASSERT_TRUE(r.last("evt", "save", d));
+  EXPECT_EQ(d["why"], "flash_full");
+  ASSERT_TRUE(r.w().runUntil(State::Held, 1000));
+  // The laptop copies the old run while the robot is held.
+  const Read got = readRun(r, 1, 0, UINT32_MAX);
+  ASSERT_TRUE(got.accepted) << r.lastWhy;
+  ASSERT_TRUE(got.closed);
+  EXPECT_TRUE(got.ok) << got.why;
+  ASSERT_EQ(got.bytes, old);
+  EXPECT_EQ(r.m().state(), State::Held);
+  EXPECT_EQ(r.count("evt", "fault"), 0);
+  EXPECT_EQ(markCopied(r, 1, static_cast<uint32_t>(got.bytes.size()),
+                       safecracker::crc32(got.bytes.data(), got.bytes.size())),
+            "");
+  // The save is tried again by itself, deletes the copied run, and the run
+  // goes on with no Unhold from the host.
+  ASSERT_TRUE(r.runUntilEvent("save", 2000));
+  ASSERT_TRUE(r.last("evt", "save", d));
+  EXPECT_EQ(d["ok"], true);
+  EXPECT_EQ(r.w().fs.files.count("/run_00000001.cpy"), 0u);
+  ASSERT_TRUE(r.w().runUntil(State::Execute, 3000));
+  EXPECT_EQ(r.count("evt", "fault"), 0);
+  ASSERT_TRUE(r.w().runUntil(State::Complete, 400000));
+}

@@ -159,6 +159,13 @@ constexpr uint32_t kLfsBlockBytes = 4096;
 constexpr uint32_t kFlashMarginBytes = 6 * kLfsBlockBytes;
 // The most run files listed or considered at once.
 constexpr size_t kMaxRuns = 128;
+// The bytes of a run's file that one protocol line carries (`run_data`):
+// the most that fits a line of kMaxLine characters as base 64, in whole
+// groups of three. MAVLink's log download carries 90 bytes a message
+// (common.xml, LOG_DATA, "uint8_t[90]").
+constexpr size_t kRunDataBytes = 144;
+// The bytes readRun() reads at once: 56 lines' worth.
+constexpr size_t kRunReadBytes = 56 * kRunDataBytes;
 
 struct RunEntry {
   uint32_t runId;
@@ -214,6 +221,14 @@ class RunStore {
   // `atLeast` (the checkpoint's run). The robot has no clock, so runs are
   // numbered, as PX4 numbers its log sessions without one (sess001).
   uint32_t nextRunId(uint32_t atLeast);
+  // A part of a run's file, for the laptop's copy: up to kRunReadBytes
+  // from byte `at`, into readData(). `got` is 0 at or past the end of the
+  // file, and `fileBytes` is the file's size. A copied run is read as an
+  // uncopied one is. Status::Refused while the motor turns and for the open
+  // run, which the robot still writes; Status::NotReady when flash holds
+  // no file of that run.
+  Status readRun(uint32_t runId, uint32_t at, size_t& got, uint32_t& fileBytes);
+  const uint8_t* readData() const { return readBuf_; }
   // The size and CRC-32 of a run's file, read at standstill.
   Status fileCrc(uint32_t runId, uint32_t& bytes, uint32_t& crc);
   // The laptop has copied the run whole: renames the file to its copied
@@ -295,6 +310,7 @@ class RunStore {
   // The directory listing, off the stack (5 KB).
   FileSystem::Entry entries_[kMaxRuns] = {};
   RunEntry runs_[kMaxRuns] = {};
+  uint8_t readBuf_[kRunReadBytes] = {};  // readRun()
 };
 
 // ---- The save rule

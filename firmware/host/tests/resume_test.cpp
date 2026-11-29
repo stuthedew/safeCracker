@@ -197,10 +197,19 @@ TEST(RunResume, ADialThatMovedIsRefusedUntilItsPositionIsSet) {
   ASSERT_TRUE(a.w().stepper.isRunning());
   auto b = powerCycled(a);
   ASSERT_EQ(b->m().state(), State::Stopped);
+  // `hello` carries the count of the robot's starts, so the host can tell
+  // this restart from a reconnect.
+  JsonDocument d;
+  a.w().send("{\"t\":\"hello\",\"proto\":1}");
+  ASSERT_TRUE(a.last("hello", nullptr, d));
+  const uint32_t before = d["boot_n"].as<uint32_t>();
+  EXPECT_GE(before, 1u);
+  b->w().send("{\"t\":\"hello\",\"proto\":1}");
+  ASSERT_TRUE(b->last("hello", nullptr, d));
+  EXPECT_EQ(d["boot_n"].as<uint32_t>(), before + 1);
 
   ASSERT_TRUE(b->cmd("\"op\":\"run_resume\"")) << b->lastWhy;
   ASSERT_TRUE(b->runUntilEvent("run_resume", 2000));
-  JsonDocument d;
   ASSERT_TRUE(b->last("evt", "run_resume", d));
   EXPECT_FALSE(d["ok"].as<bool>());
   EXPECT_EQ(d["why"], "dial_moved");
@@ -212,9 +221,13 @@ TEST(RunResume, ADialThatMovedIsRefusedUntilItsPositionIsSet) {
   // A Manual session jogs or sets the dial position. It leaves the run in
   // progress and makes no file of its own.
   const size_t files = b->w().fs.files.size();
+  const int saves = b->count("evt", "save");
   setDialPosition(*b);
   EXPECT_EQ(b->w().fs.files.size(), files);
   EXPECT_EQ(b->count("evt", "run_file"), 0);
+  // And it sends no `save`: the dashboard takes a `save` with the run's
+  // number and "end":true as the end of the run.
+  EXPECT_EQ(b->count("evt", "save"), saves);
   EXPECT_EQ(stored(*b).status, RunStatus::InProgress);
   EXPECT_EQ(stored(*b).runId, 2u);
 
@@ -245,6 +258,18 @@ TEST(RunResume, ARingLostInThePowerCutLeavesAGapAndTheRunGoesOn) {
   ASSERT_TRUE(b->last("evt", "run_resume", d));
   ASSERT_TRUE(d["ok"].as<bool>()) << d["why"].as<const char*>();
   EXPECT_TRUE(d["gap"].as<bool>());
+  // The loss is reported once. A second resume of the same run, after
+  // saves into the new ring, has no gap.
+  ASSERT_TRUE(b->w().runUntil(State::Execute, 3000));
+  b->w().runMs(4000);
+  ASSERT_TRUE(b->cmd("\"op\":\"stop\""));
+  ASSERT_TRUE(b->w().runUntil(State::Stopped, 5000));
+  b->w().capture.lines.clear();
+  ASSERT_TRUE(b->cmd("\"op\":\"run_resume\"")) << b->lastWhy;
+  ASSERT_TRUE(b->runUntilEvent("run_resume", 2000));
+  ASSERT_TRUE(b->last("evt", "run_resume", d));
+  ASSERT_TRUE(d["ok"].as<bool>()) << d["why"].as<const char*>();
+  EXPECT_FALSE(d["gap"].as<bool>());
   ASSERT_TRUE(b->w().runUntil(State::Complete, 600000));
   EXPECT_EQ(trials(*b).size(), 2u);
   const ParsedRun f = fileOf(*b, kRun2);
