@@ -61,14 +61,22 @@ class Sampler {
   // While flash is busy the sensor tasks are suspended: the missed-sample
   // checks pause and the next sample is marked as following a gap.
   void setFlashBusy(bool busy);
+  // Whether the samples are stored. Off: a sample is checked against the
+  // limits, paired with its angle and returned by service() as before, it
+  // carries kFlagNotStored, and it does not go to the log. The state
+  // machine switches it (Machine::samplesInUse). On until it is switched.
+  void setStoring(bool storing) { storing_.store(storing); }
+  // Samples not stored since start-up.
+  uint32_t notStored() const { return notStored_.load(); }
 
   // Encoder task. `st` is the status of the read.
   void onEncoder(int64_t tUs, Status st, uint16_t counts);
   // Load cell task. `late` marks a timestamp that was taken late.
   void onLoadCell(int64_t tUs, Status st, int32_t raw, bool late);
   // Load cell task, after onLoadCell(): pairs the waiting sample with a dial
-  // angle once the encoder sample after it exists, writes it to the log and
-  // returns it. Returns false while nothing is ready.
+  // angle once the encoder sample after it exists, writes it to the log
+  // unless it is marked as not stored, and returns it. Returns false while
+  // nothing is ready.
   bool service(Sample& out);
 
   int32_t angleMdeg() const { return angleMdeg_.load(); }
@@ -92,6 +100,7 @@ class Sampler {
   static constexpr int kRing = 16;
 
   void raise(Fault f);
+  void store(const Sample& s, bool faultOnFailure);
   bool interpolate(int64_t tUs, int32_t& mdeg) const;
   int32_t unwrap(uint16_t counts);
 
@@ -133,6 +142,8 @@ class Sampler {
   std::atomic<bool> configured_{false};
   std::atomic<bool> reversal_{false};
   std::atomic<bool> flashBusy_{false};
+  std::atomic<bool> storing_{true};
+  std::atomic<uint32_t> notStored_{0};
   std::atomic<bool> gap_{false};
 };
 

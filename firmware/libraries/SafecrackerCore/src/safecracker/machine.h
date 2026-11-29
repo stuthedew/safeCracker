@@ -335,6 +335,7 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   void procFinishReading();
   void procEnd(const ProcStep& st);
   void tickSupervision(int64_t now);
+  bool samplesInUse() const;
   void releaseLog();
   void tickControlledStop(bool disable);
   void tickUnholding();

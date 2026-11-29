@@ -173,21 +173,39 @@ void Sampler::onLoadCell(int64_t tUs, Status st, int32_t raw, bool late) {
   if (reversal_.load()) {
     flags |= kFlagNotForFit;
   }
+  // Whether a sample is stored is settled when it is taken, so a sample
+  // taken in a state that uses the samples is stored even if the state has
+  // ended before its angle is known. A data logger with a condition on its
+  // table works the same way: "If the TrigVar is 0, a new record will not
+  // be saved to the datatable" (Campbell Scientific, CRBasic, DataTable).
+  if (!storing_.load()) {
+    flags |= kFlagNotStored;
+  }
   if (pending_) {
     // The previous sample never got its angle: keep it, marked.
     pendingSample_.flags |= kFlagUnpaired;
     pendingSample_.angleMdeg = angleMdeg_.load();
-    if (log_.append(pendingSample_) != Status::Ok && active) {
-      raise(Fault::SampleLog);
-    }
+    store(pendingSample_, active);
   }
   pendingSample_ = {
       seq_.fetch_add(1), tUs, stepper_.pulsePosition(), 0, raw, flags};
   pending_ = true;
 }
 
+// Appends a sample to the log unless it is marked as not stored.
+void Sampler::store(const Sample& s, bool faultOnFailure) {
+  if ((s.flags & kFlagNotStored) != 0) {
+    notStored_.fetch_add(1);
+    return;
+  }
+  if (log_.append(s) != Status::Ok && faultOnFailure) {
+    raise(Fault::SampleLog);  // F9 no longer holds
+  }
+}
+
 void Sampler::continueFrom(uint32_t seq) {
-  // Only before the first sample: the numbers of a run have no gap.
+  // Only before the first sample: a number is never given twice between
+  // two start-ups.
   SAFECRACKER_ASSERT(!pending_ && seq_.load() == 0);
   seq_.store(seq);
 }
@@ -238,9 +256,7 @@ bool Sampler::service(Sample& out) {
   pendingSample_.angleMdeg = mdeg;
   pending_ = false;
   out = pendingSample_;
-  if (log_.append(out) != Status::Ok && stepper_.enabled()) {
-    raise(Fault::SampleLog);  // F9 no longer holds
-  }
+  store(out, stepper_.enabled());
   return true;
 }
 
