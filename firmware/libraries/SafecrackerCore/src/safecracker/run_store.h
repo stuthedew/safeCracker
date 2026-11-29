@@ -87,6 +87,11 @@ enum class ChunkType : uint8_t {
   Records = 3,  // ring records: samples and protocol lines
   Gap = 4,      // ring records that could not be copied
   Samples = 5,  // consecutive samples, compressed (encodeSampleBlock)
+  // Samples from the fault window (hal.h, FaultWindow), coded as a Samples
+  // chunk with 0 as its first record number: they were never ring records.
+  // Each carries flag 32 (kFlagNotStored), and their sequence numbers lie
+  // between those of the ring records around them.
+  Window = 6,
 };
 
 // Why records are missing, in a Gap chunk.
@@ -245,6 +250,10 @@ class RunStore {
   // and the sum leaves the rest out.
   Status copiedBytes(uint32_t keepRunId, uint64_t& bytes);
 
+  // The fault window. When it is frozen, the next commit() puts its
+  // samples into the file and then releases it.
+  void setFaultWindow(FaultWindow* window) { window_ = window; }
+
   // The encoder's counts per turn, which lets the angle be coded in counts
   // (encodeSampleBlock). 0, the default, codes it in 0.001 degrees.
   void setAngleCountsPerRev(uint16_t cpr) { angleCpr_ = cpr; }
@@ -280,6 +289,7 @@ class RunStore {
   Status writeText(ChunkType t, const char* text, size_t len);
   Status findFileEnd(const char* path, uint32_t size);
   Status writeStaged();
+  Status stageWindow();
 
   Deps d_;
   uint8_t* stage_;
@@ -304,6 +314,9 @@ class RunStore {
   uint32_t blockFirst_ = 0;
   size_t blockCount_ = 0;
   uint16_t angleCpr_ = 0;
+  FaultWindow* window_ = nullptr;
+  uint32_t windowNext_ = 0;    // next window sample to stage
+  bool windowStaged_ = false;  // every window sample is staged
   uint8_t coded_[kChunkPayloadMax] = {};
   SampleCodecWork work_ = {};
   uint8_t scratch_[2 * kChunkMax] = {};  // text chunks, the file's tail

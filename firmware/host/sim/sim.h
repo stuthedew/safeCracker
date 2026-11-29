@@ -21,6 +21,7 @@
 #include "lock_model.h"
 #include "mem_fs.h"
 #include "safecracker/devices/sample_ring.h"
+#include "safecracker/devices/sample_window.h"
 #include "safecracker/devices/tmc2209.h"
 
 namespace sim {
@@ -569,10 +570,14 @@ class World {
       dialOffsetDeg = before->angle.dialDeg;  // the step count starts at 0
       if (ringKept) {
         memcpy(logBuf_, before->logBuf_, sizeof(logBuf_));
+        memcpy(windowBuf_.data(), before->windowBuf_.data(), windowBuf_.size());
       }
     }
     safecracker::RecoveryReport report{};
     (void)log.open(report);  // a blank store: the ring is formatted
+    (void)window.open();
+    machine.setFaultWindow(&window);
+    runStore.setFaultWindow(&window);
     storage.attach(runStore, checkpoints);
     storage.setFileSystemState(safecracker::FileSystemState::Ready);
     if (p.wheelPack) wheelPack.emplace(*p.wheelPack);
@@ -702,17 +707,23 @@ class World {
   double dialOffsetDeg = 0;
 
  private:
-  // 8,190 slots, the ring of the robot's 256 KB FRAM chip
-  // (docs/firmware/sample-log.md, "Ring length").
-  static constexpr uint32_t kLogBytes = 262144;
+  // The robot's 256 KB FRAM chip: the ring's part, 5,038 slots, and the
+  // fault window's part (sample_window.h, kFramRingBytes).
+  static constexpr uint32_t kLogBytes = safecracker::kFramRingBytes;
   std::mt19937 rng_;
   uint8_t logBuf_[kLogBytes] = {};
+  std::vector<uint8_t> windowBuf_ =
+      std::vector<uint8_t>(safecracker::kFramWindowBytes);
+  safecracker::MemoryStore windowStore_{windowBuf_.data(),
+                                        safecracker::kFramWindowBytes};
   // The run store's stage buffer, at the robot's size (kStageBytes in
   // target_run_store.h).
   std::vector<uint8_t> stage_ = std::vector<uint8_t>(size_t{256} * 1024);
 
  public:
   SimLog log;
+  // The fault window, on the FRAM chip beside the ring.
+  safecracker::SampleWindow window{windowStore_, logLock, true};
   // Run storage: the flash file system in memory, the checkpoint copies as
   // two of its files, the run files, and the Storage task's logic. step()
   // runs the job that waits, as the robot's Storage task does; `storageRuns`

@@ -68,6 +68,13 @@ class Sampler {
   void setStoring(bool storing) { storing_.store(storing); }
   // Samples not stored since start-up.
   uint32_t notStored() const { return notStored_.load(); }
+  // Where the samples that are not stored are kept for a fault (FaultWindow
+  // in hal.h). Without one they are only sent. Call before the sensor tasks
+  // start.
+  void setFaultWindow(FaultWindow* window) { window_ = window; }
+  // A fault: the fault window keeps what it holds until its samples are in
+  // the run's file. Any task.
+  void freezeWindow();
 
   // Encoder task. `st` is the status of the read.
   void onEncoder(int64_t tUs, Status st, uint16_t counts);
@@ -108,6 +115,7 @@ class Sampler {
   AngleSensor& angle_;
   SampleLog& log_;
   Lockable& lock_;
+  FaultWindow* window_ = nullptr;
   FaultSink* sink_ = nullptr;
   SamplerLimits lim_{};
 

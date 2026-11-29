@@ -189,6 +189,14 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   // What measures the robot's own running for the health record. Without
   // one the record leaves those items out. Call it before begin().
   void setSystemMonitor(SystemMonitor* monitor) { monitor_ = monitor; }
+  // The fault window (hal.h), given to the Sampler too; the run store gets
+  // it from RunStore::setFaultWindow(). The sample count goes on above its
+  // samples after a restart. Call it before begin() and before the sensor
+  // tasks start.
+  void setFaultWindow(FaultWindow* window) {
+    window_ = window;
+    d_.sampler.setFaultWindow(window);
+  }
 
   // Every sample the Sampler finishes, in order.
   void onSample(const Sample& s);
@@ -443,6 +451,7 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
 
   // Health record
   SystemMonitor* monitor_ = nullptr;
+  FaultWindow* window_ = nullptr;
   bool healthRunning_ = false;     // a run is in course: records are written
   HealthRecord health_{};          // counted since the last record
   int64_t healthT0_ = 0;           // when the counting began

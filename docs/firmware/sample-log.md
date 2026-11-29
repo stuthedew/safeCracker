@@ -10,7 +10,7 @@ This note belongs to the Sample log work package (`firmware/README.md`, "Working
 - Each slot carries a record number that counts up from 1 and never repeats. At start-up the firmware reads every slot and takes the highest number whose CRC matches as the newest record. It clears an incomplete record above the newest complete one, so a torn record is never returned.
 - The saved mark (the last record copied to flash) is stored twice, written in turn, so a cut during its write leaves the other copy.
 - The ring never overwrites an unsaved record. It refuses with `Status::Full`.
-- **One consequence for the design numbers:** 32-byte slots hold the whole `Sample` of `hal.h`, so the 256 KB chip holds about 102 s of samples, not the 6.8 minutes that the controller document worked out for 8-byte records. The 60 s black box still fits. See "Ring length" below.
+- **One consequence for the design numbers:** 32-byte slots hold the whole `Sample` of `hal.h`, so the 256 KB chip held about 102 s of samples, not the 6.8 minutes that the controller document worked out for 8-byte records. Since 29 Nov the chip also holds the fault window, and the ring 63 s. See "Ring length" below.
 
 ## Sources
 
@@ -82,17 +82,17 @@ A line holds one protocol line of at most 256 bytes (`firmware/README.md`, "Host
 
 | Chip | Slots | Samples only, at 80 samples/s |
 | --- | --- | --- |
-| MB85RS2MTA, 256 KB (on the board) | 8,190 | 102 s |
-| MB85RS4MT, 512 KB | 16,382 | 205 s |
+| MB85RS2MTA, 256 KB (on the board) | 5,038 | 63 s |
+| MB85RS4MT, 512 KB, if the firmware gave the ring the rest of the chip | 13,230 | 165 s |
 
-My arithmetic: (size − 64 bytes) ÷ 32 bytes, then ÷ 80 samples/s. Lines take a little: the design's estimate of about 20 events of about 100 bytes per position is about 100 slots, about 1.3 s of samples.
+My arithmetic: (size − 100,848 bytes of fault window − 64 bytes) ÷ 32 bytes, rounded down, then ÷ 80 samples/s. The firmware gives the ring 161,296 bytes on any chip, so a 512 KB chip changes nothing until that is changed (`kFramRingBytes` in `sample_window.h`). Before the fault window (29 Nov, firmware architecture, "The fault window as built") the ring had the whole chip: 8,190 slots, 102 s. Lines take a little: the design's estimate of about 20 events of about 100 bytes per position is about 100 slots, about 1.3 s of samples.
 
 What this changes against the controller document (which assumed 8-byte records):
 
-- The black box (newest 60 s) still fits.
-- A dial position of about 1 minute (controller document) takes about 4,900 slots, 60% of the ring. It fits without a pause.
-- The 75% backstop (hold, save, carry on) now comes after about 77 s of unsaved data instead of about 5.1 minutes. The controller document's slowest case, 8 minutes at one position, would pause about 6 times instead of once.
-- The 4 Mbit chip doubles the length with no code change. The circuit board document priced it at $14 more per board.
+- The black box (newest 60 s): samples that are stored are in the ring, the others in the fault window.
+- A dial position of about 1 minute (controller document) takes about 4,900 slots, 97% of the ring, so it pauses once to save at 75% (60% of the ring before the fault window).
+- The 75% backstop (hold, save, carry on) now comes after about 47 s of unsaved data instead of about 5.1 minutes. The controller document's slowest case, 8 minutes at one position, would pause about 10 times instead of once.
+- The 4 Mbit chip would more than double the length, once `kFramRingBytes` follows the chip's size. The circuit board document priced it at $14 more per board.
 
 The Integration thread owns the design document's numbers and has this table.
 

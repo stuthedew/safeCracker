@@ -52,8 +52,15 @@ void Sampler::setFlashBusy(bool busy) {
 void Sampler::raise(Fault f) {
   SAFECRACKER_ASSERT(f != Fault::None && f < Fault::Count);
   stepper_.faultReaction();
+  freezeWindow();
   if (sink_ != nullptr) {
     sink_->faultRaised(f);
+  }
+}
+
+void Sampler::freezeWindow() {
+  if (window_ != nullptr) {
+    (void)window_->freeze();  // a failed write leaves it taking samples
   }
 }
 
@@ -196,6 +203,9 @@ void Sampler::onLoadCell(int64_t tUs, Status st, int32_t raw, bool late) {
 void Sampler::store(const Sample& s, bool faultOnFailure) {
   if ((s.flags & kFlagNotStored) != 0) {
     notStored_.fetch_add(1);
+    if (window_ != nullptr) {
+      (void)window_->add(s);  // refused while frozen: the fault's seconds stay
+    }
     return;
   }
   if (log_.append(s) != Status::Ok && faultOnFailure) {

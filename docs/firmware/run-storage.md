@@ -63,7 +63,7 @@ One file per run, `/run_XXXXXXXX.scr` with the run id in hexadecimal. All number
 | Bytes of a chunk | Content |
 | --- | --- |
 | 0 to 3 | `SCHK` |
-| 4 | Type: 1 Format, 2 Info, 3 Records, 4 Gap |
+| 4 | Type: 1 Format, 2 Info, 3 Records, 4 Gap, 5 Samples, 6 Fault window |
 | 5 | Flags: bit 0 set when the file holds a sample |
 | 6 to 7 | Payload length, at most 2,048 |
 | 8 to 11 | Ring id the records came from |
@@ -109,6 +109,8 @@ The angle is coded in encoder counts when the run store knows the encoder's coun
 
 The signals are those of the dashboard's `lossless_storage_sim.py`: 80 samples a second, the dial at 1 number/s, a 4,096-count encoder, 59 counts rms of load cell noise and 3 µs of timing jitter. That is about 11.5 kB of samples a position (4,800 samples, the design's figure of 8.4 kB ÷ 1.75 bytes), 13.5 kB with the design's 2 kB of events. A 150-position run takes about 2.0 MB, so the 9.8 MB partition holds about 4.8 such runs (my arithmetic). The design estimated 1.75 bytes a sample for time, angle and load alone (firmware architecture, "Storage phases"). This codec spends 2.29 on those three fields, because it has only FLAC's fixed predictors: the simulation also had a straight-line predictor and started a block at each reversal. The other 0.5 bytes go to the three fields the simulation left out. The real figure comes from the first bench logs. Without compression a position took about 149 kB and no whole run fitted the partition.
 
+A Fault window chunk (type 6) holds samples of the fault window (firmware architecture, "The fault window as built"): samples that were not stored, from the 60 s before a fault or a restart. It is coded as a Samples chunk with the first record number 0, because these samples have no ring record. Their own sequence numbers and flag 32 are in the fields. They may overlap samples a reader already has from the laptop, and after a power cut during the save the same samples can come twice; a reader keeps one of each sequence number.
+
 A Gap chunk names records the file lacks: the first and last record number and why (1: the ring could not read them twice in a row, 2: the ring no longer held them). It does not happen in a run that stays within the 75% rule (step 4).
 
 
@@ -127,12 +129,12 @@ If a save fails, the mark stays where it was. The ring then refuses new records 
 
 ## The save rule
 
-`saveDue(log)` is true once the ring's unsaved slots reach 75% of its slots: about 77 s of samples on the 256 KB chip in phase 1 (firmware architecture, "Ring length"). The state machine checks it on every pass.
+`saveDue(log)` is true once the ring's unsaved slots reach 75% of its slots: about 47 s of samples on the 256 KB chip in phase 1, beside the fault window (firmware architecture, "Ring length"). The state machine checks it on every pass.
 
 - **The motor stands between two moves, in Execute or in Held:** the machine saves, and the next move waits for the save. The state does not change. The design text has a Hold here ("holds at the end of the current reading, saves, and carries on"); the save is taken in place because an Unhold makes the procedure locate the contact point again or redo a trial combination, which a save does not need (firmware architecture, "Saving a run as built").
 - **The motor turns:** flash cannot be written. The Storage task runs `stageAhead()`: it copies the ring's unsaved records into the stage buffer and tells the ring they are saved, so the ring takes new records in their place. The save after the move writes the buffer. A power cut before that save loses what the buffer held, and the next save writes a Gap chunk for it. When the stage buffer is full too, the ring fills and refuses records, which is the fault `sample_log`.
 
-This is item 5 of the design's "Data logging". The threshold works as a write-ahead log's size trigger does: "SQLite does a checkpoint automatically when the WAL file reaches a threshold size of 1000 pages" ([SQLite, write-ahead logging](https://www.sqlite.org/wal.html)). The commit at the end of each position remains the normal save. The 75% rule acts only where more than about 77 s pass between two saves.
+This is item 5 of the design's "Data logging". The threshold works as a write-ahead log's size trigger does: "SQLite does a checkpoint automatically when the WAL file reaches a threshold size of 1000 pages" ([SQLite, write-ahead logging](https://www.sqlite.org/wal.html)). The commit at the end of each position remains the normal save. The 75% rule acts only where more than about 47 s pass between two saves.
 
 `logSaved(log)` is true when the ring holds no unsaved record. A firmware update is accepted only then, and otherwise is refused with `log_unsaved`. The reason is data loss: a new firmware may use another ring layout, and the ring refuses a layout it does not know (`sample-log.md`, Decisions), so the records would never reach flash. The state machine saves the ring at power-up in Stopped (design, States table), so the refusal lasts only until that save has run.
 

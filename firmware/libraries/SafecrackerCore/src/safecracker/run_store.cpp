@@ -878,6 +878,54 @@ Status RunStore::writeStaged() {
   return s;
 }
 
+// The frozen fault window's samples, oldest first, as Window chunks. They
+// go into the file before the ring's records of this commit. Status::Full:
+// the stage buffer is full; the rest follows after it is written.
+Status RunStore::stageWindow() {
+  if (window_ == nullptr || !window_->frozen() || windowStaged_) {
+    return Status::Ok;
+  }
+  if (!flushBlock()) {
+    return Status::Full;
+  }
+  const uint32_t n = window_->count();
+  // Each pass stages at least one sample, so `n` bounds the loop.
+  for (uint32_t pass = 0; pass <= n && windowNext_ < n; ++pass) {
+    size_t k = n - windowNext_;
+    k = k < kSampleBlockMax ? k : kSampleBlockMax;
+    for (size_t i = 0; i < k; ++i) {
+      const Status r =
+          window_->read(windowNext_ + static_cast<uint32_t>(i), block_[i]);
+      if (r != Status::Ok) {
+        k = i;  // an unreadable sample ends the window here
+        windowNext_ = n;
+        break;
+      }
+    }
+    size_t len = 0;
+    for (size_t tries = 0; tries < 10 && k > 0; ++tries) {
+      len = encodeSampleBlock(0, block_, k, angleCpr_, work_, coded_,
+                              sizeof coded_);
+      if (len > 0 || k == 1) {
+        break;
+      }
+      k /= 2;
+    }
+    if (k > 0 && len > 0) {
+      if (!room(len)) {
+        return Status::Full;
+      }
+      startChunk(ChunkType::Window);
+      put(coded_, len);
+      sealChunk();
+    }
+    // A sample that cannot be coded at all is left out.
+    windowNext_ += static_cast<uint32_t>(k > 0 ? k : 1);
+  }
+  windowStaged_ = true;
+  return Status::Ok;
+}
+
 Status RunStore::commit(Checkpoint& cp) {
   if (!open_) {
     return Status::NotReady;
@@ -889,7 +937,10 @@ Status RunStore::commit(Checkpoint& cp) {
   // over one chunk bounds the passes.
   const uint32_t passes = d_.log.capacity() / 8 + 2;
   for (uint32_t i = 0; i < passes; ++i) {
-    Status st = stage();
+    Status st = stageWindow();
+    if (st == Status::Ok) {
+      st = stage();
+    }
     if (st == Status::Ok && !flushBlock()) {
       st = Status::Full;  // written below, then the rest is coded
     }
@@ -911,6 +962,15 @@ Status RunStore::commit(Checkpoint& cp) {
   const Status c = d_.checkpoints.save(cp);
   if (c != Status::Ok) {
     return c;  // the ring keeps its records until a checkpoint is saved
+  }
+  if (windowStaged_) {
+    // The window's samples are in the file, which is closed and synced.
+    windowStaged_ = false;
+    windowNext_ = 0;
+    const Status w = window_->release();
+    if (w != Status::Ok) {
+      return w;
+    }
   }
   if (file_.lastRecord > d_.log.savedThrough()) {
     return d_.log.markSavedThrough(file_.lastRecord);
@@ -950,6 +1010,8 @@ Status RunStore::openRun(uint32_t runId, const char* info, size_t infoLen) {
   used_ = 0;
   chunkOpen_ = false;
   blockCount_ = 0;
+  windowNext_ = 0;
+  windowStaged_ = false;
   d_.flashMutex.lock();
   Status s = d_.fs.open(path_, true);
   if (s == Status::Ok) {
@@ -1027,6 +1089,8 @@ Status RunStore::reopenRun(uint32_t runId) {
   used_ = 0;
   chunkOpen_ = false;
   blockCount_ = 0;
+  windowNext_ = 0;
+  windowStaged_ = false;
   open_ = true;
   return Status::Ok;
 }
