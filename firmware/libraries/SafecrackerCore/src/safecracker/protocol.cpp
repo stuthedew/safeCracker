@@ -417,9 +417,9 @@ void Reporter::hello(const HelloInfo& h) {
   // extra records: "the entire RRSet that will not fit in the response
   // should be omitted, and the reply sent as is" (RFC 2181, section 9,
   // https://www.rfc-editor.org/rfc/rfc2181#section-9). A build from this
-  // repository (version text of 7 characters, 13 with "-dirty") sends the
-  // count with any latency setting: those end at 999,999 us (settings.cpp;
-  // protocol_test.cpp).
+  // repository (version text of 7 to 9 characters, 15 with "-dirty", no
+  // tags: tools/build.sh) sends the count with any latency setting: those
+  // end at 999,999 us (settings.cpp; protocol_test.cpp).
   if (measureJson(doc) > kMaxLine) {
     doc.remove("boot_n");
   }

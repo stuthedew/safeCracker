@@ -4,10 +4,12 @@ from __future__ import annotations
 import asyncio
 import csv
 import json
+import subprocess
 import time
 import zlib
+from pathlib import Path
 
-from safecracker_dashboard import improv, protocol
+from safecracker_dashboard import GIT_DESCRIBE, improv, protocol
 from safecracker_dashboard.copies import CopyError
 from safecracker_dashboard.links import SimLink, Simulator
 from safecracker_dashboard.session import Session
@@ -99,7 +101,12 @@ def test_manual_session_fit_and_recording(simulator, tmp_path, schema_check):
     assert all(live.get(n, 0) & protocol.F_NOT_STORED for n in missing), "a stored sample is missing"
     assert not any(int(x["f"]) & protocol.F_NOT_STORED for x in samples)
     assert not [w for w in wire if w.get("msg", {}).get("t") == "d" and w["msg"]["f"] & protocol.F_NOT_STORED]
-    assert json.loads((folder / "meta.json").read_text())["hello"]["sim"] is True
+    meta = json.loads((folder / "meta.json").read_text())
+    assert meta["hello"]["sim"] is True
+    # The laptop's code is named by its commit, as the firmware is
+    # (firmware/tools/build.sh). The tests run in a git checkout.
+    git = subprocess.run(GIT_DESCRIBE, cwd=Path(__file__).parent, capture_output=True, text=True, check=True)
+    assert meta["dashboard_git"] == git.stdout.strip()
     rows = list(csv.DictReader((folder / "readings.csv").open()))
     assert rows and rows[0]["laptop_fit"] == "ok"
 
