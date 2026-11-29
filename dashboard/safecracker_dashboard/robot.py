@@ -28,13 +28,7 @@ RECONNECT_S = 1.0
 # come back: the chip's start, then Wi-Fi joining again; a USB link is back
 # sooner. A wait, not a limit the robot is held to.
 RESTART_WAIT_S = 30.0
-# The robot's sample ring never overwrites a record that is not saved, and a
-# full ring with the driver enabled is the fault `sample_log` (firmware
-# sampler.cpp). It holds 102 s of samples (firmware/README.md), less the
-# events and commands stored beside them: in a hold whose saves fail
-# (`flash_full`, `save_failed`) the robot faults about this long after its
-# last good save (simulator, firmware PR #131: 101 s and 100 s).
-RING_FULL_S = 100.0
+
 FORMAT_WAIT_S = 60.0  # a format erases the data partition; a wait, not a limit
 
 
@@ -80,7 +74,6 @@ class Robot:
         self.run_file: dict | None = None
         self.save_n = 0
         self.last_save: dict | None = None
-        self.last_save_ok_t: float | None = None  # laptop time of the last save that went through, any run
         # A run in progress in the robot's checkpoint (run storage step 3):
         # Stopped then offers Resume (`run_resume`) and End run (`reset` in
         # Production mode). None until the robot has said.
@@ -277,7 +270,8 @@ class Robot:
                 # not to wire.jsonl or the console (copies.py).
                 self.copies.on_data(msg)
                 continue
-            if self.recorder:
+            if self.recorder and not (msg is not None and msg["t"] == "d"
+                                      and msg.get("f", 0) & protocol.F_NOT_STORED):
                 self.recorder.wire("rx", msg, line)
             if msg is not None:
                 self._handle(msg)
@@ -436,6 +430,19 @@ class Robot:
             return
         self._restart_sent = False
         renumbered = self.newest_s is not None and (back_s or (self.hello or {}).get("log") != "fram")
+        if not renumbered and self.newest_s is not None and m["s"] <= self.newest_s:
+            # A ring kept in FRAM goes on from its last stored record, so the
+            # numbers of the samples it did not store (flag 32) come again
+            # (firmware, samples not stored outside the active states). Those
+            # were never recorded: drop them here. Stored numbers that come
+            # again would be a new numbering.
+            i = bisect.bisect_left(self.samples, (m["s"],))
+            if all(x[5] & protocol.F_NOT_STORED for x in self.samples[i:]):
+                del self.samples[i:]
+                self.newest_s = self.samples[-1][0] if self.samples else None
+                self.resend_from = None
+            else:
+                renumbered = True
         if renumbered:
             self.sample_epoch += 1
             self.samples.clear()
@@ -449,7 +456,7 @@ class Robot:
     def _sample(self, m: dict) -> None:
         row = (m["s"], m["us"], m["st"], m["a"], m["raw"], m["f"])
         s = row[0]
-        if self.recorder:
+        if self.recorder and not row[5] & protocol.F_NOT_STORED:
             self.recorder.sample(row, self.sample_epoch)
         if self.newest_s is not None and s > self.newest_s + 1 and self.resend_from is None:
             # A gap: ask again from the first missing sample (`resend`).
@@ -562,8 +569,6 @@ class Robot:
         elif code == "save":
             self.save_n += 1
             self.last_save = m
-            if m.get("ok"):
-                self.last_save_ok_t = time.time()
             self.copies.on_event(m)  # in a flash_full hold, the save after a copy (copies.py)
             # `end` true: that run's file is finished. A Manual session's own
             # file ends at its Stop; the run in progress ends only with its

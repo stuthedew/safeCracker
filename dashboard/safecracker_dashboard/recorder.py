@@ -5,8 +5,9 @@ time. Files (dashboard design, "Run folder"; laptop storage section):
 
   meta.json        link, the robot's hello, when the folder was made
   wire.jsonl       every line in both directions, with the laptop's time;
-                   the master copy, from which everything else can be rebuilt
-  samples.csv      every sample (`d` line)
+                   the master copy, from which everything else can be rebuilt.
+                   Samples the robot did not store (flag 32) are left out
+  samples.csv      every sample (`d` line) the robot stored
   events.csv       every event (`evt` line)
   contacts.csv     contact points by position (`position` events)
   readings.csv     every reading, with the robot's and the laptop's fit

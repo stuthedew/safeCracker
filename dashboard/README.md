@@ -98,12 +98,23 @@ restart in a run noted, for readings that look odd afterwards?).
 sample numbers start again too (`hello` `log` is then `ram`). At the first
 sample after a `hello` the dashboard compares both with the last ones it had.
 When either went back, or the dashboard sent `restart`, it counts a restart;
-when the numbers went back or the robot has no FRAM, it keeps the older samples
-apart (`numbering` in `samples.csv` and `readings.csv`), so a reading's samples
+when the numbers went back past a sample the robot stored, or the robot has no
+FRAM, it keeps the older samples apart (`numbering` in `samples.csv` and `readings.csv`), so a reading's samples
 are never mixed with later ones. A restart after a session shorter than the
 time to reconnect shows neither change and is missed, unless `hello` carries
 `boot_n`, the robot's count of its starts (firmware PR #126): when two
-`hello` lines both carry it, a change of count is the test.
+`hello` lines both carry it, a change of count is the test. A ring in FRAM
+goes on from its last stored record, so the numbers of samples it sent but did
+not store come again after a restart; the dashboard drops those from its live
+view.
+
+**Samples not stored.** The robot stores samples only while it works the lock:
+in Clearing, Resetting, Starting, Execute, Holding, Unholding, Stopping,
+Completing and Aborting, or while the motor turns. Those taken in Stopped,
+Idle, Held, Complete or Aborted with the motor still carry flag 32
+(Stuart, 29 Nov: "If we are in a hold state or whatever and aren't looking at
+them then we shouldn't" store them). The dashboard shows them live and leaves
+them out of the run folder, `wire.jsonl` included.
 
 **Copies of the robot's runs.** Start first copies every run the robot has not
 marked as copied (Stuart, 28 Nov; design, "Copy before Start"), so the robot,
@@ -122,10 +133,8 @@ uncopied runs by itself, one at a time: after each confirmed copy the robot
 tries its save again, and the dashboard waits for that save's answer. Saved,
 the robot carries on by itself; still full, the next run is copied. `runs` is
 served in Held since firmware PR #129; with older firmware the list from
-before Start stands in. A hold whose saves fail (`flash_full`, `save_failed`)
-ends in the fault `sample_log` about 100 s after the robot's last good save,
-when its ring of unsaved samples is full; the hold bar gives that time (firmware
-thread, 29 Nov; the fix is Stuart's choice). The run fact "Stored on the robot" adds "copied to the
+before Start stands in. A hold whose saves fail waits as long as it takes:
+the robot stores no samples in Held (Stuart, 29 Nov). The run fact "Stored on the robot" adds "copied to the
 laptop", and Settings shows the robot's last list and free room. How fast a
 copy is over USB and Wi-Fi is not measured yet (firmware on-target check 14);
 the simulator sends a file at once. The run file format (chunks, compressed
@@ -140,9 +149,9 @@ named by local date and time. Its `datapackage.json` describes each file
 
 | File | What it holds |
 |---|---|
-| `wire.jsonl` | Every line in and out, with the laptop's time and direction, except `run_data` (a stored run's bytes, which go to `robot-runs/`) |
+| `wire.jsonl` | Every line in and out, with the laptop's time and direction, except `run_data` (a stored run's bytes, which go to `robot-runs/`) and samples with flag 32 |
 | `meta.json` | The robot's `hello`, the link, the dashboard version |
-| `samples.csv` | Every sample: number, robot time, motor steps, angle (degrees), load cell counts, flags, numbering |
+| `samples.csv` | Every sample the robot stored (no flag 32): number, robot time, motor steps, angle (degrees), load cell counts, flags, numbering |
 | `events.csv` | Every event |
 | `readings.csv` | Every reading: its first and last sample, the robot's fit, contact point and angle, the sample that reached the stop rise, the line and slope check values, the laptop's fit and contact point, numbering |
 | `contacts.csv` | Left and right contact points and width at each position of a run |
