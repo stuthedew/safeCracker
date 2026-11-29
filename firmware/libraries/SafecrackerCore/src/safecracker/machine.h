@@ -188,6 +188,11 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   uint32_t badLines() const { return badLines_; }
   // Lines that arrived on a link that is not the active one.
   uint32_t ignoredLines() const { return ignoredLines_; }
+  // Lines the ring did not take (it was full, or its write failed): they
+  // reached the host but are missing from the robot's own log.
+  uint32_t linesNotStored() const { return linesNotStored_; }
+  // Starts of the robot so far, this one included (the boot record's `n`).
+  uint32_t bootCount() const { return bootCount_; }
 
  private:
   enum class MoveKind : uint8_t { None, Jog, Goto, Read, Watch };
@@ -295,11 +300,27 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   void reportSettings();
   void sendHello();
 
+  // Puts a line into the sample ring, in order with the samples (design,
+  // "Where the events go"). `source`: kLineSent, or the host link plus 1.
+  void storeLine(const char* line, size_t len, uint8_t source);
+  void bootRecord();
+  void answerHello();
+  void storeReceived(bool parsed, const Message& m, const char* line,
+                     size_t len, size_t link);
+  struct SentLines : LineStore {
+    explicit SentLines(Machine& m) : machine(m) {}
+    void storeLine(const char* line, size_t len) override {
+      machine.storeLine(line, len, kLineSent);
+    }
+    Machine& machine;
+  };
+
   Deps d_;
   MachineConfig cfg_;
   Settings settings_;
   Parser parser_;
   Reporter out_;
+  SentLines sentLines_{*this};
 
   State state_ = State::Stopped;
   UnitMode mode_ = UnitMode::Production;
@@ -320,6 +341,8 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   const char* holdWhy_ = nullptr;  // cause of the newest hold
   uint32_t badLines_ = 0;
   uint32_t ignoredLines_ = 0;
+  uint32_t linesNotStored_ = 0;
+  uint32_t bootCount_ = 0;
   NetworkInfo net_{false, "", "", 0};
   char netHost_[kHostNameMax + 1] = {};  // the name net_.host points to
 

@@ -38,6 +38,7 @@
         { "$ref": "#/$defs/evt_assert" },
         { "$ref": "#/$defs/evt_restart_needed" },
         { "$ref": "#/$defs/evt_storage" },
+        { "$ref": "#/$defs/evt_boot" },
         { "$ref": "#/$defs/evt_run" },
         { "$ref": "#/$defs/evt_runs" },
         { "$ref": "#/$defs/evt_update_status" },
@@ -613,6 +614,23 @@
       "if": { "properties": { "ck": { "const": "valid" } } },
       "then": { "required": ["run", "ended"] },
       "else": { "not": { "required": ["run"] } },
+      "additionalProperties": false
+    },
+    "evt_boot": {
+      "description": "The boot record: the first line the robot stores in its own log after every restart. A host that connects later does not receive it again; hello carries the reset reason. n: the count of starts, kept in settings memory. reset: why the chip restarted. at: the place of a failed assertion, when there was one. fw: the firmware version. log: the sample ring in use. unsaved: the ring slots still unsaved from before the restart",
+      "type": "object",
+      "properties": {
+        "t": { "const": "evt" },
+        "code": { "const": "boot" },
+        "s": { "$ref": "#/$defs/seq" },
+        "n": { "type": "integer", "minimum": 1, "maximum": 4294967295 },
+        "reset": { "enum": ["power_on", "software", "watchdog", "panic", "brownout", "other"] },
+        "at": { "type": "string", "minLength": 1, "maxLength": 43 },
+        "fw": { "type": "string", "minLength": 1 },
+        "log": { "type": "string", "minLength": 1 },
+        "unsaved": { "$ref": "#/$defs/uint32" }
+      },
+      "required": ["t", "code", "s", "n", "reset", "fw", "log", "unsaved"],
       "additionalProperties": false
     },
     "evt_run": {

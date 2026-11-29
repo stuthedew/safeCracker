@@ -188,6 +188,10 @@ TEST(Reporter, EveryMessageIsValidAndFits) {
   r.dialZero(4294967295u, true, -2147483647);
   r.dialZero(4294967295u, false, 0);
   // The run is named only with a valid checkpoint (schema, evt_storage).
+  r.boot(4294967295u, 4294967295u, "watchdog",
+         "sample_ring_recovery.cpp:1234567890-1234567",
+         "v0.0.0-123-g1234567-dirty", "fram", 4294967295u);
+  r.boot(4294967295u, 1, "power_on", nullptr, "v1", "ram", 0);
   r.storage(4294967295u, true, "formatted", "valid", true, true, 4294967295u,
             true);
   r.storage(4294967295u, false, "damaged", "other_version", true, false, 0,
@@ -199,7 +203,7 @@ TEST(Reporter, EveryMessageIsValidAndFits) {
               i % 2 == 0, -2147483647);
   }
   EXPECT_EQ(r.dropped(), 0u);
-  ASSERT_EQ(link.lines.size(), 29u + safecracker::kKeyCount);
+  ASSERT_EQ(link.lines.size(), 31u + safecracker::kKeyCount);
   for (const std::string& line : link.lines) {
     EXPECT_LE(line.size(), safecracker::kMaxLine) << line;
     EXPECT_EQ(line.rfind("{\"t\":\"", 0), 0u) << line;
