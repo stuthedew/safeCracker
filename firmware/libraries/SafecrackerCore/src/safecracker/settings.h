@@ -84,6 +84,9 @@ enum class Key : uint8_t {
   ReadSlopeHi,      // earlier one, in 0.001; hi 0: no slope check
   ReadSlopeMin,     // slope check while no earlier slope is known: the
   ReadSlopeMax,     // rising slope itself; not set: no check then
+  // Run setting, failed readings (dialing-procedure.md, "Defer")
+  ReadDefer,  // 1: a Mapping or Narrowing position whose reading fails is
+              // left out and read again at the end of its phase; 0: hold
   Count
 };
 constexpr size_t kKeyCount = static_cast<size_t>(Key::Count);

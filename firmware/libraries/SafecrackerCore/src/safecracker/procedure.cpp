@@ -167,6 +167,9 @@ void Procedure::enter(Phase p) {
     beginTrial();
   } else if (atPositions()) {
     posIndex_ = 0;
+    deferred_ = 0;
+    failedInRow_ = 0;
+    redo_ = false;
     beginPosition();
   } else if (p == Phase::WheelCount) {
     stage_ = 0;
@@ -383,7 +386,9 @@ int32_t Procedure::backoffMdeg() const {
 // line); first reading at a position starts 1 number earlier", "because the
 // contact point is predicted from the previous position". A reading starts
 // from the middle when the contact point is not known, or when it lies
-// nearer the middle than that lead.
+// nearer the middle than that lead. The reversal zone is the state
+// machine's: 1 degree with the angle sensor, and longer by the setting
+// `rev_play_mdeg` when the dial angle comes from the step count.
 int32_t Procedure::readingStart(const DialSequence& seq,
                                 int32_t& travelMnum) const {
   SAFECRACKER_ASSERT(side_ == 0 || side_ == 1);
@@ -394,7 +399,7 @@ int32_t Procedure::readingStart(const DialSequence& seq,
   int32_t fromMid = 0;
   if (backoff > 0 && expectKnown_[side_]) {
     const int32_t full = seq.fullMnum();
-    int64_t lead = (int64_t{kReversalMdeg} + backoff) * full / 360000;
+    int64_t lead = (int64_t{units_.reversalMdeg()} + backoff) * full / 360000;
     if (locating_) {
       lead += full / 100;
     }
@@ -665,15 +670,19 @@ void Procedure::readingDone(const ReadingOutcome& o) {
     cp_[side_][index_++] = o.breakpointMdeg;
     repeats_ = 0;
   } else if (!o.contact || ++repeats_ > kMaxRepeats) {
-    // Hold and ask on the dashboard. A reading that found no contact point
-    // is not repeated: the same move would end the same way, and a CNC
-    // controller reports a probing move that met nothing at once (Grbl alarm
-    // 5, LinuxCNC G38.2, Klipper "No trigger on probe after full movement").
-    // A reading whose fit is rejected, by the fit or by a false-contact
-    // check, is repeated first (kMaxRepeats).
+    // The position has failed. A reading that found no contact point is not
+    // repeated: the same move would end the same way, and a CNC controller
+    // reports a probing move that met nothing at once (Grbl alarm 5,
+    // LinuxCNC G38.2, Klipper "No trigger on probe after full movement"). A
+    // reading whose fit is rejected, by the fit or by a false-contact
+    // check, is repeated first (kMaxRepeats). With Defer the position is
+    // left for the end of the phase; otherwise the robot holds and asks on
+    // the dashboard.
     repeats_ = 0;
-    out_.event("reading_rejected", o.seq);
-    hold_ = kHoldReadingRejected;
+    if (!deferPosition(o.seq)) {
+      out_.event("reading_rejected", o.seq);
+      hold_ = kHoldReadingRejected;
+    }
     return;
   } else if (locating_) {
     // The load may already have been rising where this reading started: "A
@@ -733,9 +742,8 @@ void Procedure::positionDone(int32_t leftMnum, int32_t rightMnum,
   // contact point to the right one.
   const int32_t width = dial.wrap(static_cast<int64_t>(rightMnum) - leftMnum);
   const bool mapping = phase_ == Phase::Mapping;
-  const bool testing = phase_ == Phase::WheelId;
   int ph = mapping ? kPhaseMapping : kPhaseNarrowing;
-  if (testing) {
+  if (phase_ == Phase::WheelId) {
     ph = kPhaseWheelId;
     idWidth_[idWheel_[posIndex_]] = width;
   } else {
@@ -743,13 +751,97 @@ void Procedure::positionDone(int32_t leftMnum, int32_t rightMnum,
   }
   out_.position(ph, positionMnum(dial), combo_, dial.wheels(), leftMnum,
                 rightMnum, seq);
-  if (++posIndex_ < positionsInPhase()) {
+  failedInRow_ = 0;
+  if (redo_) {
+    deferred_ &= ~(uint64_t{1} << posIndex_);
+    out_.redone(ph, positionMnum(dial), true, deferredCount(), seq);
+  }
+  afterPosition(seq);
+}
+
+// Defer (run setting `rd_defer`, off unless the run chooses it; decided 28
+// Nov, dashboard design document, "When a reading fails", option C). A
+// Mapping or Narrowing position whose reading has failed is logged, left
+// out, and read again at the end of its phase, before the widths are
+// compared: "Each reading is independent" (Blaze), so a position can be read
+// later, and a Mapping position that is left out may be the only one inside
+// a gate. Returns false when the robot is to hold instead:
+//  - Defer is off, or the phase is the contact region, which every later
+//    reading needs;
+//  - this is the third position in a row to fail (kDeferInRow): a cause
+//    that lasts, such as a gripper that slips, would fail every position;
+//  - the position was already deferred and has failed again.
+// The count of positions in a row is only reset by a position that is read.
+bool Procedure::deferPosition(uint32_t seq) {
+  if (settings_.get(Key::ReadDefer) == 0 ||
+      (phase_ != Phase::Mapping && phase_ != Phase::Narrowing)) {
+    return false;
+  }
+  SAFECRACKER_ASSERT(posIndex_ >= 0 && posIndex_ < positionsInPhase());
+  const DialSequence dial = sequence();
+  const int ph = phase_ == Phase::Mapping ? kPhaseMapping : kPhaseNarrowing;
+  if (redo_) {
+    out_.redone(ph, positionMnum(dial), false, deferredCount(), seq);
+    return false;
+  }
+  failedInRow_ = failedInRow_ < kDeferInRow ? failedInRow_ + 1 : kDeferInRow;
+  if (failedInRow_ >= kDeferInRow) {
+    return false;
+  }
+  deferred_ |= uint64_t{1} << posIndex_;
+  out_.deferred(ph, positionMnum(dial), deferredCount(), kHoldReadingRejected,
+                seq);
+  // This position gave no contact points for the next one's locating
+  // readings to start before: they start from the middle, as after a hold.
+  expectKnown_[0] = false;
+  expectKnown_[1] = false;
+  afterPosition(seq);
+  return true;
+}
+
+int Procedure::deferredCount() const {
+  int n = 0;
+  for (int i = 0; i < kMapPositions; ++i) {
+    n += static_cast<int>((deferred_ >> i) & 1u);
+  }
+  return n;
+}
+
+// A position was read or deferred. Goes on to the next position of the
+// phase; after the last one to the deferred positions, lowest first; and
+// with none left ends the phase. Wheel identification defers nothing yet
+// (deferPosition), so its test combinations end with endWheelId.
+void Procedure::afterPosition(uint32_t seq) {
+  SAFECRACKER_ASSERT(phase_ == Phase::Mapping || phase_ == Phase::Narrowing ||
+                     phase_ == Phase::WheelId);
+  const bool mapping = phase_ == Phase::Mapping;
+  const bool testing = phase_ == Phase::WheelId;
+  SAFECRACKER_ASSERT(!testing || (deferred_ == 0 && !redo_));
+  if (!redo_ && ++posIndex_ < positionsInPhase()) {
+    beginPosition();
+  } else if (deferred_ != 0) {
+    if (!redo_) {
+      redo_ = true;
+      out_.redo(mapping ? kPhaseMapping : kPhaseNarrowing, deferredCount(),
+                seq);
+    }
+    posIndex_ = 0;
+    for (int i = positionsInPhase() - 1; i >= 0; --i) {
+      posIndex_ = ((deferred_ >> i) & 1u) != 0 ? i : posIndex_;
+    }
+    SAFECRACKER_ASSERT(((deferred_ >> posIndex_) & 1u) != 0);
+    // A position that failed before: its locating readings start from the
+    // middle of the region, as after a hold.
+    expectKnown_[0] = false;
+    expectKnown_[1] = false;
     beginPosition();
   } else if (mapping) {
+    redo_ = false;
     endMapping(seq);
   } else if (testing) {
     endWheelId(seq);
   } else {
+    redo_ = false;
     endNarrowing(seq);
   }
 }

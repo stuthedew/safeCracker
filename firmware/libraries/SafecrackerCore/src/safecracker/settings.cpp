@@ -139,6 +139,10 @@ const SettingDef kDefs[kKeyCount] = {
     {"rd_slope_hi", "0.001", N, true, 1110, 0, kMax},
     {"rd_slope_min", "uN.m/deg", N, false, 0, 1, kMax},
     {"rd_slope_max", "uN.m/deg", N, false, 0, 1, kMax},
+    // Defer (dialing-procedure.md, "Defer"). Decided by Stuart on 28 Nov:
+    // Hold stays the default, and Defer is a run setting, off by default
+    // (dashboard design document, "When a reading fails").
+    {"rd_defer", "", N, true, 0, 0, 1},
 };
 
 }  // namespace
