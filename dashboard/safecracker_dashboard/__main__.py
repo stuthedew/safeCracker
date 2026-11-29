@@ -48,10 +48,7 @@ def main(argv: list[str] | None = None) -> int:
         def make_link():
             return links.SerialLink(a.serial)
     else:
-        host = a.host or links.HOST
-
-        def make_link():
-            return links.TcpLink(host, a.port)
+        make_link = links.WifiTarget(a.host or links.HOST, a.port)
 
     if not vendor.ready():
         vendor.fetch()

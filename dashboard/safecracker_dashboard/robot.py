@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 
 from . import protocol
 from .copies import RunCopies
+from .improv import WifiSetup
 from .links import Link
 
 HEARTBEAT_S = 0.125  # a line at least every 125 ms (firmware/README.md, `ping`)
@@ -96,6 +97,8 @@ class Robot:
         self._restore: dict[str, int] = {}
         # The laptop's copies of the runs stored on the robot (run storage step 4).
         self.copies = RunCopies(self, recorder.runs_dir / "robot-runs" if recorder else None)
+        # The robot's Wi-Fi network and host name, set over USB (improv.py).
+        self.wifi_setup = WifiSetup(self)
         self._after_hello = False
         self.latency_ms: float | None = None
         self._pings: dict[int, float] = {}
@@ -522,6 +525,9 @@ class Robot:
             self.noise = m
         elif code == "wifi":
             self.wifi = m
+            follow = getattr(self.make_link, "follow", None)
+            if follow is not None:  # a robot renamed over USB is found under its new name
+                follow(m.get("host", ""))
         elif code == "reading":
             # Held back until its `fit` event, which comes next when the load
             # rose; any other line hands it on without one (_handle).
