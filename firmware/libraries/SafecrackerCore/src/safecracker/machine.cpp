@@ -183,6 +183,13 @@ void Machine::bootRecord() {
   (void)d_.store.put(kBootCountKey, static_cast<int32_t>(bootCount_));
   out_.boot(lastSeq_, bootCount_, resetReasonName(resetReason_), assertPlace_,
             cfg_.fwVersion, d_.log.name(), d_.log.unsavedCount());
+  // What the ring's opening found goes into the stored run as a line of
+  // its own, as a database logs a recovery: SQLite's notices "are logged
+  // whenever a database has to be recovered because the previous writer
+  // crashed without completing its transaction"
+  // (https://www.sqlite.org/errlog.html). The boot line has no room for
+  // it: with every field at its longest the two together pass kMaxLine.
+  out_.ring(lastSeq_, d_.log.name(), d_.log.capacity(), d_.log.recovery());
 }
 
 void Machine::storeLine(const char* line, size_t len, uint8_t source) {

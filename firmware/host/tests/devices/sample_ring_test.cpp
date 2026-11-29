@@ -257,9 +257,13 @@ TEST(SampleRing, LostMarkCountsEverythingAsUnsaved) {
   }
   f.reopen();
   EXPECT_TRUE(f.report.markLost);
+  // The ring keeps what its opening found, for the stored event `ring`.
+  EXPECT_TRUE(f.ring.recovery().markLost);
+  EXPECT_EQ(f.ring.recovery().records, f.report.records);
   EXPECT_EQ(f.ring.unsavedCount(), 5u);
   f.reopen();  // the mark written at recovery is read back
   EXPECT_FALSE(f.report.markLost);
+  EXPECT_FALSE(f.ring.recovery().markLost);
   EXPECT_EQ(f.ring.unsavedCount(), 5u);
 }
 

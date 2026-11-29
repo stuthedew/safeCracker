@@ -95,6 +95,9 @@ class LogSwitch : public safecracker::SampleLog {
   void use(safecracker::SampleLog& log) { log_ = &log; }
 
   const char* name() const override { return log_->name(); }
+  safecracker::RecoveryReport recovery() const override {
+    return log_->recovery();
+  }
   bool survivesPowerLoss() const override { return log_->survivesPowerLoss(); }
   uint32_t capacity() const override { return log_->capacity(); }
   uint32_t unsavedCount() const override { return log_->unsavedCount(); }

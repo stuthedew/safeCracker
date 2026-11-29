@@ -555,6 +555,23 @@ void Reporter::boot(uint32_t seq, uint32_t count, const char* reset,
   ReporterAccess::send(*this, doc);
 }
 
+void Reporter::ring(uint32_t seq, const char* logName, uint32_t slots,
+                    const RecoveryReport& found) {
+  SAFECRACKER_ASSERT(logName != nullptr);
+  SAFECRACKER_DOC("evt");
+  doc["code"] = "ring";
+  doc["s"] = seq;
+  doc["log"] = logName;
+  doc["slots"] = slots;
+  doc["records"] = found.records;
+  doc["formatted"] = found.formatted;
+  doc["mark_lost"] = found.markLost;
+  doc["torn"] = found.tornRecord;
+  doc["mark_ahead"] = found.markAhead;
+  doc["cleared"] = found.clearedSlots;
+  ReporterAccess::send(*this, doc);
+}
+
 void Reporter::runFile(uint32_t seq, bool ok, const char* why, uint32_t runId,
                        uint32_t deleted, uint32_t ms) {
   SAFECRACKER_ASSERT(ok == (why == nullptr));
