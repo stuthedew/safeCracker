@@ -483,6 +483,11 @@ class MemCredentials : public safecracker::CredentialStore {
     }
     return saveResult;
   }
+  safecracker::Status erase() override {
+    ssid.clear();
+    passphrase.clear();
+    return safecracker::Status::Ok;
+  }
   std::string ssid;
   std::string passphrase;
   safecracker::Status saveResult = safecracker::Status::Ok;

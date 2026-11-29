@@ -54,7 +54,7 @@ target::ProcedureCalls procedureCalls;
 target::OutboundLines outbound;
 target::SampleQueue sampleQueue;
 target::NvsStore store;
-target::NvsCredentials credentials;
+target::WifiCredentials credentials;
 target::HostNames names;
 target::UsbPort usb;
 target::EspWifi wifi;
@@ -479,7 +479,7 @@ void setup() {
   (void)names.begin();
   hostName.begin();
   if (wifi.begin(hostName.name())) {
-    (void)credentials.begin();
+    credentials.begin();
     if (target::startDiscovery(hostName.name(), SAFECRACKER_FW_VERSION,
                                target::OtaUpdate::keyId(),
                                otaUpdate.resultName())) {

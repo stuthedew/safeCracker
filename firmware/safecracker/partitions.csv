@@ -1,0 +1,16 @@
+# Name,   Type, SubType,  Offset,   Size,     Flags
+# The Nano ESP32's default table (app3M_fat9M_fact512k_16MB in the Arduino
+# core), with 20 kB taken from the end of app1 for `wifisec`: the encrypted
+# NVS partition that holds the Wi-Fi network name and passphrase (design,
+# "Wi-Fi password storage as built"). Every other partition keeps its
+# offset and size, so the robot's settings and stored runs stay where they
+# are. The robot reads this table only after an upload with a programmer
+# (firmware/README.md, "Wi-Fi password storage").
+nvs,      data, nvs,        0x9000,   0x5000,
+otadata,  data, ota,        0xe000,   0x2000,
+app0,     app,  ota_0,     0x10000, 0x300000,
+app1,     app,  ota_1,    0x310000, 0x2FB000,
+wifisec,  data, nvs,      0x60B000,   0x5000,
+ffat,     data, fat,      0x610000, 0x960000,
+factory,  app,  factory,  0xF70000,  0x80000,
+coredump, data, coredump, 0xFF0000,  0x10000,
