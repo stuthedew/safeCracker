@@ -3,7 +3,8 @@
 One folder for each time the dashboard starts, named by the laptop's local
 time. Files (dashboard design, "Run folder"; laptop storage section):
 
-  meta.json        link, the robot's hello, when the folder was made
+  meta.json        link, the robot's hello, when the folder was made, and
+                   the dashboard's version and source commit
   wire.jsonl       every line in both directions, with the laptop's time;
                    the master copy, from which everything else can be rebuilt.
                    Samples the robot did not store (flag 32) are left out
@@ -22,7 +23,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from . import __version__
+from . import __version__, source_version
 
 FLUSH_S = 1.0  # a crash loses at most this much of the files
 
@@ -75,7 +76,7 @@ class Recorder:
         folder.mkdir(parents=True)
         self.folder = folder
         self._meta = {"created": datetime.now().astimezone().isoformat(timespec="seconds"),
-                      "dashboard": __version__}
+                      "dashboard": __version__, "dashboard_git": source_version()}
         self._wire = open(folder / "wire.jsonl", "w", encoding="utf-8")
         self._files = {}
         self._csv = {}

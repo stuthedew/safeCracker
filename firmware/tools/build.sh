@@ -5,10 +5,20 @@
 # The files land in firmware/build:
 #   safecracker.ino.bin     for the first install and any install over USB
 #   safecracker.signed.bin  for an update over Wi-Fi (needs the update key)
-# The firmware version is the `git describe` string at build time (F18).
+# The firmware version is the `git describe` string at build time (F18): the
+# commit the firmware was built from, plus "-dirty" when the checkout had
+# uncommitted changes. Tags are left out (--exclude), so the text is the
+# abbreviated commit name: 7 characters now, more as the repository grows
+# ("the length of the abbreviation scales as the repository grows",
+# git-describe(1)). `hello` keeps boot_n within its 256 bytes with up to 9,
+# 15 with "-dirty" (protocol_test.cpp, test
+# HelloLeavesTheStartCountOutWhereItWouldNotFit). Without --exclude, the
+# first annotated tag would make it "v0.1.0-12-g62ab299-dirty" and push
+# boot_n out of `hello`, which the dashboard uses to tell a restart from a
+# reconnect. The dashboard names its own code with the same command.
 set -eu
 cd "$(dirname "$0")/.."
-version=$(git describe --always --dirty)
+version=$(git describe --always --dirty --exclude='*')
 printf '// Written by tools/build.sh. Not in version control.\n#define SAFECRACKER_FW_VERSION "%s"\n' \
   "$version" > safecracker/fw_version.h
 
