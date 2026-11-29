@@ -253,6 +253,7 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   void readDone(Status status);
   void readService();
   void listService();
+  void listDone(Status status);
   void closeRead(const char* why);
   void cmdRunReadStop(const Message& m);
   void copyDone(Status status);
@@ -477,8 +478,8 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   size_t readGot_ = 0;             // bytes of the part in hand
   size_t readSent_ = 0;            // of which sent
   const char* readWhy_ = nullptr;  // what ended the read early, or nullptr
-  // A ReadRun or MarkCopied job is in course. `copyFlagged_`: with the
-  // driver enabled, so the Sampler was told of the flash access.
+  // A ListRuns, ReadRun or MarkCopied job is in course. `copyFlagged_`: with
+  // the driver enabled, so the Sampler was told of the flash access.
   bool copyJob_ = false;
   bool copyFlagged_ = false;
   bool copyAsked_ = false;  // `run_copied` waits for its job
