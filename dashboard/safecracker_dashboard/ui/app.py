@@ -14,7 +14,7 @@ from datetime import datetime
 from nicegui import app, ui
 
 from .. import protocol, tmc2209
-from ..robot import Reading
+from ..robot import RESTART_WAIT_S, Reading
 from ..session import Session
 from . import charts, ix
 
@@ -55,6 +55,8 @@ RUN_SETTINGS = [
 ]
 RUN_INFO = {k: (label, unit, scale) for k, label, unit, scale in RUN_SETTINGS}
 
+ANGLE_SOURCES = {"0": "Angle sensor (AS5600)", "1": "Motor step count: stall detection off"}
+ANGLE_NAMES = {0: "the angle sensor (AS5600)", 1: "the motor step count, with stall detection off"}
 LABEL_WORDS = {"real": "Real contact", "false": "False contact", "unclear": "Unclear"}
 NO_TYPING = ["input", "select", "textarea"]  # keys typed in a field are not shortcuts
 
@@ -434,14 +436,76 @@ class Dashboard:
                                   js_handler="(e)=>{const r=e.target.closest('tr[data-k]');"
                                              "if(r) emit(r.dataset.k)}")
                 self._setting_editor("settings")
-            with ui.element("div").classes("sc-panel"):
-                ui.html("<h2>Motor driver registers</h2>", sanitize=False)
-                ui.label("Reads the TMC2209's readable registers one after another and lists the fields that "
-                         "are not 0, as Klipper's DUMP_TMC does.").classes("sc-sub")
-                with ui.element("div").classes("sc-row"):
-                    self.reg_b = ix.Button("Read registers", self.read_registers, "secondary", "refresh")
-                self.reg_out = ui.label("").classes("sc-mono")
+            with ui.element("div").style("display:grid; gap:16px; align-content:start"):
+                with ui.element("div").classes("sc-panel"):
+                    ui.html("<h2>Dial angle source</h2>", sanitize=False)
+                    self.angle_now = ui.label("").classes("sc-sub")
+                    with ui.element("div").classes("sc-row"):
+                        self.angle_pick = ix.Select("Source", ANGLE_SOURCES, "0", width="300px")
+                        self.angle_b = ix.Button("Use it and restart the robot", self.use_angle_source,
+                                                 "secondary", "refresh")
+                    ui.label("The robot reads this only when it starts, so it restarts to apply it. Accepted "
+                             "in Ready and in Fault.").classes("sc-sub")
+                self._registers_panel()
         return root
+
+    def _registers_panel(self) -> None:
+        with ui.element("div").classes("sc-panel"):
+            ui.html("<h2>Motor driver registers</h2>", sanitize=False)
+            ui.label("Reads the TMC2209's readable registers one after another and lists the fields that "
+                     "are not 0, as Klipper's DUMP_TMC does.").classes("sc-sub")
+            with ui.element("div").classes("sc-row"):
+                self.reg_b = ix.Button("Read registers", self.read_registers, "secondary", "refresh")
+            self.reg_out = ui.label("").classes("sc-mono")
+
+    def _angle_tick(self) -> None:
+        r = self.r
+        key = (r.connected, r.state, r.angle_from_steps, r.setting("angle_src"), bool(r.hello))
+        if not self.changed("angle", key):
+            return
+        if not r.hello:
+            self.angle_now.set_text("Not connected.")
+        else:
+            now = ANGLE_NAMES[1 if r.angle_from_steps else 0]
+            wait = (f" Set to {ANGLE_NAMES.get(r.setting('angle_src'))}, which applies after a restart."
+                    if r.restart_pending else "")
+            self.angle_now.set_text(f"In use: {now}.{wait}")
+            want = r.setting("angle_src")
+            self.angle_pick.set(str(want if want is not None else (1 if r.angle_from_steps else 0)))
+        # angle_src is a robot setting (Idle or Aborted); restart also takes
+        # Stopped, but the set comes first (firmware/README.md).
+        self.angle_b.enable(r.connected and r.state in ("Idle", "Aborted"))
+
+    async def use_angle_source(self) -> None:
+        """angle_src, then restart: firmware/README.md, "Dial angle from the
+        step count". A restart over Wi-Fi may drop the link before its ack
+        arrives; the next hello confirms it."""
+        r = self.r
+        v = int(self.angle_pick.value)
+        in_use = 1 if r.angle_from_steps else 0
+        if v == in_use and r.setting("angle_src") in (None, v):
+            ui.notify("The robot already uses this source.")
+            return
+        if r.setting("angle_src") != v:
+            ack = await self.command("set", what="Dial angle source", k="angle_src", v=v)
+            if not ack or not ack.get("ok"):
+                return
+        if v != in_use:
+            await self.restart()
+
+    async def restart(self) -> None:
+        ui.notify("Restarting the robot. The dashboard connects again by itself.")
+        why = await self.r.restart()
+        if why is None:
+            ui.notify("The robot restarted and is connected again.", type="positive")
+        elif why == "no_hello":
+            ui.notify(f"The robot did not connect again within {RESTART_WAIT_S:.0f} s. Check its "
+                      "power and its link.", type="negative")
+        elif why.startswith("reset_"):
+            ui.notify(f"The robot is connected again, but it reports a {why[6:].replace('_', ' ')} reset, not the restart "
+                      "it was sent.", type="warning")
+        else:
+            ui.notify(f"Restart refused: {protocol.why_text(why)}.", type="warning")
 
     async def read_registers(self) -> None:
         self.reg_b.enable(False)
@@ -620,6 +684,7 @@ class Dashboard:
                                          self.edit_key)):
                 self.set_table.set_content(self.settings_table(list(self.r.settings), friendly=False))
                 self.editors["settings"][0].set_text(self.editor_text("settings"))
+            self._angle_tick()
         elif v == "console":
             self._console_tick()
 
@@ -683,8 +748,8 @@ class Dashboard:
                 self._bar("info", text + ". Press Reset for another run.", [])
             if r.restart_pending:
                 self._bar("info", f"The robot reads {r.restart_pending} only when it starts, so it goes on with the "
-                          "old value. Restart it to use the new one: press its reset button, or switch its power "
-                          "off and on.", [])
+                          "old value until it restarts. Restart is accepted in Ready, Stopped and Fault.",
+                          [("Restart now", self.restart)])
 
     def _hold_bar(self) -> None:
         r = self.r
