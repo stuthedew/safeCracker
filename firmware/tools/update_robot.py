@@ -27,6 +27,14 @@ way. After a USB install that was stopped part-way, restart the robot before
 the next one: the core's USB code carries on from the stopped transfer
 (dfu_callbacks.cpp, tud_dfu_abort_cb).
 
+With --table: over USB with the board in its download mode, through the
+Esptool programmer. This also writes the bootloader, the partition table and
+the recovery firmware, which a normal USB install leaves alone. It is needed
+once, for the encrypted Wi-Fi partition (firmware/README.md, "Wi-Fi password
+storage"). Arduino's steps: "Connect a jumper cable between the GND and B1
+pins", press RST while they are shorted, remove the jumper, and press RST
+after the upload ("Reset the Arduino bootloader on the Nano ESP32").
+
 Exit codes:
   0  installed and confirmed, or the robot already runs this version
   1  the upload failed, or a tool is missing
@@ -37,6 +45,7 @@ Exit codes:
      or busy)
   7  the new firmware was not confirmed; the robot runs the previous one
   8  several robots are on the network and none was named with --name
+  9  --table, and no board in download mode is on USB
 
 Needs: pip install zeroconf, and Arduino CLI on the PATH.
 """
@@ -60,6 +69,10 @@ PROFILE = "nano_esp32"
 SERVICE_TYPE = "_safecracker._tcp.local."
 UPDATE_PORT = 3232  # ArduinoOTA's default port on the ESP32
 NANO_ESP32_USB = ("0x2341", "0x0070")  # vid, pid (boards.txt, nano_nora)
+# An ESP32-S3 in download mode shows its own USB port: boards.txt,
+# esp32_family, "Generic definition to be used for USB discovery of
+# CDC/JTAG".
+DOWNLOAD_MODE_USB = ("0x303a", "0x1001")
 
 FIND_S = 6  # one DNS-SD lookup
 # After the first robot answers a browse, the time allowed for another one.
@@ -81,8 +94,13 @@ EXIT_NEEDS_USB = 5
 EXIT_NOT_TAKEN = 6
 EXIT_NOT_CONFIRMED = 7
 EXIT_SEVERAL = 8
+EXIT_NO_DOWNLOAD_MODE = 9
 
 USB_HINT = "With the USB cable connected: firmware/tools/update.sh --usb"
+DOWNLOAD_MODE_STEPS = (
+    "No board in download mode is on USB. To put it there: connect a jumper "
+    "between GND and B1, press the RST button, then remove the jumper. The "
+    "LED turns purple or yellow. Then run the command again.")
 
 
 def define(header, name):
@@ -206,8 +224,9 @@ def send_image(address, image):
     return result == 0
 
 
-def usb_port():
-    """The serial port of a Nano ESP32 on USB, or None."""
+def usb_port(ids=NANO_ESP32_USB):
+    """The serial port of a Nano ESP32 on USB, or None. `ids` is the USB
+    vendor and product id to look for."""
     try:
         listed = subprocess.run(
             ["arduino-cli", "board", "list", "--format", "json"],
@@ -217,16 +236,17 @@ def usb_port():
         return None
     for entry in ports:
         port = entry.get("port", {})
-        ids = port.get("properties", {})
-        if (ids.get("vid", "").lower(), ids.get("pid", "").lower()) == \
-                NANO_ESP32_USB:
+        found = port.get("properties", {})
+        if (found.get("vid", "").lower(), found.get("pid", "").lower()) == ids:
             return port.get("address")
     return None
 
 
-def install_over_usb(port):
+def install_over_usb(port, programmer=False):
     command = ["arduino-cli", "upload", "--profile", PROFILE, "--input-dir",
                str(FIRMWARE / "build")]
+    if programmer:
+        command += ["-P", "esptool"]
     if port:
         command += ["-p", port]
     try:
@@ -241,6 +261,22 @@ def usb(version, port):
               "unchanged.")
         return EXIT_FAILED
     print(f"Installed {version} over USB. The robot restarts.")
+    return EXIT_OK
+
+
+def table(version):
+    """The install that also writes the partition table."""
+    port = usb_port(DOWNLOAD_MODE_USB)
+    if port is None:
+        print(DOWNLOAD_MODE_STEPS)
+        return EXIT_NO_DOWNLOAD_MODE
+    print(f"Installing {version} with the partition table, on {port}.")
+    if install_over_usb(port, programmer=True) != 0:
+        print("The install failed. Put the board in download mode again and "
+              "run the command again.")
+        return EXIT_FAILED
+    print(f"Installed {version} with the partition table. Press the RST "
+          "button: the robot starts and sets up its encrypted Wi-Fi store.")
     return EXIT_OK
 
 
@@ -334,6 +370,9 @@ def main(argv=None):
         description="Installs the built firmware onto the robot.")
     parser.add_argument("--usb", action="store_true",
                         help="install over the USB cable")
+    parser.add_argument("--table", action="store_true",
+                        help="install over USB with the board in download "
+                        "mode, writing the partition table too")
     parser.add_argument("--host", help="the robot's address, if it is known")
     parser.add_argument("--name", help="the robot's host name, when several "
                         "robots are on the network")
@@ -344,6 +383,8 @@ def main(argv=None):
     version, key = built_firmware()
     if version is None:
         sys.exit("update_robot: nothing is built yet. Run tools/update.sh")
+    if args.table:
+        return table(version)
     if args.usb:
         print(f"Installing {version} over USB.")
         return usb(version, usb_port())

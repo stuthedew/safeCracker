@@ -5,6 +5,7 @@
 #include "safecracker/angle_source.h"
 #include "safecracker/assert.h"
 #include "safecracker/assert_record.h"
+#include "safecracker/credentials.h"
 #include "safecracker/faults.h"
 #include "safecracker/fit.h"
 #include "safecracker/hal.h"

@@ -475,6 +475,8 @@ class CredentialStore {
   // Buffers of kSsidMax + 1 and kPassphraseMax + 1 bytes.
   virtual bool load(char* ssid, char* passphrase) = 0;
   virtual Status save(const char* ssid, const char* passphrase) = 0;
+  // Removes both. Status::Ok also when nothing was stored.
+  virtual Status erase() = 0;
 };
 
 // The longest host name: one DNS label. "Host software MUST handle host

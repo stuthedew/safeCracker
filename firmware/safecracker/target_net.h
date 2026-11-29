@@ -11,6 +11,13 @@
 #include <Preferences.h>
 #include <SafecrackerCore.h>
 #include <WiFi.h>
+#include <esp_efuse.h>
+#include <esp_partition.h>
+#include <hal/hmac_types.h>
+#include <nvs.h>
+#include <nvs_flash.h>
+#include <nvs_sec_provider.h>
+#include <string.h>
 
 #include "target_tasks.h"
 
@@ -104,12 +111,19 @@ class EspWifi : public safecracker::WifiStation {
   }
 };
 
-// The network name and passphrase in non-volatile storage, in their own
-// namespace. ESPHome keeps them in its preferences the same way
-// (save_wifi_sta). They never enter the repository (F19).
+// The network name and passphrase as firmware before the encrypted store
+// kept them: in the default NVS partition, unencrypted, in their own
+// namespace (ESPHome does the same, save_wifi_sta). WifiCredentials below
+// reads them once to move them, and uses this store only on a robot whose
+// partition table has no encrypted area. They never enter the repository
+// (F19).
 class NvsCredentials : public safecracker::CredentialStore {
  public:
   bool begin() { return prefs_.begin("wifi", false); }
+  safecracker::Status erase() override {
+    return prefs_.clear() ? safecracker::Status::Ok
+                          : safecracker::Status::IoError;
+  }
   bool load(char* ssid, char* passphrase) override {
     ssid[0] = '\0';
     passphrase[0] = '\0';
@@ -131,6 +145,204 @@ class NvsCredentials : public safecracker::CredentialStore {
 
  private:
   Preferences prefs_;
+};
+
+// The network name and passphrase in the NVS partition `wifisec`
+// (partitions.csv), encrypted with keys derived by the chip's HMAC
+// peripheral from a key in an eFuse key block: ESP-IDF's "HMAC
+// peripheral-based scheme", which needs no flash encryption (design,
+// "Wi-Fi password storage as built"). Uses the NVS calls directly, because
+// Arduino's Preferences::begin() opens a partition with the unencrypted
+// nvs_flash_init_partition().
+class EncryptedNvsCredentials : public safecracker::CredentialStore {
+ public:
+  static constexpr const char* kPartition = "wifisec";
+
+  // What begin() found, for the start-up log.
+  enum class Setup : uint8_t {
+    Ready,        // the key was already in its eFuse block
+    KeyBurned,    // this start burned a new key: the first start
+    NoPartition,  // the partition table has no `wifisec`
+    NoKeyBlock,   // every key block holds something else
+    Failed,       // a call failed: `error` says which code
+  };
+
+  Setup begin() {
+    if (esp_partition_find_first(ESP_PARTITION_TYPE_DATA,
+                                 ESP_PARTITION_SUBTYPE_DATA_NVS,
+                                 kPartition) == nullptr) {
+      return Setup::NoPartition;
+    }
+    safecracker::KeyBlockUse blocks[safecracker::kKeyBlocks];
+    for (int i = 0; i < safecracker::kKeyBlocks; ++i) {
+      const auto block = static_cast<esp_efuse_block_t>(EFUSE_BLK_KEY0 + i);
+      if (esp_efuse_get_key_purpose(block) == ESP_EFUSE_KEY_PURPOSE_HMAC_UP) {
+        blocks[i] = safecracker::KeyBlockUse::HmacUp;
+      } else if (esp_efuse_key_block_unused(block)) {
+        blocks[i] = safecracker::KeyBlockUse::Unused;
+      } else {
+        blocks[i] = safecracker::KeyBlockUse::Other;
+      }
+    }
+    const int chosen = safecracker::chooseHmacKeyBlock(blocks);
+    if (chosen < 0) {
+      return Setup::NoKeyBlock;
+    }
+    keyBlock_ = chosen;
+    const bool burn = blocks[chosen] == safecracker::KeyBlockUse::Unused;
+    nvs_sec_config_hmac_t config = {};
+    config.hmac_key_id = static_cast<hmac_key_id_t>(HMAC_KEY0 + chosen);
+    nvs_sec_scheme_t* scheme = nullptr;
+    if (!ok(nvs_sec_provider_register_hmac(&config, &scheme))) {
+      return Setup::Failed;
+    }
+    nvs_sec_cfg_t keys = {};
+    if (burn) {
+      // Nothing encrypted can be in the partition before its key exists,
+      // and the area may hold bytes of an earlier app image (it was part
+      // of app1 in the board's default table), so it starts empty.
+      if (!ok(nvs_flash_erase_partition(kPartition)) ||
+          !ok(nvs_flash_generate_keys_v2(scheme, &keys))) {
+        return Setup::Failed;
+      }
+    } else if (!ok(nvs_flash_read_security_cfg_v2(scheme, &keys))) {
+      return Setup::Failed;
+    }
+    esp_err_t err = nvs_flash_secure_init_partition(kPartition, &keys);
+    // ESP-IDF's own recovery for a partition it cannot use (nvs_flash.h).
+    if (err == ESP_ERR_NVS_NO_FREE_PAGES ||
+        err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+      err = nvs_flash_erase_partition(kPartition);
+      if (err == ESP_OK) {
+        err = nvs_flash_secure_init_partition(kPartition, &keys);
+      }
+    }
+    memset(&keys, 0, sizeof(keys));
+    if (!ok(err) || !ok(nvs_open_from_partition(kPartition, "wifi",
+                                                NVS_READWRITE, &handle_))) {
+      return Setup::Failed;
+    }
+    open_ = true;
+    return burn ? Setup::KeyBurned : Setup::Ready;
+  }
+
+  int keyBlock() const { return keyBlock_; }
+  esp_err_t error() const { return error_; }
+
+  bool load(char* ssid, char* passphrase) override {
+    ssid[0] = '\0';
+    passphrase[0] = '\0';
+    if (!open_) {
+      return false;
+    }
+    size_t n = safecracker::kSsidMax + 1;
+    if (nvs_get_str(handle_, "ssid", ssid, &n) != ESP_OK) {
+      ssid[0] = '\0';
+      return false;
+    }
+    n = safecracker::kPassphraseMax + 1;
+    if (nvs_get_str(handle_, "pass", passphrase, &n) != ESP_OK) {
+      passphrase[0] = '\0';
+    }
+    return ssid[0] != '\0';
+  }
+  safecracker::Status save(const char* ssid, const char* passphrase) override {
+    const bool ok = open_ && nvs_set_str(handle_, "ssid", ssid) == ESP_OK &&
+                    nvs_set_str(handle_, "pass", passphrase) == ESP_OK &&
+                    nvs_commit(handle_) == ESP_OK;
+    return ok ? safecracker::Status::Ok : safecracker::Status::IoError;
+  }
+  safecracker::Status erase() override {
+    const bool ok = open_ && nvs_erase_all(handle_) == ESP_OK &&
+                    nvs_commit(handle_) == ESP_OK;
+    return ok ? safecracker::Status::Ok : safecracker::Status::IoError;
+  }
+
+ private:
+  bool ok(esp_err_t err) {
+    error_ = err;
+    return err == ESP_OK;
+  }
+  nvs_handle_t handle_ = 0;
+  bool open_ = false;
+  int keyBlock_ = -1;
+  esp_err_t error_ = ESP_OK;
+};
+
+// The store the rest of the firmware uses: the encrypted one, or the old
+// unencrypted one on a robot whose partition table has no `wifisec` (one
+// updated over the air, which cannot change the table) or where the
+// encrypted store could not be set up. begin() moves a network that earlier
+// firmware stored and logs what it found; the start-up log is the one place
+// that says which store is in use.
+class WifiCredentials : public safecracker::CredentialStore {
+ public:
+  void begin() {
+    const bool plainOpen = plain_.begin();
+    const EncryptedNvsCredentials::Setup setup = encrypted_.begin();
+    using Setup = EncryptedNvsCredentials::Setup;
+    switch (setup) {
+      case Setup::KeyBurned:
+        log_i("Wi-Fi password store: new key burned in eFuse block KEY%d",
+              encrypted_.keyBlock());
+        break;
+      case Setup::Ready:
+        break;
+      case Setup::NoPartition:
+        log_w(
+            "Wi-Fi password store: no wifisec partition, so the password "
+            "is kept unencrypted; upload once with a programmer to add it "
+            "(firmware/README.md)");
+        break;
+      case Setup::NoKeyBlock:
+        log_e(
+            "Wi-Fi password store: no free eFuse key block, so the "
+            "password is kept unencrypted");
+        break;
+      case Setup::Failed:
+        log_e(
+            "Wi-Fi password store: setup failed (%s), so the password is "
+            "kept unencrypted",
+            esp_err_to_name(encrypted_.error()));
+        break;
+    }
+    if (setup != Setup::Ready && setup != Setup::KeyBurned) {
+      active_ = &plain_;
+      return;
+    }
+    active_ = &encrypted_;
+    if (!plainOpen) {
+      return;
+    }
+    switch (safecracker::moveCredentials(plain_, encrypted_)) {
+      case safecracker::CredentialMove::Nothing:
+        break;
+      case safecracker::CredentialMove::Moved:
+        log_i(
+            "Wi-Fi password store: the stored network moved to the "
+            "encrypted store");
+        break;
+      case safecracker::CredentialMove::OldErased:
+        log_i("Wi-Fi password store: an old unencrypted copy was erased");
+        break;
+      case safecracker::CredentialMove::Failed:
+        log_e("Wi-Fi password store: moving the old unencrypted copy failed");
+        break;
+    }
+  }
+
+  bool load(char* ssid, char* passphrase) override {
+    return active_->load(ssid, passphrase);
+  }
+  safecracker::Status save(const char* ssid, const char* passphrase) override {
+    return active_->save(ssid, passphrase);
+  }
+  safecracker::Status erase() override { return active_->erase(); }
+
+ private:
+  NvsCredentials plain_;
+  EncryptedNvsCredentials encrypted_;
+  safecracker::CredentialStore* active_ = &plain_;
 };
 
 // The robot's host name: stored in non-volatile storage, in a namespace of

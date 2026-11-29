@@ -252,6 +252,63 @@ class OverUsbByItself(unittest.TestCase):
             self.assertEqual(installs, [])
 
 
+class WithTheTable(unittest.TestCase):
+    """--table: the install through the Esptool programmer."""
+
+    def run_main(self, port, result=0):
+        installs = []
+        asked = []
+
+        def find(ids=update_robot.NANO_ESP32_USB):
+            asked.append(ids)
+            return port
+
+        def install(used_port, programmer=False):
+            installs.append((used_port, programmer))
+            return result
+
+        text = io.StringIO()
+        with mock.patch.object(update_robot, "built_firmware",
+                               return_value=(NEW, KEY)), \
+             mock.patch.object(update_robot, "usb_port", find), \
+             mock.patch.object(update_robot, "install_over_usb", install), \
+             contextlib.redirect_stdout(text):
+            code = update_robot.main(["--table"])
+        return code, asked, installs, text.getvalue()
+
+    def test_a_board_in_download_mode_gets_the_programmer_install(self):
+        code, asked, installs, text = self.run_main("/dev/ttyACM1")
+        self.assertEqual(code, update_robot.EXIT_OK)
+        self.assertEqual(asked, [update_robot.DOWNLOAD_MODE_USB])
+        self.assertEqual(installs, [("/dev/ttyACM1", True)])
+        self.assertIn("RST", text)
+
+    def test_no_board_in_download_mode_gives_the_steps(self):
+        code, _, installs, text = self.run_main(None)
+        self.assertEqual(code, update_robot.EXIT_NO_DOWNLOAD_MODE)
+        self.assertEqual(installs, [])
+        self.assertIn("between GND and B1", text)
+
+    def test_a_failed_install(self):
+        code, _, _, _ = self.run_main("COM4", result=2)
+        self.assertEqual(code, update_robot.EXIT_FAILED)
+
+
+class PortSearch(unittest.TestCase):
+
+    def test_the_port_with_the_ids_asked_for(self):
+        listed = mock.Mock(stdout=(
+            '{"detected_ports":[{"port":{"address":"/dev/a","properties":'
+            '{"vid":"0x2341","pid":"0x0070"}}},{"port":{"address":"/dev/b",'
+            '"properties":{"vid":"0x303A","pid":"0x1001"}}}]}'))
+        with mock.patch.object(update_robot.subprocess, "run",
+                               return_value=listed):
+            self.assertEqual(update_robot.usb_port(), "/dev/a")
+            self.assertEqual(
+                update_robot.usb_port(update_robot.DOWNLOAD_MODE_USB),
+                "/dev/b")
+
+
 class BuiltFirmware(unittest.TestCase):
 
     def test_reads_what_the_build_wrote(self):
