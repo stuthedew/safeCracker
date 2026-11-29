@@ -934,8 +934,8 @@ class Dashboard:
     def _header(self) -> None:
         r = self.r
         st = r.state
-        if self.changed("head", (r.connected, st, r.mode, r.why, bool(r.fault), r.simulated, r.run_in_progress,
-                                 r.copies.busy)):
+        if self.changed("head", (r.connected, st, r.mode, r.why, (r.fault or {}).get("fault"), r.simulated,
+                                 r.run_in_progress, r.copies.busy)):
             self.state_name.set_text(r.state_label)
             sub = []
             if r.mode:
