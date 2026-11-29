@@ -175,9 +175,9 @@ TEST(Reporter, EveryMessageIsValidAndFits) {
   const int32_t four[4] = {99999, 99999, 99999, 99999};
   r.position(5, 99999, four, 4, 99999, 99999, 4294967295u);
   r.lowPoint(5, true, 99999, 99999, 99999, 4294967295u);
-  r.deferred(5, 99999, 40, safecracker::kHoldReadingRejected, 4294967295u);
+  r.deferred(5, 99999, 4, 40, safecracker::kHoldReadingRejected, 4294967295u);
   r.redo(5, 40, 4294967295u);
-  r.redone(5, 99999, false, 40, 4294967295u);
+  r.redone(5, 99999, 4, false, 40, 4294967295u);
   const int32_t turns[6] = {-2147483647, -2147483647, -2147483647,
                             -2147483647, -2147483647, -2147483647};
   const bool found[4] = {true, true, true, true};

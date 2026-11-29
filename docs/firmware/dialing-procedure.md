@@ -260,9 +260,9 @@ The slope column holds each reading against the true slope, as the review did. O
 
 | Case | With `rd_defer` 1 |
 | --- | --- |
-| A reading of a Mapping or Narrowing position finds no contact point, or is rejected four times in a row | Event `deferred`. The position is left out and the run goes on with the next one |
+| A reading of a Mapping or Narrowing position, or of a test combination of Wheel identification, finds no contact point, or is rejected four times in a row | Event `deferred`. The position is left out and the run goes on with the next one |
 | The third position in a row fails | The robot holds with `reading_rejected` at that position. The two before it stay deferred. Unhold takes the reading again |
-| The last position of the phase is done and positions are deferred | Event `redo`. The deferred positions are dialed and read again, lowest first. Only then is the low point or the gate number worked out |
+| The last position of the phase is done and positions are deferred | Event `redo`. The deferred positions are dialed and read again, lowest first. Only then is the low point or the gate number worked out, or the tests compared: "Defers. Retries after the other two, before they are compared" (same document, "By phase") |
 | A deferred position is read | Its `position` event, then `redone` with `ok` true |
 | A deferred position fails again | `redone` with `ok` false, and the robot holds with `reading_rejected`. Unhold takes the reading again |
 | A reading of the contact region (phase 2) fails | The robot holds at once, as with `rd_defer` 0: "Every later reading needs the contact region, because its travel has to reach the contact point" (same document, "By phase") |
@@ -271,7 +271,9 @@ The slope column holds each reading against the true slope, as the review did. O
 - A position that is left out gives no contact points, so the locating readings of the next position start from the middle of the contact region, as after a hold. So do those of a position that is read again.
 - A position that is read again takes the free-running line of its own place in the cycle of variants.
 - A Mapping that is read again after `no_low_point` starts with nothing deferred.
-- Not coded: Defer in Wheel identification (phase 6). The decision has it: "Defers. Retries after the other two, before they are compared" (same document, "By phase"). Until it is coded, a test combination whose reading fails holds at once, with `rd_defer` 1 as with 0.
+- In Wheel identification (phase 6) a position is a test combination. Every test has the gate number as its `pos`, so `deferred` and `redone` also carry `wheel`, the wheel that test moves off the gate. The deferred tests are read again lowest wheel first.
+- Phase 6 has two or three tests on a three-wheel lock. With three, the third to fail in a row holds. With two, both can be deferred, and the robot then holds when the first fails again: three failed tests either way.
+- Tests that are dialed again after `wheel_unclear` start with nothing deferred.
 - Not coded: the Final turn before a failed reading on the opening side is given up (firmware architecture, "Conditions the procedure handles").
 
 **What it costs** (same document, "How each option plays out over the rest of the run").
@@ -280,7 +282,7 @@ The slope column holds each reading against the true slope, as the review did. O
 - A cause that comes and goes, never three positions in a row, is seen at the end of the phase, when the first deferred position fails again: up to one Mapping later than with Hold.
 - A position that is read again is measured up to one phase later than its neighbours. Its `redone` line marks it.
 
-**Tests.** `procedure_test.cpp`, suite `Defer`, with scripted readings: each row of the table, the gate at a deferred position of the Mapping and of the Narrowing, the start from the middle, and the hold at a test combination of phase 6. No reading fails on the whole simulated robot, so Defer has no test there.
+**Tests.** `procedure_test.cpp`, suite `Defer`, with scripted readings: each row of the table, the gate at a deferred position of the Mapping and of the Narrowing, the start from the middle, and for phase 6 a deferred test that is read again, the owner's own test deferred, a test that fails again, three in a row, and the tests dialed again after `wheel_unclear`. No reading fails on the whole simulated robot, so Defer has no test there.
 
 ## Phases
 
@@ -492,16 +494,16 @@ None of these can be done before a board and a lock exist.
 10. Short back-off on the vault: the left and the right contact point of every Mapping position, to see how much either one moves from one position to the next. The locating reading allows 1 number plus its lead. Also the first degree of each repeat's free-running line after the reversal zone: level, or still settling.
 11. False-contact checks on the vault: the `fit` lines of every reading of a Mapping. The line-check values, the slope-check values and the spread of the rising slope from position to position give the cutoffs their first real data. With the combination known, each rejected reading is looked at: real contact or not. Also the highest torque of each reading, against the torque limit.
 12. Wheel identification on the vault with its combination known: the width of each test, how far the owner's test is above the halfway level and the others below it, and whether the wheel found is the wheel that carries the number.
-13. Defer on the vault: a Mapping and a Narrowing with `rd_defer` 1. How many positions were deferred, whether they came singly or in a row, and whether each one was read on its second try. This checks the reasoning Defer rests on, that a rejected fit is more often a one-off than a lasting fault (same document, "Physics and data").
+13. Defer on the vault: a Mapping, a Narrowing and a Wheel identification with `rd_defer` 1. How many positions were deferred, whether they came singly or in a row, and whether each one was read on its second try. This checks the reasoning Defer rests on, that a rejected fit is more often a one-off than a lasting fault (same document, "Physics and data").
 
 ## Pull requests
 
-One step each: the four moves (merged, PR #62); phases 1 and 8 (merged, PR #74); phase 3 (merged, PR #87); phases 4 and 5 (merged, PR #90); the wheel count named on Unhold (merged, PR #92); the decided items, one step each: the short back-off (merged, PR #94), the false-contact checks with the fit details (merged, PR #99), Defer (this step, PR #109); phases 6 and 7 (merged, PR #101, from a thread of its own).
+One step each: the four moves (merged, PR #62); phases 1 and 8 (merged, PR #74); phase 3 (merged, PR #87); phases 4 and 5 (merged, PR #90); the wheel count named on Unhold (merged, PR #92); the decided items, one step each: the short back-off (merged, PR #94), the false-contact checks with the fit details (merged, PR #99), Defer (merged, PR #109), Defer in phase 6 (this step); phases 6 and 7 (merged, PR #101, from a thread of its own).
 
 What Defer changed outside the package's own files (the same PR takes the reversal zone of the short back-off from the state machine, asked for by the firmware thread: `DialUnits::reversalMdeg`, and `Machine::reversalMdeg` is its override):
 
 - `settings.h` and `.cpp`: the run setting `rd_defer`.
-- `protocol.h` and `.cpp`: `Reporter::deferred`, `redo` and `redone`, the three new events.
+- `protocol.h` and `.cpp`: `Reporter::deferred`, `redo` and `redone`, the three new events. For phase 6, `deferred` and `redone` take the wheel under test.
 - `machine.h`: `reversalMdeg()` moves beside `mdegToMnum()` as an override.
 - `../firmware-architecture.md`, "Conditions the procedure handles": the row for a rejected reading.
 - `firmware/README.md`, "Host protocol", and `firmware/protocol/protocol.schema.json`.

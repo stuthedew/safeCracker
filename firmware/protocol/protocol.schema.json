@@ -439,14 +439,15 @@
       "additionalProperties": false
     },
     "evt_deferred": {
-      "description": "Defer (run setting rd_defer 1): a reading at this Mapping (ph 4) or Narrowing (ph 5) position found no contact point or was rejected four times in a row. The position is left out and read again at the end of the phase, and the run goes on with the next position. pos is the number under test, n the positions of the phase that are deferred now, and why the cause of the hold the robot would have made with rd_defer 0",
+      "description": "Defer (run setting rd_defer 1): a reading at this Mapping (ph 4) or Narrowing (ph 5) position, or of this test combination of Wheel identification (ph 6), found no contact point or was rejected four times in a row. The position is left out and read again at the end of the phase, and the run goes on with the next position. pos is the number under test (in ph 6 the gate number), n the positions of the phase that are deferred now, and why the cause of the hold the robot would have made with rd_defer 0. wheel is sent in ph 6 only: the wheel the test combination moves off the gate, wheel 1 first",
       "type": "object",
       "properties": {
         "t": { "const": "evt" },
         "code": { "const": "deferred" },
         "s": { "$ref": "#/$defs/seq" },
-        "ph": { "enum": [4, 5] },
+        "ph": { "enum": [4, 5, 6] },
         "pos": { "$ref": "#/$defs/dial_number" },
+        "wheel": { "type": "integer", "minimum": 1, "maximum": 4 },
         "n": { "type": "integer", "minimum": 1, "maximum": 40 },
         "why": { "enum": ["reading_rejected"] }
       },
@@ -454,27 +455,28 @@
       "additionalProperties": false
     },
     "evt_redo": {
-      "description": "The phase has read its last position and now reads its n deferred positions again, lowest position first, before the widths are compared",
+      "description": "The phase has read its last position and now reads its n deferred positions again, lowest position first (in ph 6 lowest wheel first), before the widths are compared",
       "type": "object",
       "properties": {
         "t": { "const": "evt" },
         "code": { "const": "redo" },
         "s": { "$ref": "#/$defs/seq" },
-        "ph": { "enum": [4, 5] },
+        "ph": { "enum": [4, 5, 6] },
         "n": { "type": "integer", "minimum": 1, "maximum": 40 }
       },
       "required": ["t", "code", "s", "ph", "n"],
       "additionalProperties": false
     },
     "evt_redone": {
-      "description": "A deferred position was read again. ok true: it gave both contact points, and its position event came just before with the same s. ok false: a reading failed again, and the robot holds with why reading_rejected; Unhold takes the reading again. n is the positions still deferred",
+      "description": "A deferred position was read again. ok true: it gave both contact points, and its position event came just before with the same s. ok false: a reading failed again, and the robot holds with why reading_rejected; Unhold takes the reading again. n is the positions still deferred. wheel as in deferred",
       "type": "object",
       "properties": {
         "t": { "const": "evt" },
         "code": { "const": "redone" },
         "s": { "$ref": "#/$defs/seq" },
-        "ph": { "enum": [4, 5] },
+        "ph": { "enum": [4, 5, 6] },
         "pos": { "$ref": "#/$defs/dial_number" },
+        "wheel": { "type": "integer", "minimum": 1, "maximum": 4 },
         "ok": { "type": "boolean" },
         "n": { "type": "integer", "minimum": 0, "maximum": 40 }
       },

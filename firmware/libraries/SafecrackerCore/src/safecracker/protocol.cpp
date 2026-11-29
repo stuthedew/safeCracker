@@ -592,15 +592,19 @@ void Reporter::lowPoint(int phase, bool found, int32_t lowMnum,
   ReporterAccess::send(*this, doc);
 }
 
-void Reporter::deferred(int phase, int32_t posMnum, int count, const char* why,
-                        uint32_t seq) {
+void Reporter::deferred(int phase, int32_t posMnum, int wheel, int count,
+                        const char* why, uint32_t seq) {
   SAFECRACKER_ASSERT(count >= 1);
   SAFECRACKER_ASSERT(why != nullptr);
+  SAFECRACKER_ASSERT(wheel >= 0 && wheel <= kMaxCombination);
   SAFECRACKER_DOC("evt");
   doc["code"] = "deferred";
   doc["s"] = seq;
   doc["ph"] = phase;
   doc["pos"] = milli(posMnum);
+  if (wheel > 0) {
+    doc["wheel"] = wheel;
+  }
   doc["n"] = count;
   doc["why"] = why;
   ReporterAccess::send(*this, doc);
@@ -616,14 +620,18 @@ void Reporter::redo(int phase, int count, uint32_t seq) {
   ReporterAccess::send(*this, doc);
 }
 
-void Reporter::redone(int phase, int32_t posMnum, bool ok, int left,
+void Reporter::redone(int phase, int32_t posMnum, int wheel, bool ok, int left,
                       uint32_t seq) {
   SAFECRACKER_ASSERT(left >= 0);
+  SAFECRACKER_ASSERT(wheel >= 0 && wheel <= kMaxCombination);
   SAFECRACKER_DOC("evt");
   doc["code"] = "redone";
   doc["s"] = seq;
   doc["ph"] = phase;
   doc["pos"] = milli(posMnum);
+  if (wheel > 0) {
+    doc["wheel"] = wheel;
+  }
   doc["ok"] = ok;
   doc["n"] = left;
   ReporterAccess::send(*this, doc);
