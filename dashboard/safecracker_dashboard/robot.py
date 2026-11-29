@@ -133,6 +133,7 @@ class Robot:
         self.zero_deg: float | None = None
         self.tare_counts: int | None = None
         self.noise: dict | None = None
+        self.self_test: dict | None = None  # the newest `self_test` event
         self.wifi: dict | None = None
         self.events: deque[dict] = deque(maxlen=2000)
         self.readings: list[Reading] = []
@@ -529,6 +530,8 @@ class Robot:
                 del self.faults[:-50]
         elif code == "tare":
             self.tare_counts = m.get("counts")
+        elif code == "self_test":
+            self.self_test = m
         elif code == "lc_noise":
             self.noise = m
         elif code == "wifi":
