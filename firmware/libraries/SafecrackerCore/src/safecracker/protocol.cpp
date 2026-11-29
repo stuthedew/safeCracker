@@ -141,6 +141,10 @@ bool parseOtherCmd(const char* op, JsonObjectConst o, Message& m) {
     m.op = Op::JogStop;
     return true;
   }
+  if (strcmp(op, "restart") == 0) {
+    m.op = Op::Restart;
+    return true;
+  }
   return parseDriverRegCmd(op, o, m) || parseTrialCmd(op, o, m);
 }
 

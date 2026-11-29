@@ -58,6 +58,21 @@ inline void disableDriverFromIsr() {
       1);
 }
 
+// The restart the host asked for (`restart`). The Communication task calls
+// it after it has given the queued lines to the links. The state machine
+// accepts the command only with the driver disabled, and the enable line is
+// driven to disabled here once more. The wait is the Arduino core's own
+// before the restart that ends an update over Wi-Fi: "let serial/network
+// finish tasks", delay(100) (ArduinoOTA.cpp, core 3.3.13).
+[[noreturn]] inline void restartForHost() {
+  disableDriverNow();
+  log_i("restart on the host's command");
+  delay(100);
+  ESP.restart();
+  for (;;) {
+  }
+}
+
 inline safecracker::ResetReason resetReason() {
   switch (esp_reset_reason()) {
     case ESP_RST_POWERON:

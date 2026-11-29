@@ -6,8 +6,9 @@ Starts the simulator, connects over TCP like the dashboard, and checks:
   2. a Manual-mode session (jog set-up, go to number, one reading),
   3. the robot's contact point fit against the host's fit of the same samples
      (piecewise-regression, the package the dashboard uses), and
-  4. a Production run to Complete, and
-  5. the hardware Stop button, pressed with the simulator's own line.
+  4. a Production run to Complete,
+  5. the hardware Stop button, pressed with the simulator's own line, and
+  6. a restart on the host's command, which applies the setting angle_src.
 
 Usage: sil_test.py <path to safecracker_simulator>
 """
@@ -60,6 +61,11 @@ def wifi_setup(r, port):
 
 class Robot:
     def __init__(self, port):
+        self.wire = open(WIRE_LOG, "w", encoding="utf-8") if WIRE_LOG else None
+        self.next_id = 0
+        self.connect(port)
+
+    def connect(self, port):
         deadline = time.time() + 5
         while True:
             try:
@@ -73,10 +79,8 @@ class Robot:
         self.buf = b""
         self.msgs = []
         self.improv = []  # (packet type, data) of each Improv packet received
-        self.next_id = 0
         self.last_ping = 0.0
         self.state = None
-        self.wire = open(WIRE_LOG, "w", encoding="utf-8") if WIRE_LOG else None
 
     def send(self, obj):
         line = json.dumps(obj)
@@ -209,6 +213,37 @@ def stop_button(r):
     assert r.wait(lambda m: m["t"] == "sim", 2, "reply")["ok"] is False
 
 
+def restart(r, port):
+    """The setting angle_src is read when the robot starts: set it, restart
+    on the host's command, and the robot comes back with the step count as
+    its dial angle. The simulator keeps its settings over the restart, as
+    the robot's flash does."""
+    r.cmd("reset"); r.wait_state("Idle", 3)
+    mark = len(r.msgs)
+    r.cmd("set", k="angle_src", v=1)
+    needed = r.wait(lambda m: m["t"] == "evt" and m.get("code") == "restart_needed",
+                    2, "restart_needed", start=mark)
+    assert needed["key"] == "angle_src", needed
+    r.cmd("restart")  # acknowledged, then the link drops
+    deadline = time.time() + 3
+    while True:
+        try:
+            r.pump()
+        except (RuntimeError, OSError):
+            break
+        assert time.time() < deadline, "the link stayed open after restart"
+    r.sock.close()
+    r.connect(port)
+    r.send({"t": "hello", "proto": 1})
+    hello = r.wait(lambda m: m["t"] == "hello", 2, "hello after the restart")
+    assert hello["reset"] == "software", hello
+    assert hello["sensors"]["angle"]["name"] == "steps", hello
+    assert hello["ferr_check"] is False, hello
+    r.wait_state("Idle", 3)
+    kept = {m["k"]: m["v"] for m in r.msgs if m["t"] == "set"}
+    assert kept["angle_src"] == 1 and kept["lc_cnt_per_mnm"] == 17000, kept
+
+
 def speed_limits(r):
     """In Idle: a profile speed above a machine limit refuses Start."""
     limits = {m["k"]: m["v"] for m in r.msgs
@@ -290,6 +325,7 @@ def main():
         # The run goes on to the wheel count and the Mapping: End run.
         r.cmd("stop"); r.wait_state("Stopped", 2)
         stop_button(r)
+        restart(r, port)
         print(f"position: left {pos['left']}, right {pos['right']}; "
               f"{len(r.msgs)} lines checked")
     finally:

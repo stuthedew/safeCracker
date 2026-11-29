@@ -88,7 +88,7 @@ The AS5600 is the only I²C device. Mount the magnet so it turns with the grippe
 **Without the AS5600**, the dial angle can come from the step count (PR #102; firmware README, "Dial angle from the step count"). A robot without the sensor starts in Aborted; robot settings are accepted there.
 
 1. Send `{"t":"cmd","id":1,"op":"set","k":"angle_src","v":1}`.
-2. Restart the Nano: press its reset button, or unplug and replug USB.
+2. Restart the robot: send `{"t":"cmd","id":2,"op":"restart"}` (PR #107). Pressing the Nano's reset button, or unplugging and replugging USB, does the same. The robot takes the command in Idle, Stopped or Aborted, and the connection drops while it restarts.
 3. `hello` now names the angle sensor `steps` and shows `"ferr_check":false`.
 
 Stall detection is then off: a missed step or a slipping gripper raises no fault, so set the dial position again after any doubt. `rev_play_mdeg` (1,200, that is 1.2°) is the windup and play the robot moves through after each reversal before it counts samples. Set `angle_src` back to 0 once the AS5600 is fitted.

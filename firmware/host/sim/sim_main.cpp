@@ -26,8 +26,12 @@
 // --angle-src 1 starts the robot with the setting angle_src at 1: the dial
 // angle is the step count, as on a robot without an angle sensor
 // (docs/firmware-architecture.md, "Dial angle from the step count"). The
-// simulator keeps no settings from one start to the next, so this stands
-// for the setting and the restart that applies it.
+// simulator keeps no settings from one start of the program to the next,
+// so this stands for the setting and the restart that applies it.
+//
+// The `restart` command starts the firmware again inside the program: the
+// connection is closed, and the settings, the Wi-Fi credentials, the host
+// name, the dial's position and the Stop button stay as they were.
 //
 // One line is for the simulator alone and never reaches the firmware. It
 // stands for a hand on the robot's Stop button:
@@ -49,7 +53,9 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <map>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "sim.h"
@@ -238,6 +244,69 @@ void reportNetwork(sim::SimWifi& wifi, int tcpPort, const char* host,
   machine.onNetwork(info);
 }
 
+// What a restart of the robot keeps: the settings in flash, the Wi-Fi
+// credentials and the host name, and where the dial stands.
+struct Kept {
+  std::map<std::string, int32_t> settings;
+  sim::MemCredentials credentials;
+  sim::MemNames names;
+  double dialDeg = 0;
+  bool stopButton = false;  // a latching button stays as it is
+  std::optional<sim::LockModel> wheelPack;
+};
+
+// One run of the firmware, from its start to the restart the host asks for
+// (`restart`). The client's connection is closed at the restart, as the
+// robot's links drop when its chip restarts.
+void runUntilRestart(int server, const Options& o, Kept& kept,
+                     safecracker::ResetReason reason) {
+  TcpLink link;
+  auto world = std::make_unique<sim::World>(o.params, &link);
+  world->store.values = kept.settings;
+  world->angle.dialDeg = kept.dialDeg;
+  world->dialOffsetDeg = kept.dialDeg;  // the step count starts at 0
+  if (kept.wheelPack) world->wheelPack = kept.wheelPack;
+  if (kept.stopButton) world->stepper.pressStopButton();
+  world->machine.begin(reason);
+
+  sim::SimWifi wifi(world->clock);
+  safecracker::HostName hostName(safecracker::HostName::Deps{
+      kept.names, kept.names, world->stepper, world->flash});
+  hostName.begin();
+  safecracker::ImprovSerial improv(
+      safecracker::ImprovSerial::Deps{world->clock, wifi, kept.credentials,
+                                      link, world->stepper, world->flash,
+                                      hostName},
+      safecracker::DeviceInfo{"safeCracker", "sim", "simulator",
+                              hostName.name()});
+  improv.begin();
+  Port port{safecracker::LineReader(), improv, *world};
+  const int64_t wall0 = wallUs();
+  while (!world->machine.restartRequested()) {
+    serviceHost(server, link, port);
+    improv.tick();
+    (void)hostName.tick();
+    reportNetwork(wifi, o.port, hostName.name(), world->machine);
+    // Advance the simulated clock to the wall clock times the speed.
+    const int64_t target = (wallUs() - wall0) * o.speed;
+    for (int i = 0; i < 1000 && world->clock.now < target &&
+                    !world->machine.restartRequested();
+         ++i) {
+      world->step();
+    }
+    link.flush();
+    usleep(200);
+  }
+  link.flush();  // the acknowledgement of the restart
+  if (link.fd >= 0) {
+    close(link.fd);
+  }
+  kept.settings = world->store.values;
+  kept.dialDeg = world->angle.dialDeg;
+  kept.stopButton = world->stepper.stopButtonPressed();
+  kept.wheelPack = world->wheelPack;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -250,47 +319,24 @@ int main(int argc, char** argv) {
     perror("listen");
     return 1;
   }
-  TcpLink link;
-  auto world = std::make_unique<sim::World>(o.params, &link);
+  Kept kept;
   if (o.preset) {
-    sim::presetSettings(world->store, o.params.wheelPack.has_value());
+    sim::MemStore preset;
+    sim::presetSettings(preset, o.params.wheelPack.has_value());
+    kept.settings = preset.values;
   }
   if (o.angleSrc != 0) {
-    world->store.values["angle_src"] = o.angleSrc;
+    kept.settings["angle_src"] = o.angleSrc;
   }
-  world->machine.begin(safecracker::ResetReason::PowerOn);
+  // The simulator's name is "localhost" until one is set, so that a host
+  // that follows the reported name still reaches this computer.
+  kept.names.stored = "localhost";
   (void)printf("safeCracker simulator on 127.0.0.1:%d, seed %u\n", o.port,
                o.params.seed);
   (void)fflush(stdout);
-
-  sim::SimWifi wifi(world->clock);
-  sim::MemCredentials credentials;
-  // The simulator's name is "localhost" until one is set, so that a host
-  // that follows the reported name still reaches this computer.
-  sim::MemNames names;
-  names.stored = "localhost";
-  safecracker::HostName hostName(
-      safecracker::HostName::Deps{names, names, world->stepper, world->flash});
-  hostName.begin();
-  safecracker::ImprovSerial improv(
-      safecracker::ImprovSerial::Deps{world->clock, wifi, credentials, link,
-                                      world->stepper, world->flash, hostName},
-      safecracker::DeviceInfo{"safeCracker", "sim", "simulator",
-                              hostName.name()});
-  improv.begin();
-  Port port{safecracker::LineReader(), improv, *world};
-  const int64_t wall0 = wallUs();
+  safecracker::ResetReason reason = safecracker::ResetReason::PowerOn;
   for (;;) {
-    serviceHost(server, link, port);
-    improv.tick();
-    (void)hostName.tick();
-    reportNetwork(wifi, o.port, hostName.name(), world->machine);
-    // Advance the simulated clock to the wall clock times the speed.
-    const int64_t target = (wallUs() - wall0) * o.speed;
-    for (int i = 0; i < 1000 && world->clock.now < target; ++i) {
-      world->step();
-    }
-    link.flush();
-    usleep(200);
+    runUntilRestart(server, o, kept, reason);
+    reason = safecracker::ResetReason::Software;
   }
 }

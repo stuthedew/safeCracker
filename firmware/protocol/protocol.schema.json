@@ -58,7 +58,8 @@
         { "$ref": "#/$defs/cmd_read" },
         { "$ref": "#/$defs/cmd_trial" },
         { "$ref": "#/$defs/cmd_trials_clear" },
-        { "$ref": "#/$defs/cmd_driver_reg" }
+        { "$ref": "#/$defs/cmd_driver_reg" },
+        { "$ref": "#/$defs/cmd_restart" }
       ]
     },
 
@@ -162,7 +163,8 @@
                        "too_fast", "dial_position_not_set", "stop_too_small",
                        "updating", "update_pending", "trials_full",
                        "trial_wheels", "trial_out_of_range",
-                       "wheels_not_offered", "not_readable", "no_answer"] },
+                       "wheels_not_offered", "not_readable", "no_answer",
+                       "restarting"] },
             { "type": "string", "pattern": "^(not_set|over_limit)(:[a-z0-9_]+)?$",
               "description": "Start refused: a setting it needs has no value, or is above its machine limit" },
             { "type": "string", "pattern": "^conflict:[a-z0-9_]+=-?[0-9]+$",
@@ -814,6 +816,17 @@
         "reg": { "type": "integer", "minimum": 0, "maximum": 127 }
       },
       "required": ["t", "id", "op", "reg"],
+      "additionalProperties": false
+    },
+    "cmd_restart": {
+      "description": "Restarts the robot, as its reset button does. Accepted in Idle, Stopped and Aborted with the driver disabled; refused with wrong_state otherwise, and with updating or update_pending during a firmware update. After the ack the links drop, and the next hello reports reset software",
+      "type": "object",
+      "properties": {
+        "t": { "const": "cmd" },
+        "id": { "$ref": "#/$defs/uint32" },
+        "op": { "const": "restart" }
+      },
+      "required": ["t", "id", "op"],
       "additionalProperties": false
     }
   }
