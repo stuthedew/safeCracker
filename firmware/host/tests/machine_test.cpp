@@ -1202,22 +1202,22 @@ static int countSamplesFrom(Rig& r, int64_t& next) {
 TEST(Sampling, AResendGoesOutInPortionsTheLinkHasRoomFor) {
   Rig r;
   r.toIdle();
-  r.w().runMs(4000);
+  r.w().runMs(8000);
   r.w().loadCellRuns = false;  // no live samples between the portions
   JsonDocument newest;
   ASSERT_TRUE(r.last("d", nullptr, newest));
   const int64_t last = newest["s"].as<int64_t>();
-  ASSERT_GE(last, 300);
+  ASSERT_GE(last, 600);
   r.w().capture.lines.clear();
   // The queue as it is on the robot: empty, one byte less than its storage.
   const size_t queue = safecracker::kOutboundQueueBytes - 1;
   r.w().capture.roomBytes = queue;
-  int64_t next = last - 299;
+  int64_t next = last - 599;
   r.w().send("{\"t\":\"resend\",\"from\":" + std::to_string(next) + "}");
   // The first portion follows the request and leaves the reserve free.
   int sent = countSamplesFrom(r, next);
   EXPECT_GT(sent, 10);
-  EXPECT_LT(sent, 300);
+  EXPECT_LT(sent, 600);
   EXPECT_GE(r.w().capture.roomBytes, safecracker::kAnswerReserveBytes);
   // A full link gets nothing more.
   r.w().runMs(1);
@@ -1225,13 +1225,13 @@ TEST(Sampling, AResendGoesOutInPortionsTheLinkHasRoomFor) {
   // The sending task empties the queue once a millisecond. Every sample
   // arrives once and in order.
   int passes = 0;
-  for (; sent < 300 && passes < 100; ++passes) {
+  for (; sent < 600 && passes < 100; ++passes) {
     r.w().capture.roomBytes = queue;
     r.w().runMs(1);
     sent += countSamplesFrom(r, next);
     EXPECT_GE(r.w().capture.roomBytes, safecracker::kAnswerReserveBytes);
   }
-  EXPECT_EQ(sent, 300);
+  EXPECT_EQ(sent, 600);
   EXPECT_GT(passes, 2);
   EXPECT_EQ(next, last + 1);
 }
