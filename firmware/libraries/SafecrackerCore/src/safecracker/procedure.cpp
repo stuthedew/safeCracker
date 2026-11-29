@@ -365,7 +365,9 @@ int32_t Procedure::backoffMdeg() const {
 // line); first reading at a position starts 1 number earlier", "because the
 // contact point is predicted from the previous position". A reading starts
 // from the middle when the contact point is not known, or when it lies
-// nearer the middle than that lead.
+// nearer the middle than that lead. The reversal zone is the state
+// machine's: 1 degree with the angle sensor, and longer by the setting
+// `rev_play_mdeg` when the dial angle comes from the step count.
 int32_t Procedure::readingStart(const DialSequence& seq,
                                 int32_t& travelMnum) const {
   SAFECRACKER_ASSERT(side_ == 0 || side_ == 1);
@@ -376,7 +378,7 @@ int32_t Procedure::readingStart(const DialSequence& seq,
   int32_t fromMid = 0;
   if (backoff > 0 && expectKnown_[side_]) {
     const int32_t full = seq.fullMnum();
-    int64_t lead = (int64_t{kReversalMdeg} + backoff) * full / 360000;
+    int64_t lead = (int64_t{units_.reversalMdeg()} + backoff) * full / 360000;
     if (locating_) {
       lead += full / 100;
     }

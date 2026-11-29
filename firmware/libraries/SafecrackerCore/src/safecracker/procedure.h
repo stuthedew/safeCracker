@@ -105,6 +105,10 @@ class DialUnits {
   // The dial number at the opening index, in thousandths of a number, for a
   // cumulative dial angle in 0.001 degree.
   virtual int32_t mdegToMnum(int32_t mdeg) const = 0;
+  // Angle travel after a reversal before samples count again, in 0.001
+  // degree: the reversal zone. It is longer when the dial angle comes from
+  // the step count (Machine::reversalMdeg).
+  virtual int32_t reversalMdeg() const = 0;
 };
 
 // Torque in load cell counts, which only the state machine can convert.

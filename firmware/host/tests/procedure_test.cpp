@@ -28,6 +28,8 @@ class Dial : public safecracker::DialUnits {
     const int64_t inTurn = ((mdeg % 360000) + 360000) % 360000;
     return static_cast<int32_t>(inTurn * 100 / 360);
   }
+  int32_t reversalMdeg() const override { return reversal; }
+  int32_t reversal = safecracker::kReversalMdeg;
 };
 
 // A torque limit of 300 mN.m. With a load of 30 mN.m in the first degree of
@@ -1229,6 +1231,21 @@ TEST(Backoff, AContactRegionAcrossZeroStartsItsRepeatsAcrossZeroToo) {
   st = r.toReading(&start);
   EXPECT_EQ(start, 2334);
   EXPECT_EQ(st.travelMnum, 8166);  // to 10.5
+}
+
+TEST(Backoff, TheLeadTakesTheReversalZoneFromTheStateMachine) {
+  // With the dial angle from the step count the reversal zone is longer by
+  // the play (robot setting rev_play_mdeg, 1.2 degrees to start with): the
+  // repeats start 1 + 1.2 + 3 degrees, 1.444 numbers, before the contact
+  // point, where they start 1.111 with the angle sensor.
+  BackoffRig r;
+  r.dial.reversal = safecracker::kReversalMdeg + 1200;
+  r.toMapping();
+  const std::vector<ProcStep> readings = r.readPosition(10000, 20000);
+  ASSERT_EQ(readings.size(), 8u);
+  EXPECT_EQ(readings[0].travelMnum, -7444);  // from 12.444 to 5
+  EXPECT_EQ(readings[1].travelMnum, -6444);  // from 11.444
+  EXPECT_EQ(readings[5].travelMnum, 6444);
 }
 
 TEST(Backoff, WithTheSettingAtZeroEveryReadingStartsFromTheMiddle) {

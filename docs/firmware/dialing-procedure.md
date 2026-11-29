@@ -193,6 +193,8 @@ The Final turn starts from the last number, which can lie anywhere on the dial.
 
 **Run settings.** `rd_bo_mdeg` 5000 (0.001°), `rd_bo_lo_mdeg` 3000, `rd_bo_hi_mdeg` 8000, `rd_bo_cycle` 1. `rd_bo_mdeg` 0 is the long approach: every reading from the middle and no locating reading, which test T3 needs for its 10 long approaches a side. The shortest line is 1.5°, the shortest one the review refits a logged reading with; Start is refused below it (`under_limit:rd_bo_mdeg`).
 
+**The reversal zone** in the lead is the state machine's (`DialUnits::reversalMdeg`): 1° with the angle sensor, and 1° plus the robot setting `rev_play_mdeg` (1.2° to start with) when the dial angle comes from the step count, because the step count moves at once while the dial waits for the windup and the play (firmware architecture; PR #102). The samples of that travel do not count for the fit, so the free-running line starts after it.
+
 **The `reading` event** gains `s0`, the first sample of the reading's move (asked for by the dashboard); `bo`, the position's line in degrees; and `"loc":true` on a locating reading.
 
 **On the simulated robot** (`machine_test.cpp`, `mapping_run_test.cpp`). Each repeat starts 6° before its contact point and the locating readings start from the middle; every reading is within 0.125 of a number. A whole run with the three lines in turn finds the gate at 53 as before. Time for one Mapping position on the model, whose contact region is 7 numbers wide, at 1 number/s and 1 rev/s (measured in the simulation):
@@ -452,10 +454,11 @@ None of these can be done before a board and a lock exist.
 
 One step each: the four moves (merged, PR #62); phases 1 and 8 (merged, PR #74); phase 3 (merged, PR #87); phases 4 and 5 (merged, PR #90); the wheel count named on Unhold (merged, PR #92); the decided items, one step each: the short back-off (PR #94), the false-contact checks with the fit details (PR #99), Defer (this step); phases 6 and 7 (thread "Write wheel identification phases").
 
-What Defer changed outside the package's own files:
+What Defer changed outside the package's own files (the same PR takes the reversal zone of the short back-off from the state machine, asked for by the firmware thread: `DialUnits::reversalMdeg`, and `Machine::reversalMdeg` is its override):
 
 - `settings.h` and `.cpp`: the run setting `rd_defer`.
 - `protocol.h` and `.cpp`: `Reporter::deferred`, `redo` and `redone`, the three new events.
+- `machine.h`: `reversalMdeg()` moves beside `mdegToMnum()` as an override.
 - `../firmware-architecture.md`, "Conditions the procedure handles": the row for a rejected reading.
 - `firmware/README.md`, "Host protocol", and `firmware/protocol/protocol.schema.json`.
 
