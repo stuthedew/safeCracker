@@ -58,6 +58,8 @@ constexpr UBaseType_t kProcedurePriority = 10;
 constexpr BaseType_t kCommunicationCore = 0;
 constexpr UBaseType_t kCommunicationPriority = 5;
 constexpr BaseType_t kSensorCore = 1;
+constexpr BaseType_t kStorageCore = 0;
+constexpr UBaseType_t kStoragePriority = 3;
 constexpr UBaseType_t kEncoderPriority = 21;
 constexpr UBaseType_t kLoadCellPriority = 20;
 // The Procedure and Communication tasks run code that ran in the Arduino
@@ -243,6 +245,25 @@ class FaultNotifier : public safecracker::FaultSink {
  private:
   safecracker::FaultSink& machine_;
   std::atomic<TaskHandle_t> owner_{nullptr};
+};
+
+// Wakes the Storage task when the state machine has asked it for a job
+// (safecracker/storage.h), with a direct-to-task notification (design,
+// "Tasks", Rules). setup() attaches the task before the Procedure task
+// exists, so no request can come before the task can be woken.
+class StorageWake : public safecracker::StorageWaker {
+ public:
+  void attach(TaskHandle_t storageTask) { task_.store(storageTask); }
+  void wake() override {
+    const TaskHandle_t task = task_.load();
+    SAFECRACKER_ASSERT(task != nullptr);
+    (void)xTaskNotifyGive(task);
+  }
+  // The Storage task sleeps here until wake().
+  static void wait() { (void)ulTaskNotifyTake(pdTRUE, portMAX_DELAY); }
+
+ private:
+  std::atomic<TaskHandle_t> task_{nullptr};
 };
 
 // Lines from the state machine to the host links. The state machine's task

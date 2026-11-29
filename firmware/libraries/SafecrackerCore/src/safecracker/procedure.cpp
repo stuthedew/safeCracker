@@ -762,9 +762,24 @@ void Procedure::positionDone(int32_t leftMnum, int32_t rightMnum,
   failedInRow_ = 0;
   if (redo_) {
     deferred_ &= ~(uint64_t{1} << posIndex_);
-    out_.redone(ph, positionMnum(dial), true, deferredCount(), seq);
+    out_.redone(ph, positionMnum(dial), wheelUnderTest(), true, deferredCount(),
+                seq);
   }
   afterPosition(seq);
+}
+
+// The design's number of a phase that reads positions and can defer them.
+int Procedure::deferPhase() const {
+  if (phase_ == Phase::WheelId) {
+    return kPhaseWheelId;
+  }
+  return phase_ == Phase::Mapping ? kPhaseMapping : kPhaseNarrowing;
+}
+
+// The wheel a test combination of Wheel identification moves off the gate,
+// 1 to the wheel count; 0 in the other phases.
+int Procedure::wheelUnderTest() const {
+  return phase_ == Phase::WheelId ? idWheel_[posIndex_] + 1 : 0;
 }
 
 // Defer (run setting `rd_defer`, off unless the run chooses it; decided 28
@@ -773,7 +788,9 @@ void Procedure::positionDone(int32_t leftMnum, int32_t rightMnum,
 // out, and read again at the end of its phase, before the widths are
 // compared: "Each reading is independent" (Blaze), so a position can be read
 // later, and a Mapping position that is left out may be the only one inside
-// a gate. Returns false when the robot is to hold instead:
+// a gate. A test combination of Wheel identification likewise: "Defers.
+// Retries after the other two, before they are compared" (same document,
+// "By phase"). Returns false when the robot is to hold instead:
 //  - Defer is off, or the phase is the contact region, which every later
 //    reading needs;
 //  - this is the third position in a row to fail (kDeferInRow): a cause
@@ -781,15 +798,17 @@ void Procedure::positionDone(int32_t leftMnum, int32_t rightMnum,
 //  - the position was already deferred and has failed again.
 // The count of positions in a row is only reset by a position that is read.
 bool Procedure::deferPosition(uint32_t seq) {
-  if (settings_.get(Key::ReadDefer) == 0 ||
-      (phase_ != Phase::Mapping && phase_ != Phase::Narrowing)) {
+  if (settings_.get(Key::ReadDefer) == 0 || phase_ == Phase::ContactRegion) {
     return false;
   }
+  SAFECRACKER_ASSERT(phase_ == Phase::Mapping || phase_ == Phase::Narrowing ||
+                     phase_ == Phase::WheelId);
   SAFECRACKER_ASSERT(posIndex_ >= 0 && posIndex_ < positionsInPhase());
   const DialSequence dial = sequence();
-  const int ph = phase_ == Phase::Mapping ? kPhaseMapping : kPhaseNarrowing;
+  const int ph = deferPhase();
   if (redo_) {
-    out_.redone(ph, positionMnum(dial), false, deferredCount(), seq);
+    out_.redone(ph, positionMnum(dial), wheelUnderTest(), false,
+                deferredCount(), seq);
     return false;
   }
   failedInRow_ = failedInRow_ < kDeferInRow ? failedInRow_ + 1 : kDeferInRow;
@@ -797,8 +816,8 @@ bool Procedure::deferPosition(uint32_t seq) {
     return false;
   }
   deferred_ |= uint64_t{1} << posIndex_;
-  out_.deferred(ph, positionMnum(dial), deferredCount(), kHoldReadingRejected,
-                seq);
+  out_.deferred(ph, positionMnum(dial), wheelUnderTest(), deferredCount(),
+                kHoldReadingRejected, seq);
   // This position gave no contact points for the next one's locating
   // readings to start before: they start from the middle, as after a hold.
   expectKnown_[0] = false;
@@ -817,21 +836,18 @@ int Procedure::deferredCount() const {
 
 // A position was read or deferred. Goes on to the next position of the
 // phase; after the last one to the deferred positions, lowest first; and
-// with none left ends the phase. Wheel identification defers nothing yet
-// (deferPosition), so its test combinations end with endWheelId.
+// with none left ends the phase.
 void Procedure::afterPosition(uint32_t seq) {
   SAFECRACKER_ASSERT(phase_ == Phase::Mapping || phase_ == Phase::Narrowing ||
                      phase_ == Phase::WheelId);
   const bool mapping = phase_ == Phase::Mapping;
   const bool testing = phase_ == Phase::WheelId;
-  SAFECRACKER_ASSERT(!testing || (deferred_ == 0 && !redo_));
   if (!redo_ && ++posIndex_ < positionsInPhase()) {
     beginPosition();
   } else if (deferred_ != 0) {
     if (!redo_) {
       redo_ = true;
-      out_.redo(mapping ? kPhaseMapping : kPhaseNarrowing, deferredCount(),
-                seq);
+      out_.redo(deferPhase(), deferredCount(), seq);
     }
     posIndex_ = 0;
     for (int i = positionsInPhase() - 1; i >= 0; --i) {
@@ -847,6 +863,7 @@ void Procedure::afterPosition(uint32_t seq) {
     redo_ = false;
     endMapping(seq);
   } else if (testing) {
+    redo_ = false;
     endWheelId(seq);
   } else {
     redo_ = false;

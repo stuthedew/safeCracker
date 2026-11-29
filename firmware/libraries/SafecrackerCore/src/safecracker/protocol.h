@@ -39,6 +39,7 @@ enum class Op : uint8_t {
   TrialsClear,  // empty that list
   DriverReg,    // read one register of the motor driver
   Restart,      // restart the robot, as its reset button does
+  Runs,         // list the run files in flash
 };
 
 // One parsed line from the host. Numbers arrive as JSON numbers in the units
@@ -182,16 +183,19 @@ class Reporter {
   // Defer (run setting rd_defer). A position whose reading failed was left
   // out, to be read again at the end of its phase; `count` positions of the
   // phase are deferred now. `why` is the cause of the hold the robot would
-  // have made without Defer.
-  void deferred(int phase, int32_t posMnum, int count, const char* why,
-                uint32_t seq);
+  // have made without Defer. `wheel` is the wheel under test of a test
+  // combination of Wheel identification, 1 to the wheel count, and 0 in the
+  // other phases, where the position's number says which one it is.
+  void deferred(int phase, int32_t posMnum, int wheel, int count,
+                const char* why, uint32_t seq);
   // The phase has read its last position and now reads its `count` deferred
   // positions again.
   void redo(int phase, int count, uint32_t seq);
   // A deferred position was read again. `ok`: it gave both contact points,
   // and its `position` event came just before; otherwise the robot holds.
-  // `left` positions are still deferred.
-  void redone(int phase, int32_t posMnum, bool ok, int left, uint32_t seq);
+  // `left` positions are still deferred. `wheel` as in `deferred`.
+  void redone(int phase, int32_t posMnum, int wheel, bool ok, int left,
+              uint32_t seq);
   // A trial combination was dialed and its Final turn has ended. `phase` is
   // the design's number of the phase that dialed it, and `stopMnum` the dial
   // number at the hard stop, sent when the lock opened.
@@ -218,6 +222,20 @@ class Reporter {
                   const bool* pickFound, uint32_t seq);
   void driverReg(uint32_t seq, uint8_t reg, uint32_t value);
   void dialZero(uint32_t seq, bool set, int32_t zeroMdeg);
+  // Run storage as the robot found it at start-up: whether the flash file
+  // system mounted, what the checkpoint copies held (`checkpoint`:
+  // checkpointFoundName), and the run the checkpoint names, when it holds
+  // one.
+  void storage(uint32_t seq, bool fileSystem, const char* checkpoint,
+               bool otherCopyDamaged, bool hasRun, uint32_t runId,
+               bool runEnded);
+  // One run file in flash, in the answer to `runs`.
+  void run(uint32_t seq, uint32_t runId, uint32_t bytes, bool copied);
+  // The end of that answer: how many `run` lines came before it, whether
+  // flash holds more runs than the list can, and the free room in flash.
+  // `ok` false: the file system could not be read, and no `run` line came.
+  void runs(uint32_t seq, bool ok, uint32_t count, bool more,
+            uint32_t freeBytes);
   void pong(uint32_t n);
   void network(bool online, const char* ip, const char* host, uint16_t port,
                uint32_t seq);

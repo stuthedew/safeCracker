@@ -1,7 +1,10 @@
 #include "target_run_store.h"
 
 #include <LittleFS.h>
+#include <esp_heap_caps.h>
 #include <stdio.h>
+
+#include <new>
 
 namespace target {
 
@@ -16,6 +19,21 @@ constexpr const char* kBasePath = "/littlefs";
 // LittleFSFS::begin() ignores its maxOpenFiles argument; 10 is its default.
 constexpr uint8_t kMaxOpenFiles = 10;
 }  // namespace
+
+RunStorage* RunStorage::build(safecracker::FileSystem& fs,
+                              safecracker::SampleLog& log,
+                              safecracker::Lockable& flashMutex,
+                              const safecracker::StepperDriver& stepper) {
+  // One block: the objects, then the stage buffer.
+  auto* block = static_cast<uint8_t*>(heap_caps_aligned_alloc(
+      alignof(RunStorage), sizeof(RunStorage) + kStageBytes,
+      MALLOC_CAP_SPIRAM));
+  if (block == nullptr) {
+    return nullptr;
+  }
+  return new (block) RunStorage(fs, log, flashMutex, stepper,
+                                block + sizeof(RunStorage), kStageBytes);
+}
 
 Status LittleFsFileSystem::mount() {
   mounted_ = LittleFS.begin(false, kBasePath, kMaxOpenFiles, kPartition);

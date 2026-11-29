@@ -1897,23 +1897,109 @@ TEST(Defer, TheContactRegionHoldsAtOnce) {
   EXPECT_FALSE(r.sent(R"("code":"deferred")"));
 }
 
-TEST(Defer, ATestCombinationOfWheelIdentificationHoldsAtOnce) {
-  // Phase 6 does not defer yet: a test combination whose reading fails
-  // holds, as with `rd_defer` 0.
-  DeferRig r;
+// The Mapping and the Narrowing of toWheelId, with nothing deferred: the
+// three test combinations of the gate number 53 are next.
+void toTests(DeferRig& r) {
   r.mapWithLowAt(21);
   for (int i = 0; i < safecracker::kNarrowPositions; ++i) {
     const bool low = i >= 3 && i <= 7;
     (void)r.position(low ? 10250 : 10000, low ? 19750 : 20000);
   }
+}
+
+TEST(Defer, ATestCombinationThatFailsIsReadAgainAfterTheOthers) {
+  // "Defers. Retries after the other two, before they are compared"
+  // (dashboard design document, "When a reading fails", "By phase").
+  DeferRig r;
+  toTests(r);
+  r.fail();  // the test of wheel 1
+  EXPECT_NE(
+      r.last(R"("code":"deferred")")
+          .find(R"("ph":6,"pos":53,"wheel":1,"n":1,"why":"reading_rejected"})"),
+      std::string::npos);
   test(r, false);
+  test(r, true);
+  EXPECT_NE(r.last(R"("code":"redo")").find(R"("ph":6,"n":1})"),
+            std::string::npos);
+  EXPECT_FALSE(r.sent(R"("code":"wheel_id")"));
+  r.link.lines.clear();
+  test(r, false);
+  EXPECT_TRUE(r.sent(R"("ph":6,"pos":53,"n":[63,53,53],)"));
+  EXPECT_TRUE(r.sent(R"("ph":6,"pos":53,"wheel":1,"ok":true,"n":0})"));
+  EXPECT_TRUE(r.sent(R"("ph":6,"n":53,"wheel":3,"w":[9.5,9.5,10],)"));
+  EXPECT_FALSE(r.sent(R"("code":"reading_rejected")"));
+  int32_t n = 0;
+  ASSERT_TRUE(r.proc.known(3, n));
+  EXPECT_EQ(n, 53000);
+}
+
+TEST(Defer, TheWheelIsFoundWhenItsOwnTestWasTheDeferredOne) {
+  DeferRig r;
+  toTests(r);
+  test(r, false);
+  test(r, false);
+  r.fail();  // the test of wheel 3, which owns the gate
+  EXPECT_TRUE(r.sent(R"("ph":6,"pos":53,"wheel":3,"n":1,)"));
+  EXPECT_FALSE(r.sent(R"("code":"wheel_id")"));
+  test(r, true);
+  EXPECT_TRUE(r.sent(R"("ph":6,"n":53,"wheel":3,"w":[9.5,9.5,10],)"));
+}
+
+TEST(Defer, ADeferredTestCombinationThatFailsAgainHolds) {
+  DeferRig r;
+  toTests(r);
+  test(r, false);
+  r.fail();  // the test of wheel 2
+  test(r, true);
   r.fail();
+  EXPECT_TRUE(r.sent(R"("ph":6,"pos":53,"wheel":2,"ok":false,"n":1})"));
   const ProcStep st = r.proc.step();
   ASSERT_EQ(st.kind, ProcStep::Kind::Hold);
   EXPECT_STREQ(st.why, safecracker::kHoldReadingRejected);
-  EXPECT_FALSE(r.sent(R"("code":"deferred")"));
-  EXPECT_TRUE(r.sent(R"("code":"reading_rejected")"));
-  EXPECT_TRUE(r.sent(R"("ph":6,"pos":53,"n":[63,53,53],)"));
+  EXPECT_FALSE(r.sent(R"("code":"wheel_id")"));
+  // Unhold takes the reading again, and the tests are compared after it.
+  r.proc.resume();
+  test(r, false);
+  EXPECT_TRUE(r.sent(R"("ph":6,"pos":53,"wheel":2,"ok":true,"n":0})"));
+  EXPECT_TRUE(r.sent(R"("ph":6,"n":53,"wheel":3,"w":[9.5,9.5,10],)"));
+}
+
+TEST(Defer, TheThirdTestCombinationInARowToFailHolds) {
+  DeferRig r;
+  toTests(r);
+  r.fail();
+  r.fail();
+  EXPECT_EQ(r.proc.step().kind, ProcStep::Kind::GoToNumber);
+  r.fail();
+  ASSERT_EQ(r.proc.step().kind, ProcStep::Kind::Hold);
+  EXPECT_EQ(r.count(R"("code":"deferred")"), 2u);
+  EXPECT_TRUE(r.sent(R"("ph":6,"pos":53,"wheel":2,"n":2,)"));
+  r.proc.resume();
+  test(r, true);  // wheel 3
+  EXPECT_NE(r.last(R"("code":"redo")").find(R"("ph":6,"n":2})"),
+            std::string::npos);
+  test(r, false);  // wheel 1 again
+  test(r, false);  // wheel 2 again
+  EXPECT_TRUE(r.sent(R"("ph":6,"n":53,"wheel":3,"w":[9.5,9.5,10],)"));
+}
+
+TEST(Defer, TestsThatAreDialedAgainStartWithNothingDeferred) {
+  // No test reads high: the robot holds with `wheel_unclear`, and Resume
+  // dials every test again.
+  DeferRig r;
+  toTests(r);
+  r.fail();
+  test(r, false);
+  test(r, false);
+  test(r, false);  // wheel 1 again
+  ASSERT_EQ(r.proc.step().kind, ProcStep::Kind::Hold);
+  EXPECT_STREQ(r.proc.step().why, safecracker::kHoldWheelUnclear);
+  r.proc.resume();
+  test(r, false);
+  test(r, false);
+  test(r, true);
+  EXPECT_EQ(r.count(R"("code":"redo")"), 1u);
+  EXPECT_TRUE(r.sent(R"("ph":6,"n":53,"wheel":3,"w":[9.5,9.5,10],)"));
 }
 
 TEST(Defer, AfterADeferredPositionTheLocatingReadingsStartFromTheMiddle) {

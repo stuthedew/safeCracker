@@ -279,6 +279,8 @@ class Procedure {
   void afterReading(uint32_t seq);
   bool deferPosition(uint32_t seq);
   int deferredCount() const;
+  int deferPhase() const;
+  int wheelUnderTest() const;
   void afterPosition(uint32_t seq);
   int32_t readingStart(const DialSequence& seq, int32_t& travelMnum) const;
   void positionDone(int32_t leftMnum, int32_t rightMnum, uint32_t seq);
