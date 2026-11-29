@@ -148,7 +148,7 @@ Check 2 needs the registers as they are after power-up. `configure()` runs first
 7. **Supply reading.** Log `supplyMv()` with the 12 V supply on. It should be about 11,500 to 12,000. A value off by more than 300 mV points to the divider or the ADC set-up, not to the supply (my arithmetic: ±10 mV ADC error and 1% resistors give about ±0.35 V).
 8. **Pulse counter.** `move(3200)`, then `move(-3200)`: `pulsePosition()` changes by exactly +3,200 and −3,200 and ends where it started. Then run more than 32,768 steps one way (about 10.3 dial turns): the count passes 32,767 without a jump.
 9. **Speed change during a move.** `move(32000)` at 32,000 mHz (32 steps/s), then `setSpeedInMilliHz(3200000)` mid-move: the dial speeds up without stopping, and the move ends exactly 32,000 steps from its start.
-10. **DIAG wire.** Chopper StealthChop (`chopper` 0), `setStallOutputTest(true)`, slow jog: A2 reads high. After `configure()`, A2 stays low in a normal jog. If A2 never goes high, the V1.3 module's DIAG hole is not the one the board uses (board drawings, note on R11).
+10. **DIAG wire.** Chopper StealthChop (`chopper` 0), `setStallOutputTest(true)` (host command `diag_test`), slow jog: A2 reads high (host command `diag`, `seen` true). After `configure()`, A2 stays low in a normal jog. If A2 never goes high, the V1.3 module's DIAG hole is not the one the board uses (board drawings, note on R11).
 11. **Fault reaction.** Call `faultReaction()` during a jog at 1 rev/s: the pulse counter stops changing within 1 ms, and D8 reads high.
 
 ## Values that are judgment, not sourced

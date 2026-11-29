@@ -183,8 +183,8 @@ class Tmc2209 : public StepperDriver {
   // On-target check of the DIAG wire only: makes StallGuard report a stall
   // on every full step while the motor turns in StealthChop, so DIAG goes
   // high. configure() turns it off again.
-  Status setStallOutputTest(bool on);
-  bool diagHigh() { return port_.diagHigh(); }
+  Status setStallOutputTest(bool on) override;
+  bool diagHigh() override { return port_.diagHigh(); }
   // The motor supply from the last stopButtonPressed(), in millivolts.
   int32_t supplyMv() const { return supplyMv_.load(); }
   Status chopperDefaults(ChopperDefaults& out) override;

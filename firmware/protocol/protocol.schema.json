@@ -34,6 +34,7 @@
         { "$ref": "#/$defs/evt_wheel_id" },
         { "$ref": "#/$defs/evt_otpw" },
         { "$ref": "#/$defs/evt_driver_reg" },
+        { "$ref": "#/$defs/evt_diag" },
         { "$ref": "#/$defs/evt_dial_zero" },
         { "$ref": "#/$defs/evt_assert" },
         { "$ref": "#/$defs/evt_restart_needed" },
@@ -74,6 +75,8 @@
         { "$ref": "#/$defs/cmd_trial" },
         { "$ref": "#/$defs/cmd_trials_clear" },
         { "$ref": "#/$defs/cmd_driver_reg" },
+        { "$ref": "#/$defs/cmd_diag_test" },
+        { "$ref": "#/$defs/cmd_diag" },
         { "$ref": "#/$defs/cmd_restart" },
         { "$ref": "#/$defs/cmd_runs" },
         { "$ref": "#/$defs/cmd_storage_format" },
@@ -186,7 +189,7 @@
                        "too_fast", "dial_position_not_set", "stop_too_small",
                        "updating", "update_pending", "trials_full",
                        "trial_wheels", "trial_out_of_range",
-                       "wheels_not_offered", "not_readable", "no_answer",
+                       "wheels_not_offered", "not_readable", "no_answer", "spreadcycle",
                        "restarting", "no_storage", "flash_full",
                        "log_unsaved", "no_checkpoint", "checkpoint_damaged",
                        "checkpoint_version", "run_ended", "zero_not_set"] },
@@ -632,6 +635,20 @@
         "v": { "$ref": "#/$defs/uint32", "description": "The register's 32 bits" }
       },
       "required": ["t", "code", "s", "reg", "v"],
+      "additionalProperties": false
+    },
+    "evt_diag": {
+      "description": "Answer to the commands diag_test and diag, after the ack: the check of the motor driver's DIAG wire on a new board. test: the stall output test is on. high: the wire is high now. seen: the wire was high on a pass of the robot (1 ms) since the test was switched on, so the host need not ask while the dial turns",
+      "type": "object",
+      "properties": {
+        "t": { "const": "evt" },
+        "code": { "const": "diag" },
+        "s": { "$ref": "#/$defs/seq" },
+        "test": { "type": "boolean" },
+        "high": { "type": "boolean" },
+        "seen": { "type": "boolean" }
+      },
+      "required": ["t", "code", "s", "test", "high", "seen"],
       "additionalProperties": false
     },
     "evt_assert": {
@@ -1109,6 +1126,29 @@
         "reg": { "type": "integer", "minimum": 0, "maximum": 127 }
       },
       "required": ["t", "id", "op", "reg"],
+      "additionalProperties": false
+    },
+    "cmd_diag_test": {
+      "description": "Switches the test of the motor driver's DIAG wire on or off, for the check of a new board: with it on, the driver reports a stall on every full step while the motor turns in StealthChop, so the wire goes high in a slow jog. Accepted in Execute in Manual mode with no move under way; refused with wrong_state elsewhere, busy during a move, spreadcycle when on is asked for with the setting chopper at 1, and no_answer when the driver is silent. The next Start switches the test off. Answered with the event diag",
+      "type": "object",
+      "properties": {
+        "t": { "const": "cmd" },
+        "id": { "$ref": "#/$defs/uint32" },
+        "op": { "const": "diag_test" },
+        "on": { "type": "boolean" }
+      },
+      "required": ["t", "id", "op", "on"],
+      "additionalProperties": false
+    },
+    "cmd_diag": {
+      "description": "Reports the level of the motor driver's DIAG wire with the event diag. Accepted in every state",
+      "type": "object",
+      "properties": {
+        "t": { "const": "cmd" },
+        "id": { "$ref": "#/$defs/uint32" },
+        "op": { "const": "diag" }
+      },
+      "required": ["t", "id", "op"],
       "additionalProperties": false
     },
     "cmd_restart": {

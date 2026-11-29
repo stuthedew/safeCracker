@@ -237,6 +237,21 @@ class SimStepper : public safecracker::StepperDriver {
     return safecracker::Status::Ok;
   }
 
+  // The DIAG wire check (commands diag_test and diag). With the stall
+  // output test on, the simulated driver holds DIAG high while its motor
+  // turns in StealthChop. diagWired false is a board whose A2 is not on the
+  // driver's DIAG output: the wire then never goes high.
+  bool diagWired = true;
+  safecracker::Status setStallOutputTest(bool on) override {
+    if (stopButton_) return safecracker::Status::Timeout;
+    stallTest_ = on;
+    return safecracker::Status::Ok;
+  }
+  bool diagHigh() override {
+    return diagWired && stallTest_ && running_ && !stopButton_ &&
+           lastConfig.chopper == 0;
+  }
+
   // The TMC2209's values with nothing programmed into its OTP memory
   // (docs/firmware/motor-driver.md). Not Ok: the chip has not been read.
   safecracker::Status defaultsResult = safecracker::Status::Ok;
@@ -252,6 +267,7 @@ class SimStepper : public safecracker::StepperDriver {
     if (stopButton_) return safecracker::Status::Timeout;
     ++configureCount;
     lastConfig = c;
+    stallTest_ = false;  // TCOOLTHRS and SGTHRS are written 0
     if (configureResult == safecracker::Status::Ok) status.reset = false;
     return configureResult;
   }
@@ -306,6 +322,7 @@ class SimStepper : public safecracker::StepperDriver {
   enum class Mode : uint8_t { Move, Run, Stop };
   Mode mode_ = Mode::Move;
   bool running_ = false;
+  bool stallTest_ = false;
   bool stopButton_ = false;
   double pos_ = 0, v_ = 0, target_ = 0, speed_ = 0, accel_ = 1000;
   int dir_ = 1;

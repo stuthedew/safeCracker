@@ -48,6 +48,8 @@ enum class Op : uint8_t {
   RunRead,        // send a part of a run's file
   RunCopied,      // the laptop has the whole run, with this size and CRC
   RunReadStop,    // end the read in course
+  DiagTest,       // switch the test of the driver's DIAG wire on or off
+  Diag,           // report the DIAG wire's level
 };
 
 // One parsed line from the host. Numbers arrive as JSON numbers in the units
@@ -79,6 +81,7 @@ struct Message {
   uint32_t at;                       // run_read: the first byte wanted
   uint32_t len;  // run_read: how many bytes; run_copied: the copy's size
   uint32_t crc;  // run_copied: the CRC-32 of the copy
+  bool on;       // diag_test
 };
 
 enum class ParseResult : uint8_t {
@@ -255,6 +258,10 @@ class Reporter {
                   const int32_t* levelUnm, int turns, const int32_t* pickMnum,
                   const bool* pickFound, uint32_t seq);
   void driverReg(uint32_t seq, uint8_t reg, uint32_t value);
+  // The DIAG wire check: whether the stall output test is on, the wire's
+  // level now, and whether it was high on any pass since the test was
+  // switched on.
+  void diag(uint32_t seq, bool test, bool high, bool seen);
   void dialZero(uint32_t seq, bool set, int32_t zeroMdeg);
   // Run storage as the robot found it at start-up: whether the flash file
   // system mounted, what the checkpoint copies held (`checkpoint`:
