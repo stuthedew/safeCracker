@@ -162,6 +162,12 @@ bool parseRunCopyCmd(const char* op, JsonObjectConst o, Message& m) {
     return readU32(o, "run", m.run) && readU32(o, "bytes", m.len) &&
            readU32(o, "crc", m.crc);
   }
+  // MAVLink's LOG_REQUEST_END names no log either: "Stop log transfer and
+  // resume normal logging" (common.xml, message 122).
+  if (strcmp(op, "run_read_stop") == 0) {
+    m.op = Op::RunReadStop;
+    return true;
+  }
   return false;
 }
 

@@ -47,6 +47,7 @@ enum class Op : uint8_t {
   RunResume,      // go on with the run in progress from its checkpoint
   RunRead,        // send a part of a run's file
   RunCopied,      // the laptop has the whole run, with this size and CRC
+  RunReadStop,    // end the read in course
 };
 
 // One parsed line from the host. Numbers arrive as JSON numbers in the units
