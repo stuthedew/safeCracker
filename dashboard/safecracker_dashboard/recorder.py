@@ -29,7 +29,9 @@ TABLES = {
     "samples": [("s", "integer", "sample number"), ("us", "integer", "robot time, µs"),
                 ("st", "integer", "step count"), ("a", "number", "dial angle, degrees"),
                 ("raw", "integer", "load cell counts"),
-                ("f", "integer", "flags: 1 not for fit, 2 late, 4 bad, 8 gap, 16 unpaired")],
+                ("f", "integer", "flags: 1 not for fit, 2 late, 4 bad, 8 gap, 16 unpaired"),
+                ("numbering", "integer", "0, 1, ...: the robot's sample numbers started again this many times in this folder, "
+                  "as after a restart without FRAM; s and s0/s1 count within one numbering")],
     "events": [("host_t", "number", "laptop time, Unix seconds"), ("s", "integer", "sample number"),
                ("code", "string", "event code"), ("line", "string", "the whole line, JSON")],
     "contacts": [("ph", "integer", "phase: 2 contact region, 4 Mapping, 5 Narrowing, 6 Wheel identification"),
@@ -51,7 +53,9 @@ TABLES = {
                  ("robot_x_deg", "number", "robot's contact angle, degrees"),
                  ("robot_rms", "integer", "RMS distance of the samples from the robot's two lines, counts"),
                  ("line_check", "number", "line check value, times the tare noise"),
-                 ("slope_check", "number", "slope check value, rising slope over the side's earlier one")],
+                 ("slope_check", "number", "slope check value, rising slope over the side's earlier one"),
+                 ("numbering", "integer", "0, 1, ...: the robot's sample numbers started again this many times in this folder, "
+                  "as after a restart without FRAM; s and s0/s1 count within one numbering")],
     "labels": [("n", "integer", "reading number"), ("s0", "integer", "first sample"),
                ("s1", "integer", "last sample"), ("label", "string", "real, false or unclear"),
                ("note", "string", "note"), ("host_t", "number", "laptop time, Unix seconds")],
@@ -104,8 +108,8 @@ class Recorder:
         self._wire.write(json.dumps(entry, separators=(",", ":")) + "\n")
         self._maybe_flush()
 
-    def sample(self, row: tuple) -> None:
-        self._csv["samples"].writerow(row)
+    def sample(self, row: tuple, numbering: int = 0) -> None:
+        self._csv["samples"].writerow((*row, numbering))
 
     def event(self, m: dict) -> None:
         self._csv["events"].writerow([round(time.time(), 4), m.get("s"), m.get("code"),
@@ -122,7 +126,7 @@ class Recorder:
         d = r.detail or {}
         self._csv["readings"].writerow([r.n, r.source, r.side, r.i, r.phase, r.pos, r.s0, r.s1, r.robot_fit,
                                         r.robot_cp, lap.get("status"), lap.get("cp"), lap.get("bp_deg"),
-                                        r.loc, r.bo, *(d.get(k) for k in ("trig", "x", "rs", "lc", "sc"))])
+                                        r.loc, r.bo, *(d.get(k) for k in ("trig", "x", "rs", "lc", "sc")), r.epoch])
         self._maybe_flush()
 
     def label(self, r) -> None:

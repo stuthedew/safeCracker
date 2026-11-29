@@ -106,6 +106,12 @@ WHY_TEXT = {
     "save_failed": "the robot could not write its flash",
     "log_unsaved": "the last save of a run to the robot's flash failed and the robot still holds its records; "
                    "the next Start stores them, or Format run storage deletes them",
+    # run_resume refusals (firmware/README.md, `run_resume`); RESUME_TEXT words them in full
+    "no_checkpoint": "the robot found no checkpoint for a run",
+    "checkpoint_damaged": "both copies of the robot's checkpoint failed their check",
+    "checkpoint_version": "the checkpoint was saved by another firmware version, which this one does not read",
+    "run_ended": "the robot's checkpoint says the run has ended",
+    "zero_not_set": "the checkpoint holds no dial position: a firmware error",
     "too_fast": "faster than the maximum dial speed",
     "stop_too_small": "the stop rise is below one load cell count",
     "out_of_range": "value out of range",
@@ -126,6 +132,49 @@ SAVE_WHY_TEXT = {
     "flash_full": "the robot's flash is full",
     "save_failed": "the robot could not write its flash",
 }
+
+# Why a resume was refused (`run_resume` event, `why`): the condition, then
+# what to do next (NUREG-0700 via the HMI review; the mock-up's texts, v43).
+RESUME_TEXT = {
+    "no_checkpoint": "The robot found no checkpoint for this run.",
+    "checkpoint_damaged": "Both copies of the robot's checkpoint failed their check.",
+    "checkpoint_version": "The checkpoint was saved by another firmware version, and this firmware does not read it.",
+    "run_ended": "The robot's checkpoint says this run has ended.",
+    "zero_not_set": "The checkpoint holds no dial position. This is a firmware error.",
+    "encoder_changed": "The angle sensor reports a different number of counts per turn than when the run started.",
+    "dial_moved": "The dial is not where the last save saw it, as after a power cut during a move.",
+    "motor_running": "The motor was turning when the robot checked.",
+    "run_file_missing": "The run's file is missing from the robot's flash.",
+    "run_file_damaged": "The run's file in flash is damaged.",
+    "run_file_unreadable": "The run's file in flash cannot be read.",
+    "run_file_short": "The run's file in flash holds less than the checkpoint says.",
+    "procedure_rejected": "The procedure could not take up its place in the run. This is a firmware error.",
+    "settings_invalid": "The run's settings could not be restored: one is unknown to this firmware or out of range, "
+                        "as after a firmware update.",
+    "no_storage": "The robot's flash file system did not mount.",
+}
+RESUME_RETRY = {"motor_running": "Make sure nothing turns the dial, then press Resume to check again, or end the run."}
+# Refusals whose way on is to set the dial position in a Manual session:
+# with it set since the start, the resume uses it and skips the dial check.
+RESUME_NEEDS_DIAL = {
+    "dial_moved": RESUME_TEXT["dial_moved"],
+    "not_set:resume_tol_mdeg": "The robot cannot check where the dial stands: the robot setting resume_tol_mdeg is "
+                               "not set (its value waits for a bench measurement).",
+    "dial_position_not_set": "The dial angle comes from the motor step count, so the dial position must be set again "
+                             "after a restart.",
+}
+
+
+def resume_text(why: str | None) -> str:
+    """A refused resume in full: the condition and the next step."""
+    if why in RESUME_NEEDS_DIAL:
+        return RESUME_NEEDS_DIAL[why] + " Set the dial position, then resume, or end the run."
+    if why in RESUME_TEXT:
+        nxt = RESUME_RETRY.get(why) or ("End the run. The laptop keeps the data it received."
+                                        if why.startswith("run_file") else "End the run. Its data is kept.")
+        return f"{RESUME_TEXT[why]} {nxt}"
+    # the reason of a refused Start, as an `ack` gives it
+    return f"The robot did not start the run: {why_text(why)}. Resume tries again; End run ends the run."
 
 
 def why_text(why: str | None) -> str:

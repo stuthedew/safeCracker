@@ -77,6 +77,34 @@ the robot pauses with `flash_full` or `save_failed`, and the bar's Try the save
 again sends `unhold`, which tries the save again (firmware/README.md, "Runs
 stored on the robot").
 
+**Resume and End run.** Stopped in Auto mode with a run in progress on the
+robot (after Stop, a cleared fault or a restart) shows a bar with Resume
+(`run_resume`) and End run…, as the HMI rules and the mock-up have it (OPC UA
+PackML 6.3.6, Rockwell, Klipper). End run is `reset` in Production mode and
+cannot be undone, so it asks first ("End the run? It cannot be resumed. Its
+data is kept.", Keep run), and so does the header's Reset in that state. A
+refused resume says why and what to do next (NUREG-0700, the mock-up's
+texts). When the dial position must be set again (`dial_moved`, or
+`resume_tol_mdeg` not set), Set dial position starts a Manual session, which
+leaves the run in progress; Resume the run then stops it, goes back to Auto
+and resumes. A resume goes on in the same run: its positions stay on the
+contact graph, a dotted line marks the first position read after it, and the
+run facts give a Resumed line with where, a robot restart before it, whether
+the dial position was set again or how far the dial stood from the last save,
+and whether records were lost (Stuart's question of 29 Nov: is a power cut and
+restart in a run noted, for readings that look odd afterwards?).
+
+**Restarts.** The robot's time counts from its start, and without FRAM its
+sample numbers start again too (`hello` `log` is then `ram`). At the first
+sample after a `hello` the dashboard compares both with the last ones it had.
+When either went back, or the dashboard sent `restart`, it counts a restart;
+when the numbers went back or the robot has no FRAM, it keeps the older samples
+apart (`numbering` in `samples.csv` and `readings.csv`), so a reading's samples
+are never mixed with later ones. A restart after a session shorter than the
+time to reconnect shows neither change and is missed, unless `hello` carries
+`boot_n`, the robot's count of its starts (promised for run storage step 4):
+when two `hello` lines both carry it, a change of count is the test.
+
 ## What a run folder holds
 
 Every start makes a folder under `~/safecracker-runs/` (`--runs` changes it),
@@ -87,9 +115,9 @@ named by local date and time. Its `datapackage.json` describes each file
 |---|---|
 | `wire.jsonl` | Every line in and out, with the laptop's time and direction |
 | `meta.json` | The robot's `hello`, the link, the dashboard version |
-| `samples.csv` | Every sample: number, robot time, motor steps, angle (degrees), load cell counts, flags |
+| `samples.csv` | Every sample: number, robot time, motor steps, angle (degrees), load cell counts, flags, numbering |
 | `events.csv` | Every event |
-| `readings.csv` | Every reading: its first and last sample, the robot's fit, contact point and angle, the sample that reached the stop rise, the line and slope check values, the laptop's fit and contact point |
+| `readings.csv` | Every reading: its first and last sample, the robot's fit, contact point and angle, the sample that reached the stop rise, the line and slope check values, the laptop's fit and contact point, numbering |
 | `contacts.csv` | Left and right contact points and width at each position of a run |
 | `labels.csv` | Labels given on the Readings screen (real contact, false contact, unclear) and notes |
 
@@ -119,7 +147,8 @@ manual reading, a jog, the dial zero after `hello`, a whole wheel-pack run
 (gate 53; the laptop and robot fits agree within 0.06 numbers), the wheel count
 hold, a reconnect, a restart that applies the step-count angle and gets
 the run values back, a format of the robot's run storage, and a Start with the
-laptop's clock that makes a run file and saves it. The tests skip themselves when the simulator is not built;
+laptop's clock that makes a run file and saves it, and a resume, a restart with
+the run in progress and End run. The tests skip themselves when the simulator is not built;
 the GitHub check builds it first and fails on a skip.
 
 The browser test starts the dashboard with the simulator and clicks through
