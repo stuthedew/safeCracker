@@ -198,12 +198,16 @@ TEST(Reporter, EveryMessageIsValidAndFits) {
             false);
   r.run(4294967295u, 4294967295u, 4294967295u, true);
   r.runs(4294967295u, true, 128, true, 4294967295u);
+  r.runFile(4294967295u, true, nullptr, 4294967295u, 128, 4294967295u);
+  r.runFile(4294967295u, false, "save_failed", 0, 0, 4294967295u);
+  r.save(4294967295u, 4294967295u, true, nullptr, true, 4294967295u);
+  r.save(4294967295u, 4294967295u, false, "flash_full", false, 4294967295u);
   for (size_t i = 0; i < safecracker::kKeyCount; ++i) {
     r.setting(safecracker::Settings::def(static_cast<safecracker::Key>(i)),
               i % 2 == 0, -2147483647);
   }
   EXPECT_EQ(r.dropped(), 0u);
-  ASSERT_EQ(link.lines.size(), 31u + safecracker::kKeyCount);
+  ASSERT_EQ(link.lines.size(), 35u + safecracker::kKeyCount);
   for (const std::string& line : link.lines) {
     EXPECT_LE(line.size(), safecracker::kMaxLine) << line;
     EXPECT_EQ(line.rfind("{\"t\":\"", 0), 0u) << line;

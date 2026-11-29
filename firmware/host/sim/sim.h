@@ -641,7 +641,9 @@ class World {
   static constexpr uint32_t kLogBytes = 262144;
   std::mt19937 rng_;
   uint8_t logBuf_[kLogBytes] = {};
-  uint8_t stage_[16384] = {};  // the run store's stage buffer
+  // The run store's stage buffer, at the robot's size (kStageBytes in
+  // target_run_store.h).
+  std::vector<uint8_t> stage_ = std::vector<uint8_t>(size_t{256} * 1024);
 
  public:
   SimLog log;
@@ -656,8 +658,8 @@ class World {
   safecracker::FileCheckpointStore checkpointStore{fs};
   safecracker::Checkpoints checkpoints{checkpointStore, flash, stepper};
   safecracker::RunStore runStore{
-      safecracker::RunStore::Deps{fs, log, checkpoints, flash, stepper}, stage_,
-      sizeof(stage_)};
+      safecracker::RunStore::Deps{fs, log, checkpoints, flash, stepper},
+      stage_.data(), stage_.size()};
   safecracker::Storage storage{safecracker::Storage::Deps{fs, flash}};
   bool storageRuns = true;
   safecracker::Sampler sampler;

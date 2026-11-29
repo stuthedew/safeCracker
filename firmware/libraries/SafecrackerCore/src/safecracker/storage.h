@@ -3,10 +3,10 @@
 // system. Save settings. Serve downloads"; docs/firmware/run-storage.md).
 //
 // The state machine never touches the file system itself. It asks for one
-// job, goes on with its passes, and picks the result up when the job has
-// ended. The state machine must make a pass at least every 10 ms
-// (machine.h), and this way it does not depend on how long a flash job
-// takes. No job has been timed on a board yet.
+// job (the list of runs, a format, a new run's file, a save), goes on with
+// its passes, and picks the result up when the job has ended. The state machine
+// must make a pass at least every 10 ms (machine.h), and this way it does not
+// depend on how long a flash job takes. No job has been timed on a board yet.
 //
 // This is a gatekeeper task: "a task that has sole ownership of a resource.
 // Only the gatekeeper task is allowed to access the resource directly - any
@@ -54,12 +54,29 @@ enum class FileSystemState : uint8_t {
 };
 const char* fileSystemStateName(FileSystemState s);
 
+// The room a run is given at Start: "a 150-position run is about 2.0 MB, so
+// that is the room to ask for at Start until the bench logs give a figure"
+// (docs/firmware/run-storage.md, "Full flash"; storage phase 1, every
+// sample kept). PX4 sizes its clean-up the same way, so "that a full new
+// file always fits after cleanup" (PX4, logging).
+constexpr uint32_t kRunRoomBytes = 2000000;
+// The run header, as key=value lines: about 32 bytes for each setting and
+// a few hundred for the rest (Machine::runHeader).
+constexpr size_t kRunInfoMax = 4096;
+// The longest line Job::OpenRun adds to the header: "run=" and ten digits.
+constexpr size_t kRunLineMax = 16;
+
 class Storage {
  public:
   enum class Job : uint8_t {
     None,
     ListRuns,  // the run files in flash and the free room
     Format,    // a new, empty file system: every run and checkpoint is lost
+    OpenRun,   // a new run: room, the next run number, the file with its
+               // header, and the first save
+    Save,      // the ring's unsaved records and the checkpoint, to flash
+    Stage,     // while the motor turns: the ring's unsaved records into the
+               // stage buffer, for a move that lasts longer than the ring
   };
 
   struct Deps {
@@ -125,6 +142,40 @@ class Storage {
   bool moreRuns() const { return moreRuns_; }
   uint32_t freeBytes() const { return freeBytes_; }
 
+  // What Job::OpenRun and Job::Save work on. The asking task fills these
+  // while busy() is false, then asks.
+  //
+  // The run header, kRunInfoMax bytes of key=value lines, and its length.
+  // Job::OpenRun adds the line `run=` with the run's number.
+  char* runInfo() { return info_; }
+  void setRunInfoLen(size_t len);
+  // The checkpoint the job saves. The job itself sets the run number (in
+  // Job::OpenRun), the generation count and where the copy from the ring
+  // has got. After a job that ended with Status::Ok, checkpoint() is this
+  // record.
+  Checkpoint& draft() { return draft_; }
+  // Job::Save only. `closes`: the run has ended and its file is finished
+  // after this save, so the laptop may copy it. `atRest`: the driver is
+  // disabled, so the job may also read the directory and the free room
+  // again for roomForRun().
+  void setSave(bool closes, bool atRest) {
+    saveCloses_ = closes;
+    saveAtRest_ = atRest;
+  }
+
+  // The number of the run whose file is open; 0 when none is. Read only
+  // while busy() is false.
+  uint32_t openRunId() const { return openRunId_; }
+  // Copied runs that Job::OpenRun deleted to make room.
+  uint32_t deletedRuns() const { return deletedRuns_; }
+  // A whole run fits: kRunRoomBytes and the file system's margin are free,
+  // or become free once copied runs are deleted. The figures are from the
+  // last time the directory was read: at start-up, and after a list, a
+  // format and a save made with the driver disabled, which is how every
+  // run ends. True also when the directory could not be read: opening the
+  // run's file then says what is wrong. Read only while busy() is false.
+  bool roomForRun() const;
+
   // ---- The Storage task ---------------------------------------------------
 
   // Runs the job that waits, if one does. True when it ran one.
@@ -135,6 +186,10 @@ class Storage {
 
   Status listRuns();
   Status format();
+  Status openRun();
+  Status save();
+  Status saveDraft();
+  void survey();
 
   Deps d_;
   RunStore* runs_ = nullptr;
@@ -154,6 +209,19 @@ class Storage {
   size_t runCount_ = 0;
   bool moreRuns_ = false;
   uint32_t freeBytes_ = 0;
+
+  char info_[kRunInfoMax] = {};
+  size_t infoLen_ = 0;
+  Checkpoint draft_{};
+  bool saveCloses_ = false;
+  bool saveAtRest_ = false;
+  uint32_t openRunId_ = 0;
+  uint32_t deletedRuns_ = 0;
+  // From survey(): the free room, and the bytes of the copied runs that
+  // may be deleted.
+  bool surveyed_ = false;
+  uint32_t surveyFree_ = 0;
+  uint64_t surveySpare_ = 0;
 };
 
 }  // namespace safecracker

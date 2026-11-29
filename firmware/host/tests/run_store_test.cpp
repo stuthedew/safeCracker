@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "mem_fs.h"
+#include "run_file.h"
 #include "safecracker/checkpoint.h"
 #include "safecracker/crc32.h"
 #include "safecracker/devices/sample_ring.h"
@@ -31,6 +32,10 @@ using safecracker::Settings;
 using safecracker::Status;
 using sim::MemFs;
 using sim::Power;
+using test::le32;
+using test::ParsedRun;
+using test::parseRun;
+using test::Want;
 
 namespace {
 
@@ -619,105 +624,6 @@ class CutRingStore : public safecracker::RingStore {
   std::vector<uint8_t> mem;
 };
 
-// One record as the test expects to find it in the file.
-struct Want {
-  bool sample;
-  uint32_t seq;
-  std::string text;
-};
-
-// Reads every chunk of a run file, checks each CRC, and collects the
-// records by ring record number. `dupes` counts records stored twice.
-struct ParsedRun {
-  bool formatSeen = false;
-  std::string info;
-  std::map<uint32_t, Want> records;
-  int dupes = 0;
-  int gaps = 0;
-  int badChunks = 0;
-  int sampleChunks = 0;
-  uint32_t lastRecord = 0;
-  std::map<uint32_t, safecracker::Sample> samples;  // from Samples chunks
-};
-
-uint32_t le32(const uint8_t* p) {
-  return p[0] | (p[1] << 8) | (p[2] << 16) |
-         (static_cast<uint32_t>(p[3]) << 24);
-}
-
-void parseRecords(const uint8_t* p, size_t len, ParsedRun& out) {
-  size_t at = 0;
-  while (at < len) {
-    const uint8_t tag = p[at];
-    const uint32_t number = le32(p + at + 1);
-    Want w{};
-    if (tag == 1) {
-      w.sample = true;
-      w.seq = le32(p + at + 5);
-      at += 31;
-    } else {
-      ASSERT_EQ(tag, 2);
-      const size_t n = p[at + 15] | (p[at + 16] << 8);
-      w.text.assign(reinterpret_cast<const char*>(p + at + 17), n);
-      at += 17 + n;
-    }
-    if (out.records.count(number)) ++out.dupes;
-    out.records[number] = w;
-  }
-}
-
-ParsedRun parseRun(const std::vector<uint8_t>& f) {
-  ParsedRun out;
-  size_t at = 0;
-  while (at + 28 <= f.size()) {
-    const uint8_t* c = f.data() + at;
-    EXPECT_EQ(le32(c), safecracker::kChunkMagic) << "at " << at;
-    const size_t len = c[6] | (c[7] << 8);
-    if (at + 28 + len > f.size() ||
-        le32(c + 24 + len) != safecracker::crc32(c + 4, 20 + len)) {
-      ++out.badChunks;
-      break;
-    }
-    const uint8_t* payload = c + 24;
-    switch (c[4]) {
-      case 1:
-        out.formatSeen = true;
-        break;
-      case 2:
-        out.info.append(reinterpret_cast<const char*>(payload), len);
-        break;
-      case 3:
-        parseRecords(payload, len, out);
-        break;
-      case 4:
-        ++out.gaps;
-        break;
-      case 5: {
-        uint32_t first = 0;
-        size_t count = 0;
-        std::vector<safecracker::Sample> block(safecracker::kSampleBlockMax);
-        static safecracker::SampleCodecWork codecWork;
-        if (!safecracker::decodeSampleBlock(payload, len, first, block.data(),
-                                            block.size(), count, codecWork)) {
-          ++out.badChunks;
-          break;
-        }
-        ++out.sampleChunks;
-        for (size_t i = 0; i < count; ++i) {
-          const uint32_t number = first + static_cast<uint32_t>(i);
-          if (out.records.count(number)) ++out.dupes;
-          out.records[number] = Want{true, block[i].seq, ""};
-          out.samples[number] = block[i];
-        }
-        break;
-      }
-    }
-    out.lastRecord = le32(c + 12);
-    at += 28 + len;
-  }
-  return out;
-}
-
 constexpr uint32_t kRingSlots = 120;
 constexpr uint32_t kRunId = 42;
 
@@ -1059,6 +965,136 @@ TEST(RunStore, AFailedSaveKeepsTheRecordsInTheRing) {
   EXPECT_EQ(run.records.size(), t.records.size());
 }
 
+// A move that lasts longer than the ring: stageAhead() copies the ring's
+// records into the stage buffer and the ring takes new ones in their place.
+TEST(RunStore, StageAheadLetsAMoveOutlastTheRing) {
+  Power power;
+  MemFs fs(power);
+  CutRingStore ringMem(
+      power, safecracker::kRingBase + kRingSlots * safecracker::kSlotBytes);
+  Robot r(power, fs, ringMem, 64 * 1024);
+  safecracker::RecoveryReport rep{};
+  ASSERT_EQ(r.ring.open(rep), Status::Ok);
+  Checkpoint cp{};
+  CheckpointReport crep{};
+  r.cps.load(cp, crep);
+  ASSERT_EQ(r.store.openRun(kRunId, kInfo, 4), Status::Ok);
+  Taken t;
+  ASSERT_EQ(r.stepper.enable(), Status::Ok);
+  ASSERT_EQ(r.stepper.runForward(), Status::Ok);
+  const size_t flashOps = fs.files.size();
+  for (int lap = 0; lap < 4; ++lap) {
+    for (uint32_t i = 0; i < kRingSlots - 10; ++i) {
+      ASSERT_TRUE(appendSample(r, t)) << "lap " << lap << " sample " << i;
+    }
+    ASSERT_TRUE(appendLine(r, t, "{\"t\":\"evt\",\"code\":\"lap\"}"));
+    ASSERT_EQ(r.store.stageAhead(), Status::Ok);
+    EXPECT_EQ(r.ring.unsavedCount(), 0u);
+  }
+  EXPECT_EQ(fs.files.size(), flashOps);  // no file was made or touched
+  r.stepper.forceStop();
+  cp.status = RunStatus::InProgress;
+  ASSERT_EQ(r.store.commit(cp), Status::Ok);
+  char path[safecracker::kRunPathBytes];
+  safecracker::runPath(kRunId, path, sizeof path);
+  const ParsedRun run = parseRun(fs.files[path]);
+  EXPECT_EQ(run.gaps, 0);
+  EXPECT_EQ(run.dupes, 0);
+  EXPECT_EQ(run.badChunks, 0);
+  EXPECT_EQ(run.records.size(), t.records.size());
+  EXPECT_GT(t.records.size(), size_t{3} * kRingSlots);
+  EXPECT_EQ(cp.lastRecord, run.lastRecord);
+}
+
+// With the stage buffer full, the ring is released only as far as the
+// buffer holds, and then refuses records rather than lose unsaved ones.
+TEST(RunStore, StageAheadWithAFullBufferKeepsTheRestInTheRing) {
+  Power power;
+  MemFs fs(power);
+  CutRingStore ringMem(
+      power, safecracker::kRingBase + kRingSlots * safecracker::kSlotBytes);
+  Robot r(power, fs, ringMem, safecracker::kChunkMax);
+  safecracker::RecoveryReport rep{};
+  ASSERT_EQ(r.ring.open(rep), Status::Ok);
+  Checkpoint cp{};
+  CheckpointReport crep{};
+  r.cps.load(cp, crep);
+  ASSERT_EQ(r.store.openRun(kRunId, kInfo, 4), Status::Ok);
+  Taken t;
+  ASSERT_EQ(r.stepper.enable(), Status::Ok);
+  ASSERT_EQ(r.stepper.runForward(), Status::Ok);
+  const std::string line(200, 'x');  // lines are stored as they are
+  bool full = false;
+  int refused = 0;
+  for (int i = 0; i < 400 && refused == 0; ++i) {
+    if (!appendLine(r, t, line)) {
+      ++refused;
+      break;
+    }
+    const Status st = r.store.stageAhead();
+    ASSERT_TRUE(st == Status::Ok || st == Status::Full);
+    full = full || st == Status::Full;
+  }
+  EXPECT_TRUE(full);
+  EXPECT_GT(refused, 0);
+  EXPECT_GT(r.ring.unsavedCount(), 0u);
+  r.stepper.forceStop();
+  cp.status = RunStatus::InProgress;
+  ASSERT_EQ(r.store.commit(cp), Status::Ok);
+  char path[safecracker::kRunPathBytes];
+  safecracker::runPath(kRunId, path, sizeof path);
+  const ParsedRun run = parseRun(fs.files[path]);
+  EXPECT_EQ(run.gaps, 0);
+  EXPECT_EQ(run.dupes, 0);
+  EXPECT_EQ(run.records.size(), t.records.size());
+}
+
+// A power cut before the save that follows stageAhead(): the stage buffer
+// is gone. The file says which records it lacks, and holds no record twice.
+TEST(RunStore, ACutAfterStageAheadLeavesAGapTheFileNames) {
+  Power power;
+  MemFs fs(power);
+  CutRingStore ringMem(
+      power, safecracker::kRingBase + kRingSlots * safecracker::kSlotBytes);
+  Taken t;
+  {
+    Robot r(power, fs, ringMem, 64 * 1024);
+    safecracker::RecoveryReport rep{};
+    ASSERT_EQ(r.ring.open(rep), Status::Ok);
+    Checkpoint cp{};
+    CheckpointReport crep{};
+    r.cps.load(cp, crep);
+    ASSERT_EQ(r.store.openRun(kRunId, kInfo, 4), Status::Ok);
+    ASSERT_EQ(r.stepper.enable(), Status::Ok);
+    ASSERT_EQ(r.stepper.runForward(), Status::Ok);
+    for (int lap = 0; lap < 3; ++lap) {
+      for (uint32_t i = 0; i < kRingSlots - 10; ++i) {
+        ASSERT_TRUE(appendSample(r, t));
+      }
+      ASSERT_EQ(r.store.stageAhead(), Status::Ok);
+    }
+  }  // the power is cut: the ring's chip keeps its newest lap
+  Robot r(power, fs, ringMem, 64 * 1024);
+  safecracker::RecoveryReport rep{};
+  ASSERT_EQ(r.ring.open(rep), Status::Ok);
+  Checkpoint cp{};
+  CheckpointReport crep{};
+  r.cps.load(cp, crep);
+  ASSERT_EQ(r.store.reopenRun(kRunId), Status::Ok);
+  cp.status = RunStatus::InProgress;
+  ASSERT_EQ(r.store.commit(cp), Status::Ok);
+  char path[safecracker::kRunPathBytes];
+  safecracker::runPath(kRunId, path, sizeof path);
+  const ParsedRun run = parseRun(fs.files[path]);
+  EXPECT_EQ(run.gaps, 1);
+  EXPECT_EQ(run.dupes, 0);
+  EXPECT_EQ(run.badChunks, 0);
+  // What the chip still held is in the file: the newest records.
+  EXPECT_GT(run.records.size(), size_t{kRingSlots} / 2);
+  EXPECT_LT(run.records.size(), t.records.size());
+  EXPECT_EQ(run.records.rbegin()->first, t.records.rbegin()->first);
+}
+
 // Power cut before every write to flash or FRAM of a run of four
 // positions, then a restart and one more save.
 TEST(RunStorePower, CutBeforeEveryWrite) {
@@ -1322,8 +1358,7 @@ TEST(SaveRule, DueAtThreeQuartersOfTheRing) {
   EXPECT_TRUE(safecracker::logSaved(r.ring));
 }
 
-TEST(SaveRule, TheNamesAreTheProtocolValues) {
-  EXPECT_STREQ(safecracker::kHoldWhyLogSave, "log_save");
+TEST(SaveRule, TheNameIsTheProtocolValue) {
   EXPECT_STREQ(safecracker::kUpdateWhyLogUnsaved, "log_unsaved");
 }
 
@@ -1612,6 +1647,23 @@ TEST(FullFlash, MakeRoomDeletesCopiedRunsOldestFirst) {
   EXPECT_EQ(deleted, 1u);
   EXPECT_TRUE(x.has(x.path(1, false).c_str()));
   EXPECT_TRUE(x.has(x.path(6, true).c_str()));
+}
+
+// Room that needs every stored run deleted: the room is looked at once more
+// after the last file went.
+TEST(FullFlash, MakeRoomMayDeleteEveryCopiedRun) {
+  const size_t kRun = 100 * 1024;
+  Flash x(safecracker::kFlashMarginBytes + 3 * kRun);
+  x.oldRun(1, kRun, true);
+  x.oldRun(2, kRun, true);
+  x.oldRun(3, kRun, true);
+  uint32_t deleted = 0;
+  ASSERT_EQ(x.r->store.makeRoom(3 * kRun, 0, deleted), Status::Ok);
+  EXPECT_EQ(deleted, 3u);
+  Flash one(safecracker::kFlashMarginBytes + kRun);
+  one.oldRun(9, kRun, true);
+  ASSERT_EQ(one.r->store.makeRoom(kRun, 0, deleted), Status::Ok);
+  EXPECT_EQ(deleted, 1u);
 }
 
 // A save in a run that outgrows the flash deletes copied runs, and holds

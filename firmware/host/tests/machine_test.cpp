@@ -1051,7 +1051,10 @@ TEST(Faults, SavedMarkWriteFailure) {
   Rig r;
   r.toManualExecute();
   r.w().log.failMark = true;
-  r.w().runMs((r.w().log.capacity() / 2 + 80) * 1000LL / 80);
+  // The session is stored, so the mark first moves at the save the 75% rule
+  // asks for. That save fails with the mark, the session is no longer
+  // stored, and the release of the ring meets the same failed write.
+  r.w().runMs((r.w().log.capacity() * 3 / 4 + 160) * 1000LL / 80);
   expectAborted(r, Fault::SampleLog);
 }
 

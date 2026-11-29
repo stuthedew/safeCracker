@@ -21,6 +21,9 @@ constexpr size_t kMaxLine = 256;
 constexpr size_t kJsonArenaBytes = 12288;
 // The most numbers a combination has: one per wheel (moves.h, kMaxWheels).
 constexpr int kMaxCombination = 4;
+// The host's clock in a Start command: an RFC 3339 date and time, such as
+// "2026-11-29T02:30:00.250-06:00" (29 characters).
+constexpr size_t kHostTimeMax = 35;
 
 enum class MsgType : uint8_t { Hello, Cmd, Ping, Resend };
 
@@ -67,6 +70,7 @@ struct Message {
   int32_t numbers[kMaxCombination];  // trial: the combination
   int32_t numberCount;               // trial
   int32_t reg;                       // driver_reg: register address, 0 to 127
+  char hostTime[kHostTimeMax + 1];   // start: the host's clock; "": not given
 };
 
 enum class ParseResult : uint8_t {
@@ -256,6 +260,14 @@ class Reporter {
             const char* assertPlace, const char* fw, const char* logName,
             uint32_t unsaved);
   // One run file in flash, in the answer to `runs`.
+  // A run's file was made in Starting (`ok`), or could not be (`why`).
+  // `deleted`: copied runs deleted to make room. `ms`: how long it took.
+  void runFile(uint32_t seq, bool ok, const char* why, uint32_t runId,
+               uint32_t deleted, uint32_t ms);
+  // A save to flash has ended. `end`: it was the run's last, and its file is
+  // finished.
+  void save(uint32_t seq, uint32_t runId, bool ok, const char* why, bool end,
+            uint32_t ms);
   void run(uint32_t seq, uint32_t runId, uint32_t bytes, bool copied);
   // The end of that answer: how many `run` lines came before it, whether
   // flash holds more runs than the list can, and the free room in flash.

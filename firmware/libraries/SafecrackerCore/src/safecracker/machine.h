@@ -107,6 +107,10 @@ constexpr char kBusy[] = "busy";
 // Why a command that needs run storage is refused when the flash file
 // system did not mount.
 constexpr char kNoStorage[] = "no_storage";
+// Cause of the hold after a save to flash that failed for another reason
+// than a full flash, which holds with kWhyFlashFull (run_store.h). Also the
+// `why` of the `save` and `run_file` events.
+constexpr char kHoldSaveFailed[] = "save_failed";
 // The newest 10 s of samples, kept in RAM for `resend` (controller document;
 // design document, "What the controller document fixes", item 6).
 constexpr size_t kResendSamples = 800;
@@ -235,6 +239,28 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   bool storageAtRest() const;
   void reportStorage();
   void storageService();
+  // Run storage: what a save is for. Progress: the run goes on. Last: the
+  // run has stopped or met a fault, and its file stays open for a resume.
+  // End: the run is complete, and its file is finished.
+  enum class SaveKind : uint8_t { Progress, Last, End };
+  enum class SaveStep : uint8_t { None, Wanted, Asked };
+  bool storesRuns() const;
+  const char* storageRefusal() const;
+  const char* settingRefusal(bool robot) const;
+  void startEnable();
+  void tickCompleting();
+  void tickAborting(int64_t now);
+  size_t runHeader(char* out, size_t size) const;
+  void fillCheckpoint(Checkpoint& cp, SaveKind kind) const;
+  static uint32_t blockCrc(const ProcedureBlock& b);
+  static const char* saveWhy(Status status);
+  uint32_t sinceSaveAskedMs() const;
+  void askRunFile();
+  void runOpened(Status status);
+  void wantSave(SaveKind kind);
+  bool savedForNextMove();
+  void saveService(int64_t now);
+  void saveDone(Status status);
   const char* cmdDial(const Message& m);
   const char* cmdJog(const Message& m, int64_t now, Status& s);
   const char* cmdGotoOrRead(const Message& m, Status& s);
@@ -398,6 +424,26 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   bool listSending_ = false;  // its result is being sent
   bool listOk_ = false;
   size_t listNext_ = 0;  // the next run of the list to send
+
+  // Saving the run (docs/firmware/run-storage.md).
+  bool storing_ = false;    // a run's file is open and the run is in course
+  bool unsaved_ = false;    // the run's last save failed: the ring keeps
+                            // its records
+  bool openAsked_ = false;  // Starting waits for the run's file
+  SaveStep save_ = SaveStep::None;
+  SaveKind saveKind_ = SaveKind::Progress;
+  bool saveAgain_ = false;  // a save point came during a save
+  SaveKind againKind_ = SaveKind::Progress;
+  bool stageAsked_ = false;   // Job::Stage is with the Storage task
+  bool stageSpent_ = false;   // the stage buffer is full until the next save
+  bool saveFlagged_ = false;  // the Sampler's flash flag is set for a save
+  bool saveFailed_ = false;   // the newest save failed; Unhold tries again
+  bool blockCheck_ = false;   // the procedure ended a step since the last
+                              // look at its block
+  uint32_t savedCrc_ = 0;     // check value of the procedure block in flash
+  uint32_t draftCrc_ = 0;     // and of the one being saved
+  int64_t saveT0_ = 0;        // when the job in course was asked for
+  char hostTime_[kHostTimeMax + 1] = {};  // the host's clock at Start
 };
 
 }  // namespace safecracker

@@ -156,6 +156,45 @@ bool parseOtherCmd(const char* op, JsonObjectConst o, Message& m) {
   return parseDriverRegCmd(op, o, m) || parseTrialCmd(op, o, m);
 }
 
+// The host's clock in a Start command, as RFC 3339 writes a date and time:
+// "1985-04-12T23:20:50.52Z" (RFC 3339, 5.8). It goes into the run header
+// as text, so only the characters such a time is made of are let through.
+// A Start without it is accepted: the header then has no host time.
+bool readHostTime(JsonObjectConst o, Message& m) {
+  m.hostTime[0] = '\0';
+  if (o["time"].isNull()) {
+    return true;
+  }
+  const char* t = o["time"] | "";
+  const size_t len = strlen(t);
+  if (len < 20 || len > kHostTimeMax || t[4] != '-' || t[7] != '-' ||
+      (t[10] != 'T' && t[10] != 't') || t[13] != ':' || t[16] != ':') {
+    return false;
+  }
+  for (size_t i = 0; i < len; ++i) {
+    const char c = t[i];
+    const bool digit = c >= '0' && c <= '9';
+    if (!digit && c != '-' && c != ':' && c != '.' && c != '+' && c != 'T' &&
+        c != 't' && c != 'Z' && c != 'z') {
+      return false;
+    }
+  }
+  memcpy(m.hostTime, t, len + 1);
+  return true;
+}
+
+// What a state command may carry besides its name.
+bool readPackmlFields(JsonObjectConst o, Message& m) {
+  if (m.command == Command::Start) {
+    return readHostTime(o, m);
+  }
+  // Unhold can name the wheel count the run goes on with (the hold with
+  // the cause wheel_count).
+  return m.command != Command::Unhold || o["wheels"].isNull() ||
+         (readInt(o, "wheels", m.wheels, true) && m.wheels >= kMinWheels &&
+          m.wheels <= kMaxWheels);
+}
+
 bool parseCmd(JsonObjectConst o, Message& m) {
   if (!o["id"].is<uint32_t>()) {
     return false;
@@ -165,11 +204,7 @@ bool parseCmd(JsonObjectConst o, Message& m) {
   const char* op = o["op"] | "";
   if (parseCommand(op, m.command)) {
     m.op = Op::Packml;
-    // Unhold can name the wheel count the run goes on with (the hold with
-    // the cause wheel_count).
-    return m.command != Command::Unhold || o["wheels"].isNull() ||
-           (readInt(o, "wheels", m.wheels, true) && m.wheels >= kMinWheels &&
-            m.wheels <= kMaxWheels);
+    return readPackmlFields(o, m);
   }
   if (strcmp(op, "mode") == 0) {
     m.op = Op::Mode;
@@ -463,6 +498,39 @@ void Reporter::boot(uint32_t seq, uint32_t count, const char* reset,
   doc["fw"] = fw;
   doc["log"] = logName;
   doc["unsaved"] = unsaved;
+  ReporterAccess::send(*this, doc);
+}
+
+void Reporter::runFile(uint32_t seq, bool ok, const char* why, uint32_t runId,
+                       uint32_t deleted, uint32_t ms) {
+  SAFECRACKER_ASSERT(ok == (why == nullptr));
+  SAFECRACKER_DOC("evt");
+  doc["code"] = "run_file";
+  doc["s"] = seq;
+  doc["ok"] = ok;
+  if (ok) {
+    doc["run"] = runId;
+    doc["deleted"] = deleted;
+  } else {
+    doc["why"] = why;
+  }
+  doc["ms"] = ms;
+  ReporterAccess::send(*this, doc);
+}
+
+void Reporter::save(uint32_t seq, uint32_t runId, bool ok, const char* why,
+                    bool end, uint32_t ms) {
+  SAFECRACKER_ASSERT(ok == (why == nullptr));
+  SAFECRACKER_DOC("evt");
+  doc["code"] = "save";
+  doc["s"] = seq;
+  doc["run"] = runId;
+  doc["ok"] = ok;
+  if (!ok) {
+    doc["why"] = why;
+  }
+  doc["end"] = end;
+  doc["ms"] = ms;
   ReporterAccess::send(*this, doc);
 }
 

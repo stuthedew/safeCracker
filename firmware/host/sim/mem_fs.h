@@ -150,7 +150,9 @@ class MemFs : public safecracker::FileSystem {
   int failOpens = 0;    // the next opens fail, as a flash error would
   int failLists = 0;    // the next directory listings fail
   int failFormats = 0;  // the next formats fail
-  size_t capacity = size_t{1} << 22;
+  // The size of the robot's partition for runs: 0x960000 bytes, 9.8 MB
+  // (the Nano ESP32's partition table, row "ffat").
+  size_t capacity = 0x960000;
 };
 
 }  // namespace sim
