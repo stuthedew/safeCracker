@@ -63,8 +63,10 @@ struct Read {
   uint32_t fileBytes = 0;
 };
 
-Read readRun(Rig& r, uint32_t run, uint32_t at, uint32_t len,
-             int maxMs = 20000) {
+// With `stopAtMs` 0 or more, `run_read_stop` is sent that many ms into the
+// read.
+Read readRun(Rig& r, uint32_t run, uint32_t at, uint32_t len, int maxMs = 20000,
+             int stopAtMs = -1) {
   Read out;
   const size_t first = r.w().capture.lines.size();
   out.accepted = r.cmd("\"op\":\"run_read\",\"run\":" + std::to_string(run) +
@@ -76,6 +78,9 @@ Read readRun(Rig& r, uint32_t run, uint32_t at, uint32_t len,
   JsonDocument d;
   for (int ms = 0; ms < maxMs && !out.closed; ++ms) {
     if (ms % 125 == 0) r.w().send("{\"t\":\"ping\",\"n\":1}");
+    if (ms == stopAtMs) {
+      EXPECT_TRUE(r.cmd("\"op\":\"run_read_stop\"")) << r.lastWhy;
+    }
     r.w().step();
     for (; seen < r.w().capture.lines.size(); ++seen) {
       const std::string& line = r.w().capture.lines[seen];
@@ -272,6 +277,91 @@ TEST(RunCopy, AHelloEndsARead) {
   ASSERT_TRUE(got.accepted) << r.lastWhy;
   ASSERT_TRUE(got.closed);
   EXPECT_EQ(got.n, 10u);
+}
+
+// `run_read_stop` ends a read in course: its closing line says how far it
+// went, the bytes sent before it are good, and the next read goes on from
+// there. MAVLink: LOG_REQUEST_END, "Stop log transfer and resume normal
+// logging" (common.xml, message 122).
+TEST(RunCopy, AStopEndsAReadAndTheNextGoesOnFromThere) {
+  // At 0 and 1 ms the Storage task reads the first part, at 2 ms the second.
+  for (const int stopAtMs : {0, 1, 2}) {
+    SCOPED_TRACE(stopAtMs);
+    Rig r;
+    manualSession(r);
+    const std::vector<uint8_t> want = file(r, kRun1);
+    const Read first = readRun(r, 1, 0, UINT32_MAX, 20000, stopAtMs);
+    ASSERT_TRUE(first.accepted) << r.lastWhy;
+    ASSERT_TRUE(first.closed);
+    EXPECT_FALSE(first.ok);
+    EXPECT_EQ(first.why, "stopped");
+    EXPECT_EQ(first.n, first.bytes.size());
+    ASSERT_LT(first.bytes.size(), want.size());
+    // Nothing more of the stopped read arrives.
+    const int lines = r.count("run_data", nullptr);
+    r.w().runMs(500);
+    EXPECT_EQ(r.count("run_data", nullptr), lines);
+    Read rest = readRun(r, 1, first.n, UINT32_MAX);
+    ASSERT_TRUE(rest.accepted) << r.lastWhy;
+    EXPECT_TRUE(rest.ok) << rest.why;
+    std::vector<uint8_t> whole = first.bytes;
+    whole.insert(whole.end(), rest.bytes.begin(), rest.bytes.end());
+    EXPECT_EQ(whole, want);
+  }
+}
+
+// A stop while the lines of a part go out: the link takes a few lines a
+// pass, so the stop comes between two lines of the first part.
+TEST(RunCopy, AStopBetweenTheLinesOfAPartEndsTheReadThere) {
+  Rig r;
+  manualSession(r);
+  const std::vector<uint8_t> want = file(r, kRun1);
+  const size_t line = safecracker::kMaxLine + safecracker::kQueuedLineOverhead;
+  const size_t first = r.w().capture.lines.size();
+  ASSERT_TRUE(r.cmd("\"op\":\"run_read\",\"run\":1,\"at\":0,\"len\":100000"));
+  for (int ms = 0; ms < 5; ++ms) {
+    r.w().capture.roomBytes = safecracker::kAnswerReserveBytes + 4 * line;
+    r.w().step();
+  }
+  r.w().capture.roomBytes = SIZE_MAX;
+  ASSERT_TRUE(r.cmd("\"op\":\"run_read_stop\"")) << r.lastWhy;
+  ASSERT_TRUE(r.runUntilEvent("run_read", 100));
+  JsonDocument d;
+  ASSERT_TRUE(r.last("evt", "run_read", d));
+  EXPECT_FALSE(d["ok"].as<bool>());
+  EXPECT_EQ(d["why"], "stopped");
+  const uint32_t n = d["n"].as<uint32_t>();
+  EXPECT_GT(n, 0u);
+  EXPECT_LT(n, safecracker::kRunReadBytes);  // within the first part
+  EXPECT_EQ(d["bytes"].as<uint32_t>(), want.size());
+  // The lines sent hold exactly those n bytes of the file.
+  std::vector<uint8_t> got;
+  for (size_t i = first; i < r.w().capture.lines.size(); ++i) {
+    if (deserializeJson(d, r.w().capture.lines[i]) ==
+            DeserializationError::Ok &&
+        d["t"] == "run_data") {
+      EXPECT_TRUE(decoded(d["b64"].as<std::string>(), got));
+    }
+  }
+  ASSERT_EQ(got.size(), n);
+  EXPECT_TRUE(std::equal(got.begin(), got.end(), want.begin()));
+}
+
+// With no read in course the command is accepted and changes nothing, in
+// every state, as ArduPilot's and PX4's handlers of LOG_REQUEST_END are.
+TEST(RunCopy, AStopWithNoReadInCourseIsAccepted) {
+  Rig r;
+  manualSession(r);
+  const int closings = r.count("evt", "run_read");
+  ASSERT_TRUE(r.cmd("\"op\":\"run_read_stop\"")) << r.lastWhy;
+  r.w().runMs(500);
+  EXPECT_EQ(r.count("evt", "run_read"), closings);
+  // And with the driver enabled, where a read would be refused.
+  ASSERT_TRUE(r.cmd("\"op\":\"reset\""));
+  ASSERT_TRUE(r.w().runUntil(State::Idle, 2000));
+  ASSERT_TRUE(r.cmd("\"op\":\"start\"")) << r.lastWhy;
+  ASSERT_TRUE(r.w().runUntil(State::Execute, 3000));
+  ASSERT_TRUE(r.cmd("\"op\":\"run_read_stop\"")) << r.lastWhy;
 }
 
 // A run outgrows its room, and flash holds one older run that the laptop

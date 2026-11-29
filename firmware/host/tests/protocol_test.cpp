@@ -105,6 +105,9 @@ TEST(Parser, TheRunCopyCommandsTakeWholeNumbersUpTo32Bits) {
   EXPECT_EQ(m.run, 7u);
   EXPECT_EQ(m.len, 1600000u);
   EXPECT_EQ(m.crc, 3421780262u);
+  ASSERT_EQ(parse(R"({"t":"cmd","id":1,"op":"run_read_stop"})", m),
+            safecracker::ParseResult::Ok);
+  EXPECT_EQ(m.op, safecracker::Op::RunReadStop);
   for (
       const char* bad : {
           R"({"t":"cmd","id":1,"op":"run_read","run":1,"at":0})",
@@ -272,6 +275,8 @@ TEST(Reporter, EveryMessageIsValidAndFits) {
             4294967295u);
   r.runRead(4294967295u, 4294967295u, false, "wrong_state", 4294967295u,
             4294967295u, 4294967295u);
+  r.runRead(4294967295u, 4294967295u, false, "stopped", 4294967295u,
+            4294967295u, 4294967295u);
   r.runCopied(4294967295u, 4294967295u, true, nullptr);
   r.runCopied(4294967295u, 4294967295u, false, "copy_mismatch");
   for (size_t i = 0; i < safecracker::kKeyCount; ++i) {
@@ -279,7 +284,7 @@ TEST(Reporter, EveryMessageIsValidAndFits) {
               i % 2 == 0, -2147483647);
   }
   EXPECT_EQ(r.dropped(), 0u);
-  ASSERT_EQ(link.lines.size(), 44u + safecracker::kKeyCount);
+  ASSERT_EQ(link.lines.size(), 45u + safecracker::kKeyCount);
   for (const std::string& line : link.lines) {
     EXPECT_LE(line.size(), safecracker::kMaxLine) << line;
     EXPECT_EQ(line.rfind("{\"t\":\"", 0), 0u) << line;

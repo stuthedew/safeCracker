@@ -2450,6 +2450,9 @@ void Machine::askRead() {
 }
 
 namespace {
+// The closing line of a read that run_read_stop ended.
+constexpr char kWhyStopped[] = "stopped";
+
 // What a read or a mark that failed is called.
 const char* copyWhy(Status s) {
   switch (s) {
@@ -2484,6 +2487,10 @@ void Machine::readDone(Status status) {
   readGot_ = d_.storage.readGot();
   readSent_ = 0;
   SAFECRACKER_ASSERT(readGot_ <= kRunReadBytes);
+  if (readWhy_ != nullptr) {
+    read_ = ReadStep::Closing;  // run_read_stop came while the part was read
+    return;
+  }
   // Nothing read: the file ends here. The closing line says how far it went.
   read_ = readGot_ == 0 ? ReadStep::Closing : ReadStep::Sending;
 }
@@ -2493,6 +2500,26 @@ void Machine::closeRead(const char* why) {
   SAFECRACKER_ASSERT(why != nullptr);
   readWhy_ = why;
   read_ = ReadStep::Closing;
+}
+
+// Ends the read in course. MAVLink has the same message, LOG_REQUEST_END:
+// "Stop log transfer and resume normal logging" (common.xml, message 122).
+// It is accepted in every state and whether or not a read is in course, as
+// ArduPilot's and PX4's handlers are: both only set the transfer idle
+// (AP_Logger_MAVLinkLogTransfer.cpp, end_log_transfer;
+// mavlink_log_handler.cpp, handle_log_request_end). Neither answers. Here
+// the read's closing line follows, as after every other end of a read, so
+// the host knows how far the read went and can go on from there.
+void Machine::cmdRunReadStop(const Message& m) {
+  SAFECRACKER_ASSERT(m.op == Op::RunReadStop);
+  out_.ack(m.id, true, nullptr);
+  if (read_ == ReadStep::Sending) {
+    closeRead(kWhyStopped);
+  } else if (read_ == ReadStep::Asked) {
+    // The Storage task is reading a part: the read closes when that job
+    // has ended (readDone), and no line of the part is sent.
+    readWhy_ = kWhyStopped;
+  }
 }
 
 // Sends the part in hand, a line at a time while the link has room beyond
@@ -2920,6 +2947,9 @@ void Machine::handleCommand(const Message& m) {
       break;
     case Op::RunCopied:
       cmdRunCopied(m);
+      break;
+    case Op::RunReadStop:
+      cmdRunReadStop(m);
       break;
     default:
       cmdManual(m);

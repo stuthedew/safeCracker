@@ -254,6 +254,7 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   void readService();
   void listService();
   void closeRead(const char* why);
+  void cmdRunReadStop(const Message& m);
   void copyDone(Status status);
   bool storageAtRest() const;
   void reportStorage();
