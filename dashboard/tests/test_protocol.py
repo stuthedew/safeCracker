@@ -62,3 +62,27 @@ def test_tmc2209_fields():
     # MSCURACT cur_a is a 9-bit signed field.
     assert dict(tmc2209.fields("MSCURACT", 0x1FF))["cur_a"] == -1
     assert len(tmc2209.READABLE) == 15
+
+
+def test_fault_codes_are_in_the_firmware_bit_order():
+    # The bits of a fault record follow enum Fault in faults.h, and the
+    # schema's evt_fault lists the codes in the same order.
+    import json
+    import pathlib
+    import re
+    firmware = pathlib.Path(__file__).resolve().parents[2] / "firmware"
+    schema = json.loads((firmware / "protocol" / "protocol.schema.json").read_text())
+    assert tuple(schema["$defs"]["evt_fault"]["properties"]["fault"]["enum"]) == protocol.FAULT_CODES
+    header = (firmware / "libraries/SafecrackerCore/src/safecracker/faults.h").read_text()
+    body = header[header.index("enum class Fault"):header.index("Count")]
+    names = re.findall(r"^\s+([A-Z]\w*)\s*[,=]", body, re.M)
+    assert tuple(re.sub(r"(?<!^)([A-Z])", r"_\1", n).lower() for n in names) == protocol.FAULT_CODES
+    assert set(protocol.FAULT_TEXT) == set(protocol.FAULT_CODES)
+
+
+def test_fault_bits_name_every_fault_on_record():
+    rec = {"t": "evt", "code": "fault", "fault": "encoder", "bits": 2064, "state": "Clearing"}
+    assert protocol.fault_codes(2064) == ["encoder", "self_test"]
+    assert protocol.fault_summary(rec) == "encoder (also self_test)"
+    assert protocol.fault_summary({**rec, "fault": "self_test", "bits": 2048}) == "self_test"
+    assert protocol.fault_summary({**rec, "fault": "none", "bits": 0}) == "none"

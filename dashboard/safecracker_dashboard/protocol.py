@@ -72,6 +72,30 @@ FAULT_TEXT = {
                  "driver was not yet enabled. If its flash is full, Format run storage, under Settings, makes room.",
 }
 
+# The fault codes in the order of their bits: the fault FAULT_CODES[n] sets
+# bit n of a fault record's `bits` (firmware faults.h, enum Fault and
+# faultBit(); the schema's evt_fault lists the codes in the same order). The
+# record's `fault` is the fault that stopped the robot, the "first out"
+# (the lowest bit if several came in one pass, Machine::abortWith); `bits`
+# holds every fault raised since the last Clear that succeeded, which may
+# include faults from before this stop (Machine: faultBits_).
+FAULT_CODES = ("none", "torque_limit", "following_error", "load_cell_data", "encoder", "driver",
+               "driver_comm", "sample_log", "motion_timeout", "stop_button", "reset_reason", "self_test",
+               "tare", "driver_settings", "step_generator", "lc_noise", "run_store")
+
+
+def fault_codes(bits: int) -> list[str]:
+    """The codes of the faults set in a fault record's `bits`, in bit order."""
+    return [code for n, code in enumerate(FAULT_CODES) if bits >> n & 1]
+
+
+def fault_summary(rec: dict) -> str:
+    """The first-out fault, then the others on record: `encoder (also self_test)`."""
+    first = rec.get("fault")
+    others = [c for c in fault_codes(int(rec.get("bits") or 0)) if c != first]
+    return f"{first} (also {', '.join(others)})" if others else str(first)
+
+
 # Fit results of a reading (`fit` of `done` and of the `reading` event).
 # Run storage on the robot (`storage` event, firmware/README.md).
 FS_TEXT = {
