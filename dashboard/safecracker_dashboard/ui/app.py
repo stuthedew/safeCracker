@@ -7,14 +7,17 @@ throttle), and only the view on screen.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import html
+import ipaddress
 import time
 from datetime import datetime
 
 from nicegui import app, ui
 
-from .. import protocol, tmc2209
+from .. import improv, protocol, tmc2209
 from ..copies import HOLD_RETRY_S, CopyError
+from ..links import SimLink
 from ..robot import RESTART_WAIT_S, Reading
 from ..session import Session
 from . import charts, ix
@@ -60,6 +63,25 @@ ANGLE_SOURCES = {"0": "Angle sensor (AS5600)", "1": "Motor step count: stall det
 ANGLE_NAMES = {0: "the angle sensor (AS5600)", 1: "the motor step count, with stall detection off"}
 LABEL_WORDS = {"real": "Real contact", "false": "False contact", "unclear": "Unclear"}
 NO_TYPING = ["input", "select", "textarea"]  # keys typed in a field are not shortcuts
+# Wi-Fi settings and the host name are saved to the robot's flash, which it
+# allows only while its motor driver is disabled (firmware design, "Wi-Fi
+# settings while the motor driver is enabled"): Ready, Stopped, Finished and
+# Fault, as for Format run storage.
+WIFI_STATES = ("Idle", "Stopped", "Aborted", "Complete")
+WIFI_WHEN = "Wi-Fi and host name changes are available when the robot is Ready, Stopped, Finished or in Fault."
+USB_LOOK_S = 2.0  # how often the Settings view looks for the robot on USB
+ADDRESS_WAIT_S = 5.0  # after a join, how long the dialog waits for the robot's `wifi` event
+
+
+def loopback(ip: str) -> bool:
+    try:
+        return ipaddress.ip_address(ip).is_loopback
+    except ValueError:
+        return False
+
+
+def dbm(rssi: int) -> str:
+    return f"{rssi} dBm".replace("-", "\u2212")  # a minus sign, as the mock-up writes it
 
 
 def fmt(v, digits: int = 3) -> str:
@@ -80,8 +102,13 @@ def shown_value(key: str, v) -> str:
 
 
 class Dashboard:
-    def __init__(self, session: Session, dark: bool):
+    def __init__(self, session: Session, dark: bool, local: bool = True):
         self.s = session
+        # A browser on this computer. The page is plain HTTP, so a browser on
+        # another device (--bind) would send the Wi-Fi password across the
+        # network unencrypted (CWE-319: "Before transmitting, encrypt the
+        # data"); Wi-Fi setup is offered only here.
+        self.local = local
         self.r = session.robot
         self.theme = ix.THEMES["classic-dark" if dark else "classic-light"]
         self.view = "run"
@@ -448,6 +475,7 @@ class Dashboard:
                                              "if(r) emit(r.dataset.k)}")
                 self._setting_editor("settings")
             with ui.element("div").style("display:grid; gap:16px; align-content:start"):
+                self._wifi_panel()
                 with ui.element("div").classes("sc-panel"):
                     ui.html("<h2>Dial angle source</h2>", sanitize=False)
                     self.angle_now = ui.label("").classes("sc-sub")
@@ -460,6 +488,314 @@ class Dashboard:
                 self._storage_panel()
                 self._registers_panel()
         return root
+
+    # ------------------------------------------------------------ Wi-Fi over USB
+
+    # Settings > Wi-Fi and host name, and its two dialogs: mock-up v28 (Wi-Fi,
+    # flow and words from the Improv serial SDK 3.0.1 dialog and ESP Web Tools
+    # 10.5.2) and v43 (host name). The robot takes both over USB only
+    # (improv.py). The robot does not report the name of its network, so the
+    # panel shows what its `wifi` event gives: online or not, address, host name.
+    def _wifi_panel(self) -> None:
+        self.wf_busy = False
+        self.wf_nets: list[improv.Network] = []
+        self.wf_sel = "__other"
+        self.wf_typed = ""  # a network name typed under Join other…, kept across redraws
+        self.wf_err = ""
+        self.wf_pass: ix.Field | None = None
+        self.wf_ssid: ix.Field | None = None
+        self.hn_asked: str | None = None  # a name this tab set, until the robot reports a name
+        self.wf_joined = ""  # the network of the last join from this tab, for the done screen
+        self.wf_host = ""
+        with ui.element("div").classes("sc-panel"):
+            ui.html("<h2>Wi-Fi and host name</h2>", sanitize=False)
+            ui.label("The robot takes its Wi-Fi network and host name over its USB cable only.").classes("sc-sub")
+            with ui.element("div").classes("sc-kv"):
+                ui.label("Wi-Fi")
+                self.wf_now = ui.label("")
+                ui.label("Address")
+                self.wf_addr = ui.label("")
+                ui.label("USB")
+                self.wf_usb = ui.label("")
+            with ui.element("div").classes("sc-row"):
+                self.wifi_b = ix.Button("Connect to Wi-Fi", self.open_wifi, "secondary")
+                self.host_b = ix.Button("Change host name", self.open_host, "secondary")
+            self.wf_note = ui.label("").classes("sc-sub")
+        with ui.dialog().props("persistent") as self.wf_dialog, ui.card().classes("sc-panel") \
+                .style("width: min(520px, 92vw)"):
+            ui.html("<h2>Configure Wi-Fi</h2>", sanitize=False)
+            self.wf_body = ui.element("div").style("display:grid; gap:12px; width:100%")
+            self.wf_foot = ui.element("div").classes("sc-row").style("justify-content:flex-end; width:100%")
+        with ui.dialog().props("persistent") as self.hn_dialog, ui.card().classes("sc-panel") \
+                .style("width: min(480px, 92vw)"):
+            ui.html("<h2>Change host name</h2>", sanitize=False)
+            self.hn_in = ix.Field("Host name", "", width="100%", max_length=improv.HOST_MAX,
+                                  helper="Letters, digits and hyphens. No hyphen at the start or end.",
+                                  on_change=self._hn_typed, on_enter=self.save_host)
+            self.hn_addr = ui.label("").classes("sc-sub")
+            self.hn_warn = ui.label("").classes("sc-err").props("role=alert")
+            with ui.element("div").classes("sc-row").style("justify-content: flex-end; width: 100%"):
+                ix.Button("Cancel", self.hn_dialog.close, "secondary")
+                self.hn_save_b = ix.Button("Save", self.save_host, "primary")
+
+    def _wifi_moving(self) -> bool:
+        r = self.r
+        return r.connected and r.state not in WIFI_STATES
+
+    def _host_name(self) -> str:
+        return (self.r.wifi or {}).get("host", "") if self.r.connected else ""
+
+    def _wifi_tick(self) -> None:
+        r, ws = self.r, self.r.wifi_setup
+        if self.local and not ws.looking and time.monotonic() - ws.looked_t > USB_LOOK_S:
+            ws.looking = True  # before the task runs, so the next tick does not start another
+            self._look_task = asyncio.get_running_loop().create_task(ws.look())
+        w = r.wifi if r.connected else None
+        moving = self._wifi_moving()
+        key = (r.connected, r.state, None if w is None else tuple(sorted(w.items())), ws.on_link(),
+               ws.usb_port, moving)
+        if self.hn_asked and w and w.get("host") and w["host"] != self.hn_asked:
+            if w["host"].startswith(self.hn_asked + "-"):  # mDNS conflict (RFC 6762, section 9)
+                ui.notify(f"Another device on the network already uses {self.hn_asked}.local. The robot took "
+                          f"the name {w['host']} and saved it.", type="warning", timeout=0, close_button=True)
+            self.hn_asked = None
+        if moving and not self.wf_busy:
+            self.wf_dialog.close()  # Stop stays reachable: the page under a dialog is inert (mock-up v28)
+            self.hn_dialog.close()
+        if not self.changed("wifi", key):
+            return
+        if w is None:
+            self.wf_now.set_text("Not known: the dashboard is not connected to the robot" if not r.connected
+                                 else "Not reported")
+            self.wf_addr.set_text("")
+        else:
+            self.wf_now.set_text(f"Online, {w.get('ip', '')}" if w.get("online") else "Not online")
+            port = f", port {w['port']}" if w.get("port") else ""
+            self.wf_addr.set_text(f"{w.get('host', '')}.local{port}" if w.get("host") else "")
+        if ws.on_link():
+            self.wf_usb.set_text("The simulator's port stands for it" if isinstance(r.link, SimLink)
+                                 else "This dashboard's link")
+        elif ws.usb_port:
+            self.wf_usb.set_text(f"Plugged in ({ws.usb_port})")
+        else:
+            self.wf_usb.set_text("Not plugged in" if self.local else "Not checked from this device")
+        self.wifi_b.text("Change Wi-Fi" if w and w.get("online") else "Connect to Wi-Fi")
+        self.wifi_b.enable(self.local and not moving)
+        self.host_b.enable(self.local and not moving and ws.reachable())
+        if not self.local:
+            note = ("Open the dashboard on the computer it runs on to change Wi-Fi or the host name: from this "
+                    "device the Wi-Fi password would cross the network unencrypted.")
+        elif moving:
+            note = WIFI_WHEN
+        elif not ws.reachable():
+            note = "Plug in the USB cable to change the host name. The robot takes a new name over USB only."
+        else:
+            note = ""
+        self.wf_note.set_text(note)
+
+    def _wf_show(self, state: str, detail: str = "") -> None:
+        """One state of the Configure Wi-Fi dialog (mock-up v28, wfShow)."""
+        self.wf_body.clear()
+        self.wf_foot.clear()
+        self.wf_pass = self.wf_ssid = None
+        close = ("Close", self.wf_dialog.close, "secondary")
+        buttons = [close]
+        with self.wf_body:
+            if state in ("scan", "busy"):
+                with ui.element("div").classes("sc-center"):
+                    ui.element("ix-spinner").props("size=large")
+                    ui.label("Scanning for networks" if state == "scan" else "Trying to connect")
+                buttons = []
+            elif state == "nousb":
+                ui.label("No USB connection. Connect the robot to this computer with a USB cable, then try "
+                         "again.").classes("sc-center")
+            elif state == "driver":
+                ui.label("Wi-Fi can't be configured while the motor driver is on. Stop the robot, then try "
+                         "again.").classes("sc-center")
+            elif state == "noanswer":
+                ui.label("The robot did not answer over USB. Check the cable, then try again.").classes("sc-center")
+                buttons = [close, ("Try again", self.open_wifi, "secondary")]
+            elif state == "done":
+                with ui.element("div").classes("sc-center"):
+                    ui.label("Robot connected to the network").style("font-weight:600")
+                with ui.element("div").classes("sc-kv"):
+                    for k, v in (("Network", self.wf_joined), ("Address", detail or "Not reported yet"),
+                                 ("Host name", f"{self.wf_host}.local" if self.wf_host else "")):
+                        ui.label(k)
+                        ui.label(v)
+                buttons = [close, ("Change Wi-Fi", self.open_wifi, "secondary")]
+            else:  # form
+                ui.label("Connect the robot to the network to start using it.")
+                if self.wf_err:
+                    ui.label(self.wf_err).classes("sc-err").props("role=alert")
+                options = {str(i): f"{n.name}   {dbm(n.rssi)}, {'secured' if n.secured else 'open'}"
+                           for i, n in enumerate(self.wf_nets)}
+                options["__other"] = "Join other\u2026"
+                ix.Select("Network", options, self.wf_sel, on_change=self._wf_pick, width="100%")
+                other = self.wf_sel == "__other"
+                net = None if other else self.wf_nets[int(self.wf_sel)]
+                if other:
+                    self.wf_ssid = ix.Field("Network Name", self.wf_typed, width="100%",
+                                            on_change=self._wf_typed)
+                if other or net.secured:
+                    self.wf_pass = ix.Field("Password", "", width="100%", password=True, on_enter=self.wf_connect)
+                buttons = [close, ("Connect", self.wf_connect, "primary")]
+        with self.wf_foot:
+            for text, fn, variant in buttons:
+                ix.Button(text, fn, variant)
+
+    def _wf_pick(self, value) -> None:
+        self.wf_sel = str(value)
+        self.wf_err = ""
+        self._wf_show("form")
+
+    def _wf_typed(self, value: str) -> None:
+        self.wf_typed = value
+
+    async def open_wifi(self) -> None:
+        """Configure Wi-Fi: the robot's state, then a scan, then the form."""
+        if self.wf_busy:
+            return
+        self.wf_err = ""
+        self.wf_dialog.open()
+        self._wf_show("scan")
+        self.wf_busy = True
+        try:
+            async with self.r.wifi_setup.channel() as imp:
+                if imp is None:
+                    self._wf_show("nousb")
+                    return
+                try:
+                    if await imp.state() == improv.STATE_STOPPED:
+                        self._wf_show("driver")
+                        return
+                    self.wf_nets = await imp.scan()
+                except improv.ImprovError:
+                    self._wf_show("noanswer")
+                    return
+        finally:
+            self.wf_busy = False
+        self.r._note("wifi_setup", step="scan", networks=len(self.wf_nets))
+        self.wf_sel = "0" if self.wf_nets else "__other"
+        self._wf_show("form")
+
+    async def wf_connect(self) -> None:
+        """Connect: one Improv join packet, then the result. The password
+        lives in this call and that packet only (improv.py)."""
+        if self.wf_busy:
+            return
+        other = self.wf_sel == "__other"
+        ssid = self.wf_typed.strip() if other else self.wf_nets[int(self.wf_sel)].name
+        password = self.wf_pass.value if self.wf_pass else ""
+        problem = improv.join_problem(ssid, password)
+        if problem:
+            self.wf_err = problem
+            self._wf_show("form")
+            return
+        self._wf_show("busy")  # the form and its password field go
+        self.wf_busy = True
+        before = self.r.wifi
+        result, address = "", ""
+        try:
+            async with self.r.wifi_setup.channel() as imp:
+                if imp is None:
+                    result = "nousb"
+                else:
+                    try:
+                        await imp.join(ssid, password)
+                        result = "joined"
+                    except improv.ImprovError as e:
+                        result = {None: "noanswer", improv.ERROR_UNABLE_TO_CONNECT: "unable"}.get(e.code, "unsaved")
+                        if result == "unable" and await self._driver_on(imp):
+                            result = "driver"
+                    password = ""
+                    if result == "joined":
+                        try:
+                            self.wf_host = await imp.hostname()
+                        except improv.ImprovError:
+                            self.wf_host = self._host_name()
+        finally:
+            password = ""
+            self.wf_busy = False
+        self.r._note("wifi_setup", step="join", result=result)
+        if result == "joined":
+            self.wf_joined = ssid
+            # The robot reports its address in a `wifi` event on the link in
+            # command (firmware design, "The robot's address, told to the host").
+            deadline = time.monotonic() + ADDRESS_WAIT_S
+            while time.monotonic() < deadline and not (self.r.wifi is not before and (self.r.wifi or {}).get("online")):
+                await asyncio.sleep(0.1)
+            w = self.r.wifi
+            if w is not before and w and w.get("online"):
+                address = w.get("ip", "")
+            self._wf_show("done", address)
+        elif result in ("unable", "unsaved"):
+            self.wf_err = ("Unable to connect" if result == "unable" else
+                           "The robot joined the network but could not save the settings. " + WIFI_WHEN)
+            self._wf_show("form")
+        else:
+            self._wf_show(result)
+
+    async def _driver_on(self, imp: improv.Improv) -> bool:
+        """The robot answers "unable to connect" also while its motor driver
+        is enabled (improv_serial.cpp, startJoin)."""
+        try:
+            return await imp.state() == improv.STATE_STOPPED
+        except improv.ImprovError:
+            return False
+
+    def _hn_typed(self, value: str) -> None:
+        self.hn_warn.set_text("")
+        v = value.strip()
+        if improv.host_name_problem(v) or v == self._host_name():
+            self.hn_addr.set_text("")
+            return
+        follows = str(getattr(self.r.make_link, "host", "")).endswith(".local")
+        self.hn_addr.set_text(f"The robot's address becomes {v}.local."
+                              + (" The dashboard finds it under the new name by itself." if follows else ""))
+
+    async def open_host(self) -> None:
+        name = self._host_name()
+        if not name:
+            async with self.r.wifi_setup.channel() as imp:
+                if imp is not None:
+                    with contextlib.suppress(improv.ImprovError):
+                        name = await imp.hostname()
+        self.hn_in.set(name)
+        self.hn_warn.set_text("")
+        self.hn_addr.set_text("")
+        self.hn_dialog.open()
+
+    async def save_host(self) -> None:
+        v = self.hn_in.value.strip()
+        problem = improv.host_name_problem(v)
+        if problem:
+            self.hn_warn.set_text(problem)
+            return
+        if v == self._host_name():
+            self.hn_dialog.close()
+            return
+        self.hn_save_b.enable(False)
+        try:
+            async with self.r.wifi_setup.channel() as imp:
+                if imp is None:
+                    self.hn_warn.set_text("Plug in the USB cable: the robot takes a new name over USB only.")
+                    return
+                try:
+                    got = await imp.hostname(v)
+                except improv.ImprovError as e:
+                    self.hn_warn.set_text({
+                        None: "The robot did not answer over USB. Check the cable, then try again.",
+                        improv.ERROR_BAD_HOSTNAME: "The robot refused this host name.",
+                    }.get(e.code, "The host name can be changed when the robot is Ready, Stopped, Finished or "
+                                  "in Fault."))
+                    return
+        finally:
+            self.hn_save_b.enable(True)
+        self.r._note("wifi_setup", step="host_name", host=got)
+        self.hn_asked = got
+        self.hn_dialog.close()
+        ui.notify(f"Host name changed to {got}. Address: {got}.local", type="positive")
 
     def _storage_panel(self) -> None:
         with ui.element("div").classes("sc-panel"):
@@ -926,6 +1262,7 @@ class Dashboard:
                                          self.edit_key)):
                 self.set_table.set_content(self.settings_table(list(self.r.settings), friendly=False))
                 self.editors["settings"][0].set_text(self.editor_text("settings"))
+            self._wifi_tick()
             self._angle_tick()
             self._storage_tick()
         elif v == "console":
@@ -1291,7 +1628,7 @@ def run(session: Session, host: str, port: int, show: bool) -> None:
         ui.add_head_html(ix.HEAD)
         await client.connected()
         dark = await ui.run_javascript('matchMedia("(prefers-color-scheme: dark)").matches', timeout=5)
-        Dashboard(session, bool(dark))
+        Dashboard(session, bool(dark), local=loopback(client.ip))
 
     app.on_startup(session.start)
     app.on_shutdown(session.close)

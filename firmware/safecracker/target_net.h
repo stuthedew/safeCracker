@@ -245,9 +245,12 @@ class TcpClientLink : public safecracker::HostLink {
     out[len] = '\n';
     if (client.write(out, len + 1) != len + 1) {
       client.stop();
+      lost.fetch_add(1);
     }
   }
   NetworkClient client;
+  // Connections the robot lost: a write failed or the host went away.
+  std::atomic<uint32_t> lost{0};
   safecracker::LineReader reader;
   size_t link = 0;
 };
@@ -293,6 +296,7 @@ class TcpServer {
     for (TcpClientLink& c : clients_) {
       if (c.client && !c.client.connected()) {
         c.client.stop();  // the host went away: free the socket
+        c.lost.fetch_add(1);
       }
       for (int i = 0; i < kBytesPerCall && c.client.available() > 0; ++i) {
         if (c.reader.feed(static_cast<uint8_t>(c.client.read()))) {
@@ -300,6 +304,16 @@ class TcpServer {
         }
       }
     }
+  }
+  // Connections lost since start-up, for the health record. A connection
+  // the robot closes itself, for a newer one or to open the socket again,
+  // is not counted.
+  uint32_t lost() const {
+    uint32_t n = 0;
+    for (const TcpClientLink& c : clients_) {
+      n += c.lost.load();
+    }
+    return n;
   }
 
  private:

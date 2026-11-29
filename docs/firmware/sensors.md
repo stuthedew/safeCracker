@@ -39,7 +39,7 @@ Files: `firmware/libraries/SafecrackerDevices/src/safecracker/devices/as5600.h` 
 ### What the tasks must do
 
 - **Start-up:** call `WireAs5600Bus::begin()` once and wait at least 10 ms after power-up before the first read (power-up time, p. 7).
-- **Encoder task, every 1 ms:** `read(counts)`, then `Sampler::onEncoder(t, status, counts)` with the status unchanged. Each read takes about 141 µs at 400 kHz (estimate; on-target check 3 measures it).
+- **Encoder task, every 1 ms:** `read(counts)`, then `Sampler::onEncoder(t, status, counts)` with the status unchanged. After a read that fails, the task waits 100 ms before the next one (`kFailedReadPauseMs` in `target_sensors.h`): the fault is already raised if the motor was enabled, and at one failed read a millisecond a build with the core's log on printed so much that the task watchdog restarted the board. Each read takes about 141 µs at 400 kHz (estimate; on-target check 3 measures it).
 - **Procedure task:** `configure(enc_filter)` before every enable (already in `Machine::enableDriver`), `selfTest()` in Resetting, Unholding and Clearing (already in the Core).
 - **Sharing:** the Procedure task's calls and the Encoder task's reads use the same bus. The core's Wire library takes a lock around each transaction (Wire.cpp, `xSemaphoreTake(lock, ...)` unless `CONFIG_DISABLE_HAL_LOCKS`), so they cannot interleave inside one. The driver's only shared state is `magnet_`, an atomic.
 - **I2C timeout:** the core's default is 50 ms (Wire.cpp, `_timeOutMillis(50)`). The design lowers it with `Wire.setTimeOut()` to a value set from the measured read time (design, Watchdogs and timeouts). That value waits for on-target check 3.

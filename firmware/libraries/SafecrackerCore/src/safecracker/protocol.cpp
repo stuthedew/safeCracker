@@ -580,6 +580,28 @@ void Reporter::boot(uint32_t seq, uint32_t count, const char* reset,
   ReporterAccess::send(*this, doc);
 }
 
+void Reporter::health(uint32_t seq, const HealthRecord& h,
+                      const SystemHealth* sys) {
+  SAFECRACKER_DOC("evt");
+  doc["code"] = "health";
+  doc["s"] = seq;
+  doc["ms"] = h.ms;
+  doc["gap_us"] = h.gapUs;
+  doc["missed"] = h.missed;
+  doc["ring"] = h.ringMax;
+  doc["bad"] = h.badLines;
+  doc["lines_ns"] = h.linesNotStored;
+  if (sys != nullptr) {
+    doc["mem"] = sys->minFreeBytes;
+    JsonArray load = doc["load"].to<JsonArray>();
+    load.add(sys->loadPercent[0]);
+    load.add(sys->loadPercent[1]);
+    doc["tx_drop"] = sys->linesDropped;
+    doc["links"] = sys->linkDrops;
+  }
+  ReporterAccess::send(*this, doc);
+}
+
 void Reporter::ring(uint32_t seq, const char* logName, uint32_t slots,
                     const RecoveryReport& found) {
   SAFECRACKER_ASSERT(logName != nullptr);
@@ -866,6 +888,7 @@ void Reporter::position(int phase, int32_t posMnum, const int32_t* mnum,
                         uint32_t seq) {
   SAFECRACKER_ASSERT(mnum != nullptr);
   SAFECRACKER_ASSERT(count >= 2 && count <= kMaxCombination);
+  positionEnded_ = true;
   SAFECRACKER_DOC("evt");
   doc["code"] = "position";
   doc["s"] = seq;
@@ -973,6 +996,7 @@ void Reporter::trial(int phase, const int32_t* mnum, int count, bool opened,
                      int32_t stopMnum, int32_t peakUnm, uint32_t seq) {
   SAFECRACKER_ASSERT(mnum != nullptr);
   SAFECRACKER_ASSERT(count >= 2 && count <= kMaxCombination);
+  positionEnded_ = true;
   SAFECRACKER_DOC("evt");
   doc["code"] = "trial";
   doc["s"] = seq;

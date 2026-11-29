@@ -45,3 +45,18 @@ __pycache__/
 
 # Dashboard: Siemens iX, unpacked from npm on first start (dashboard/safecracker_dashboard/vendor.py)
 dashboard/vendor/
+
+# Dashboard run folders, should one be made inside the repository (the default
+# is ~/safecracker-runs): the folders it names by date and time, the laptop's
+# copies of the robot's runs, and the files of a run folder wherever they are.
+# Run data stays off GitHub; the Wi-Fi password is never in it (dashboard/README.md,
+# "Wi-Fi setup over USB"), and this keeps a run folder from being added by mistake.
+safecracker-runs/
+robot-runs/
+[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]_[0-9][0-9][0-9][0-9][0-9][0-9]*/
+*.scr
+*.part
+wire.jsonl
+copies.jsonl
+# NiceGUI's storage folder, made in the folder the dashboard starts from
+.nicegui/

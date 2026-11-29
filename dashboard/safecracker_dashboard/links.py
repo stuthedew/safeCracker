@@ -1,7 +1,10 @@
 """Links to the robot: TCP (Wi-Fi or the simulator) and USB serial.
 
 Every link gives whole lines (bytes, newline removed) and takes encoded
-lines. A link that closes returns None from readline().
+lines. A link that closes returns None from readline(). The robot's USB port
+also carries Improv Wi-Fi packets between the lines (firmware/README.md,
+"Links and Wi-Fi"); a link puts those in its `improv` queue, never among the
+lines, so they reach neither wire.jsonl nor the console.
 """
 from __future__ import annotations
 
@@ -12,10 +15,60 @@ import os
 import socket
 import subprocess
 import threading
+from collections import deque
 from pathlib import Path
 
 PORT = 50505  # firmware/README.md, "Links and Wi-Fi"
 HOST = "safecracker.local"
+IMPROV = b"IMPROV"  # the start of every Improv packet (https://www.improv-wifi.com/serial/)
+MAX_LINE = 1 << 20  # longer than any line the robot sends; the old StreamReader limit
+NANO_ESP32 = (0x2341, 0x0070)  # USB ids, as firmware/tools/update_robot.py has them (boards.txt, nano_nora)
+
+
+class Framer:
+    """Cuts what a link receives into JSON lines and Improv packets.
+
+    A packet starts only at the start of a line, and its binary bytes may
+    hold a newline, so a packet is cut by its length byte: "IMPROV", version,
+    type, length, data, checksum, newline, as firmware/tools/wifi_setup.py
+    reads it. feed() returns lines as bytes (newline and carriage return
+    removed, empty lines left out) and packets as (type, data), in the order
+    they arrived. A packet whose checksum fails is dropped and counted.
+    """
+
+    def __init__(self) -> None:
+        self._buf = b""
+        self.bad = 0
+
+    def feed(self, data: bytes) -> list[bytes | tuple[int, bytes]]:
+        buf = self._buf + data if self._buf else data
+        out: list[bytes | tuple[int, bytes]] = []
+        i, n = 0, len(buf)
+        while i < n:
+            if buf.startswith(IMPROV[:n - i], i):
+                if n - i < 9:
+                    break  # the rest of the header has not arrived
+                end = i + 9 + buf[i + 8]
+                if n < end + 2:
+                    break
+                if sum(buf[i:end]) & 0xFF == buf[end]:
+                    out.append((buf[i + 7], bytes(buf[i + 9:end])))
+                else:
+                    self.bad += 1
+                i = end + 2
+                continue
+            j = buf.find(b"\n", i)
+            if j < 0:
+                break
+            line = buf[i:j].rstrip(b"\r")
+            if line:
+                out.append(line)
+            i = j + 1
+        self._buf = buf[i:]
+        if len(self._buf) > MAX_LINE:  # no newline in a megabyte: not a line
+            self._buf = b""
+            self.bad += 1
+        return out
 
 
 class Link:
@@ -23,6 +76,13 @@ class Link:
     # Simulated seconds per real second. The simulator's --speed runs the
     # robot's clock faster, so its 0.5 s heartbeat timeout is shorter.
     time_scale = 1
+    # The robot answers Improv on its USB port, and the simulator's TCP port
+    # stands for that port. The robot's own TCP port does not: Improv bytes
+    # sent there would cross the network for nothing.
+    improv_here = False
+
+    def __init__(self) -> None:
+        self.improv: asyncio.Queue[tuple[int, bytes]] = asyncio.Queue()
 
     async def open(self) -> None:
         raise NotImplementedError
@@ -44,10 +104,13 @@ class TcpLink(Link):
     """The robot over Wi-Fi, or the simulator, on TCP port 50505."""
 
     def __init__(self, host: str = HOST, port: int = PORT, connect_timeout: float = 5.0):
+        super().__init__()
         self.host, self.port, self.connect_timeout = host, port, connect_timeout
         self.name = f"tcp://{host}:{port}"
         self._r: asyncio.StreamReader | None = None
         self._w: asyncio.StreamWriter | None = None
+        self._framer = Framer()
+        self._lines: deque[bytes] = deque()
 
     async def open(self) -> None:
         self._r, self._w = await asyncio.wait_for(
@@ -58,13 +121,19 @@ class TcpLink(Link):
 
     async def readline(self) -> bytes | None:
         assert self._r is not None
-        try:
-            line = await self._r.readline()
-        except (ConnectionError, asyncio.IncompleteReadError, ValueError):
-            return None
-        if not line:
-            return None
-        return line.rstrip(b"\r\n")
+        while not self._lines:
+            try:
+                data = await self._r.read(1 << 16)
+            except (ConnectionError, OSError):
+                return None
+            if not data:
+                return None
+            for item in self._framer.feed(data):
+                if isinstance(item, bytes):
+                    self._lines.append(item)
+                else:
+                    self.improv.put_nowait(item)
+        return self._lines.popleft()
 
     async def write(self, data: bytes) -> None:
         assert self._w is not None
@@ -88,8 +157,10 @@ class SerialLink(Link):
     """
 
     BAUD = 115200
+    improv_here = True
 
     def __init__(self, port: str):
+        super().__init__()
         self.port = port
         self.name = f"serial:{port}"
         self._ser = None
@@ -111,16 +182,15 @@ class SerialLink(Link):
         self._thread.start()
 
     def _reader(self, loop: asyncio.AbstractEventLoop) -> None:
-        buf = b""
+        framer = Framer()
         try:
             while not self._stop.is_set():
                 data = self._ser.read(4096)
                 if not data:
                     continue
-                buf += data
-                while b"\n" in buf:
-                    line, buf = buf.split(b"\n", 1)
-                    loop.call_soon_threadsafe(self._queue.put_nowait, line.rstrip(b"\r"))
+                for item in framer.feed(data):
+                    q = self._queue if isinstance(item, bytes) else self.improv
+                    loop.call_soon_threadsafe(q.put_nowait, item)
         except Exception:  # the port went away: the link is closed
             pass
         loop.call_soon_threadsafe(self._queue.put_nowait, None)
@@ -206,7 +276,11 @@ class Simulator:
 
 
 class SimLink(TcpLink):
-    """A TCP link to a Simulator, starting it first if it is not running."""
+    """A TCP link to a Simulator, starting it first if it is not running.
+    The simulator's TCP port stands for the robot's USB port, so it answers
+    Improv too (firmware/README.md, "Simulator")."""
+
+    improv_here = True
 
     def __init__(self, sim: Simulator):
         super().__init__("127.0.0.1", sim.port)
@@ -230,6 +304,24 @@ class SimLink(TcpLink):
         await self.sim.stop()
 
 
+class WifiTarget:
+    """Makes the TCP link to the robot over Wi-Fi. A robot found by its
+    .local name is followed when it reports another host name in its `wifi`
+    event (a rename over USB, or an mDNS conflict such as safecracker-2), so
+    the next connection uses the new name; an address typed as a number is
+    kept (firmware/README.md, "Links and Wi-Fi")."""
+
+    def __init__(self, host: str = HOST, port: int = PORT):
+        self.host, self.port = host, port
+
+    def __call__(self) -> TcpLink:
+        return TcpLink(self.host, self.port)
+
+    def follow(self, host_name: str) -> None:
+        if self.host.endswith(".local") and host_name:
+            self.host = f"{host_name}.local"
+
+
 def serial_ports() -> list[tuple[str, str]]:
     """USB serial ports as (device, description); a Nano ESP32 first."""
     try:
@@ -237,9 +329,12 @@ def serial_ports() -> list[tuple[str, str]]:
     except ImportError:
         return []
     found = list_ports.comports()
-    # The Nano ESP32's USB ids, as firmware/tools/update_robot.py has them
-    # (boards.txt, nano_nora): it sorts first.
-    nano = {p.device for p in found if (p.vid, p.pid) == (0x2341, 0x0070)}
+    nano = {p.device for p in found if (p.vid, p.pid) == NANO_ESP32}
     ports = [(p.device, ("Arduino Nano ESP32" if p.device in nano else p.description or p.device))
              for p in found]
     return sorted(ports, key=lambda p: (p[0] not in nano, p[0]))
+
+
+def nano_ports() -> list[str]:
+    """The serial ports of the Nano ESP32s on USB."""
+    return [dev for dev, desc in serial_ports() if desc == "Arduino Nano ESP32"]

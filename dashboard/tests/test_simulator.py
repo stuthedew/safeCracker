@@ -9,7 +9,7 @@ import time
 import zlib
 from pathlib import Path
 
-from safecracker_dashboard import GIT_DESCRIBE, protocol
+from safecracker_dashboard import GIT_DESCRIBE, improv, protocol
 from safecracker_dashboard.copies import CopyError
 from safecracker_dashboard.links import SimLink, Simulator
 from safecracker_dashboard.session import Session
@@ -469,6 +469,9 @@ def test_a_full_flash_hold_ends_once_the_laptop_copies_an_older_run(simulator, t
         await r.send({"t": "sim", "op": "flash_free", "kb": 9600})
         codes = [m.get("code") if m.get("code") != "state" else m.get("name") for m in after_hold()]
         assert codes[:4] == ["run_copied", "save", "Unholding", "Execute"], codes
+        # The copy's record follows its confirmation a few event-loop turns
+        # later, and the robot's next lines can come in the same read.
+        await until(lambda: r.copies.copied, 2, "the copy's record")
         rec = r.copies.copied[0]
         assert rec["run"] != r.run_in_progress_id and r.copies.hold_saved is True
         assert (tmp_path / "robot-runs" / rec["file"]).stat().st_size == rec["bytes"]
@@ -479,3 +482,72 @@ def test_a_full_flash_hold_ends_once_the_laptop_copies_an_older_run(simulator, t
         await s.close()
 
     asyncio.run(main())
+
+
+# A passphrase that appears nowhere else, so any copy of it is found. The
+# simulator's SimNet takes "simulator", which the hello and the link name
+# also hold, so the search uses a wrong one: it goes out in the same packet.
+NOT_LOGGED = "Xq7-wrong-passphrase-never-logged"
+
+
+def test_wifi_setup_over_the_simulator_port(simulator, tmp_path):
+    """Improv on the simulator's TCP port, which stands for the USB port
+    (firmware/README.md, "Simulator"): scan, a refused passphrase, a join,
+    the address in the `wifi` event, and a new host name."""
+    async def main():
+        s, r = await start_session(simulator, tmp_path, speed=10)
+        async with r.wifi_setup.channel() as imp:
+            assert await imp.state() in (improv.STATE_READY, improv.STATE_JOINED)
+            nets = await imp.scan()
+            try:
+                await imp.join("SimNet", NOT_LOGGED)
+                refused = None
+            except improv.ImprovError as e:
+                refused = e.code
+            before = r.wifi
+            await imp.join("SimNet", "simulator")
+            joined = await imp.state()
+            await until(lambda: r.wifi is not before and r.wifi.get("online"), 5, "the wifi event")
+            host = await imp.hostname("bench-robot")
+        await until(lambda: r.wifi.get("host") == "bench-robot", 5, "the wifi event with the new name")
+        await s.close()
+        return s, nets, refused, joined, host
+
+    s, nets, refused, joined, host = asyncio.run(main())
+    # Each name once, at its strongest (improv_serial.cpp, strongest).
+    assert [(n.name, n.rssi, n.secured) for n in nets] == [("SimNet", -52, True), ("OpenNet", -60, False)]
+    assert refused == improv.ERROR_UNABLE_TO_CONNECT
+    assert joined == improv.STATE_JOINED and host == "bench-robot"
+    # The passphrase is in no file the dashboard wrote and not in the console.
+    secret = NOT_LOGGED.encode()
+    for f in tmp_path.rglob("*"):
+        if f.is_file():
+            assert secret not in f.read_bytes(), f
+    assert not [x for x in s.lines if NOT_LOGGED in x[4]]
+    # Improv packets stay out of the recorded lines.
+    wire = (s.recorder.folder / "wire.jsonl").read_text()
+    assert "IMPROV" not in wire
+
+
+def test_wifi_setup_is_refused_while_the_motor_driver_is_on(simulator, tmp_path):
+    """Improv "Stopped": "Provisioning is unavailable" while the driver is
+    enabled, because the settings are saved to flash (firmware design)."""
+    async def main():
+        s, r = await start_session(simulator, tmp_path, speed=10)
+        await manual_execute(r)
+        async with r.wifi_setup.channel() as imp:
+            state = await imp.state()
+            nets = await imp.scan()
+            codes = []
+            for step in (lambda: imp.join("SimNet", NOT_LOGGED), lambda: imp.hostname("bench-robot")):
+                try:
+                    await step()
+                    codes.append(None)
+                except improv.ImprovError as e:
+                    codes.append(e.code)
+        await s.close()
+        return state, nets, codes
+
+    state, nets, codes = asyncio.run(main())
+    assert state == improv.STATE_STOPPED and nets == []
+    assert codes == [improv.ERROR_UNABLE_TO_CONNECT, improv.ERROR_UNKNOWN]

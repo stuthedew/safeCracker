@@ -371,6 +371,25 @@ class HostLink {
   virtual size_t room() const { return SIZE_MAX; }
 };
 
+// What the Target layer measures about the robot's own running, for the
+// health record (design, "What is saved besides samples"). The counts run
+// from start-up; the state machine reports their change between records.
+struct SystemHealth {
+  uint32_t minFreeBytes = 0;         // least internal memory that was free
+  int8_t loadPercent[2] = {-1, -1};  // each core's load since the last read,
+                                     // -1 when it is not known
+  uint32_t linesDropped = 0;  // lines for the host that found their queue
+                              // full
+  uint32_t linkDrops = 0;     // connections to the host that the robot lost
+};
+
+class SystemMonitor {
+ public:
+  virtual ~SystemMonitor() = default;
+  // Procedure task. The loads are measured from the read before.
+  virtual void read(SystemHealth& out) = 0;
+};
+
 // Raw bytes to the host on the USB serial port. Improv packets share that
 // port with the JSON Lines protocol ("Host communication").
 class ByteSink {

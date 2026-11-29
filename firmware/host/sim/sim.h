@@ -524,6 +524,21 @@ class ByteCapture : public safecracker::ByteSink {
 
 // The whole robot on the host: Core, simulated HAL and simulated lock, on a
 // simulated clock. step() advances 1 ms.
+// The robot's own measurements for the health record, as a test sets them.
+// The loads are not known until the second read, as on the robot.
+class Monitor : public safecracker::SystemMonitor {
+ public:
+  void read(safecracker::SystemHealth& out) override {
+    out = now;
+    if (reads++ == 0) {
+      out.loadPercent[0] = -1;
+      out.loadPercent[1] = -1;
+    }
+  }
+  safecracker::SystemHealth now{180000, {12, 30}, 0, 0};
+  uint32_t reads = 0;
+};
+
 class World {
  public:
   // `before`: this world is the same robot after a restart. Flash, the
@@ -546,6 +561,7 @@ class World {
                 kStepsPerRev, "sim", true, safecracker::kMotor17Hs19OnTmc2209,
                 safecracker::tmc2209::maxRunCurrentMa(kDriverSenseMilliohm)}) {
     (void)links.add(link != nullptr ? *link : capture);
+    machine.setSystemMonitor(&monitor);
     if (before != nullptr) {
       store.values = before->store.values;
       fs.files = before->fs.files;
@@ -579,6 +595,19 @@ class World {
       t += lock.hardSlopeMnmPerDeg * (deg - lock.hardStopDeg);
     }
     return t;
+  }
+
+  // The samples the Sampler has finished go to the state machine, as the
+  // robot's sample queue carries them.
+  void deliverSamples() {
+    safecracker::Sample s{};
+    for (int i = 0; i < 4 && sampler.service(s); ++i) {
+      if (samplesToLose > 0) {
+        --samplesToLose;  // as the robot's sample queue loses one when full
+        continue;
+      }
+      machine.onSample(s);
+    }
   }
 
   void step() {
@@ -629,10 +658,7 @@ class World {
       const safecracker::Status st = loadCell.read(raw);
       sampler.onLoadCell(lcTimeUs_, st, raw, false);
     }
-    safecracker::Sample s{};
-    for (int i = 0; i < 4 && sampler.service(s); ++i) {
-      machine.onSample(s);
-    }
+    deliverSamples();
     machine.tick();
     // The Storage task: it runs the job that waits.
     if (storageRuns) {
@@ -703,6 +729,9 @@ class World {
   safecracker::Storage storage{safecracker::Storage::Deps{fs, flash}};
   bool storageRuns = true;
   safecracker::Sampler sampler;
+  Monitor monitor;
+  // Samples the state machine does not get: numbered, and lost on the way.
+  uint32_t samplesToLose = 0;
   safecracker::Machine machine;
 
  private:
