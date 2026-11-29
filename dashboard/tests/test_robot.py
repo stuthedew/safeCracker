@@ -1,6 +1,8 @@
 """The robot core's handling of received lines, without a link."""
 from __future__ import annotations
 
+import asyncio
+
 from safecracker_dashboard.robot import Robot
 
 READING = {"t": "evt", "code": "reading", "s": 1488, "s0": 1276, "side": "left", "i": 0, "fit": "ok", "cp": 9.984}
@@ -67,3 +69,39 @@ def test_a_restart_is_pending_until_hello_names_the_new_angle_source():
     assert r.restart_pending == "angle_src" and r.stall_check is True
     r._handle({"t": "hello", "proto": 1, "ferr_check": False, "sensors": {"angle": {"name": "steps"}}})
     assert r.restart_pending is None and r.stall_check is False and r.angle_from_steps
+
+
+
+def test_run_values_lost_in_a_restart_wait_for_idle():
+    """A robot that starts in Aborted (no AS5600: self_test) takes run values
+    only once it is back in Idle; robot values are not the host's to send."""
+    async def main():
+        r = Robot(lambda: None)
+        r.connected = True
+        sent = []
+
+        async def record(values):
+            sent.append(dict(values))
+        r._send_values = record
+        r.settings["grad"] = {"k": "grad", "v": 100, "layer": "run"}
+        r.settings["run_cur_ma"] = {"k": "run_cur_ma", "v": 900, "layer": "robot"}
+        r._remember("set", "grad", 100)
+        r._remember("set", "run_cur_ma", 800)
+        assert r.run_values == {"grad": 100}
+        r._handle({"t": "hello", "reset": "software"})
+        r._handle({"t": "evt", "code": "state", "name": "Aborted", "s": 1})
+        r._handle({"t": "set", "k": "grad", "v": None, "u": "graduations", "layer": "run"})
+        r._handle(SAMPLE)
+        await asyncio.sleep(0)
+        assert sent == []  # refused in Aborted, so kept
+        r._handle({"t": "evt", "code": "state", "name": "Stopped", "s": 2})
+        r._handle({"t": "evt", "code": "state", "name": "Idle", "s": 3})
+        await asyncio.sleep(0)
+        assert sent == [{"grad": 100}]
+        r._handle({"t": "hello", "reset": "software"})  # a reconnect: the values are still there
+        r._handle({"t": "set", "k": "grad", "v": 100, "u": "graduations", "layer": "run"})
+        r._handle(SAMPLE)
+        await asyncio.sleep(0)
+        assert sent == [{"grad": 100}]
+
+    asyncio.run(main())

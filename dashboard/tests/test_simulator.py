@@ -6,8 +6,7 @@ import csv
 import json
 import time
 
-
-from safecracker_dashboard.links import SimLink
+from safecracker_dashboard.links import SimLink, Simulator
 from safecracker_dashboard.session import Session
 
 PLAIN = [("grad", 100), ("n_read", 3), ("cr_mid_mnum", 15000), ("cr_span_mnum", 7000), ("rd_stop_unm", 2000),
@@ -33,7 +32,8 @@ async def to_state(robot, name, seconds=10):
 
 
 async def start_session(sim, tmp_path, speed, args=(), profile=PLAIN):
-    s = Session(lambda: SimLink(sim, speed, list(args)), tmp_path)
+    simulator = Simulator(sim, speed, list(args))
+    s = Session(lambda: SimLink(simulator), tmp_path)
     s.start()
     r = s.robot
     hello = await r.wait_hello()
@@ -235,3 +235,29 @@ def test_reconnects_after_the_link_drops(simulator, tmp_path):
     notes = [json.loads(line)["msg"].get("note") for line in (s.recorder.folder / "wire.jsonl").read_text().splitlines()
              if '"host"' in line]
     assert notes.count("connected") >= 2
+
+
+def test_restart_applies_the_angle_source(simulator, tmp_path):
+    """Firmware PR #107: set angle_src, restart, and the next hello names the
+    step count with stall detection off, as the Settings view does it."""
+    async def main():
+        s, r = await start_session(simulator, tmp_path, speed=1)
+        assert r.stall_check is True and not r.angle_from_steps
+        await ok(r, "set", k="angle_src", v=1)
+        await until(lambda: r.restart_pending == "angle_src", 2, "the pending restart")
+        first = r.hello_n
+        assert await r.restart() is None
+        assert r.hello_n == first + 1 and r.hello["reset"] == "software"
+        assert r.angle_from_steps and r.stall_check is False
+        await ok(r, "settings")
+        await until(lambda: r.setting("angle_src") == 1, 2, "angle_src kept over the restart")
+        assert r.restart_pending is None
+        # Run values live in memory only; the dashboard sends them again.
+        await until(lambda: all(r.setting(k) == v for k, v in PLAIN), 5, "the run values sent again")
+        assert r.zero_deg is None  # the dial position went with the restart: Set zero again
+        await manual_execute(r)
+        why = await r.restart()  # refused in Execute: a run is never lost to it
+        assert why == "wrong_state" and r.hello_n == first + 1
+        await s.close()
+
+    asyncio.run(main())

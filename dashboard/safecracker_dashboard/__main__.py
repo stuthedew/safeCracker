@@ -40,12 +40,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{dev}\t{desc}")
         return 0
     if a.sim is not None:
-        sim_path = a.sim or None
-        sim_args = a.sim_args.split()
-        links.SimLink(sim_path, a.sim_speed, sim_args)  # fails here, before the page starts, if missing
+        sim = links.Simulator(a.sim or None, a.sim_speed, a.sim_args.split())  # fails here if missing
 
         def make_link():
-            return links.SimLink(sim_path, a.sim_speed, sim_args)
+            return links.SimLink(sim)
     elif a.serial:
         def make_link():
             return links.SerialLink(a.serial)

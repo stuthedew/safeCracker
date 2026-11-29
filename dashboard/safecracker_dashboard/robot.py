@@ -22,6 +22,10 @@ JOG_REPEAT_S = 0.125  # hold-to-run: the robot stops a jog 0.5 s after the last 
 ACK_TIMEOUT_S = 2.0
 KEEP_SAMPLES = 80 * 180  # 3 minutes at the robot's 80 samples a second
 RECONNECT_S = 1.0
+# How long a restart may take before the dashboard says the robot did not
+# come back: the chip's start, then Wi-Fi joining again; a USB link is back
+# sooner. A wait, not a limit the robot is held to.
+RESTART_WAIT_S = 30.0
 
 
 @dataclass
@@ -57,6 +61,14 @@ class Robot:
         self.connected = False
         self.link_name = ""
         self.last_rx = 0.0
+        self.hello_n = 0  # hellos since the dashboard started, over every link
+        # Run values the dashboard has set. The robot keeps them in memory
+        # only, "so the host sends them again after the robot restarts"
+        # (firmware/README.md, Speeds); _restore lists those the robot's
+        # settings after a hello show as lost, until the robot is in Idle.
+        self.run_values: dict[str, int] = {}
+        self._restore: dict[str, int] = {}
+        self._after_hello = False
         self.latency_ms: float | None = None
         self._pings: dict[int, float] = {}
         self._ping_n = itertools.count(1)
@@ -113,6 +125,8 @@ class Robot:
                 await self._runner
             self._runner = None
         await self._close_link()
+        if self.link is not None:
+            await self.link.shutdown()
 
     async def _run(self) -> None:
         while True:
@@ -156,6 +170,27 @@ class Robot:
                 await self.link.close()
         if was:
             self._note("disconnected", link=self.link_name)
+
+    async def restart(self, timeout: float = RESTART_WAIT_S) -> str | None:
+        """Restarts the robot (`restart`) and waits until it is back. The
+        robot restarts 0.1 s after its `ack` and the link drops; over Wi-Fi
+        the `ack` may be lost with it, so the proof is the next `hello` with
+        `"reset":"software"` (firmware/README.md, `restart`, and on-target
+        check 8). Returns None once that `hello` has come, else why not."""
+        before = self.hello_n
+        try:
+            ack, _ = await self.cmd("restart")
+        except (asyncio.TimeoutError, ConnectionError):
+            ack = None  # lost with the link: the hello decides
+        if ack is not None and not ack.get("ok"):
+            return ack.get("why") or "refused"
+        deadline = time.monotonic() + timeout
+        while self.hello_n == before or self.hello is None:
+            if time.monotonic() > deadline:
+                return "no_hello"
+            await asyncio.sleep(0.05)
+        reset = self.hello.get("reset")
+        return None if reset == "software" else f"reset_{reset}"
 
     async def wait_hello(self, timeout: float = 5.0) -> dict:
         await asyncio.wait_for(self._hello.wait(), timeout)
@@ -219,6 +254,8 @@ class Robot:
         try:
             await self.send({"t": "cmd", "id": cid, "op": op, **args})
             ack = await asyncio.wait_for(ack_f, ACK_TIMEOUT_S)
+            if ack.get("ok") and op in ("set", "unset"):
+                self._remember(op, args.get("k"), args.get("v"))
             if not ack.get("ok") or not wait_done:
                 return ack, None
             return ack, await asyncio.wait_for(done_f, done_timeout)
@@ -262,6 +299,9 @@ class Robot:
         if self._pending is not None and not (t == "evt" and m.get("code") == "fit"):
             self._flush_pending()
         if t == "d":
+            if self._after_hello:  # the settings come between hello and the samples
+                self._after_hello = False
+                self._send_run_values()
             self._sample(m)
         elif t == "pong":
             sent = self._pings.pop(m.get("n"), None)
@@ -280,12 +320,17 @@ class Robot:
                                           robot_fit=m["fit"], robot_cp=m.get("cp"), why=m["why"]))
         elif t == "hello":
             self.hello = m
+            self.hello_n += 1
+            self._after_hello = True
             self.resend_from = None
             self._hello.set()
             if self.recorder:
                 self.recorder.meta(hello=m, link=self.link_name)
         elif t == "set":
             self.settings[m["k"]] = m
+            k = m["k"]
+            if self._after_hello and k in self.run_values and m.get("v") != self.run_values[k]:
+                self._restore[k] = self.run_values[k]
         elif t == "evt":
             self._event(m)
 
@@ -328,6 +373,8 @@ class Robot:
                 self.fault = None
             if self.state == "Starting" and self.mode == "Production" and prev != "Starting":
                 self._new_run()
+            if self.state == "Idle" and prev != "Idle" and not self._after_hello:
+                self._send_run_values()
             self.events.append({**m, "host_t": time.time()})
             if self.recorder:
                 self.recorder.event(m)
@@ -395,6 +442,37 @@ class Robot:
         self.readings.append(r)
         for fn in list(self.on_reading):
             fn(r)
+
+    def _remember(self, op: str, k: str | None, v) -> None:
+        if k is None or (self.settings.get(k) or {}).get("layer") != "run":
+            return
+        if op == "set":
+            self.run_values[k] = v
+        else:
+            self.run_values.pop(k, None)
+        self._restore.pop(k, None)
+
+    def _send_run_values(self) -> None:
+        """Sends again the run values a restart lost; run values are accepted
+        in Idle only, so a robot that starts in Aborted gets them once it is
+        back in Idle."""
+        if not self._restore or self.state != "Idle" or not self.connected:
+            return
+        values, self._restore = self._restore, {}
+        self._note("run_values_sent_again", keys=sorted(values))
+        task = asyncio.create_task(self._send_values(values))
+        self._background.add(task)
+        task.add_done_callback(self._background.discard)
+
+    async def _send_values(self, values: dict[str, int]) -> None:
+        for k, v in values.items():
+            try:
+                ack, _ = await self.cmd("set", k=k, v=v)
+            except (asyncio.TimeoutError, ConnectionError):
+                self._restore.setdefault(k, v)  # the next hello compares again
+                continue
+            if not ack.get("ok"):
+                self._note("run_value_refused", key=k, why=ack.get("why"))
 
     def _note(self, what: str, **info) -> None:
         msg = {"note": what, **info}
