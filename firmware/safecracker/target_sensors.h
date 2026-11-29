@@ -162,12 +162,28 @@ class EncoderTask {
       const safecracker::Status st = angle_.read(counts);
       sampler_.onEncoder(tUs, st, counts);
       ran_.store(true);
+      if (st != safecracker::Status::Ok) {
+        // A failed read has already raised the encoder fault if the motor
+        // was enabled (Sampler::onEncoder), and the fault disables it, so
+        // reading every 1 ms after it gains nothing. In a build with the
+        // core's log on, each failed read also prints a line, and at one a
+        // millisecond the Encoder task never waits: on a board with no
+        // AS5600 the task watchdog restarted it every 7 s (on-target run,
+        // 29 Nov 2026).
+        vTaskDelay(pdMS_TO_TICKS(kFailedReadPauseMs));
+        last = xTaskGetTickCount();
+      }
     }
   }
   // The task has made a full pass.
   bool ran() const { return ran_.load(); }
 
  private:
+  // The pause after a failed read. Judgment: it keeps a missing sensor's
+  // log to ten lines a second, and it is short beside anything an operator
+  // does before the next Start (firmware/README.md, "Values that are
+  // judgment, not sourced").
+  static constexpr uint32_t kFailedReadPauseMs = 100;
   safecracker::AngleSensor& angle_;
   safecracker::Sampler& sampler_;
   std::atomic<bool> ran_{false};
