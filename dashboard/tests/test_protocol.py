@@ -77,12 +77,20 @@ def test_fault_codes_are_in_the_firmware_bit_order():
     body = header[header.index("enum class Fault"):header.index("Count")]
     names = re.findall(r"^\s+([A-Z]\w*)\s*[,=]", body, re.M)
     assert tuple(re.sub(r"(?<!^)([A-Z])", r"_\1", n).lower() for n in names) == protocol.FAULT_CODES
-    assert set(protocol.FAULT_TEXT) == set(protocol.FAULT_CODES)
+    assert set(protocol.FAULT_HELP) == set(protocol.FAULT_CODES)
 
 
 def test_fault_bits_name_every_fault_on_record():
     rec = {"t": "evt", "code": "fault", "fault": "encoder", "bits": 2064, "state": "Clearing"}
     assert protocol.fault_codes(2064) == ["encoder", "self_test"]
-    assert protocol.fault_summary(rec) == "encoder (also self_test)"
-    assert protocol.fault_summary({**rec, "fault": "self_test", "bits": 2048}) == "self_test"
-    assert protocol.fault_summary({**rec, "fault": "none", "bits": 0}) == "none"
+    assert protocol.fault_summary(rec) == "Angle sensor not reading (also: Self-test failed)"
+    assert protocol.fault_summary({**rec, "fault": "self_test", "bits": 2048}) == "Self-test failed"
+    assert protocol.fault_summary({**rec, "fault": "none", "bits": 0}) == "Stopped by the dashboard's Abort"
+    assert protocol.fault_title("a_new_code") == "a_new_code"
+
+
+def test_every_fault_says_what_to_do():
+    assert set(protocol.FAULT_HELP) == set(protocol.FAULT_CODES)
+    for code, (title, what, todo) in protocol.FAULT_HELP.items():
+        assert title and what and todo, code
+        assert not title.endswith("."), code
