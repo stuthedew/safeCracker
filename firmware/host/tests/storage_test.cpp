@@ -11,6 +11,7 @@
 #include "helpers.h"
 
 using safecracker::CheckpointFound;
+using safecracker::FileSystemState;
 using safecracker::State;
 using safecracker::Status;
 using safecracker::Storage;
@@ -101,13 +102,73 @@ TEST(Storage, AJobIsAskedForRunByTheStorageTaskAndTakenOnce) {
 
 TEST(Storage, WithoutAFileSystemNoJobIsAcceptedAndNothingIsRead) {
   sim::World w;
-  w.storage.setFileSystemReady(false);
+  w.storage.setFileSystemState(FileSystemState::Damaged);
   const size_t ops = w.flashPower.ops;
   w.storage.begin(4096);
   EXPECT_EQ(w.storage.checkpointReport().found, CheckpointFound::None);
   EXPECT_FALSE(w.storage.request(Storage::Job::ListRuns));
   EXPECT_FALSE(w.storage.busy());
   EXPECT_EQ(w.flashPower.ops, ops);
+}
+
+TEST(Storage, AFormatEmptiesFlashAndStartsTheCheckpointsAgain) {
+  sim::World w;
+  putRun(w, 1, 1000, false);
+  auto cp = std::make_unique<safecracker::Checkpoint>();
+  cp->status = safecracker::RunStatus::InProgress;
+  cp->runId = 1;
+  ASSERT_EQ(saveCheckpoint(w, *cp), Status::Ok);
+  w.storage.begin(4096);
+  ASSERT_EQ(w.storage.checkpointReport().found, CheckpointFound::Valid);
+  EXPECT_EQ(w.storage.fileSystemState(), FileSystemState::Ready);
+
+  ASSERT_TRUE(w.storage.request(Storage::Job::Format));
+  EXPECT_TRUE(w.storage.work());
+  Storage::Job job = Storage::Job::None;
+  Status status = Status::IoError;
+  ASSERT_TRUE(w.storage.takeResult(job, status));
+  EXPECT_EQ(job, Storage::Job::Format);
+  EXPECT_EQ(status, Status::Ok);
+  EXPECT_TRUE(w.fs.files.empty());
+  EXPECT_EQ(w.storage.fileSystemState(), FileSystemState::Formatted);
+  EXPECT_TRUE(w.storage.ready());
+  EXPECT_EQ(w.storage.checkpointReport().found, CheckpointFound::None);
+  // The checkpoints start again: the next save is generation 1.
+  cp->runId = 2;
+  ASSERT_EQ(w.checkpoints.save(*cp), Status::Ok);
+  EXPECT_EQ(cp->generation, 1u);
+}
+
+TEST(Storage, AFormatIsTheWayOutOfAFileSystemThatDoesNotMount) {
+  sim::World w;
+  w.storage.setFileSystemState(FileSystemState::Damaged);
+  w.storage.begin(4096);
+  EXPECT_FALSE(w.storage.ready());
+  EXPECT_FALSE(w.storage.request(Storage::Job::ListRuns));
+  ASSERT_TRUE(w.storage.request(Storage::Job::Format));
+  EXPECT_TRUE(w.storage.work());
+  Storage::Job job = Storage::Job::None;
+  Status status = Status::IoError;
+  ASSERT_TRUE(w.storage.takeResult(job, status));
+  EXPECT_EQ(status, Status::Ok);
+  EXPECT_TRUE(w.storage.ready());
+  EXPECT_TRUE(w.storage.request(Storage::Job::ListRuns));
+}
+
+TEST(Storage, AFormatThatFailsLeavesRunStorageOff) {
+  sim::World w;
+  w.storage.begin(4096);
+  w.fs.failFormats = 1;
+  ASSERT_TRUE(w.storage.request(Storage::Job::Format));
+  EXPECT_TRUE(w.storage.work());
+  Storage::Job job = Storage::Job::None;
+  Status status = Status::Ok;
+  ASSERT_TRUE(w.storage.takeResult(job, status));
+  EXPECT_EQ(status, Status::IoError);
+  EXPECT_EQ(w.storage.fileSystemState(), FileSystemState::Failed);
+  EXPECT_FALSE(w.storage.ready());
+  EXPECT_STREQ(safecracker::fileSystemStateName(w.storage.fileSystemState()),
+               "failed");
 }
 
 TEST(Storage, BeginReadsTheNewestCheckpoint) {
@@ -154,14 +215,132 @@ TEST(RunList, HelloReportsRunStorageAsStartUpFoundIt) {
   EXPECT_FALSE(doc["ended"].as<bool>());
 
   Rig unmounted;
-  unmounted.w().storage.setFileSystemReady(false);
+  unmounted.w().storage.setFileSystemState(FileSystemState::Damaged);
   unmounted.toIdle();
   unmounted.w().send("{\"t\":\"hello\",\"proto\":1}");
   ASSERT_TRUE(unmounted.last("evt", "storage", doc));
   EXPECT_FALSE(doc["fs"].as<bool>());
   EXPECT_EQ(doc["ck"], "none");
+  EXPECT_EQ(doc["fs_state"], "damaged");
   EXPECT_FALSE(unmounted.cmd("\"op\":\"runs\""));
   EXPECT_EQ(unmounted.lastWhy, "no_storage");
+}
+
+// ------------------------------------------------------- storage_format
+
+TEST(StorageFormat, EmptiesFlashAndReportsStorageAgain) {
+  Rig r;
+  putRun(r.w(), 3, 2048, false);
+  auto cp = std::make_unique<safecracker::Checkpoint>();
+  cp->status = safecracker::RunStatus::InProgress;
+  cp->runId = 3;
+  ASSERT_EQ(saveCheckpoint(r.w(), *cp), Status::Ok);
+  r.toIdle();
+  JsonDocument before;
+  r.w().send("{\"t\":\"hello\",\"proto\":1}");
+  ASSERT_TRUE(r.last("evt", "storage", before));
+  ASSERT_EQ(before["ck"], "valid");
+  EXPECT_EQ(before["fs_state"], "ready");
+  const size_t from = r.w().capture.lines.size();
+  ASSERT_TRUE(r.cmd("\"op\":\"storage_format\"")) << r.lastWhy;
+  r.w().runMs(50);
+  JsonDocument doc;
+  bool reported = false;
+  for (size_t i = from; i < r.w().capture.lines.size(); ++i) {
+    if (deserializeJson(doc, r.w().capture.lines[i]) ==
+            DeserializationError::Ok &&
+        doc["t"] == "evt" && doc["code"] == "storage") {
+      reported = true;
+      break;
+    }
+  }
+  ASSERT_TRUE(reported);
+  EXPECT_TRUE(doc["fs"].as<bool>());
+  EXPECT_EQ(doc["fs_state"], "formatted");
+  EXPECT_EQ(doc["ck"], "none");
+  EXPECT_TRUE(doc["run"].isNull());
+  EXPECT_TRUE(r.w().fs.files.empty());
+  ASSERT_TRUE(r.cmd("\"op\":\"runs\"")) << r.lastWhy;
+  ASSERT_TRUE(r.runUntilEvent("runs", 50));
+  ASSERT_TRUE(r.last("evt", "runs", doc));
+  EXPECT_EQ(doc["n"], 0);
+}
+
+TEST(StorageFormat, MountsAFileSystemThatDidNot) {
+  Rig r;
+  r.w().storage.setFileSystemState(FileSystemState::Damaged);
+  r.toIdle();
+  EXPECT_FALSE(r.cmd("\"op\":\"runs\""));
+  ASSERT_TRUE(r.cmd("\"op\":\"storage_format\"")) << r.lastWhy;
+  r.w().runMs(50);
+  JsonDocument doc;
+  ASSERT_TRUE(r.last("evt", "storage", doc));
+  EXPECT_TRUE(doc["fs"].as<bool>());
+  EXPECT_EQ(doc["fs_state"], "formatted");
+  EXPECT_TRUE(r.cmd("\"op\":\"runs\"")) << r.lastWhy;
+}
+
+TEST(StorageFormat, AFormatThatFailsIsReported) {
+  Rig r;
+  r.toIdle();
+  r.w().fs.failFormats = 1;
+  ASSERT_TRUE(r.cmd("\"op\":\"storage_format\"")) << r.lastWhy;
+  r.w().runMs(50);
+  JsonDocument doc;
+  ASSERT_TRUE(r.last("evt", "storage", doc));
+  EXPECT_FALSE(doc["fs"].as<bool>());
+  EXPECT_EQ(doc["fs_state"], "failed");
+  // A second try is the way out, as after a mount that failed.
+  ASSERT_TRUE(r.cmd("\"op\":\"storage_format\"")) << r.lastWhy;
+  r.w().runMs(50);
+  ASSERT_TRUE(r.last("evt", "storage", doc));
+  EXPECT_EQ(doc["fs_state"], "formatted");
+}
+
+TEST(StorageFormat, IsRefusedWhileAJobRunsAndSoIsARestart) {
+  Rig r;
+  putRun(r.w(), 1, 100, false);
+  r.toIdle();
+  r.w().storageRuns = false;  // the Storage task is held back
+  ASSERT_TRUE(r.cmd("\"op\":\"runs\"")) << r.lastWhy;
+  EXPECT_FALSE(r.cmd("\"op\":\"storage_format\""));
+  EXPECT_EQ(r.lastWhy, "busy");
+  EXPECT_FALSE(r.cmd("\"op\":\"restart\""));  // a job is not cut short
+  EXPECT_EQ(r.lastWhy, "busy");
+  r.w().storageRuns = true;
+  ASSERT_TRUE(r.runUntilEvent("runs", 50));
+  EXPECT_FALSE(r.w().fs.files.empty());
+}
+
+TEST(StorageFormat, IsRefusedWhileTheDriverIsEnabled) {
+  Rig r;
+  putRun(r.w(), 1, 100, false);
+  r.toManualExecute();
+  EXPECT_FALSE(r.cmd("\"op\":\"storage_format\""));
+  EXPECT_EQ(r.lastWhy, "wrong_state");
+  r.w().runMs(20);
+  EXPECT_FALSE(r.w().fs.files.empty());
+}
+
+TEST(StorageFormat, AHelloDuringTheFormatIsAnsweredWhenItHasEnded) {
+  Rig r;
+  r.toIdle();
+  r.w().storageRuns = false;
+  ASSERT_TRUE(r.cmd("\"op\":\"storage_format\"")) << r.lastWhy;
+  const size_t from = r.w().capture.lines.size();
+  r.w().send("{\"t\":\"hello\",\"proto\":1}");
+  r.w().runMs(20);
+  JsonDocument doc;
+  for (size_t i = from; i < r.w().capture.lines.size(); ++i) {
+    ASSERT_EQ(deserializeJson(doc, r.w().capture.lines[i]),
+              DeserializationError::Ok);
+    EXPECT_FALSE(doc["t"] == "evt" && doc["code"] == "storage")
+        << r.w().capture.lines[i];
+  }
+  r.w().storageRuns = true;
+  r.w().runMs(20);
+  ASSERT_TRUE(r.last("evt", "storage", doc));
+  EXPECT_EQ(doc["fs_state"], "formatted");
 }
 
 TEST(RunList, RunsListsEachRunFileAndClosesWithTheCount) {

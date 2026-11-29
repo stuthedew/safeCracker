@@ -4,6 +4,21 @@
 
 namespace safecracker {
 
+const char* fileSystemStateName(FileSystemState s) {
+  switch (s) {
+    case FileSystemState::Ready:
+      return "ready";
+    case FileSystemState::Formatted:
+      return "formatted";
+    case FileSystemState::Damaged:
+      return "damaged";
+    case FileSystemState::Failed:
+      return "failed";
+  }
+  SAFECRACKER_ASSERT(false);
+  return "failed";
+}
+
 void Storage::begin(uint32_t angleCountsPerRev) {
   SAFECRACKER_ASSERT(phase_.load() == Phase::Idle);  // no task runs yet
   SAFECRACKER_ASSERT((runs_ == nullptr) == (checkpoints_ == nullptr));
@@ -21,7 +36,8 @@ void Storage::begin(uint32_t angleCountsPerRev) {
 
 bool Storage::request(Job job) {
   SAFECRACKER_ASSERT(job != Job::None);
-  if (!ready() || phase_.load() != Phase::Idle) {
+  const bool possible = job == Job::Format ? attached() : ready();
+  if (!possible || phase_.load() != Phase::Idle) {
     return false;
   }
   job_ = job;
@@ -52,8 +68,8 @@ bool Storage::work() {
     return false;
   }
   phase_.store(Phase::Running);
-  SAFECRACKER_ASSERT(job_ == Job::ListRuns);
-  status_ = listRuns();
+  SAFECRACKER_ASSERT(job_ == Job::ListRuns || job_ == Job::Format);
+  status_ = job_ == Job::Format ? format() : listRuns();
   phase_.store(Phase::Done);  // from here the result is the asking task's
   return true;
 }
@@ -75,6 +91,29 @@ Status Storage::listRuns() {
     runCount_ = 0;
   }
   return s;
+}
+
+// The host's command, or nothing: the firmware never starts this job
+// itself. ArduPilot has the same job on its littlefs log flash, run from its
+// I/O thread and reported when it ends: "Format flash: OK"
+// (AP_Filesystem_FlashMemory_LittleFS.cpp, format_handler).
+Status Storage::format() {
+  SAFECRACKER_ASSERT(runs_ != nullptr && checkpoints_ != nullptr);
+  runCount_ = 0;
+  moreRuns_ = false;
+  d_.flashMutex.lock();
+  const Status s = d_.fs.format();
+  d_.flashMutex.unlock();
+  if (s != Status::Ok) {
+    fsState_.store(FileSystemState::Failed);
+    report_ = CheckpointReport{CheckpointFound::None, 0, false, 0};
+    return s;
+  }
+  // The checkpoint copies went with the files: load() finds none and starts
+  // the generation count again.
+  checkpoints_->load(checkpoint_, report_);
+  fsState_.store(FileSystemState::Formatted);
+  return Status::Ok;
 }
 
 }  // namespace safecracker

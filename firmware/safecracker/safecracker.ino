@@ -214,11 +214,23 @@ void storageTask(void*) {
 // after each hello) and stores no runs. The same holds for a board whose
 // PSRAM gave no block for the run store.
 void openRunStorage() {
-  const safecracker::Status mounted = flashFs.mount();
-  if (mounted != safecracker::Status::Ok) {
-    log_w("the flash file system did not mount: runs are not stored");
+  const safecracker::FileSystemState found = flashFs.start();
+  switch (found) {
+    case safecracker::FileSystemState::Ready:
+      break;
+    case safecracker::FileSystemState::Formatted:
+      log_w("the data partition held no file system: it was formatted");
+      break;
+    case safecracker::FileSystemState::Damaged:
+      log_w(
+          "the flash file system is there and did not mount: runs are not "
+          "stored until the host formats it");
+      break;
+    case safecracker::FileSystemState::Failed:
+      log_e("no flash file system: runs are not stored");
+      break;
   }
-  storage.setFileSystemReady(mounted == safecracker::Status::Ok);
+  storage.setFileSystemState(found);
   storage.setWaker(&storageWake);
   target::RunStorage* built =
       target::RunStorage::build(flashFs, sampleLog, flashMutex, stepper);

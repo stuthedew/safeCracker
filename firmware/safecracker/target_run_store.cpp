@@ -2,7 +2,9 @@
 
 #include <LittleFS.h>
 #include <esp_heap_caps.h>
+#include <esp_partition.h>
 #include <stdio.h>
+#include <string.h>
 
 #include <new>
 
@@ -18,6 +20,12 @@ constexpr const char* kPartition = "ffat";
 constexpr const char* kBasePath = "/littlefs";
 // LittleFSFS::begin() ignores its maxOpenFiles argument; 10 is its default.
 constexpr uint8_t kMaxOpenFiles = 10;
+// littlefs's block on this chip: one flash sector ("ESP32 can only operate
+// at 4kb", esp_littlefs.c, CONFIG_LITTLEFS_BLOCK_SIZE).
+constexpr size_t kBlockBytes = 4096;
+constexpr size_t kMagicOffset = 8;
+constexpr char kMagic[] = "littlefs";
+constexpr size_t kMagicBytes = sizeof(kMagic) - 1;
 }  // namespace
 
 RunStorage* RunStorage::build(safecracker::FileSystem& fs,
@@ -38,6 +46,52 @@ RunStorage* RunStorage::build(safecracker::FileSystem& fs,
 Status LittleFsFileSystem::mount() {
   mounted_ = LittleFS.begin(false, kBasePath, kMaxOpenFiles, kPartition);
   return mounted_ ? Status::Ok : Status::NotReady;
+}
+
+LittleFsFileSystem::Found LittleFsFileSystem::probe() const {
+  // The partition esp_littlefs mounts: found by type and label
+  // (esp_littlefs.c, esp_littlefs_init).
+  const esp_partition_t* part = esp_partition_find_first(
+      ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, kPartition);
+  if (part == nullptr) {
+    return Found::Unreadable;
+  }
+  for (size_t block = 0; block < 2; ++block) {
+    char magic[kMagicBytes] = {};
+    if (esp_partition_read(part, block * kBlockBytes + kMagicOffset, magic,
+                           sizeof magic) != ESP_OK) {
+      return Found::Unreadable;
+    }
+    if (memcmp(magic, kMagic, kMagicBytes) == 0) {
+      return Found::FileSystem;
+    }
+  }
+  return Found::Nothing;
+}
+
+// littlefs's own example formats whenever the mount fails: "reformat if we
+// can't mount the filesystem / this should only happen on the first boot"
+// (README). Zephyr, PX4 and ArduPilot do the same and say so in their log.
+// NuttX formats only when littlefs reports no valid file system
+// (LFS_ERR_CORRUPT), not when it reports one it cannot use (lfs_vfs.c,
+// "autoformat"). The Arduino library reports only that the mount failed, so
+// the magic string makes that distinction here, and makes it stricter: a
+// partition is formatted without being asked only when no littlefs was
+// ever written to it.
+safecracker::FileSystemState LittleFsFileSystem::start() {
+  if (mount() == Status::Ok) {
+    return safecracker::FileSystemState::Ready;
+  }
+  switch (probe()) {
+    case Found::FileSystem:
+      return safecracker::FileSystemState::Damaged;
+    case Found::Unreadable:
+      return safecracker::FileSystemState::Failed;
+    case Found::Nothing:
+      break;
+  }
+  return format() == Status::Ok ? safecracker::FileSystemState::Formatted
+                                : safecracker::FileSystemState::Failed;
 }
 
 Status LittleFsFileSystem::format() {

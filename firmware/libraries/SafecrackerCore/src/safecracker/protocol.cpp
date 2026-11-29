@@ -149,6 +149,10 @@ bool parseOtherCmd(const char* op, JsonObjectConst o, Message& m) {
     m.op = Op::Runs;
     return true;
   }
+  if (strcmp(op, "storage_format") == 0) {
+    m.op = Op::StorageFormat;
+    return true;
+  }
   return parseDriverRegCmd(op, o, m) || parseTrialCmd(op, o, m);
 }
 
@@ -418,14 +422,15 @@ void Reporter::dialZero(uint32_t seq, bool set, int32_t zeroMdeg) {
   ReporterAccess::send(*this, doc);
 }
 
-void Reporter::storage(uint32_t seq, bool fileSystem, const char* checkpoint,
-                       bool otherCopyDamaged, bool hasRun, uint32_t runId,
-                       bool runEnded) {
-  SAFECRACKER_ASSERT(checkpoint != nullptr);
+void Reporter::storage(uint32_t seq, bool fileSystem, const char* fsState,
+                       const char* checkpoint, bool otherCopyDamaged,
+                       bool hasRun, uint32_t runId, bool runEnded) {
+  SAFECRACKER_ASSERT(checkpoint != nullptr && fsState != nullptr);
   SAFECRACKER_DOC("evt");
   doc["code"] = "storage";
   doc["s"] = seq;
   doc["fs"] = fileSystem;
+  doc["fs_state"] = fsState;
   doc["ck"] = checkpoint;
   doc["ck_other_bad"] = otherCopyDamaged;
   if (hasRun) {
@@ -711,7 +716,7 @@ void Reporter::wheelId(int32_t gateMnum, const int32_t* widthMnum,
 }
 
 void Reporter::trial(int phase, const int32_t* mnum, int count, bool opened,
-                     int32_t stopMnum, uint32_t seq) {
+                     int32_t stopMnum, int32_t peakUnm, uint32_t seq) {
   SAFECRACKER_ASSERT(mnum != nullptr);
   SAFECRACKER_ASSERT(count >= 2 && count <= kMaxCombination);
   SAFECRACKER_DOC("evt");
@@ -725,6 +730,8 @@ void Reporter::trial(int phase, const int32_t* mnum, int count, bool opened,
   doc["opened"] = opened;
   if (opened) {
     doc["stop"] = milli(stopMnum);
+  } else if (peakUnm >= 0) {
+    doc["peak_unm"] = peakUnm;
   }
   ReporterAccess::send(*this, doc);
 }
