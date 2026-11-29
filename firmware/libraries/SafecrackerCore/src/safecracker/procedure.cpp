@@ -83,6 +83,16 @@ const char* Procedure::startRefusal() const {
   if (backoff > 0 && backoff < kMinBackoffMdeg) {
     return "under_limit:rd_bo_mdeg";
   }
+  // Each pair of the slope check is a range.
+  const int32_t slopeHi = settings_.get(Key::ReadSlopeHi);
+  if (slopeHi > 0 && settings_.get(Key::ReadSlopeLo) > slopeHi) {
+    return "over_limit:rd_slope_lo";
+  }
+  if (settings_.isSet(Key::ReadSlopeMin) &&
+      settings_.isSet(Key::ReadSlopeMax) &&
+      settings_.get(Key::ReadSlopeMin) > settings_.get(Key::ReadSlopeMax)) {
+    return "over_limit:rd_slope_min";
+  }
   return nullptr;
 }
 
@@ -103,6 +113,8 @@ void Procedure::start() {
   gateKnown_ = false;
   expectKnown_[0] = false;
   expectKnown_[1] = false;
+  slopeRef_[0] = 0;
+  slopeRef_[1] = 0;
   for (int i = 0; i < kMaxCombination; ++i) {
     isKnown_[i] = false;
   }
@@ -547,17 +559,97 @@ void Procedure::know(int k, int32_t mnum) {
   known_[k - 1] = sequence().wrap(mnum);
 }
 
+// The false-contact checks of a reading whose fit gave a contact point
+// (dialing-procedure.md, "False contact points"). A rise that is not the
+// contact also ends a reading and can be fitted: a drag bump, or one bad
+// load cell sample. Two checks of the shape tell them apart, after Kalico's
+// load cell probe, which "validates each tap's shape" and retries a tap that
+// fails ("Invalid taps are rejected (is_valid=False) and retried").
+//  - Line check: over the confirmation travel the load stays on the rising
+//    line. The RMS distance of those samples from the line is at most
+//    `rd_line_max` times the load cell noise of the run's tare.
+//  - Slope check: the rising slope is within `rd_slope_lo` to `rd_slope_hi`
+//    times this side's earlier slope. While no earlier slope is known, it
+//    is within `rd_slope_min` to `rd_slope_max` when both are set.
+// Returns the reading's result: `o.fit`, or the name of the check that
+// rejected it. `report` gets what was measured.
+const char* Procedure::checkShape(const ReadingOutcome& o,
+                                  FitReport& report) const {
+  SAFECRACKER_ASSERT(side_ == 0 || side_ == 1);
+  SAFECRACKER_ASSERT(o.fit != nullptr);
+  const ReadingShape& sh = o.shape;
+  report.triggerSeq = sh.triggerSeq;
+  report.baseCounts = sh.baseCounts;
+  if (!o.ok || !sh.fitted) {
+    return o.fit;
+  }
+  // The `fit` line has room for a ratio up to 999.999. A larger one is
+  // reported as that; the checks below use the whole value.
+  const int64_t top = kFitRatioTopMilli;
+  const char* result = o.fit;
+  report.fitted = true;
+  report.cpMdeg = o.breakpointMdeg;
+  report.levelCounts = sh.levelCounts;
+  report.riseCounts = sh.riseCounts;
+  report.slopeFree = sh.slopeFree;
+  report.slopeRise = sh.slopeRise;
+  report.nFree = sh.nFree;
+  report.nRise = sh.nRise;
+  report.residualCounts = sh.residualCounts;
+  if (sh.nConfirm > 0 && o.noiseCounts > 0) {
+    const int64_t line = int64_t{sh.confirmRmsCounts} * 1000 / o.noiseCounts;
+    const int32_t max = settings_.get(Key::ReadLineMax);
+    report.hasLine = true;
+    report.lineMilli = static_cast<int32_t>(line < top ? line : top);
+    report.noiseCounts = o.noiseCounts;
+    if (max > 0 && line > max) {
+      result = kFitLineCheck;
+    }
+  }
+  const int32_t hi = settings_.get(Key::ReadSlopeHi);
+  if (hi == 0) {
+    return result;
+  }
+  const int32_t ref = slopeRef_[side_];
+  bool outside = false;
+  if (ref != 0) {
+    const int64_t ratio = int64_t{sh.slopeRise} * 1000 / ref;
+    report.hasSlope = true;
+    report.slopeMilli =
+        static_cast<int32_t>(ratio > top ? top : (ratio < -top ? -top : ratio));
+    report.slopeRef = ref;
+    outside = ratio < settings_.get(Key::ReadSlopeLo) || ratio > hi;
+  } else if (settings_.isSet(Key::ReadSlopeMin) &&
+             settings_.isSet(Key::ReadSlopeMax)) {
+    const int64_t rise =
+        sh.slopeRise < 0 ? -int64_t{sh.slopeRise} : int64_t{sh.slopeRise};
+    const int32_t unm = torque_.countsToUnm(rise);
+    outside = unm < settings_.get(Key::ReadSlopeMin) ||
+              unm > settings_.get(Key::ReadSlopeMax);
+  }
+  return outside && result == o.fit ? kFitSlopeCheck : result;
+}
+
 void Procedure::readingDone(const ReadingOutcome& o) {
   const int n = settings_.get(Key::ReadingsPerPoint);
   SAFECRACKER_ASSERT(atPositions() && atStart_);
   SAFECRACKER_ASSERT(side_ == 0 || side_ == 1);
   SAFECRACKER_ASSERT(index_ >= 0 && index_ < kMaxReadings);
   SAFECRACKER_ASSERT(n >= 1 && n <= kMaxReadings);
-  const int32_t cpMnum = o.ok ? units_.mdegToMnum(o.breakpointMdeg) : 0;
-  out_.reading(side_, index_, o.fit, o.ok, cpMnum, backoffMdeg(), locating_,
+  FitReport report{};
+  const char* fit = checkShape(o, report);
+  const bool ok = o.ok && fit == o.fit;
+  const int32_t cpMnum = ok ? units_.mdegToMnum(o.breakpointMdeg) : 0;
+  out_.reading(side_, index_, fit, ok, cpMnum, backoffMdeg(), locating_,
                o.firstSeq, o.seq);
+  if (o.shape.contact) {
+    out_.fitDetail(report, o.seq);
+  }
   atStart_ = false;
-  if (o.ok && locating_) {
+  if (ok && slopeRef_[side_] == 0) {
+    slopeRef_[side_] = o.shape.slopeRise;
+  }
+  if (ok && locating_) {
     // The locating reading says where the repeats start. It is not one of
     // the readings of the median: those all run one procedure, which is what
     // makes them repeats of one measurement ("the same measurement
@@ -568,7 +660,8 @@ void Procedure::readingDone(const ReadingOutcome& o) {
     repeats_ = 0;
     return;
   }
-  if (o.ok) {
+  if (ok) {
+    slope_[side_][index_] = o.shape.slopeRise;
     cp_[side_][index_++] = o.breakpointMdeg;
     repeats_ = 0;
   } else if (!o.contact || ++repeats_ > kMaxRepeats) {
@@ -576,7 +669,8 @@ void Procedure::readingDone(const ReadingOutcome& o) {
     // is not repeated: the same move would end the same way, and a CNC
     // controller reports a probing move that met nothing at once (Grbl alarm
     // 5, LinuxCNC G38.2, Klipper "No trigger on probe after full movement").
-    // A reading whose fit is rejected is repeated first (kMaxRepeats).
+    // A reading whose fit is rejected, by the fit or by a false-contact
+    // check, is repeated first (kMaxRepeats).
     repeats_ = 0;
     out_.event("reading_rejected", o.seq);
     hold_ = kHoldReadingRejected;
@@ -588,6 +682,15 @@ void Procedure::readingDone(const ReadingOutcome& o) {
     // starts from the middle.
     expectKnown_[side_] = false;
   }
+  afterReading(o.seq);
+}
+
+// A reading was kept or will be repeated. Goes on to the other side when
+// this one has its readings, and ends the position when both have.
+void Procedure::afterReading(uint32_t seq) {
+  const int n = settings_.get(Key::ReadingsPerPoint);
+  SAFECRACKER_ASSERT(n >= 1 && n <= kMaxReadings);
+  SAFECRACKER_ASSERT(index_ >= 0 && index_ <= n);
   if (index_ >= n) {
     index_ = 0;
     ++side_;
@@ -596,9 +699,14 @@ void Procedure::readingDone(const ReadingOutcome& o) {
   if (side_ < 2) {
     return;
   }
-  // Keep the median of the readings on each side.
+  // Keep the median of the readings on each side. The median of their
+  // rising slopes is the earlier slope of the next position's slope check.
+  for (int s = 0; s < 2; ++s) {
+    const int32_t rise = median(slope_[s], n);
+    slopeRef_[s] = rise != 0 ? rise : slopeRef_[s];
+  }
   positionDone(units_.mdegToMnum(median(cp_[0], n)),
-               units_.mdegToMnum(median(cp_[1], n)), o.seq);
+               units_.mdegToMnum(median(cp_[1], n)), seq);
 }
 
 // Both contact points of a position are known. Reports them, then goes on

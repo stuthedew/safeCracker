@@ -152,6 +152,25 @@ TEST(Reporter, EveryMessageIsValidAndFits) {
   r.selfTest(false, false, false, 16777215, 4294967295u);
   r.reading(1, 8, "too_few_points", true, 99999, 90000, true, 4294967295u,
             4294967295u);
+  safecracker::FitReport fit;
+  fit.triggerSeq = 4294967295u;
+  fit.baseCounts = -8388608;
+  fit.fitted = true;
+  fit.cpMdeg = -2147483647;
+  fit.levelCounts = -2147483647;
+  fit.riseCounts = -2147483647;
+  fit.slopeFree = -2147483647;
+  fit.slopeRise = -2147483647;
+  fit.nFree = 1024;
+  fit.nRise = 1024;
+  fit.residualCounts = 2147483647;
+  fit.hasLine = true;
+  fit.lineMilli = safecracker::kFitRatioTopMilli;
+  fit.noiseCounts = 2147483647;
+  fit.hasSlope = true;
+  fit.slopeMilli = -safecracker::kFitRatioTopMilli;
+  fit.slopeRef = -2147483647;
+  r.fitDetail(fit, 4294967295u);
   const int32_t four[4] = {99999, 99999, 99999, 99999};
   r.position(5, 99999, four, 4, 99999, 99999, 4294967295u);
   r.lowPoint(5, true, 99999, 99999, 99999, 4294967295u);
@@ -169,7 +188,7 @@ TEST(Reporter, EveryMessageIsValidAndFits) {
               i % 2 == 0, -2147483647);
   }
   EXPECT_EQ(r.dropped(), 0u);
-  ASSERT_EQ(link.lines.size(), 21u + safecracker::kKeyCount);
+  ASSERT_EQ(link.lines.size(), 22u + safecracker::kKeyCount);
   for (const std::string& line : link.lines) {
     EXPECT_LE(line.size(), safecracker::kMaxLine) << line;
     EXPECT_EQ(line.rfind("{\"t\":\"", 0), 0u) << line;

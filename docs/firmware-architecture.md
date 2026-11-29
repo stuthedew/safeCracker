@@ -586,7 +586,7 @@ These steps are the design document's "How the robot reads one contact point".
 
 ### What ends a reading
 
-A reading ends when the load has risen a set amount above that reading's own free-running level. The starting value is 2 mN·m. The earlier documents did not say what ends the slow turn, and you asked for best practice (28 Nov).
+A reading of a run goes on for a confirmation travel of 0.5° past the stop rise described here (run setting `rd_confirm_mdeg`; `firmware/dialing-procedure.md`, "False contact points"). A reading ends when the load has risen a set amount above that reading's own free-running level. The starting value is 2 mN·m. The earlier documents did not say what ends the slow turn, and you asked for best practice (28 Nov).
 
 **Requirement.** The turn must end at the same place on the torque rise every time, whatever the lock's free-running drag is. Blaze: "The important thing here is consistency; given the same lock and wheel pack state, one must be able to recognize the contact point as being at the same point every time" ([Blaze 2004](https://www.mattblaze.org/papers/safelocks.pdf), p. 26). Running torque on federal-specification locks is 0.13 to 0.17 N·m (design document), a spread of 40 mN·m. The rise to detect is about 2 mN·m.
 

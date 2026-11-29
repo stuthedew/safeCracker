@@ -1406,6 +1406,249 @@ TEST(Backoff, StartIsRefusedForALineShorterThanAReadingCanFit) {
   EXPECT_EQ(r.proc.startRefusal(), nullptr);
 }
 
+// --------------------------------------------------- false-contact checks
+
+// Readings with a shape: a rising slope in counts per degree, and the RMS
+// distance of the confirmation samples from the rising line, with a load
+// cell noise of 1,000 counts. Every reading starts from the middle.
+struct CheckRig : ProcRig {
+  // The outcome of a reading with a contact point at `mnum`.
+  safecracker::ReadingOutcome shaped(int32_t mnum, int32_t slope,
+                                     int32_t confirmRms) {
+    safecracker::ReadingOutcome o{true, true, "ok", mnum * 36 / 10, ++seq};
+    o.shape.contact = true;
+    o.shape.fitted = true;
+    o.shape.triggerSeq = seq - 12;
+    o.shape.baseCounts = 5000;
+    o.shape.levelCounts = 5010;
+    o.shape.riseCounts = 5020;
+    o.shape.slopeFree = 7;
+    o.shape.slopeRise = slope;
+    o.shape.nFree = 110;
+    o.shape.nRise = 80;
+    o.shape.residualCounts = 990;
+    o.shape.nConfirm = 12;
+    o.shape.confirmRmsCounts = confirmRms;
+    o.noiseCounts = 1000;
+    return o;
+  }
+  // Carries out the move to the middle, when one is due, then the reading.
+  void read(int32_t mnum, int32_t slope, int32_t confirmRms = 1000) {
+    if (proc.step().kind == ProcStep::Kind::GoToNumber) {
+      proc.moveDone();
+    }
+    ASSERT_EQ(proc.step().kind, ProcStep::Kind::Reading);
+    proc.readingDone(shaped(mnum, slope, confirmRms));
+  }
+};
+
+TEST(Checks, EveryReadingWithAContactSendsItsFitDetails) {
+  CheckRig r;
+  r.startParked();
+  r.read(10000, 9000);
+  ASSERT_GE(r.link.lines.size(), 2u);
+  EXPECT_EQ(
+      r.link.lines[0],
+      R"({"t":"evt","code":"reading","s":1,"s0":0,"side":"left","i":0,"fit":"ok","cp":10})");
+  // No earlier slope yet: the slope check has nothing to report.
+  EXPECT_EQ(
+      r.link.lines[1],
+      R"({"t":"evt","code":"fit","s":1,"trig":4294967285,"base":5000,"x":36,"lf":5010,"lr":5020,"mf":7,"mr":9000,"nf":110,"nr":80,"rs":990,"lc":1,"nz":1000})");
+  r.read(10000, 9450, 1500);
+  EXPECT_EQ(
+      r.last(R"("code":"fit")"),
+      R"({"t":"evt","code":"fit","s":2,"trig":4294967286,"base":5000,"x":36,"lf":5010,"lr":5020,"mf":7,"mr":9450,"nf":110,"nr":80,"rs":990,"lc":1.5,"nz":1000,"sc":1.05,"ms":9000})");
+}
+
+TEST(Checks, AReadingThatLeavesTheRisingLineIsRejectedAndRepeated) {
+  CheckRig r;
+  r.startParked();
+  r.read(10000, 9000, 2000);  // 2.0 times the noise: still inside
+  EXPECT_TRUE(r.sent(R"("i":0,"fit":"ok","cp":10})"));
+  r.read(10000, 9000, 2001);
+  EXPECT_EQ(
+      r.last(R"("code":"reading")"),
+      R"({"t":"evt","code":"reading","s":2,"s0":0,"side":"left","i":1,"fit":"line_check"})");
+  EXPECT_NE(r.last(R"("code":"fit")").find(R"("lc":2.001,"nz":1000)"),
+            std::string::npos);
+  // The same reading is taken again.
+  r.read(10000, 9000);
+  EXPECT_TRUE(r.sent(R"("i":1,"fit":"ok","cp":10})"));
+}
+
+TEST(Checks, FourRejectedReadingsInARowHold) {
+  CheckRig r;
+  r.startParked();
+  for (int i = 0; i < safecracker::kMaxRepeats; ++i) {
+    r.read(10000, 9000, 5000);
+    EXPECT_EQ(r.proc.step().kind, ProcStep::Kind::GoToNumber) << i;
+  }
+  r.read(10000, 9000, 5000);
+  const ProcStep st = r.proc.step();
+  ASSERT_EQ(st.kind, ProcStep::Kind::Hold);
+  EXPECT_STREQ(st.why, safecracker::kHoldReadingRejected);
+}
+
+TEST(Checks, ASlopeOutsideTheWindowOfTheEarlierSlopeIsRejected) {
+  CheckRig r;
+  r.startParked();
+  r.read(10000, 10000);  // the first accepted reading is the earlier slope
+  r.read(10000, 9100);   // 0.91: the low edge
+  EXPECT_TRUE(r.sent(R"("i":1,"fit":"ok","cp":10})"));
+  r.read(10000, 9099);
+  EXPECT_NE(r.last(R"("code":"reading")").find(R"("i":2,"fit":"slope_check"})"),
+            std::string::npos);
+  EXPECT_NE(r.last(R"("code":"fit")").find(R"("sc":0.909,"ms":10000})"),
+            std::string::npos);
+  r.read(10000, 11110);  // 1.111: the ratio is kept to a thousandth
+  EXPECT_NE(r.last(R"("code":"reading")").find(R"("fit":"slope_check"})"),
+            std::string::npos);
+  r.read(10000, 11100);  // 1.11: the high edge
+  EXPECT_TRUE(r.sent(R"("i":2,"fit":"ok","cp":10})"));
+}
+
+TEST(Checks, ARiseTheOtherWayIsOutsideTheWindow) {
+  CheckRig r;
+  r.startParked();
+  r.read(10000, -10000);
+  r.read(10000, 10000);
+  EXPECT_NE(r.last(R"("code":"reading")").find(R"("fit":"slope_check"})"),
+            std::string::npos);
+  EXPECT_NE(r.last(R"("code":"fit")").find(R"("sc":-1,"ms":-10000})"),
+            std::string::npos);
+}
+
+TEST(Checks, EachSideHasItsOwnEarlierSlope) {
+  CheckRig r;
+  r.startParked();
+  for (int i = 0; i < 3; ++i) {
+    r.read(10000, -9000);
+  }
+  r.read(20000, 12000);  // the right side's first: nothing to hold it against
+  EXPECT_TRUE(r.sent(R"("side":"right","i":0,"fit":"ok","cp":20})"));
+  EXPECT_EQ(r.last(R"("code":"fit")").find(R"("sc")"), std::string::npos);
+}
+
+TEST(Checks, AfterAPositionTheEarlierSlopeIsTheMedianOfItsReadings) {
+  CheckRig r;
+  r.startParked();
+  r.read(10000, 9000);
+  r.read(10000, 9300);
+  r.read(10000, 9600);
+  for (int i = 0; i < 3; ++i) {
+    r.read(20000, 9000);
+  }
+  ASSERT_TRUE(r.sent(R"("code":"position")"));
+  r.countThree();
+  (void)r.move();  // the Reset of the first Mapping position
+  r.read(10000, 9300);
+  EXPECT_NE(r.last(R"("code":"fit")").find(R"("sc":1,"ms":9300})"),
+            std::string::npos);
+}
+
+TEST(Checks, WithNoEarlierSlopeTheRangeOfTheLockProfileIsUsedWhenSet) {
+  // 17,000 counts per mN.m: 8,500 counts per degree are 0.5 mN.m per degree.
+  CheckRig r;
+  r.set(Key::ReadSlopeMin, 520);
+  r.set(Key::ReadSlopeMax, 2000);
+  r.startParked();
+  r.read(10000, 8500);
+  EXPECT_NE(r.last(R"("code":"reading")").find(R"("i":0,"fit":"slope_check"})"),
+            std::string::npos);
+  r.read(10000, -9350);  // 0.55 mN.m per degree, whichever way the load goes
+  EXPECT_TRUE(r.sent(R"("i":0,"fit":"ok","cp":10})"));
+}
+
+TEST(Checks, TheChecksAreRunSettings) {
+  CheckRig r;
+  r.set(Key::ReadLineMax, 3000);
+  r.set(Key::ReadSlopeLo, 500);
+  r.set(Key::ReadSlopeHi, 2000);
+  r.startParked();
+  r.read(10000, 10000, 3000);
+  r.read(10000, 5000);
+  r.read(10000, 20000);
+  ASSERT_EQ(r.proc.step().kind, ProcStep::Kind::GoToNumber);
+  EXPECT_FALSE(r.sent("_check"));
+  EXPECT_TRUE(r.sent(R"("i":2,"fit":"ok","cp":10})"));
+}
+
+TEST(Checks, ACheckThatIsOffRejectsNothingAndTheLineValueIsStillSent) {
+  CheckRig r;
+  r.set(Key::ReadLineMax, 0);
+  r.set(Key::ReadSlopeHi, 0);
+  r.startParked();
+  r.read(10000, 10000);
+  r.read(10000, 30000, 9000);
+  EXPECT_TRUE(r.sent(R"("i":1,"fit":"ok","cp":10})"));
+  EXPECT_NE(r.last(R"("code":"fit")").find(R"("lc":9,"nz":1000})"),
+            std::string::npos);
+}
+
+// The `fit` line has room for a ratio up to 999.999. The checks decide on
+// the whole value.
+TEST(Checks, ARatioTooLargeForTheLineIsReportedAtItsTopAndStillChecked) {
+  CheckRig r;
+  r.set(Key::ReadLineMax, 2000000);
+  r.set(Key::ReadSlopeHi, 2000000);
+  r.startParked();
+  r.read(10000, 1000);
+  r.read(10000, 1500000, 1500000);  // 1,500 times the slope and the noise
+  EXPECT_TRUE(r.sent(R"("i":1,"fit":"ok","cp":10})"));
+  EXPECT_NE(r.last(R"("code":"fit")")
+                .find(R"("lc":999.999,"nz":1000,"sc":999.999,"ms":1000})"),
+            std::string::npos);
+  r.read(10000, 1000, 2500000);
+  EXPECT_NE(r.last("reading").find(R"("fit":"line_check")"), std::string::npos);
+  r.read(10000, -2500000);
+  EXPECT_NE(r.last("reading").find(R"("fit":"slope_check")"),
+            std::string::npos);
+  EXPECT_NE(r.last(R"("code":"fit")").find(R"("sc":-999.999,"ms":1000})"),
+            std::string::npos);
+}
+
+TEST(Checks, AReadingWithoutConfirmationSamplesHasNoLineCheck) {
+  CheckRig r;
+  r.startParked();
+  (void)r.move();
+  safecracker::ReadingOutcome o = r.shaped(10000, 9000, 9000);
+  o.shape.nConfirm = 0;
+  r.proc.readingDone(o);
+  EXPECT_TRUE(r.sent(R"("i":0,"fit":"ok","cp":10})"));
+  EXPECT_EQ(r.last(R"("code":"fit")").find(R"("lc")"), std::string::npos);
+}
+
+TEST(Checks, ARejectedFitSendsTheBaselineAndTheTriggerOnly) {
+  CheckRig r;
+  r.startParked();
+  (void)r.move();
+  safecracker::ReadingOutcome o{true, false, "out_of_range", 0, ++r.seq};
+  o.shape.contact = true;
+  o.shape.triggerSeq = 77;
+  o.shape.baseCounts = -4000;
+  r.proc.readingDone(o);
+  EXPECT_EQ(r.last(R"("code":"fit")"),
+            R"({"t":"evt","code":"fit","s":1,"trig":77,"base":-4000})");
+}
+
+TEST(Checks, AReadingWithoutAContactSendsNoFitLine) {
+  CheckRig r;
+  r.startParked();
+  r.rejected(false);
+  EXPECT_FALSE(r.sent(R"("code":"fit")"));
+}
+
+TEST(Checks, StartIsRefusedForASlopeRangeTheWrongWayRound) {
+  ProcRig r;
+  r.set(Key::ReadSlopeLo, 1200);
+  EXPECT_STREQ(r.proc.startRefusal(), "over_limit:rd_slope_lo");
+  r.set(Key::ReadSlopeHi, 0);  // the check is off
+  EXPECT_EQ(r.proc.startRefusal(), nullptr);
+  r.set(Key::ReadSlopeMin, 2000);
+  r.set(Key::ReadSlopeMax, 500);
+  EXPECT_STREQ(r.proc.startRefusal(), "over_limit:rd_slope_min");
+}
+
 // ------------------------------------------- on the simulated wheel pack
 
 // Carries out the procedure's steps on the simulated wheel pack, as the

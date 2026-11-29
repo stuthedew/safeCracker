@@ -32,7 +32,7 @@ TABLES = {
                 ("f", "integer", "flags: 1 not for fit, 2 late, 4 bad, 8 gap, 16 unpaired")],
     "events": [("host_t", "number", "laptop time, Unix seconds"), ("s", "integer", "sample number"),
                ("code", "string", "event code"), ("line", "string", "the whole line, JSON")],
-    "contacts": [("ph", "integer", "phase: 2 contact region, 4 Mapping, 5 Narrowing"),
+    "contacts": [("ph", "integer", "phase: 2 contact region, 4 Mapping, 5 Narrowing, 6 Wheel identification"),
                  ("pos", "number", "number under test"), ("n", "string", "numbers dialed, wheel 1 first"),
                  ("left", "number", "left contact point, dial numbers"),
                  ("right", "number", "right contact point, dial numbers"),
