@@ -364,6 +364,55 @@ TEST(RunCopy, AStopWithNoReadInCourseIsAccepted) {
   ASSERT_TRUE(r.cmd("\"op\":\"run_read_stop\"")) << r.lastWhy;
 }
 
+// A hold after a save that failed waits for the laptop, or for a person, as
+// long as that takes. Held is a state that waits for a command, so no
+// sample is stored in it and the ring does not fill; before, it filled
+// within 100 s and the hold ended in the fault `sample_log`. The readings
+// from before the hold stay in the ring.
+TEST(RunCopy, AFullFlashHoldWaitsWithoutStoringSamples) {
+  Rig r(wheelPack());
+  quietSamples(r);
+  std::vector<uint8_t> old(100000, 0x5A);
+  r.w().fs.files[kRun1] = old;
+  toRunIdle(r);
+  ASSERT_TRUE(r.cmd("\"op\":\"trial\",\"n\":[35,80,53]"));
+  ASSERT_TRUE(r.cmd("\"op\":\"start\"")) << r.lastWhy;
+  ASSERT_TRUE(r.w().runUntil(State::Execute, 3000));
+  ASSERT_TRUE(r.runUntilEvent("trial", 200000));
+  ASSERT_TRUE(r.runUntilEvent("save", 100));
+  size_t used = 0;
+  for (const auto& [name, bytes] : r.w().fs.files) used += bytes.size();
+  r.w().fs.capacity = used;  // flash is full from here on
+  ASSERT_TRUE(r.runUntilEvent("save", 200000));
+  ASSERT_TRUE(r.w().runUntil(State::Held, 1000));
+  r.w().runMs(500);
+
+  // Ten minutes: six times the length of the ring.
+  const uint32_t next = r.w().log.nextSeq();
+  const uint32_t taken = r.w().sampler.nextSeq();
+  const uint32_t left = r.w().sampler.notStored();
+  r.keepAlive(600000);
+  EXPECT_EQ(r.m().state(), State::Held);
+  EXPECT_EQ(r.m().fault(), safecracker::Fault::None);
+  EXPECT_EQ(r.w().log.nextSeq(), next);
+  EXPECT_GT(r.w().sampler.notStored() - left, 600u * 80u * 9u / 10u);
+  EXPECT_EQ(r.w().sampler.notStored() - left, r.w().sampler.nextSeq() - taken);
+
+  // The laptop copies the old run; the save goes through and the run goes
+  // on to its end.
+  const Read got = readRun(r, 1, 0, UINT32_MAX);
+  ASSERT_TRUE(got.ok) << got.why;
+  EXPECT_EQ(markCopied(r, 1, static_cast<uint32_t>(got.bytes.size()),
+                       safecracker::crc32(got.bytes.data(), got.bytes.size())),
+            "");
+  ASSERT_TRUE(r.w().runUntil(State::Execute, 5000));
+  r.w().runMs(100);
+  // The stored numbers jump over the samples of the hold.
+  EXPECT_GT(r.w().log.nextSeq(), next + 600u * 80u * 9u / 10u);
+  EXPECT_EQ(r.count("evt", "fault"), 0);
+  ASSERT_TRUE(r.w().runUntil(State::Complete, 400000));
+}
+
 // A run outgrows its room, and flash holds one older run that the laptop
 // has not copied. The robot holds with `flash_full`; the laptop copies the
 // old run in Held; the save then deletes it, goes through, and the robot

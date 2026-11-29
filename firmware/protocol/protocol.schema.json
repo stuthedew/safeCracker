@@ -234,8 +234,8 @@
         "st": { "$ref": "#/$defs/int32", "description": "Step count" },
         "a": { "$ref": "#/$defs/angle_deg" },
         "raw": { "$ref": "#/$defs/load_counts" },
-        "f": { "type": "integer", "minimum": 0, "maximum": 31,
-               "description": "Flags: 1 not for fit, 2 late, 4 bad, 8 gap, 16 unpaired" }
+        "f": { "type": "integer", "minimum": 0, "maximum": 63,
+               "description": "Flags: 1 not for fit, 2 late, 4 bad, 8 gap, 16 unpaired, 32 not stored on the robot (taken in a state that waits for a command)" }
       },
       "required": ["t", "s", "us", "st", "a", "raw", "f"],
       "additionalProperties": false

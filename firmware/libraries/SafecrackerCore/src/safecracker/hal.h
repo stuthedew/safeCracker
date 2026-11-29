@@ -231,6 +231,9 @@ constexpr uint16_t kFlagLate = 1u << 1;    // timestamp taken late
 constexpr uint16_t kFlagBad = 1u << 2;     // bad load cell sample
 constexpr uint16_t kFlagGap = 1u << 3;     // first sample after flash was busy
 constexpr uint16_t kFlagUnpaired = 1u << 4;  // no encoder sample to pair with
+// Sent to the host and not stored on the robot: taken in a state that waits
+// for a command, where nothing uses the samples (Machine::samplesInUse).
+constexpr uint16_t kFlagNotStored = 1u << 5;
 
 // One load cell sample paired with a dial angle.
 struct Sample {

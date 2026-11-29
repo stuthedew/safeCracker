@@ -153,6 +153,7 @@ void Machine::begin(ResetReason reason, const char* assertPlace) {
     state_ = State::Aborted;
   }
   stateT0_ = d_.clock.nowUs();
+  d_.sampler.setStoring(samplesInUse());
   // From here on the lines that record what the robot did go into the
   // sample ring as well as to the host. The boot record is the first.
   out_.setStore(&sentLines_);
@@ -1179,7 +1180,9 @@ void Machine::tickUnholding() {
 // when it is full of records that are not saved (hal.h), so the records are
 // released here without being saved once half the ring is unsaved. The
 // ring then still holds its newest records, at least half its length, as
-// fault data, and a run that starts finds in it what led up to Start.
+// fault data, and a run that starts finds in it what led up to Start: the
+// commands and events, and the samples of a reset or a Manual session
+// (samplesInUse).
 //
 // While a run is stored nothing is released: the saves move the records to
 // the run's file. After a run's last save has failed the ring also keeps
@@ -1227,12 +1230,37 @@ void Machine::tickAborting(int64_t now) {
   complete();
 }
 
+// Samples are stored where something uses them: the tare in Starting, the
+// moves and readings in Execute, the self-test in Resetting, and a dial
+// that is still turning. They are not stored in the states that wait for a
+// command (PackML's wait states: "Transitioning from a wait state requires
+// a command", Beckhoff SPT library, "PackML Modes and States"), where the
+// dial stands and nothing reads them. Flight controllers draw the same
+// line: "logging is automatically started when arming, and stopped when
+// disarming" (PX4, docs.px4.io/main/en/dev_log/logging). Every sample is
+// still sent to the host, so the dial angle on the dashboard stays live.
+// A hold that waits hours for a person, or for the laptop after a failed
+// save, therefore adds no samples to the ring or to the run's file.
+bool Machine::samplesInUse() const {
+  switch (state_) {
+    case State::Stopped:
+    case State::Idle:
+    case State::Held:
+    case State::Complete:
+    case State::Aborted:
+      return d_.stepper.isRunning();
+    default:
+      return true;
+  }
+}
+
 void Machine::tick() {
   const int64_t now = d_.clock.nowUs();
   tickSupervision(now);
   releaseLog();
   storageService();
   resumeService();
+  d_.sampler.setStoring(samplesInUse());
   saveService(now);
   diagService();
   switch (state_) {
@@ -2894,8 +2922,9 @@ bool Machine::savedForNextMove() {
 // samples pass 75% of the ring, the firmware holds at the end of the
 // current reading, saves, and carries on" (design, "Data logging", item 5).
 // The pause is taken where the motor already stands between two moves, in
-// Execute, and in Held, where samples keep arriving for as long as the hold
-// lasts. After a save that failed, the rule waits for Unhold.
+// Execute, and in Held, where commands and events are still stored for as
+// long as the hold lasts. After a save that failed, the rule waits for
+// Unhold.
 void Machine::saveService(int64_t now) {
   if (save_ == SaveStep::None && storing_ && !saveFailed_ && saveDue(d_.log)) {
     const bool running = state_ == State::Execute || state_ == State::Held;

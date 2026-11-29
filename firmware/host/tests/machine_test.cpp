@@ -1158,31 +1158,126 @@ TEST(Sampling, SequenceNumbersGoOnFromTheRingAfterARestart) {
   EXPECT_EQ(r.w().log.read(100, s), safecracker::Status::Ok);
 }
 
-TEST(Sampling, EverySampleIsNumberedLoggedAndResendable) {
-  Rig r;
-  r.toIdle();
-  r.w().capture.lines.clear();
-  r.w().runMs(1000);
+// What the sample lines of the capture say, taken together.
+struct SampleLines {
   int n = 0;
-  int64_t prev = -1;
+  int notStored = 0;  // lines with the flag "not stored on the robot"
+  int64_t first = -1;
+  int64_t last = -1;
+};
+
+// Reads the capture's sample lines, checks that no number is missing, and
+// empties the capture.
+static SampleLines sampleLines(Rig& r) {
+  SampleLines out;
   JsonDocument d;
   for (const std::string& line : r.w().capture.lines) {
     if (deserializeJson(d, line) != DeserializationError::Ok || d["t"] != "d")
       continue;
     const int64_t seq = d["s"].as<int64_t>();
-    if (prev >= 0) {
-      EXPECT_EQ(seq, prev + 1);  // no sample lost
+    if (out.n > 0) {
+      EXPECT_EQ(seq, out.last + 1);  // no sample lost
+    } else {
+      out.first = seq;
     }
-    prev = seq;
-    ++n;
+    out.last = seq;
+    ++out.n;
+    if ((d["f"].as<unsigned>() & safecracker::kFlagNotStored) != 0) {
+      ++out.notStored;
+    }
   }
-  EXPECT_EQ(n, 80);  // F3: 80 samples per second
-  safecracker::Sample s{};
-  EXPECT_EQ(r.w().log.read(static_cast<uint32_t>(prev), s),
-            safecracker::Status::Ok);
   r.w().capture.lines.clear();
-  r.w().send("{\"t\":\"resend\",\"from\":" + std::to_string(prev - 9) + "}");
+  return out;
+}
+
+// In a state that waits for a command every sample is still numbered, sent
+// and kept for a resend. It is not stored: nothing uses it there.
+TEST(Sampling, EverySampleIsNumberedSentAndResendable) {
+  Rig r;
+  r.toIdle();
+  r.w().runMs(200);  // the samples of the reset have got their angles
+  r.w().capture.lines.clear();
+  const uint32_t stored = r.w().log.nextSeq();
+  r.w().runMs(1000);
+  const SampleLines got = sampleLines(r);
+  EXPECT_EQ(got.n, 80);  // F3: 80 samples per second
+  EXPECT_EQ(got.notStored, got.n);
+  EXPECT_EQ(r.w().log.nextSeq(), stored);
+  safecracker::Sample s{};
+  EXPECT_NE(r.w().log.read(static_cast<uint32_t>(got.last), s),
+            safecracker::Status::Ok);
+  r.w().send("{\"t\":\"resend\",\"from\":" + std::to_string(got.last - 9) +
+             "}");
   EXPECT_EQ(r.w().capture.lines.size(), 10u);
+}
+
+// Samples are stored where something uses them: from Start to the end of a
+// stop, and not while the robot waits in Held or Stopped. The numbers go
+// on through both, so the stored numbers jump where samples were left out.
+TEST(Sampling, SamplesAreStoredWhereSomethingUsesThem) {
+  Rig r;
+  r.toProductionIdle();
+  r.w().runMs(200);
+  r.w().capture.lines.clear();
+  ASSERT_TRUE(r.cmd("\"op\":\"start\""));
+  ASSERT_TRUE(r.w().runUntil(State::Execute, 3000));
+  r.w().runMs(9000);  // in the middle of a reading
+  SampleLines got = sampleLines(r);
+  EXPECT_GT(got.n, 9 * 80);
+  EXPECT_EQ(got.notStored, 0);
+  safecracker::Sample s{};
+  EXPECT_EQ(r.w().log.read(static_cast<uint32_t>(got.last), s),
+            safecracker::Status::Ok);
+
+  ASSERT_TRUE(r.cmd("\"op\":\"hold\""));
+  ASSERT_TRUE(r.w().runUntil(State::Held, 500));
+  r.w().runMs(200);  // the samples taken while the dial slowed are stored
+  sampleLines(r);
+  const uint32_t storedAtHold = r.w().log.nextSeq();
+  r.keepAlive(60000);
+  got = sampleLines(r);
+  EXPECT_EQ(got.n, 60 * 80);
+  EXPECT_EQ(got.notStored, got.n);
+  EXPECT_EQ(r.w().log.nextSeq(), storedAtHold);
+  EXPECT_EQ(r.m().fault(), Fault::None);  // the checks went on meanwhile
+
+  ASSERT_TRUE(r.cmd("\"op\":\"unhold\""));
+  ASSERT_TRUE(r.w().runUntil(State::Execute, 2000));
+  r.w().runMs(1000);
+  got = sampleLines(r);
+  EXPECT_EQ(got.notStored, 0);
+  ASSERT_EQ(r.w().log.read(static_cast<uint32_t>(got.first), s),
+            safecracker::Status::Ok);
+  // The first stored sample after the hold: the one before it in the ring
+  // is from before the hold.
+  EXPECT_NE(r.w().log.read(static_cast<uint32_t>(got.first) - 1, s),
+            safecracker::Status::Ok);
+  EXPECT_GT(static_cast<uint32_t>(got.first), storedAtHold + 60u * 80u - 1u);
+
+  ASSERT_TRUE(r.cmd("\"op\":\"stop\""));
+  ASSERT_TRUE(r.w().runUntil(State::Stopped, 2000));
+  r.w().runMs(200);
+  sampleLines(r);
+  const uint32_t storedAtStop = r.w().log.nextSeq();
+  r.w().runMs(5000);
+  got = sampleLines(r);
+  EXPECT_EQ(got.notStored, got.n);
+  EXPECT_EQ(r.w().log.nextSeq(), storedAtStop);
+}
+
+// A sample that never gets its angle is put away when the next one comes.
+// It follows the same rule.
+TEST(Sampling, ASampleWithoutAnAngleIsNotStoredWhileWaitingEither) {
+  Rig r;
+  r.toIdle();
+  r.w().runMs(200);
+  const uint32_t stored = r.w().log.nextSeq();
+  const uint32_t left = r.w().sampler.notStored();
+  r.w().encoderRuns = false;  // the driver is disabled: no fault
+  r.w().runMs(1000);
+  EXPECT_EQ(r.m().state(), State::Idle);
+  EXPECT_EQ(r.w().log.nextSeq(), stored);
+  EXPECT_GE(r.w().sampler.notStored() - left, 78u);
 }
 
 // Counts the sample lines in the capture and checks that their sequence
