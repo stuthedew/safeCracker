@@ -91,6 +91,7 @@ WHY_TEXT = {
     "wheels_not_offered": "that wheel count is not one this hold offers",
     "updating": "a firmware update is being written",
     "update_pending": "the new firmware has not confirmed itself yet",
+    "restarting": "the robot is restarting",
     "not_readable": "that driver register cannot be read",
     "no_answer": "the motor driver does not answer (12 V off, or the Stop button pressed)",
 }

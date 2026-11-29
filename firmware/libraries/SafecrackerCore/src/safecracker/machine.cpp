@@ -1346,6 +1346,31 @@ bool Machine::updateAllowed() const {
          !d_.stepper.enabled() && startHold_ == nullptr;
 }
 
+// A restart is taken where an update is, because an update ends in one:
+// the driver is disabled and no run is under way. ArduPilot has the same
+// rule for its reboot command, "refuse reboot or shutdown when armed"
+// (GCS_Common.cpp, handle_preflight_reboot). Grbl's soft reset is accepted
+// "at any time", but it is also Grbl's way to halt a move; this robot has
+// Stop and Abort for that. A new image that awaits its confirmation would
+// be rolled back by a restart, so the hold of an update refuses it too.
+void Machine::cmdRestart(const Message& m) {
+  SAFECRACKER_ASSERT(m.op == Op::Restart);
+  if (startHold_ != nullptr) {
+    out_.ack(m.id, false, startHold_);
+    return;
+  }
+  if (!updateAllowed()) {
+    out_.ack(m.id, false, "wrong_state");
+    return;
+  }
+  // The acknowledgement goes out before the restart, as ArduPilot's does
+  // ("send ack before we reboot"). From here on Start and an update are
+  // refused: the Target layer restarts the chip within a few passes.
+  out_.ack(m.id, true, nullptr);
+  startHold_ = kRestarting;
+  restartRequested_ = true;
+}
+
 bool Machine::updateBegin() {
   if (!updateAllowed()) {
     return false;
@@ -1641,6 +1666,9 @@ void Machine::handleCommand(const Message& m) {
       break;
     case Op::DriverReg:
       cmdDriverReg(m);
+      break;
+    case Op::Restart:
+      cmdRestart(m);
       break;
     default:
       cmdManual(m);

@@ -38,6 +38,7 @@ enum class Op : uint8_t {
   Trial,        // add a trial combination to the run's list
   TrialsClear,  // empty that list
   DriverReg,    // read one register of the motor driver
+  Restart,      // restart the robot, as its reset button does
 };
 
 // One parsed line from the host. Numbers arrive as JSON numbers in the units
@@ -201,6 +202,15 @@ class Reporter {
   // none. `levelUnm` holds the mean running torque of each of the `turns`
   // turns. `pickMnum` holds the dial number of each of the `measured`
   // pickups, and `pickFound` whether it was located.
+  // Wheel identification (phase 6) has read its test combinations for the
+  // gate number `gateMnum`. `widthMnum` holds the contact region width of
+  // the test of each of the `count` wheels, for those `tested`; `wheel` is
+  // the wheel that owns the gate, or 0 when the tests do not show it.
+  // `highMnum` is the Mapping's high level and `lowMnum` the Narrowing's
+  // narrowest width.
+  void wheelId(int32_t gateMnum, const int32_t* widthMnum, const bool* tested,
+               int count, int wheel, int32_t highMnum, int32_t lowMnum,
+               uint32_t seq);
   void wheelCount(int used, int measured, int32_t parkedMnum,
                   const int32_t* levelUnm, int turns, const int32_t* pickMnum,
                   const bool* pickFound, uint32_t seq);

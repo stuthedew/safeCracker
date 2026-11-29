@@ -855,8 +855,8 @@ TEST(Procedure, TheGateNumberIsTheCentreOfTheNarrowingsLowArea) {
   int32_t gate = 0;
   EXPECT_TRUE(r.proc.gate(gate));
   EXPECT_EQ(gate, 53000);
-  // Phase 6 is not written: the run ends with the gate number.
-  EXPECT_EQ(r.proc.step().kind, ProcStep::Kind::Complete);
+  // Phase 6 follows: its first test combination is dialed.
+  EXPECT_EQ(r.proc.step().kind, ProcStep::Kind::GoToNumber);
 }
 
 TEST(Procedure, AShallowEdgeOfTheLowAreaIsLeftOut) {
@@ -986,6 +986,159 @@ TEST(Procedure, AContactRegionAcrossZeroHasItsWidthMeasuredUpTheDial) {
 // The rig's dial: 1 degree is 0.277 of a number. The reversal zone of 1
 // degree and a free-running line of 5 degrees are 1.666 numbers, of 3
 // degrees 1.111, and of 8 degrees 2.5.
+// --------------------------------------------------- wheel identification
+
+// Mapping with its low point at 52.5, then a Narrowing narrow at 51 to 55:
+// the gate number is 53, at a width of 9.5 against the high level of 10.
+void toWheelId(ProcRig& r) {
+  toMapping(r);
+  r.mapWithLowAt(21);
+  for (int i = 0; i < safecracker::kNarrowPositions; ++i) {
+    const bool low = i >= 3 && i <= 7;
+    (void)r.position(low ? 10250 : 10000, low ? 19750 : 20000);
+  }
+}
+// One test combination whose contact region is low (9.5) or high (10).
+void test(ProcRig& r, bool high) {
+  (void)r.position(high ? 10000 : 10250, high ? 20000 : 19750);
+}
+
+TEST(Procedure, EachWheelIsTestedWithOnlyItMovedOffTheGate) {
+  // "In each test combination, we dial the low point on two of the wheels
+  // but some number other than the low point on the wheel under test"
+  // (Blaze pp. 28-29), 10 numbers away (US 4,905,490). The Mapping is 10
+  // wide at both 42.5 and 62.5, so the test number is 63.
+  ProcRig r;
+  toWheelId(r);
+  // Each test is dialed as a combination: one Go to number for each wheel.
+  EXPECT_EQ(r.position(10250, 19750), 3);
+  EXPECT_EQ(r.position(10250, 19750), 3);
+  EXPECT_EQ(r.position(10000, 20000), 3);
+  EXPECT_TRUE(r.sent(R"("ph":6,"pos":53,"n":[63,53,53],"left":10.25,)"));
+  EXPECT_TRUE(r.sent(R"("ph":6,"pos":53,"n":[53,63,53],)"));
+  EXPECT_TRUE(r.sent(R"("ph":6,"pos":53,"n":[53,53,63],"left":10,)"));
+  // "We should measure a higher relative fence depth with the test
+  // combination that moves the largest wheel away" (Blaze p. 29).
+  EXPECT_EQ(
+      r.last("wheel_id"),
+      R"({"t":"evt","code":"wheel_id","s":)" + std::to_string(r.seq) +
+          R"(,"ph":6,"n":53,"wheel":3,"w":[9.5,9.5,10],"high":10,"low":9.5})");
+  int32_t n = 0;
+  ASSERT_TRUE(r.proc.known(3, n));
+  EXPECT_EQ(n, 53000);
+  EXPECT_FALSE(r.proc.known(1, n));
+}
+
+TEST(Procedure, TheTestNumberIsOnTheSideTheMappingFoundWider) {
+  // The Mapping is wider at 42.5 than at 62.5: the test number is 43.
+  ProcRig r;
+  toMapping(r);
+  for (int i = 0; i < safecracker::kMapPositions; ++i) {
+    const bool low = i == 21;
+    const bool wide = i == 17;
+    (void)r.position(low ? 10250 : (wide ? 9750 : 10000),
+                     low ? 19750 : (wide ? 20250 : 20000));
+  }
+  for (int i = 0; i < safecracker::kNarrowPositions; ++i) {
+    const bool low = i >= 3 && i <= 7;
+    (void)r.position(low ? 10250 : 10000, low ? 19750 : 20000);
+  }
+  test(r, false);
+  EXPECT_TRUE(r.sent(R"("ph":6,"pos":53,"n":[43,53,53],)"));
+}
+
+TEST(Procedure, PhaseSevenMapsAgainWithTheFoundWheelOnItsGate) {
+  // "we must park the known wheel at its low point" (Blaze p. 29).
+  ProcRig r;
+  toWheelId(r);
+  test(r, false);
+  test(r, true);  // wheel 2 owns 53
+  test(r, false);
+  EXPECT_TRUE(r.sent(R"("ph":6,"n":53,"wheel":2,"w":[9.5,10,9.5],)"));
+  (void)r.position(10000, 20000);
+  EXPECT_TRUE(r.sent(R"("ph":4,"pos":0,"n":[0,53,0],)"));
+}
+
+TEST(Procedure, ForTheNextGateOnlyTheUnknownWheelsAreTested) {
+  // Wheel 2 is known at 38; the next gate, 53, is tested on wheels 1 and 3.
+  // With every number but one known, phase 8 tries the last one.
+  ProcRig r;
+  r.proc.start();
+  r.proc.know(2, 38000);
+  (void)r.move();
+  for (int i = 0; i < 6; ++i) {
+    r.good(i < 3 ? 36000 : 72000);
+  }
+  r.countThree();
+  r.mapWithLowAt(21);
+  for (int i = 0; i < safecracker::kNarrowPositions; ++i) {
+    const bool low = i >= 3 && i <= 7;
+    (void)r.position(low ? 10250 : 10000, low ? 19750 : 20000);
+  }
+  test(r, true);
+  test(r, false);
+  EXPECT_TRUE(r.sent(R"("ph":6,"pos":53,"n":[63,38,53],)"));
+  EXPECT_TRUE(r.sent(R"("ph":6,"pos":53,"n":[53,38,63],)"));
+  EXPECT_TRUE(r.sent(R"("ph":6,"n":53,"wheel":1,"w":[10,null,9.5],)"));
+  // Phase 8 begins: the first trial, 53-38-0, starts with the Reset to
+  // wheel 1's 53, as every trial combination does.
+  const ProcStep st = r.proc.step();
+  ASSERT_EQ(st.kind, ProcStep::Kind::GoToNumber);
+  EXPECT_EQ(st.mnum, 53000);
+  EXPECT_EQ(st.turns, 4);
+  EXPECT_EQ(st.dir, 1);
+}
+
+TEST(Procedure, NoTestReadingHighHoldsAndResumeTestsAgain) {
+  ProcRig r;
+  toWheelId(r);
+  for (int i = 0; i < 3; ++i) {
+    test(r, false);
+  }
+  EXPECT_TRUE(r.sent(R"("ph":6,"n":53,"wheel":null,"w":[9.5,9.5,9.5],)"));
+  ProcStep st = r.proc.step();
+  ASSERT_EQ(st.kind, ProcStep::Kind::Hold);
+  EXPECT_STREQ(st.why, safecracker::kHoldWheelUnclear);
+  int32_t n = 0;
+  EXPECT_FALSE(r.proc.known(1, n) || r.proc.known(2, n) || r.proc.known(3, n));
+  r.proc.resume();
+  r.link.lines.clear();
+  test(r, false);
+  EXPECT_TRUE(r.sent(R"("ph":6,"pos":53,"n":[63,53,53],)"));
+}
+
+TEST(Procedure, TwoTestsReadingHighHold) {
+  ProcRig r;
+  toWheelId(r);
+  test(r, true);
+  test(r, false);
+  test(r, true);
+  EXPECT_TRUE(r.sent(R"("wheel":null,"w":[10,9.5,10],)"));
+  const ProcStep st = r.proc.step();
+  ASSERT_EQ(st.kind, ProcStep::Kind::Hold);
+  EXPECT_STREQ(st.why, safecracker::kHoldWheelUnclear);
+}
+
+TEST(Procedure, TheLastWheelsTestTakesTheOtherNumberWhenAReadingWouldPushIt) {
+  // A gate at 0: the test number is 10, inside the part of the dial a
+  // reading travels over (3 to 27 with the pickup tolerance). The last
+  // wheel's test takes 90 instead.
+  ProcRig r;
+  toMapping(r);
+  r.mapWithLowAt(0);
+  for (int i = 0; i < safecracker::kNarrowPositions; ++i) {
+    const bool low = i >= 3 && i <= 7;  // 98 to 2 of 95 to 5
+    (void)r.position(low ? 10250 : 10000, low ? 19750 : 20000);
+  }
+  EXPECT_TRUE(r.sent(R"("ph":5,"n":0,)"));
+  for (int i = 0; i < 3; ++i) {
+    test(r, i == 2);
+  }
+  EXPECT_TRUE(r.sent(R"("ph":6,"pos":0,"n":[10,0,0],)"));
+  EXPECT_TRUE(r.sent(R"("ph":6,"pos":0,"n":[0,0,90],)"));
+  EXPECT_TRUE(r.sent(R"("wheel":3,)"));
+}
+
 struct BackoffRig : ProcRig {
   BackoffRig() { set(Key::ReadBackoffMdeg, 5000); }
   // Carries out the move to the reading's start, when one is due, and
@@ -1744,6 +1897,25 @@ TEST(Defer, TheContactRegionHoldsAtOnce) {
   EXPECT_FALSE(r.sent(R"("code":"deferred")"));
 }
 
+TEST(Defer, ATestCombinationOfWheelIdentificationHoldsAtOnce) {
+  // Phase 6 does not defer yet: a test combination whose reading fails
+  // holds, as with `rd_defer` 0.
+  DeferRig r;
+  r.mapWithLowAt(21);
+  for (int i = 0; i < safecracker::kNarrowPositions; ++i) {
+    const bool low = i >= 3 && i <= 7;
+    (void)r.position(low ? 10250 : 10000, low ? 19750 : 20000);
+  }
+  test(r, false);
+  r.fail();
+  const ProcStep st = r.proc.step();
+  ASSERT_EQ(st.kind, ProcStep::Kind::Hold);
+  EXPECT_STREQ(st.why, safecracker::kHoldReadingRejected);
+  EXPECT_FALSE(r.sent(R"("code":"deferred")"));
+  EXPECT_TRUE(r.sent(R"("code":"reading_rejected")"));
+  EXPECT_TRUE(r.sent(R"("ph":6,"pos":53,"n":[63,53,53],)"));
+}
+
 TEST(Defer, AfterADeferredPositionTheLocatingReadingsStartFromTheMiddle) {
   // The failed position gave no contact points to start before.
   BackoffRig r;
@@ -1836,9 +2008,13 @@ struct Bench {
     }
     rig.proc.watchDone(seq);
   }
-  // Runs the procedure to its end. False: it held, or did not end.
-  bool run() {
-    for (int i = 0; i < 2000; ++i) {
+  // Runs the procedure to its end, or until a line that holds `until` has
+  // been sent. False: it held, or did not end.
+  bool run(const char* until = nullptr) {
+    for (int i = 0; i < 20000; ++i) {
+      if (until != nullptr && rig.sent(until)) {
+        return true;
+      }
       const ProcStep st = rig.proc.step();
       switch (st.kind) {
         case ProcStep::Kind::GoToNumber:
@@ -1910,7 +2086,7 @@ TEST(WheelPack, TrialCombinationsThatAllFailLeadIntoTheContactRegion) {
   Bench b;
   b.rig.trial(10000, 20000, 30000);
   b.rig.proc.start();
-  ASSERT_TRUE(b.run());
+  ASSERT_TRUE(b.run(R"("code":"position")"));
   EXPECT_FALSE(b.rig.proc.opened());
   // The wrong combination climbed out of the cam gate far below the stop
   // rise.
@@ -2067,13 +2243,16 @@ TEST(WheelPack, ALockThatOpensUpwardIsCountedTurningDownward) {
 
 // ---------------------------------------- mapping and narrowing on the model
 
+// The line that ends the first Narrowing, with the gate number.
+constexpr char kNarrowed[] = R"("ph":5,"n")";
+
 TEST(WheelPack, MappingAndNarrowingFindTheGateOfTheWheelTheFenceRestsOn) {
   // The model's fence rests on wheel 3, the highest, whose gate is at 53.
   // With that gate under the fence the nose sits lower in the drive cam and
   // the contact region is 0.75 of a number narrower: 6.25 against 7.
   Bench b;
   b.rig.proc.start();
-  ASSERT_TRUE(b.run());
+  ASSERT_TRUE(b.run(kNarrowed));
   // The Mapping reads every 2.5: 52.5 and 55 are both within the gate.
   EXPECT_EQ(
       b.rig.last("\"ph\":4,\"n\""),
@@ -2095,7 +2274,7 @@ TEST(WheelPack, TheReadingsLeaveEveryWheelWhereThePositionPutIt) {
   // wheels were dialed; the model says where the readings left them.
   Bench b;
   b.rig.proc.start();
-  ASSERT_TRUE(b.run());
+  ASSERT_TRUE(b.run(kNarrowed));
   int outOfTheWay = 0;
   for (size_t i = 1; i < b.positions.size(); ++i) {  // 0 is phase 2
     JsonDocument d;
@@ -2137,7 +2316,7 @@ TEST(WheelPack, TheGateIsFoundOnOtherLocks) {
   Bench a(up);
   a.rig.set(Key::OpenUp, 1);
   a.rig.proc.start();
-  ASSERT_TRUE(a.run());
+  ASSERT_TRUE(a.run(kNarrowed));
   int32_t gate = 0;
   ASSERT_TRUE(a.rig.proc.gate(gate));
   EXPECT_EQ(gate, 53000);
@@ -2146,7 +2325,7 @@ TEST(WheelPack, TheGateIsFoundOnOtherLocks) {
   fixed.flyOffsetNum = 10.0;
   Bench f(fixed);
   f.rig.proc.start();
-  ASSERT_TRUE(f.run());
+  ASSERT_TRUE(f.run(kNarrowed));
   ASSERT_TRUE(f.rig.proc.gate(gate));
   EXPECT_EQ(gate, 53000);
 
@@ -2156,10 +2335,94 @@ TEST(WheelPack, TheGateIsFoundOnOtherLocks) {
   four.wheels[3] = {20.0, 7.0, 40.0, 0.0};
   Bench w(four);
   w.rig.proc.start();
-  ASSERT_TRUE(w.run());
+  ASSERT_TRUE(w.run(kNarrowed));
   ASSERT_TRUE(w.rig.proc.gate(gate));
   EXPECT_EQ(gate, 20000);
   EXPECT_TRUE(w.rig.sent(R"("ph":4,"pos":20,"n":[20,20,20,20],)"));
+}
+
+// ------------------------------------------- wheel identification on the model
+
+TEST(WheelPack, ARunFindsTheWholeCombinationAndOpens) {
+  // The model: 35-80-53, the fence on wheel 3 (6.5), then wheel 2 (5.75),
+  // then wheel 1 (5). Phase 6 finds 53 on wheel 3; phase 7 maps again with
+  // wheel 3 on 53 and finds 80 on wheel 2; phase 8 tries wheel 1 at every
+  // 2.5 and opens at 35, the 15th trial.
+  Bench b;
+  b.rig.proc.start();
+  ASSERT_TRUE(b.run());
+  EXPECT_TRUE(b.rig.proc.opened());
+  EXPECT_TRUE(b.lock.gatesAligned());
+  EXPECT_TRUE(b.rig.sent(R"("ph":6,"n":53,"wheel":3,"w":[6.25,6.25,7],)"));
+  EXPECT_TRUE(b.rig.sent(
+      R"("ph":6,"n":80,"wheel":2,"w":[5.5,6.25,null],"high":6.25,)"));
+  EXPECT_TRUE(b.rig.sent(R"("ph":8,"n":[35,80,53],"opened":true)"));
+  EXPECT_EQ(b.trials(), 15);
+  EXPECT_LT(b.watchPeakMnm, 300.0);
+  EXPECT_LT(b.goPeakMnm, 160.0);
+}
+
+TEST(WheelPack, OtherLocksAreFoundAndOpenToo) {
+  // A lock that opens toward higher numbers.
+  sim::LockModelParams up;
+  up.openDir = 1;
+  Bench a(up);
+  a.rig.set(Key::OpenUp, 1);
+  a.rig.proc.start();
+  ASSERT_TRUE(a.run());
+  EXPECT_TRUE(a.rig.proc.opened());
+  EXPECT_TRUE(a.rig.sent(R"("n":[35,80,53],"opened":true)"));
+
+  // Four wheels, the fourth the highest with its gate at 20.
+  sim::LockModelParams four;
+  four.wheelCount = 4;
+  four.wheels[3] = {20.0, 7.0, 40.0, 0.0};
+  Bench w(four);
+  w.rig.proc.start();
+  ASSERT_TRUE(w.run());
+  EXPECT_TRUE(w.rig.proc.opened());
+  EXPECT_TRUE(w.rig.sent(R"("ph":6,"n":20,"wheel":4,)"));
+  EXPECT_TRUE(w.rig.sent(R"("n":[35,80,53,20],"opened":true)"));
+}
+
+TEST(WheelPack, TheSparrowsManualsLockWithLeverOneOpens) {
+  // The manual's example with lever #1, which opens on two numbers: gates
+  // 82 on wheel 3 and 25 on wheel 2, contact points 31 and 41 (pp. 4-6).
+  // At 25 with 82 parked both gates are under the fence, and the contact
+  // points "become extremely close" (p. 6): 0.5 of a number on the model.
+  // The model's readings pass there; whether a real vault's do is on-target
+  // check 7. Wheel 1 does not matter, so phase 8 opens at its first trial.
+  Bench b(sim::sparrowsManualExample());
+  b.rig.set(Key::CrMidMnum, 36000);
+  b.rig.set(Key::CrSpanMnum, 7000);
+  b.rig.proc.start();
+  ASSERT_TRUE(b.run());
+  EXPECT_TRUE(b.rig.proc.opened());
+  EXPECT_TRUE(b.rig.sent(R"("ph":6,"n":82,"wheel":3,"w":[8,8,10],)"));
+  EXPECT_TRUE(b.rig.sent(R"("ph":6,"n":25,"wheel":2,"w":[0.5,8,null],)"));
+  EXPECT_TRUE(b.rig.sent(R"("ph":8,"n":[0,25,82],"opened":true)"));
+  EXPECT_EQ(b.trials(), 1);
+}
+
+TEST(WheelPack, OnFixedFlysAGateOnAWheelDialedTheOtherWayHolds) {
+  // The open point "Fixed or movable flys": the Mapping parks every wheel
+  // the same way, and a test combination dials wheel 2 the other way, which
+  // on fixed flys leaves it off the number the Mapping found. Here the
+  // fence rests on wheel 2 first. The tests of wheels 1 and 3 leave wheel 2
+  // off its gate and read high, so two tests read high. The run holds and
+  // asks; it gives no wrong number.
+  sim::LockModelParams fixed;
+  fixed.flyOffsetNum = 10.0;
+  fixed.wheels[1].heightNum = 6.5;
+  fixed.wheels[2].heightNum = 5.75;
+  Bench b(fixed);
+  b.rig.proc.start();
+  EXPECT_FALSE(b.run());
+  EXPECT_TRUE(b.rig.sent(R"("ph":5,"n":80,)"));
+  EXPECT_TRUE(b.rig.sent(R"("ph":6,"n":80,"wheel":null,"w":[7,6.25,7],)"));
+  const ProcStep st = b.rig.proc.step();
+  ASSERT_EQ(st.kind, ProcStep::Kind::Hold);
+  EXPECT_STREQ(st.why, safecracker::kHoldWheelUnclear);
 }
 
 }  // namespace

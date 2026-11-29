@@ -107,6 +107,9 @@ size_t usbLink = 0;
 // has made a full pass, and whether an update may begin now.
 std::atomic<bool> procedureRan{false};
 std::atomic<bool> updateAllowed{false};
+// The host's `restart` was accepted (Procedure task writes, Communication
+// task reads and restarts the chip).
+std::atomic<bool> restartRequested{false};
 
 StackType_t procedureStack[target::kTaskStackBytes];
 StackType_t communicationStack[target::kTaskStackBytes];
@@ -171,6 +174,7 @@ void procedureTask(void*) {
     }
     machine.tick();
     updateAllowed.store(machine.updateAllowed());
+    restartRequested.store(machine.restartRequested());
     procedureRan.store(true);
   }
 }
@@ -226,6 +230,11 @@ void communicationTask(void*) {
         wifi.online(), updateAllowed.load(),
         procedureRan.load() && encoder.ran() && loadCellReader.ran());
     outbound.drain();
+    if (restartRequested.load()) {
+      // The acknowledgement was queued before the flag was set.
+      outbound.drain();
+      target::restartForHost();
+    }
     logTaskMargins();
     vTaskDelay(1);
   }

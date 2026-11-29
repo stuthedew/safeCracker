@@ -48,6 +48,16 @@ Simulator options: `--sim-speed 20` runs the simulated clock 20 times faster;
 
 Esc sends Stop from any screen except while typing in a field.
 
+**Restart.** A setting the robot reads only when it starts (`angle_src`) shows
+a banner with Restart now; Settings, Dial angle source, sets it and restarts in
+one action. The robot's links drop with the restart, so the dashboard waits for
+the next `hello` with `"reset":"software"` as its proof, as on-target check 8
+in `firmware/README.md` does over Wi-Fi. The robot keeps run values in memory
+only, "so the host sends them again after the robot restarts"
+([`firmware/README.md`](../firmware/README.md)): after each `hello` the
+dashboard sends again every run value it set that the robot no longer has,
+once the robot is in Ready. The dial position is lost too: Set zero again.
+
 ## What a run folder holds
 
 Every start makes a folder under `~/safecracker-runs/` (`--runs` changes it),
@@ -74,7 +84,7 @@ named by local date and time. Its `datapackage.json` describes each file
 | Automatic run, phases 1 to 8, with its holds (wheel count, no low point, rejected readings, unclear wheel); deferred positions | Result screen |
 | Readings: plot of each reading with the robot's two lines and the laptop fit, the stop-rise sample, the confirmation travel and both false-contact checks against their limits; live trace; labels | Wi-Fi setup and firmware update dialogs |
 | Contact point graph by position | Resume and copying a run |
-| Settings table; TMC2209 registers read as Klipper's [`DUMP_TMC`](https://www.klipper3d.org/G-Codes.html#dump_tmc) lists them | Phone layout |
+| Settings table; dial angle source (angle sensor or motor step count) applied with a restart; TMC2209 registers read as Klipper's [`DUMP_TMC`](https://www.klipper3d.org/G-Codes.html#dump_tmc) lists them | Phone layout |
 | Console of every line (pings and samples hidden unless asked) | |
 
 ## Tests
@@ -88,7 +98,8 @@ python -m pytest -q dashboard/tests
 `test_simulator.py` drives the real simulator through the real protocol: a
 manual reading, a jog, the dial zero after `hello`, a whole wheel-pack run
 (gate 53; the laptop and robot fits agree within 0.06 numbers), the wheel count
-hold and a reconnect. The tests skip themselves when the simulator is not built;
+hold, a reconnect, and a restart that applies the step-count angle and gets
+the run values back. The tests skip themselves when the simulator is not built;
 the GitHub check builds it first and fails on a skip.
 
 The browser test starts the dashboard with the simulator and clicks through

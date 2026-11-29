@@ -6,8 +6,7 @@ import csv
 import json
 import time
 
-
-from safecracker_dashboard.links import SimLink
+from safecracker_dashboard.links import SimLink, Simulator
 from safecracker_dashboard.session import Session
 
 PLAIN = [("grad", 100), ("n_read", 3), ("cr_mid_mnum", 15000), ("cr_span_mnum", 7000), ("rd_stop_unm", 2000),
@@ -33,7 +32,8 @@ async def to_state(robot, name, seconds=10):
 
 
 async def start_session(sim, tmp_path, speed, args=(), profile=PLAIN):
-    s = Session(lambda: SimLink(sim, speed, list(args)), tmp_path)
+    simulator = Simulator(sim, speed, list(args))
+    s = Session(lambda: SimLink(simulator), tmp_path)
     s.start()
     r = s.robot
     hello = await r.wait_hello()
@@ -151,7 +151,8 @@ def test_dial_zero_follows_dial_and_hello(simulator, tmp_path):
 
 
 def test_a_whole_run_on_the_wheel_pack(simulator, tmp_path):
-    """Phases 2 to 5 to Complete (mapping_run_test.cpp: the gate of wheel 3 at 53)."""
+    """Phases 2 to 8 to Complete (wheel_id_run_test.cpp): the gate of wheel 3
+    at 53, then wheel 2's at 80 with wheel 3 parked, then the open lock."""
     async def main():
         s, r = await start_session(simulator, tmp_path, speed=50, args=["--wheel-pack"], profile=WHEEL_PACK)
         await manual_execute(r)
@@ -161,29 +162,38 @@ def test_a_whole_run_on_the_wheel_pack(simulator, tmp_path):
         await ok(r, "reset")
         await to_state(r, "Idle")
         await ok(r, "start")
-        await to_state(r, "Complete", 120)
+        await to_state(r, "Complete", 240)
         await until(lambda: all(x.laptop for x in r.readings), 10, "the laptop fits")
         await s.close()
         return s, r
 
     s, r = asyncio.run(main())
-    # The first wheel found: its Mapping reads 40 positions and its Narrowing
-    # gives gate 53. With phases 6 and 7 (firmware PR #101) the run goes on
-    # to the other wheels, so only the first Mapping and gate are checked.
+    # Two Mappings: the second with wheel 3 on its gate (phase 7).
+    assert [p["ph"] for p in r.positions].count(4) == 80
     first_gate = next(i for i, p in enumerate(r.positions) if p["ph"] == 5)
     assert [p["ph"] for p in r.positions[:first_gate]].count(4) == 40
-    gate = [lp for lp in r.low_points if lp["ph"] == 5]
-    assert gate and gate[0]["n"] == 53
+    gates = [lp["n"] for lp in r.low_points if lp["ph"] == 5]
+    assert gates == [53, 80]
+    # Wheel identification: 3 test combinations, then 2.
+    assert [p["ph"] for p in r.positions].count(6) == 5
     run = [x for x in r.readings if x.source == "run"]
     assert run and all(x.phase in (2, 4, 5, 6) for x in run)
     # Every reading of this run rose by the stop rise, so each has its fit
     # event, with the confirmation travel after the stop-rise sample.
     assert all(x.detail and x.s0 < x.detail["trig"] < x.s1 and "x" in x.detail for x in run)
-    diffs = [abs(x.laptop["cp"] - x.robot_cp) for x in run if x.laptop.get("cp") is not None and x.robot_cp]
-    assert len(diffs) == len(run)
+    # The robot's own contact points: a reading a false-contact check rejected
+    # (PR #99) has none, and the robot repeats it.
+    # A laptop fit can fail too: in one run of 432 kept readings
+    # piecewise-regression gave no_breakpoint once (Mapping 82.5, right side,
+    # 146 points). Those are left out of the comparison and counted.
+    kept = [x for x in run if x.robot_fit == "ok"]
+    both = [x for x in kept if x.laptop.get("cp") is not None]
+    assert len(kept) - len(both) <= 2, [x.laptop for x in kept if x not in both]
+    kept = both
+    diffs = [abs(x.laptop["cp"] - x.robot_cp) for x in kept]
     # The same comparison in degrees, against the robot's contact angle `x`:
     # 0.036° and 0.216° are the 0.01 and 0.06 numbers below at 100 graduations.
-    angle = sorted(abs(x.laptop["bp_deg"] - x.detail["x"]) for x in run)
+    angle = sorted(abs(x.laptop["bp_deg"] - x.detail["x"]) for x in kept)
     assert angle[len(angle) // 2] < 0.036, angle[len(angle) // 2]
     assert angle[-1] < 0.216, angle[-1]
     # Two fitting methods on the same noisy samples: the robot's own and
@@ -235,3 +245,29 @@ def test_reconnects_after_the_link_drops(simulator, tmp_path):
     notes = [json.loads(line)["msg"].get("note") for line in (s.recorder.folder / "wire.jsonl").read_text().splitlines()
              if '"host"' in line]
     assert notes.count("connected") >= 2
+
+
+def test_restart_applies_the_angle_source(simulator, tmp_path):
+    """Firmware PR #107: set angle_src, restart, and the next hello names the
+    step count with stall detection off, as the Settings view does it."""
+    async def main():
+        s, r = await start_session(simulator, tmp_path, speed=1)
+        assert r.stall_check is True and not r.angle_from_steps
+        await ok(r, "set", k="angle_src", v=1)
+        await until(lambda: r.restart_pending == "angle_src", 2, "the pending restart")
+        first = r.hello_n
+        assert await r.restart() is None
+        assert r.hello_n == first + 1 and r.hello["reset"] == "software"
+        assert r.angle_from_steps and r.stall_check is False
+        await ok(r, "settings")
+        await until(lambda: r.setting("angle_src") == 1, 2, "angle_src kept over the restart")
+        assert r.restart_pending is None
+        # Run values live in memory only; the dashboard sends them again.
+        await until(lambda: all(r.setting(k) == v for k, v in PLAIN), 5, "the run values sent again")
+        assert r.zero_deg is None  # the dial position went with the restart: Set zero again
+        await manual_execute(r)
+        why = await r.restart()  # refused in Execute: a run is never lost to it
+        assert why == "wrong_state" and r.hello_n == first + 1
+        await s.close()
+
+    asyncio.run(main())

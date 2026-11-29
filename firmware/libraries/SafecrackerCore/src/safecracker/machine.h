@@ -97,6 +97,8 @@ static_assert(kTareSamples <= LineNoise::kMaxSamples,
 // (PrintPausedReason: user, gcode, stall, lowVoltage, driverError).
 // The procedure's own causes are in procedure.h.
 constexpr char kHoldCommand[] = "command";  // the host's hold command
+// Why Start is refused between an accepted `restart` and the restart.
+constexpr char kRestarting[] = "restarting";
 // The newest 10 s of samples, kept in RAM for `resend` (controller document;
 // design document, "What the controller document fixes", item 6).
 constexpr size_t kResendSamples = 800;
@@ -142,6 +144,9 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   // An update may begin: Idle, Stopped or Aborted, driver disabled, nothing
   // held. Aborted is included because the update may be the repair.
   bool updateAllowed() const;
+  // The host asked for a restart and has its acknowledgement. The Target
+  // layer sends what waits in its queue and restarts the chip.
+  bool restartRequested() const { return restartRequested_; }
   // The image's flash writes begin. Takes the flash mutex and refuses Start.
   // False, with nothing changed, if an update is not allowed.
   bool updateBegin();
@@ -210,6 +215,7 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   void cmdTrial(const Message& m);
   void cmdUnholdWheels(const Message& m);
   void cmdDriverReg(const Message& m);
+  void cmdRestart(const Message& m);
   const char* cmdDial(const Message& m);
   const char* cmdJog(const Message& m, int64_t now, Status& s);
   const char* cmdGotoOrRead(const Message& m, Status& s);
@@ -305,6 +311,7 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
 
   // Firmware update
   const char* startHold_ = nullptr;
+  bool restartRequested_ = false;
   bool updating_ = false;
   int32_t updatePct_ = -1;
   UpdateResult updateResult_ = UpdateResult::None;

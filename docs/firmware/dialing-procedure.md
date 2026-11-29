@@ -2,7 +2,7 @@
 
 This note belongs to the Dialing procedure work package (`firmware/README.md`, "Working in parallel"). It gives the source of every dialing rule the firmware will follow in phases 1 and 3 to 8 of the design's "Manipulation procedure" (`../firmware-architecture.md`). Phase 2 and one reading are already written. Four findings need a change to the design. They are marked **Design change** and were sent to the Integration thread.
 
-**Nothing here has run on a board.** The rules were checked against the documents below and against the simulated wheel pack, not against a lock. Written so far: the moves, phase 1 (trial combinations), the Reset of phase 2, phase 3 (the wheel count), phases 4 and 5 (Mapping and Narrowing) and phase 8 (the last number). Phases 6 and 7 are not written yet, so a run ends with the first gate number, and nothing supplies phase 8 with the known numbers.
+**Nothing here has run on a board.** The rules were checked against the documents below and against the simulated wheel pack, not against a lock. Written: the moves and every phase, 1 to 8. On the simulated wheel pack a run finds the combination and opens the lock (`wheel_id_run_test.cpp`).
 
 ## Files
 
@@ -11,12 +11,14 @@ This note belongs to the Dialing procedure work package (`firmware/README.md`, "
 - `reading.h` and `.cpp`: one reading, with its confirmation travel and the shape that the false-contact checks use.
 - `wheel_count.h` and `.cpp`: `WheelCount` takes the samples of the six turns and gives the count, the mean torque of each turn and where each wheel was picked up.
 - `low_point.h` and `.cpp`: the low point of a graph of contact region widths, for Mapping and Narrowing.
+- `wheel_id.h` and `.cpp`: which wheel a gate number belongs to, from the widths of the test combinations.
 - `firmware/host/tests/moves_test.cpp`: the sequence checked against the lock makers' instructions and dialed on the simulated wheel pack (`host/sim/lock_model.h`).
 - `firmware/host/tests/procedure_test.cpp`: the sequencer with scripted readings (suite `Procedure`), and carried out step by step on the wheel-pack model with no motor and no clock (suite `WheelPack`).
 - `firmware/host/tests/trial_test.cpp`: trial combinations on the whole simulated robot, with the wheel-pack model as the lock.
 - `firmware/host/tests/wheel_count_test.cpp`: the count from scripted turns. `count_run_test.cpp`: the wheel count on the whole simulated robot.
 - `firmware/host/tests/reading_test.cpp`: one reading from scripted samples. `false_contact_test.cpp`: the false-contact checks on simulated real contacts, drag bumps and bad samples.
 - `firmware/host/tests/low_point_test.cpp`: the low point from scripted graphs. `mapping_run_test.cpp`: Mapping and Narrowing on the whole simulated robot.
+- `firmware/host/tests/wheel_id_test.cpp`: the wheel from scripted test widths. `wheel_id_run_test.cpp`: a whole run on the simulated robot, from Start to the open lock.
 
 ## Sources
 
@@ -30,6 +32,8 @@ This note belongs to the Dialing procedure work package (`firmware/README.md`, "
 | S&G help | S&G help centre, "How do I open my mechanical spin dial lock" ([page](https://resources.sargentandgreenleaf.com/migration/knowledge/how-do-i-open-my-mechanical-spin-dial-lock)) |
 | AMSEC | American Security, Operating Instructions, UL Listed Mechanical Locks ([PDF](https://cdn.shopify.com/s/files/1/0070/7919/8775/files/Combination-Instructions-UL-Listed-Mechanical-Locks.pdf)) |
 | US 4,905,490 | "Lock combination decoder", patent issued 1990: a servo motor, an encoder and contact-point readings ([Google Patents](https://patents.google.com/patent/US4905490A/en)) |
+| Moore | US 4,803,860, "Manipulation assistance device and method", R. L. Moore, 1989: a dial encoder and a display of contact points for a locksmith ([Google Patents](https://patents.google.com/patent/US4803860)) |
+| Detection theory | S. H. Chan, ECE 645 lecture 1 notes, Purdue University, 2015, Example 3: the Bayes decision between two Gaussians of equal variance ([PDF](https://engineering.purdue.edu/ChanGroup/ECE645Notes/StudentLecture01.pdf)); R. Nowak, ECE 830 lecture 5, University of Wisconsin, 2011: the likelihood ratio test ([PDF](https://nowak.ece.wisc.edu/ece830/ece830_fall11_lecture5.pdf)) |
 | Kaba-Mas | US 2005/0261804 A1, "Mechanical lock manipulation device and method", published 2005 ([Google Patents](https://patents.google.com/patent/US20050261804A1/en)) |
 | Currie | L. A. Currie, "Limits for Qualitative Detection and Quantitative Determination", Analytical Chemistry 40, 1968, as summarised with its table by NIST ([NIST SP 958, pp. 164–166](https://nvlpubs.nist.gov/nistpubs/sp958-lide/html/164-166.html)) |
 | IEEE 181 | N. Paulter, D. Larson and J. Blair, "The IEEE Standard on Transitions, Pulses, and Related Waveforms, Std-181-2003", IEEE Trans. Instrum. Meas. 53(4), 2004, which quotes the standard's definitions ([NIST copy](https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=31389)) |
@@ -267,7 +271,8 @@ The slope column holds each reading against the true slope, as the review did. O
 - A position that is left out gives no contact points, so the locating readings of the next position start from the middle of the contact region, as after a hold. So do those of a position that is read again.
 - A position that is read again takes the free-running line of its own place in the cycle of variants.
 - A Mapping that is read again after `no_low_point` starts with nothing deferred.
-- Not coded: the Final turn before a failed reading on the opening side is given up (firmware architecture, "Conditions the procedure handles"). It comes with phases 6 and 7.
+- Not coded: Defer in Wheel identification (phase 6). The decision has it: "Defers. Retries after the other two, before they are compared" (same document, "By phase"). Until it is coded, a test combination whose reading fails holds at once, with `rd_defer` 1 as with 0.
+- Not coded: the Final turn before a failed reading on the opening side is given up (firmware architecture, "Conditions the procedure handles").
 
 **What it costs** (same document, "How each option plays out over the rest of the run").
 
@@ -275,7 +280,7 @@ The slope column holds each reading against the true slope, as the review did. O
 - A cause that comes and goes, never three positions in a row, is seen at the end of the phase, when the first deferred position fails again: up to one Mapping later than with Hold.
 - A position that is read again is measured up to one phase later than its neighbours. Its `redone` line marks it.
 
-**Tests.** `procedure_test.cpp`, suite `Defer`, with scripted readings: each row of the table, the gate at a deferred position of the Mapping and of the Narrowing, and the start from the middle. No reading fails on the whole simulated robot, so Defer has no test there.
+**Tests.** `procedure_test.cpp`, suite `Defer`, with scripted readings: each row of the table, the gate at a deferred position of the Mapping and of the Narrowing, the start from the middle, and the hold at a test combination of phase 6. No reading fails on the whole simulated robot, so Defer has no test there.
 
 ## Phases
 
@@ -368,7 +373,7 @@ The technician listens for the pickup. The robot measures torque, so it counts t
 - The gate number is the centre of the low area of the 11, by the same rules as the Mapping: Blaze's "to find the center of the gate" (p. 28). The high level and the scatter are the Mapping's, because most of the 11 positions lie in the low area and their own median is not a high level.
 - With an even number of positions in the low area the gate number is a half number.
 - If the narrowest of the 11 does not stand out below the Mapping's high level, the robot holds with `no_low_point`, and Resume maps again.
-- The run sends `low_point` with `"ph":5` and the gate number. Phase 6 is not written, so the run ends there (`Procedure::gate`).
+- The run sends `low_point` with `"ph":5` and the gate number (`Procedure::gate`), and goes on to phase 6.
 
 **On the model.** The fence rests on wheel 3 (gate at 53). The contact region is 7 numbers wide and 6.25 with the gate under the fence.
 
@@ -377,18 +382,45 @@ The technician listens for the pickup. The robot measures torque, so it counts t
 
 ### 6. Wheel identification
 
-"we can measure the relative fence depth with three test combinations, one for each wheel. In each test combination, we dial the low point on two of the wheels but some number other than the low point on the wheel under test. We should measure a higher relative fence depth with the test combination that moves the largest wheel away from the discovered low point" (Blaze pp. 28–29).
+**Written.** "we can measure the relative fence depth with three test combinations, one for each wheel. In each test combination, we dial the low point on two of the wheels but some number other than the low point on the wheel under test. We should measure a higher relative fence depth with the test combination that moves the largest wheel away from the discovered low point" (Blaze pp. 28–29). The Sparrows manual reads its one test the same way: "If the contact points still read low then it is the first wheel that is indicating #82. If it is high it will be the second wheel that is indicating #82" (p. 10).
 
-- The other number is 10 away: "the test number is spaced ten digits from the true number, i.e., 26 or 46" (US 4,905,490). Sparrows uses 70 against 82 (p. 10). Of the two numbers 10 away, the firmware takes the one whose Mapping position was wider (my reasoning: it is further from any low point).
-- Each test combination is dialed with the full sequence and ends with readings, not a Final turn.
-- The wheel whose test gives the widest contact region owns the gate. If the widest does not stand clear of the others by more than the spread of the readings, the robot holds and asks, as it does for a rejected reading (my reasoning; the hold gets its own cause).
-- For the second gate, only the wheels still unknown are tested, and on a three-wheel lock the last is known by elimination (US 4,905,490: "the third wheel is selected by process of elimination"). That is 3 tests, then 2, the N(N − 1) − 1 of Blaze's count (p. 29).
+**The test combinations.**
+
+- One for each wheel whose number is not known yet, wheel 1 first. A known wheel stays on its gate (phase 7). So a three-wheel lock takes 3 tests for the first gate and 2 for the second: Blaze's N(N − 1) − 1 = 5 (p. 29).
+- The wheel under test goes 10 hundredths of a turn from the gate number; the other unknown wheels go on the gate number. "the test number is spaced ten digits from the true number, i.e., 26 or 46" (US 4,905,490, quoted in an earlier step; the patent page returned an error when it was looked up again on 28 Nov). Moore moves it 10 too: the dial "continues 10 more increments to "86" displacing the wheel closest to the drive cam" for a gate at 76. Sparrows moves its wheel 12 (82 to 70, p. 10).
+- Of the two numbers 10 away, the test takes the one whose nearest Mapping position was wider. With every wheel on one number, the Mapping measures the wheel the fence rests on, which is the wheel that owns the gate (Blaze p. 27: "No matter what position the other wheels are in, the relative fence depth is always determined by the same wheel"). So the wider side is where that wheel holds the fence highest, which gives its test the largest rise. My reasoning from that sentence; no source chooses a side.
+- The last wheel's test takes the other number when the first lies within the travel of a reading (design change 3). Each test is dialed as a combination with the full sequence and read as a Mapping position: a `position` event with `"ph":6`.
+
+**The rule.**
+
+- The lock sources judge each test against two known levels: the low reading at the gate and the reading away from it. Moore: "if the low indication, i.e. "1.0", is lost and the display is frozen at about "5", then the gate 30 of wheel 26 was most likely aligned at "76"", and "If the reading now returns to reference, e.g. "5" , then gate 31 of wheel 27 was producing the contact shift". Sparrows: "still read low" or "high" (p. 10). None gives a number for where low ends.
+- The firmware's two levels are the Narrowing's narrowest width (the gate) and the Mapping's high level (away from it). A test whose width is at or below the level halfway between them still shows the low point; above it, the test reads high.
+- The halfway level is the decision rule with the fewest wrong calls between two known levels with the same normal noise, when both are equally likely and both errors cost the same: for H0: N(0, σ²) against H1: N(µ, σ²) the Bayes rule decides H1 when y > σ² ln η / µ + µ/2, and η = 1 in that case (Detection theory, Chan Example 3; it is the likelihood ratio test of Nowak). The assumptions and how well they hold here:
+  - Same noise on both levels: both are widths of one position, read the same way. Holds as far as the reading noise sets the scatter.
+  - Normal noise: an assumption until the vault's widths are logged (on-target check 9).
+  - Equally likely: not quite. On a three-wheel lock one test in three is the owner's, so η = 2 and the level moves up by σ² ln 2 / µ. That is 0.0008 of a number on the model and 0.2 σ at the weakest gate the low-point rule passes (µ = 3.5 σ). The firmware leaves it at halfway.
+  - Equal costs: not known. A wrong wheel costs a wasted phase 7 and phase 8, about 40 minutes on the model, and a run that ends unopened; a misread that leaves no owner or two costs a hold.
+- An earlier version of this note sourced the halfway level to IEEE 181's 50% reference level. That standard places the instants of a step or pulse in a waveform; it does not cover sorting a reading between two levels, so it was the wrong source for this rule.
+- The gate belongs to the one wheel whose test reads high. That wheel's test is also the widest, which is the choice that best fits the readings when exactly one wheel owns the gate (my arithmetic with the same normal model: comparing "wheel k owns it" with "wheel j owns it" comes down to whether test k is wider than test j). The halfway level adds the check that the other tests still read low. The run sends `wheel_id` with the gate number, the wheel and each test's width, keeps the number for that wheel and goes on to phase 7, or to phase 8 when only one number is left.
+- No test reading high, or more than one, is not a clear result. The robot holds with the cause `wheel_unclear`, and Resume dials the tests again. Holding and asking is the design's response to a measurement that fails, as for `no_low_point`; the lock sources do not say what to do.
+- Why a single halfway level and not the 3.5 modified Z-score of the low point. The gate has already passed that test. The tests ask a different question: is this width nearer the gate's width or the high level? On a graph with no scatter (MAD 0, the model without noise) a Z-score calls every width below the median low, so a test 0.01 of a number under the high level would read low.
+- How often noise could mislead it (my arithmetic, for test widths that scatter as a normal distribution with the Mapping's scatter σ). A gate that barely passes the low-point rule lies 3.5 σ below the high level, so the halfway level is 1.75 σ from both. One test then reads the wrong way 4 times in 100. A wrong wheel needs the owner's test and one other wrong at once, about 3 in 1,000 on a three-wheel lock; one wrong test gives no owner or two, which holds. On the model with noise the gate is 0.75 of a number deep, every test lay 0.30 to 0.38 of a number from the halfway level, and the Mapping's widths scattered within 0.125.
+
+**On the model.** `procedure_test.cpp`, suite `WheelPack`, and `wheel_id_run_test.cpp` on the whole simulated robot with load cell noise:
+
+- The first gate, 53: the tests of wheels 1 and 2 read 6.25 and the test of wheel 3 reads 7, so 53 is wheel 3's.
+- The Sparrows manual's example with lever #1, which opens on two numbers: 82 is wheel 3's, then 25 wheel 2's at a width of 0.5, "extremely close" (p. 6), and the first trial of phase 8 opens.
+- A four-wheel lock and a lock that opens toward higher numbers open too.
+- Fixed flys: see "Open points". A gate found first on a wheel that the combination dials against the Mapping's direction gives two high tests on the model, and the run holds with `wheel_unclear`.
 
 ### 7. Remaining wheels
 
-"instead of dialing all wheels to the same number when mapping the wheel pack, we must park the known wheel at its low point ... testing 0–38–0, 2.5–38–2.5, 5–38–5, and so on. We similarly park the previously mapped wheel at its known gate location when we narrow down the next wheel's exact low point and when we identify which wheel it is" (Blaze p. 29). US 4,905,490: "the dial is cleared and then turned to the known number for that wheel, and then back to the contact area".
+**Written.** "instead of dialing all wheels to the same number when mapping the wheel pack, we must park the known wheel at its low point ... testing 0–38–0, 2.5–38–2.5, 5–38–5, and so on. We similarly park the previously mapped wheel at its known gate location when we narrow down the next wheel's exact low point and when we identify which wheel it is" (Blaze p. 29). US 4,905,490: "the dial is cleared and then turned to the known number for that wheel, and then back to the contact area".
 
-Each of these positions is dialed as a combination with the full sequence. Blaze's refinement for locks where the wheels cannot be mapped one at a time (section 3.3.4, repeated mapping) is outside the design.
+- After each identification the run maps the wheel pack again with every known wheel on its gate, then narrows and identifies as before. The events are those of phases 4 to 6 (`ph` 4, 5 and 6); `n` of each `position` event shows the known wheels on their numbers.
+- When every number but one is known, phase 8 searches the last one. A three-wheel lock takes two passes of phases 4 to 6, a four-wheel lock three, a two-wheel lock one.
+- On the model with noise the whole run takes about 60 minutes of dialing at 1 rev/s and 1 number/s with one kept reading a side: about 19 minutes to the first gate, 1.3 minutes for its 3 tests, 22 minutes to the second gate, 0.8 minutes for its 2 tests, and 17 minutes for 15 trials of phase 8 with the whole-turn watch zone.
+- Blaze's refinement for locks where the wheels cannot be mapped one at a time (section 3.3.4, repeated mapping) is outside the design.
 
 ### 8. Last number
 
@@ -396,7 +428,7 @@ Each of these positions is dialed as a combination with the full sequence. Blaze
 
 - The unknown number can belong to any wheel. The other numbers stay at their found values, and the unknown one is tried at 0, 2.5, 5 and so on.
 - Every trial dials the whole combination from its Reset, as the run-time script of the dial speeds document counts it ("A trial combination on a 3-wheel lock: 4 + 3 + 2 turns plus a part turn to each number"). Leaving the earlier wheels in place between trials would be faster; it is not coded.
-- The phase runs once phases 6 and 7 have given every number but one (`Procedure::know`). They are not written yet, so today only the tests reach phase 8. On the wheel-pack model, with 35 and 80 known, the 22nd trial (52.5) opens the lock, inside the model's dialing tolerance of the gate at 53 (`procedure_test.cpp`, suite `WheelPack`).
+- The phase runs once phases 6 and 7 have given every number but one (`Procedure::know`). On the wheel-pack model, with 35 and 80 known, the 22nd trial (52.5) opens the lock, inside the model's dialing tolerance of the gate at 53 (`procedure_test.cpp`, suite `WheelPack`). After a whole run, with 80 and 53 found, the 15th trial (35) opens it.
 
 ### Opening before phase 8
 
@@ -427,7 +459,7 @@ Whichever you choose, the zone shrinks to the learned stop after the first openi
 
 ## Open points
 
-- **Fixed or movable flys on the vault.** Phase 3 shows it: on movable flys each pickup comes at the parked number, and S&G reads a pickup "ten to twelve numbers before" as a fly that is not moving (S&G guide p. 11). If the vault's flys are fixed, the numbers for wheels dialed against the Mapping direction need the offset. S&G gives the correction for its locks, 10 numbers (S&G guide p. 12). Nothing is coded for this until the first wheel count is logged.
+- **Fixed or movable flys on the vault.** Phase 3 shows it: on movable flys each pickup comes at the parked number, and S&G reads a pickup "ten to twelve numbers before" as a fly that is not moving (S&G guide p. 11). If the vault's flys are fixed, the numbers for wheels dialed against the Mapping direction need the offset. S&G gives the correction for its locks, 10 numbers (S&G guide p. 12). Nothing is coded for this until the first wheel count is logged. On the model with fixed flys, a first gate on wheel 3 is identified and the run opens, because phase 7 dials its Mappings as combinations; a first gate on wheel 2 (dialed the other way) gives two high tests, and the run holds with `wheel_unclear` rather than keep a wrong number.
 - **Whether wheel pickups show in the torque.** The feasibility figure above rests on S&G's torque for its own locks and an equal share per wheel. The first logged wheel count on the vault answers it without a separate measurement.
 - **A lock that opens with the last number past the contact region.** The wheel-pack model puts the hard stop at every dial position from 5.6 to 50 numbers past the contact point as soon as every gate is aligned and the dial turns the opening way, whether or not the dial has passed the contact region since. A real lock has to pass the region first (Blaze pp. 9–10). On the model, a Final turn from such a last number would start inside the model's stop, so the tests use combinations whose last number lies outside that part. The Integration thread has the finding; on-target check 8 covers the real lock.
 - **Forbidden zone in phase 8.** The last number of a combination avoids part of the dial: "Do not set the fourth number between 0 and 20 if your lock uses a dial with the spindle splined on 50" (S&G four-wheel); "Never select 0 - 20 for the final number" (Sparrows p. 11). Phase 8 could skip those numbers when the unknown wheel is wheel N. The range differs by lock, so the firmware skips nothing.
@@ -442,7 +474,7 @@ These were decided on 28 Nov and are not reopened here ([short back-off review](
 
 ## What a checkpoint must hold
 
-The Run storage package saves and restores one fixed-size block that this package defines. It holds: phase, position index and wheel under test; the contact region; the wheel count and whether it was measured; each found number with its wheel; the 40 Mapping widths with their high level and scatter, the low point, the 11 Narrowing widths and the test results of the wheel being worked on; the deferred positions (one bit for each position of the phase, whether the phase is reading them again, and the count of positions that failed in a row: 10 bytes); the learned opening stop position. With the widths saved, a resume goes on from the next position and does not read the phase again from its first. About 545 bytes for any dial. The run's list of trial combinations goes in the block too, because the checkpoint's settings slots hold one value per named setting and the list is not one (agreed with the Run storage thread, 28 Nov): 16 × 4 numbers, 16 lengths and a count, about 273 bytes. Together about 818 bytes by this count. The Run storage thread counts about 1,040 bytes for the same list with every width saved, and raised the block to 1,536 bytes for it (PR #89; `kProcedureBlockMax`, `checkpoint.h`).
+The Run storage package saves and restores one fixed-size block that this package defines. It holds: phase, position index and wheel under test; the contact region; the wheel count and whether it was measured; each found number with its wheel; the 40 Mapping widths with their high level and scatter, the low point, the 11 Narrowing widths, the Narrowing's narrowest width, the two test numbers and the test widths of the gate being identified; the deferred positions (one bit for each position of the phase, whether the phase is reading them again, and the count of positions that failed in a row: 10 bytes); the learned opening stop position. With the widths saved, a resume goes on from the next position and does not read the phase again from its first. About 545 bytes for any dial. The run's list of trial combinations goes in the block too, because the checkpoint's settings slots hold one value per named setting and the list is not one (agreed with the Run storage thread, 28 Nov): 16 × 4 numbers, 16 lengths and a count, about 273 bytes. Together about 818 bytes by this count. The Run storage thread counts about 1,040 bytes for the same list with every width saved, and raised the block to 1,536 bytes for it (PR #89; `kProcedureBlockMax`, `checkpoint.h`).
 
 ## On-target checks
 
@@ -459,11 +491,12 @@ None of these can be done before a board and a lock exist.
 9. A Mapping and a Narrowing on the vault with its combination known: the 40 widths, their median and their median absolute deviation, how much narrower the region is at the gate, and whether the gate number found is the wheel's number. This gives the modified Z-score of a real gate on this lock, to compare with the 3.5 of the rule.
 10. Short back-off on the vault: the left and the right contact point of every Mapping position, to see how much either one moves from one position to the next. The locating reading allows 1 number plus its lead. Also the first degree of each repeat's free-running line after the reversal zone: level, or still settling.
 11. False-contact checks on the vault: the `fit` lines of every reading of a Mapping. The line-check values, the slope-check values and the spread of the rising slope from position to position give the cutoffs their first real data. With the combination known, each rejected reading is looked at: real contact or not. Also the highest torque of each reading, against the torque limit.
-12. Defer on the vault: a Mapping and a Narrowing with `rd_defer` 1. How many positions were deferred, whether they came singly or in a row, and whether each one was read on its second try. This checks the reasoning Defer rests on, that a rejected fit is more often a one-off than a lasting fault (same document, "Physics and data").
+12. Wheel identification on the vault with its combination known: the width of each test, how far the owner's test is above the halfway level and the others below it, and whether the wheel found is the wheel that carries the number.
+13. Defer on the vault: a Mapping and a Narrowing with `rd_defer` 1. How many positions were deferred, whether they came singly or in a row, and whether each one was read on its second try. This checks the reasoning Defer rests on, that a rejected fit is more often a one-off than a lasting fault (same document, "Physics and data").
 
 ## Pull requests
 
-One step each: the four moves (merged, PR #62); phases 1 and 8 (merged, PR #74); phase 3 (merged, PR #87); phases 4 and 5 (merged, PR #90); the wheel count named on Unhold (merged, PR #92); the decided items, one step each: the short back-off (PR #94), the false-contact checks with the fit details (PR #99), Defer (this step); phases 6 and 7 (thread "Write wheel identification phases").
+One step each: the four moves (merged, PR #62); phases 1 and 8 (merged, PR #74); phase 3 (merged, PR #87); phases 4 and 5 (merged, PR #90); the wheel count named on Unhold (merged, PR #92); the decided items, one step each: the short back-off (merged, PR #94), the false-contact checks with the fit details (merged, PR #99), Defer (this step, PR #109); phases 6 and 7 (merged, PR #101, from a thread of its own).
 
 What Defer changed outside the package's own files (the same PR takes the reversal zone of the short back-off from the state machine, asked for by the firmware thread: `DialUnits::reversalMdeg`, and `Machine::reversalMdeg` is its override):
 
@@ -472,6 +505,14 @@ What Defer changed outside the package's own files (the same PR takes the revers
 - `machine.h`: `reversalMdeg()` moves beside `mdegToMnum()` as an override.
 - `../firmware-architecture.md`, "Conditions the procedure handles": the row for a rejected reading.
 - `firmware/README.md`, "Host protocol", and `firmware/protocol/protocol.schema.json`.
+
+What phases 6 and 7 changed outside the package's own files:
+
+- `protocol.h` and `.cpp`: the `wheel_id` event (`Reporter::wheelId`); the `position` event can carry `"ph":6`.
+- A run holds with the new cause `wheel_unclear`.
+- `host/tests/mapping_run_test.cpp`: its first test now stops at the end of the Narrowing, because the run goes on.
+- `dashboard/tests/test_simulator.py`, `test_a_whole_run_on_the_wheel_pack`: the run now has two Mappings, two gates and five test combinations before Complete. `dashboard/safecracker_dashboard/recorder.py`: the `ph` column of `contacts.csv` names phase 6.
+- `../firmware-architecture.md`, "Conditions the procedure handles": one row, no owner found. `firmware/README.md`, "Status", "Host protocol" and the work package table, and `firmware/protocol/protocol.schema.json`.
 
 What the false-contact checks changed outside the package's own files:
 

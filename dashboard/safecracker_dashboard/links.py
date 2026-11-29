@@ -36,6 +36,9 @@ class Link:
     async def close(self) -> None:
         raise NotImplementedError
 
+    async def shutdown(self) -> None:
+        """The dashboard is closing: end anything the link started."""
+
 
 class TcpLink(Link):
     """The robot over Wi-Fi, or the simulator, on TCP port 50505."""
@@ -167,10 +170,14 @@ def _kill_simulators() -> None:
         proc.kill()
 
 
-class SimLink(TcpLink):
-    """Starts the firmware simulator and connects to it over TCP.
+class Simulator:
+    """One firmware simulator process, kept running across links.
 
-    `args` are the simulator's own options, for example ["--wheel-pack"].
+    A `restart` command, or a dropped link, closes the TCP connection but not
+    the program: the simulator restarts its firmware inside it and keeps the
+    settings, the dial position and the Stop button (firmware/README.md,
+    `restart`). The next link connects to the same process. `args` are the
+    simulator's own options, for example ["--wheel-pack"].
     """
 
     def __init__(self, path: Path | str | None = None, speed: int = 1, args: list[str] | None = None):
@@ -178,33 +185,49 @@ class SimLink(TcpLink):
         if sim is None or not Path(sim).exists():
             raise FileNotFoundError(
                 "No simulator: build it with firmware/tools/check.sh, or name it with --sim PATH")
-        super().__init__("127.0.0.1", free_port())
-        self.sim, self.speed, self.args = Path(sim), speed, list(args or [])
-        self.time_scale = speed
+        self.path, self.speed, self.args = Path(sim), speed, list(args or [])
+        self.port = free_port()
         self.name = f"simulator (speed {speed}{', ' + ' '.join(self.args) if self.args else ''})"
         self._proc: subprocess.Popen | None = None
 
+    def ensure_running(self) -> subprocess.Popen:
+        if self._proc is None or self._proc.poll() is not None:
+            cmd = [str(self.path), "--port", str(self.port), "--preset", "--speed", str(self.speed), *self.args]
+            self._proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            _SIM_PROCS.add(self._proc)
+        return self._proc
+
+    async def stop(self) -> None:
+        if self._proc is not None:
+            self._proc.kill()
+            await asyncio.to_thread(self._proc.wait)
+            _SIM_PROCS.discard(self._proc)
+            self._proc = None
+
+
+class SimLink(TcpLink):
+    """A TCP link to a Simulator, starting it first if it is not running."""
+
+    def __init__(self, sim: Simulator):
+        super().__init__("127.0.0.1", sim.port)
+        self.sim = sim
+        self.time_scale = sim.speed
+        self.name = sim.name
+
     async def open(self) -> None:
-        cmd = [str(self.sim), "--port", str(self.port), "--preset", "--speed", str(self.speed), *self.args]
-        self._proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        _SIM_PROCS.add(self._proc)
+        proc = self.sim.ensure_running()
         deadline = asyncio.get_running_loop().time() + 5
         while True:
             try:
                 await super().open()
                 return
             except OSError:
-                if self._proc.poll() is not None or asyncio.get_running_loop().time() > deadline:
+                if proc.poll() is not None or asyncio.get_running_loop().time() > deadline:
                     raise
                 await asyncio.sleep(0.05)
 
-    async def close(self) -> None:
-        await super().close()
-        if self._proc is not None:
-            self._proc.kill()
-            await asyncio.to_thread(self._proc.wait)
-            _SIM_PROCS.discard(self._proc)
-            self._proc = None
+    async def shutdown(self) -> None:
+        await self.sim.stop()
 
 
 def serial_ports() -> list[tuple[str, str]]:

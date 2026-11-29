@@ -141,6 +141,10 @@ bool parseOtherCmd(const char* op, JsonObjectConst o, Message& m) {
     m.op = Op::JogStop;
     return true;
   }
+  if (strcmp(op, "restart") == 0) {
+    m.op = Op::Restart;
+    return true;
+  }
   return parseDriverRegCmd(op, o, m) || parseTrialCmd(op, o, m);
 }
 
@@ -622,6 +626,34 @@ void Reporter::redone(int phase, int32_t posMnum, bool ok, int left,
   doc["pos"] = milli(posMnum);
   doc["ok"] = ok;
   doc["n"] = left;
+  ReporterAccess::send(*this, doc);
+}
+
+void Reporter::wheelId(int32_t gateMnum, const int32_t* widthMnum,
+                       const bool* tested, int count, int wheel,
+                       int32_t highMnum, int32_t lowMnum, uint32_t seq) {
+  SAFECRACKER_ASSERT(widthMnum != nullptr && tested != nullptr);
+  SAFECRACKER_ASSERT(count >= 2 && count <= kMaxCombination);
+  SAFECRACKER_DOC("evt");
+  doc["code"] = "wheel_id";
+  doc["s"] = seq;
+  doc["ph"] = 6;
+  doc["n"] = milli(gateMnum);
+  if (wheel > 0) {
+    doc["wheel"] = wheel;
+  } else {
+    doc["wheel"] = nullptr;
+  }
+  JsonArray w = doc["w"].to<JsonArray>();
+  for (int i = 0; i < count; ++i) {
+    if (tested[i]) {
+      w.add(milli(widthMnum[i]));
+    } else {
+      w.add(nullptr);
+    }
+  }
+  doc["high"] = milli(highMnum);
+  doc["low"] = milli(lowMnum);
   ReporterAccess::send(*this, doc);
 }
 
