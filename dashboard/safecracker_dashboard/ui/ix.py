@@ -68,6 +68,7 @@ body, .nicegui-content { background: var(--theme-color-1); color: var(--theme-co
 .sc-readout { font: 600 40px/1.1 var(--theme-font-sans); font-variant-numeric: tabular-nums; }
 .sc-kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; font-size: 14px; }
 .sc-kv > :nth-child(odd) { color: var(--theme-color-soft-text); }
+.sc-kv > * { min-width: 0; overflow-wrap: anywhere; }  /* a long run folder path wraps inside the panel */
 .sc-num { font-variant-numeric: tabular-nums; }
 .sc-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .sc-table th { text-align: left; font-weight: 600; color: var(--theme-color-soft-text); padding: 6px 8px;

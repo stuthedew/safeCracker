@@ -7,6 +7,7 @@ and names things; it keeps no state.
 from __future__ import annotations
 
 import json
+from datetime import datetime
 
 PROTO = 1
 MAX_LINE = 256  # bytes, without the newline
@@ -62,6 +63,8 @@ FAULT_TEXT = {
     "driver_settings": "The driver refused its settings and wrote none of them. Change the setting, then Clear.",
     "step_generator": "The step pulse generator did not start or refused a move: a firmware error, not wiring.",
     "lc_noise": "The load cell noise is over its limit.",
+    "run_store": "The robot could not make the run's file in its flash, so the run did not start; the motor "
+                 "driver was not yet enabled. If its flash is full, Format run storage, under Settings, makes room.",
 }
 
 # Fit results of a reading (`fit` of `done` and of the `reading` event).
@@ -96,8 +99,13 @@ FIT_TEXT = {
 WHY_TEXT = {
     "wrong_state": "not accepted in this state",
     "bad_command": "the robot could not read the command",
-    "busy": "a move, or the list of stored runs, is under way",
+    "busy": "a move, a save to the robot's flash or another storage job is under way",
     "no_storage": "the robot's flash file system did not mount, so it stores no runs",
+    "flash_full": "the robot's flash has no room for a whole run (2.0 MB); Format run storage, under Settings, "
+                  "makes room",
+    "save_failed": "the robot could not write its flash",
+    "log_unsaved": "the last save of a run to the robot's flash failed and the robot still holds its records; "
+                   "the next Start stores them, or Format run storage deletes them",
     "too_fast": "faster than the maximum dial speed",
     "stop_too_small": "the stop rise is below one load cell count",
     "out_of_range": "value out of range",
@@ -113,6 +121,12 @@ WHY_TEXT = {
     "no_answer": "the motor driver does not answer (12 V off, or the Stop button pressed)",
 }
 
+# Why a save, or the making of a run file, failed (`save` and `run_file`).
+SAVE_WHY_TEXT = {
+    "flash_full": "the robot's flash is full",
+    "save_failed": "the robot could not write its flash",
+}
+
 
 def why_text(why: str | None) -> str:
     """Plain words for an `ack` refusal reason."""
@@ -124,6 +138,14 @@ def why_text(why: str | None) -> str:
         if why.startswith(prefix):
             return words + why[len(prefix):]
     return WHY_TEXT.get(why, why)
+
+
+def host_time() -> str:
+    """The laptop's clock for `start`: the robot has no clock, so this is the
+    only wall-clock time in the run's file (`host_time` in its header). RFC
+    3339 date and time with the offset from UTC, 29 characters, inside the
+    20 to 35 the robot takes (firmware/README.md, `start`)."""
+    return datetime.now().astimezone().isoformat(timespec="milliseconds")
 
 
 class LineTooLong(ValueError):

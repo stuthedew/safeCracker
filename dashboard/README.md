@@ -68,6 +68,15 @@ beside it. The confirm button is not iX's red danger variant, because this
 dashboard keeps red for faults and the Stop button. When the robot reports
 `damaged` or `failed`, a bar offers the format.
 
+Start sends the laptop's clock (`time`, RFC 3339 with the offset from UTC),
+because the robot has no clock and this is the only wall-clock time in the
+run's file on the robot; firmware without run storage ignores it. Run, Stored
+on the robot, gives the run's number on the robot and its saves, from the
+`run_file` and `save` lines, or says that `run_store` is 0. When a save fails
+the robot pauses with `flash_full` or `save_failed`, and the bar's Try the save
+again sends `unhold`, which tries the save again (firmware/README.md, "Runs
+stored on the robot").
+
 ## What a run folder holds
 
 Every start makes a folder under `~/safecracker-runs/` (`--runs` changes it),
@@ -109,7 +118,8 @@ python -m pytest -q dashboard/tests
 manual reading, a jog, the dial zero after `hello`, a whole wheel-pack run
 (gate 53; the laptop and robot fits agree within 0.06 numbers), the wheel count
 hold, a reconnect, a restart that applies the step-count angle and gets
-the run values back, and a format of the robot's run storage. The tests skip themselves when the simulator is not built;
+the run values back, a format of the robot's run storage, and a Start with the
+laptop's clock that makes a run file and saves it. The tests skip themselves when the simulator is not built;
 the GitHub check builds it first and fails on a skip.
 
 The browser test starts the dashboard with the simulator and clicks through

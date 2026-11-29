@@ -6,6 +6,7 @@ import csv
 import json
 import time
 
+from safecracker_dashboard import protocol
 from safecracker_dashboard.links import SimLink, Simulator
 from safecracker_dashboard.session import Session
 
@@ -284,6 +285,30 @@ def test_format_run_storage(simulator, tmp_path):
         assert r.storage["fs_state"] == "formatted"
         await ok(r, "stop")  # the format has ended: commands are taken again
         await to_state(r, "Stopped")
+        await s.close()
+
+    asyncio.run(main())
+
+
+def test_start_carries_the_laptop_time(simulator, tmp_path):
+    """Firmware PR #121: Start takes the laptop's clock for the run file's
+    header, and the robot makes the file in Starting and saves it in Stopping.
+    Firmware without run storage ignores the field."""
+    async def main():
+        s, r = await start_session(simulator, tmp_path, speed=1)
+        await ok(r, "stop")
+        await to_state(r, "Stopped")
+        await ok(r, "mode", mode="manual")
+        await ok(r, "reset")
+        await to_state(r, "Idle")
+        await ok(r, "start", time=protocol.host_time())
+        await to_state(r, "Execute")
+        if r.setting("run_store") is not None:  # firmware with run storage step 2
+            assert r.run_file is not None and r.run_file["ok"], r.run_file
+            await ok(r, "stop")
+            await to_state(r, "Stopped")
+            await until(lambda: r.last_save is not None, 5, "the save of Stopping")
+            assert r.last_save["ok"] and r.last_save["run"] == r.run_file["run"], r.last_save
         await s.close()
 
     asyncio.run(main())

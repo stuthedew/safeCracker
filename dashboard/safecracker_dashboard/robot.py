@@ -65,6 +65,11 @@ class Robot:
         self.hello_n = 0  # hellos since the dashboard started, over every link
         self.storage: dict | None = None  # the newest `storage` event: run storage on the robot
         self.storage_n = 0
+        # This run's file on the robot (run storage step 2): the `run_file`
+        # event of Starting, and the `save` events since. Emptied at Starting.
+        self.run_file: dict | None = None
+        self.save_n = 0
+        self.last_save: dict | None = None
         # Run values the dashboard has set. The robot keeps them in memory
         # only, "so the host sends them again after the robot restarts"
         # (firmware/README.md, Speeds); _restore lists those the robot's
@@ -392,8 +397,11 @@ class Robot:
             self.why = m.get("why")
             if self.state not in protocol.FAULT_STATES:
                 self.fault = None
-            if self.state == "Starting" and self.mode == "Production" and prev != "Starting":
-                self._new_run()
+            if self.state == "Starting" and prev != "Starting":
+                # Every Start makes a run file, in either unit mode.
+                self.run_file, self.save_n, self.last_save = None, 0, None
+                if self.mode == "Production":
+                    self._new_run()
             if self.state == "Idle" and prev != "Idle" and not self._after_hello:
                 self._send_run_values()
             self.events.append({**m, "host_t": time.time()})
@@ -445,6 +453,11 @@ class Robot:
         elif code == "storage":
             self.storage = m
             self.storage_n += 1
+        elif code == "run_file":
+            self.run_file = m
+        elif code == "save":
+            self.save_n += 1
+            self.last_save = m
         elif code == "dial_zero":
             self.zero_deg = m.get("a")
 
