@@ -80,7 +80,8 @@ FIT_TEXT = {
 WHY_TEXT = {
     "wrong_state": "not accepted in this state",
     "bad_command": "the robot could not read the command",
-    "busy": "a move is under way",
+    "busy": "a move, or the list of stored runs, is under way",
+    "no_storage": "the robot's flash file system did not mount, so it stores no runs",
     "too_fast": "faster than the maximum dial speed",
     "stop_too_small": "the stop rise is below one load cell count",
     "out_of_range": "value out of range",

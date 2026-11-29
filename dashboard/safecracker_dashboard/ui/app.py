@@ -407,7 +407,7 @@ class Dashboard:
             lap = r.laptop or {}
             diff = (abs(lap["cp"] - r.robot_cp) if lap.get("cp") is not None and r.robot_cp is not None
                     else None)
-            where = (f"{charts.PHASES.get(r.phase, r.phase)} {fmt(r.pos, 2)}" if r.phase is not None
+            where = (f"{charts.PHASE_NAMES.get(r.phase, r.phase)} {fmt(r.pos, 2)}" if r.phase is not None
                      else ("Manual" if r.source == "manual" else "…"))
             on = " on" if self.selected is r else ""
             rows.append(
@@ -814,7 +814,7 @@ class Dashboard:
         if r.wheel_count:
             wc = r.wheel_count
             facts.append(("Wheel count", f"{wc.get('n')} (measured {wc.get('meas')})"))
-        for ph, name in {**charts.PHASES, 6: "Wheel identification"}.items():
+        for ph, name in charts.PHASE_NAMES.items():
             n = sum(1 for p in r.positions if p.get("ph") == ph)
             if n:
                 facts.append((name, f"{n} position{'' if n == 1 else 's'} read"))
@@ -832,8 +832,9 @@ class Dashboard:
         left = r.deferred_now
         if left:
             facts.append(("Deferred positions", ", ".join(
-                f"{charts.PHASES.get(e.get('ph'), e.get('ph'))} {fmt(e.get('pos'), 2)} "
-                f"({str(e.get('why', '')).replace('_', ' ')})"
+                (f"{charts.PHASE_NAMES.get(e.get('ph'), e.get('ph'))} {fmt(e.get('pos'), 2)}"
+                 if e.get("wheel") is None else f"Test of wheel {e['wheel']} at gate {fmt(e.get('pos'), 2)}")
+                + f" ({str(e.get('why', '')).replace('_', ' ')})"
                 for e in left)))
         for t in r.trials[-3:]:
             facts.append(("Trial " + "-".join(str(x) for x in t.get("n", [])),
@@ -880,7 +881,7 @@ class Dashboard:
         key = (sel.n if sel else None, bool(sel and sel.laptop), r.zero_deg)
         if self.changed("rplot", key):
             if sel:
-                where = (f"{charts.PHASES.get(sel.phase, '')} position {fmt(sel.pos, 2)}, "
+                where = (f"{charts.PHASE_NAMES.get(sel.phase, '')} position {fmt(sel.pos, 2)}, "
                          if sel.phase is not None else "")
                 fit = protocol.FIT_TEXT.get(sel.robot_fit, sel.robot_fit)
                 self.reading_title.set_text(
