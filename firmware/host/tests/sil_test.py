@@ -213,6 +213,28 @@ def stop_button(r):
     assert r.wait(lambda m: m["t"] == "sim", 2, "reply")["ok"] is False
 
 
+def flash_room(r):
+    """The simulator's own line for the room left in flash: the list of
+    runs reports the figure it set."""
+    def free_after(kb):
+        r.send({"t": "sim", "op": "flash_free", "kb": kb})
+        reply = r.wait(lambda m: m["t"] == "sim", 2, "the simulator's reply")
+        assert reply["ok"] and reply["kb"] == kb, reply
+        mark = len(r.msgs)
+        r.cmd("runs")
+        done = r.wait(lambda m: m["t"] == "evt" and m.get("code") == "runs",
+                      2, "runs", start=mark)
+        assert done["ok"], done
+        return done["free"]
+
+    assert free_after(0) == 0
+    # A record saved between the two lines would take a little of the room.
+    assert 0 <= 4000 * 1024 - free_after(4000) < 100000
+    r.send({"t": "sim", "op": "flash_free", "kb": 9601})
+    assert r.wait(lambda m: m["t"] == "sim", 2, "reply")["ok"] is False
+    assert 0 <= 9600 * 1024 - free_after(9600) < 100000
+
+
 def run_list(r):
     """Run storage at start-up: the file system is there, no checkpoint is
     stored yet, and the list of runs is empty."""
@@ -349,6 +371,7 @@ def main():
         # The run goes on to the wheel count and the Mapping: End run.
         r.cmd("stop"); r.wait_state("Stopped", 2)
         stop_button(r)
+        flash_room(r)
         restart(r, port)
         print(f"position: left {pos['left']}, right {pos['right']}; "
               f"{len(r.msgs)} lines checked")

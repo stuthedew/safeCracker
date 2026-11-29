@@ -46,6 +46,11 @@
 // One line is for the simulator alone and never reaches the firmware. It
 // stands for a hand on the robot's Stop button:
 //   {"t":"sim","op":"stop_button","pressed":true}
+// A second one sets how much room the simulated flash has left, in kB (0 to
+// 9600, the size of the robot's data partition). With 0 the next save of a
+// run fails and the robot holds with `flash_full`, which no test could
+// reach otherwise without writing megabytes:
+//   {"t":"sim","op":"flash_free","kb":0}
 // The reply repeats the line with "ok":true, or "ok":false if it was not
 // understood. OctoPrint's virtual printer takes its test commands the same
 // way, in the stream, with a prefix of their own ("!!DEBUG:").
@@ -205,6 +210,11 @@ struct Port {
   sim::World& world;
 };
 
+// The robot's data partition for runs, "a 9.8 MB data partition" (design,
+// "Partition table"): 0x960000 bytes, the simulated file system's size at
+// the start (mem_fs.h).
+constexpr uint32_t kFlashKb = 0x960000 / 1024;
+
 // A line for the simulator alone. True if it was one, answered or not.
 bool simLine(const char* line, size_t len, sim::World& world, TcpLink& link) {
   JsonDocument doc;
@@ -212,11 +222,18 @@ bool simLine(const char* line, size_t len, sim::World& world, TcpLink& link) {
       doc["t"] != "sim") {
     return false;
   }
-  const bool ok = doc["op"] == "stop_button" && doc["pressed"].is<bool>();
-  if (ok && doc["pressed"].as<bool>()) {
-    world.stepper.pressStopButton();
-  } else if (ok) {
-    world.stepper.releaseStopButton();
+  bool ok = false;
+  if (doc["op"] == "stop_button" && doc["pressed"].is<bool>()) {
+    ok = true;
+    if (doc["pressed"].as<bool>()) {
+      world.stepper.pressStopButton();
+    } else {
+      world.stepper.releaseStopButton();
+    }
+  } else if (doc["op"] == "flash_free" && doc["kb"].is<uint32_t>() &&
+             doc["kb"].as<uint32_t>() <= kFlashKb) {
+    ok = true;
+    world.fs.setFreeBytes(static_cast<size_t>(doc["kb"].as<uint32_t>()) * 1024);
   }
   doc["ok"] = ok;
   char out[safecracker::kMaxLine];
