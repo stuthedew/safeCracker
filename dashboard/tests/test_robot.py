@@ -52,6 +52,32 @@ def test_deferred_positions_leave_the_list_when_read_again():
     assert r.deferred_now == []
 
 
+
+def test_deferred_tests_of_wheel_identification_are_told_apart_by_wheel():
+    """Phase 6 (firmware PR #113): every test of a gate has the gate as pos."""
+    r = Robot(lambda: None)
+    d = {"t": "evt", "code": "deferred", "ph": 6, "pos": 53, "why": "reading_rejected"}
+    r._handle({**d, "s": 1, "wheel": 1, "n": 1})
+    r._handle({**d, "s": 2, "wheel": 2, "n": 2})
+    r._handle({"t": "evt", "code": "redo", "s": 3, "ph": 6, "n": 2})
+    # a test's position line names the gate, not the wheel, so it clears nothing
+    r._handle({"t": "evt", "code": "position", "s": 4, "ph": 6, "pos": 53, "n": [43, 80, 53], "left": 5.5,
+               "right": 12.5})
+    r._handle({"t": "evt", "code": "redone", "s": 4, "ph": 6, "pos": 53, "wheel": 1, "ok": True, "n": 1})
+    assert [e["wheel"] for e in r.deferred_now] == [2]
+
+
+def test_wheel_id_starts_a_new_deferred_list():
+    """After wheel_unclear and Unhold the tests start again with nothing
+    deferred, and no event says so."""
+    r = Robot(lambda: None)
+    r._handle({"t": "evt", "code": "deferred", "s": 1, "ph": 6, "pos": 53, "wheel": 2, "n": 1,
+               "why": "reading_rejected"})
+    r._handle({"t": "evt", "code": "wheel_id", "s": 2, "ph": 6, "n": 53, "wheel": None, "w": [], "high": 0,
+               "low": 0})
+    assert r.deferred_now == []
+
+
 def test_the_contact_graph_follows_the_wheel_now_searched():
     r = Robot(lambda: None)
     pos = {"t": "evt", "code": "position", "s": 1, "ph": 4, "pos": 0, "n": [0, 0, 0], "left": 5.5, "right": 12.5}

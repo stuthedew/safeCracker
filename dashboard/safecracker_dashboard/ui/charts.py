@@ -14,6 +14,7 @@ from ..robot import Reading, Robot
 MAX_POINTS = 1024
 TRACE_S = 30.0  # live trace window (Foxglove's default, debug view doc)
 PHASES = {2: "Contact region", 4: "Mapping", 5: "Narrowing"}
+PHASE_NAMES = {**PHASES, 6: "Wheel identification"}  # the contact graph draws PHASES only
 
 
 def _thin(rows: list, limit: int) -> list:

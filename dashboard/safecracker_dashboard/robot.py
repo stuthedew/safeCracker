@@ -415,7 +415,8 @@ class Robot:
         elif code == "trial":
             self.trials.append(m)
         elif code == "wheel_id":
-            self.wheel_ids.append({**m, "pos_index": len(self.positions), "lp_index": len(self.low_points)})
+            self.wheel_ids.append({**m, "pos_index": len(self.positions), "lp_index": len(self.low_points),
+                                   "def_index": len(self.deferred)})
         elif code in ("deferred", "redo", "redone"):
             self.deferred.append(m)
         elif code == "driver_reg":
@@ -548,20 +549,28 @@ class Robot:
 
     @property
     def deferred_now(self) -> list[dict]:
-        """Positions put off and not yet read again (the dialing procedure's
-        Defer). A position leaves the list with its `redone` ok true, or with
-        a later `position` line for it: after `redone` ok false the robot
-        holds, and Unhold takes the reading again (firmware/README.md)."""
+        """Positions and test combinations put off and not yet read again
+        (the dialing procedure's Defer), keyed by phase, position and, in
+        phase 6, the wheel under test, since every test of a gate has the gate
+        as its position. An item leaves the list with its `redone` ok true, or
+        with a later `position` line for it outside phase 6: after `redone` ok
+        false the robot holds, and Unhold takes the reading again. Each
+        `wheel_id` starts a new list: the tests dialed again after
+        `wheel_unclear` start with nothing deferred, and no event says so
+        (firmware/README.md, `deferred`, `redone`; dialing thread, 29 Nov)."""
+        start = self.wheel_ids[-1]["def_index"] if self.wheel_ids else 0
         left: dict[tuple, dict] = {}
-        for e in self.deferred:
+        for e in self.deferred[start:]:
+            key = (e.get("ph"), e.get("pos"), e.get("wheel"))
             if e.get("code") == "deferred":
-                left[(e.get("ph"), e.get("pos"))] = e
+                left[key] = e
             elif e.get("code") == "redone" and e.get("ok"):
-                left.pop((e.get("ph"), e.get("pos")), None)
+                left.pop(key, None)
         for p in self.positions:
-            e = left.get((p.get("ph"), p.get("pos")))
+            key = (p.get("ph"), p.get("pos"), None)
+            e = left.get(key)
             if e is not None and p.get("s", -1) > e.get("s", -1):
-                del left[(p["ph"], p["pos"])]
+                del left[key]
         return list(left.values())
 
     @property
