@@ -58,6 +58,16 @@ only, "so the host sends them again after the robot restarts"
 dashboard sends again every run value it set that the robot no longer has,
 once the robot is in Ready. The dial position is lost too: Set zero again.
 
+**Run storage on the robot.** Settings shows what the robot's `storage` line
+says. Format run storage deletes every run stored on the robot and its
+checkpoint, so it asks first, as the Siemens iX
+[message modal](https://ix.siemens.io/docs/components/message-modal/guide)
+does for destructive actions: a title and a confirm button with the same verb
+and noun, the consequence in the text, Cancel, and no closing by a click
+beside it. The confirm button is not iX's red danger variant, because this
+dashboard keeps red for faults and the Stop button. When the robot reports
+`damaged` or `failed`, a bar offers the format.
+
 ## What a run folder holds
 
 Every start makes a folder under `~/safecracker-runs/` (`--runs` changes it),
@@ -84,7 +94,7 @@ named by local date and time. Its `datapackage.json` describes each file
 | Automatic run, phases 1 to 8, with its holds (wheel count, no low point, rejected readings, unclear wheel); deferred positions | Result screen |
 | Readings: plot of each reading with the robot's two lines and the laptop fit, the stop-rise sample, the confirmation travel and both false-contact checks against their limits; live trace; labels | Wi-Fi setup and firmware update dialogs |
 | Contact point graph by position | Resume and copying a run |
-| Settings table; dial angle source (angle sensor or motor step count) applied with a restart; TMC2209 registers read as Klipper's [`DUMP_TMC`](https://www.klipper3d.org/G-Codes.html#dump_tmc) lists them | Phone layout |
+| Settings table; dial angle source (angle sensor or motor step count) applied with a restart; run storage on the robot, and Format run storage after a confirmation; TMC2209 registers read as Klipper's [`DUMP_TMC`](https://www.klipper3d.org/G-Codes.html#dump_tmc) lists them | Phone layout |
 | Console of every line (pings and samples hidden unless asked) | |
 
 ## Tests
@@ -98,8 +108,8 @@ python -m pytest -q dashboard/tests
 `test_simulator.py` drives the real simulator through the real protocol: a
 manual reading, a jog, the dial zero after `hello`, a whole wheel-pack run
 (gate 53; the laptop and robot fits agree within 0.06 numbers), the wheel count
-hold, a reconnect, and a restart that applies the step-count angle and gets
-the run values back. The tests skip themselves when the simulator is not built;
+hold, a reconnect, a restart that applies the step-count angle and gets
+the run values back, and a format of the robot's run storage. The tests skip themselves when the simulator is not built;
 the GitHub check builds it first and fails on a skip.
 
 The browser test starts the dashboard with the simulator and clicks through
