@@ -120,8 +120,8 @@ class Dashboard:
                                           on_change=self.set_mode, width="120px")
                 self.b_start = ix.Button("Start", lambda: self.packml("start"), "primary", "play")
                 self.b_pause = ix.Button("Pause", lambda: self.packml("hold"), "secondary", "pause")
-                self.b_resume = ix.Button("Resume", lambda: self.packml("unhold"), "secondary", "play")
-                self.b_reset = ix.Button("Reset", lambda: self.packml("reset"), "secondary", "refresh")
+                self.b_resume = ix.Button("Resume", self.resume, "secondary", "play")
+                self.b_reset = ix.Button("Reset", self.reset, "secondary", "refresh")
                 self.b_clear = ix.Button("Clear fault", lambda: self.packml("clear"), "secondary", "clear")
                 self.b_stop = ix.Button("Stop", self.stop, "danger-primary", "stop")
         with ui.element("div").classes("sc-nav"):
@@ -129,6 +129,7 @@ class Dashboard:
             for key, name in VIEWS:
                 self.tabs[key] = ui.label(name).classes("sc-tab").on("click", lambda k=key: self.show(k))
         self.banner = ui.element("div").classes("sc-banner")
+        self._end_run_dialog()
         self.views = {}
         with ui.element("div").classes("sc-body"):
             self.views["run"] = self._run_view()
@@ -499,7 +500,7 @@ class Dashboard:
         r = self.r
         st = r.storage
         off = r.setting("run_store") == 0
-        key = (r.connected, r.state, r.storage_n, bool(st), off)
+        key = (r.connected, r.state, r.storage_n, bool(st), off, r.run_in_progress, r.run_in_progress_id)
         if not self.changed("storage", key):
             return
         if not st:
@@ -513,7 +514,14 @@ class Dashboard:
             fs = protocol.FS_TEXT.get(st.get("fs_state"), "")
             if off and st.get("fs"):
                 fs = "Runs are not stored on the robot: the robot setting run_store is 0."
-            self.storage_now.set_text(f"{fs} It holds {ck}.".strip() if st.get("fs") else fs)
+            # The storage line is the robot's state at its start (firmware/README.md);
+            # what changed since comes from the run_file, save and run_resume events.
+            now = ""
+            if r.run_in_progress:
+                now = f" Run {r.run_in_progress_id} is in progress now."
+            elif r.run_in_progress is False:
+                now = " No run is in progress now."
+            self.storage_now.set_text(f"{fs} When it started, it held {ck}.{now}".strip() if st.get("fs") else fs)
         # Where `runs` is accepted: the driver is disabled (firmware/README.md).
         self.format_b.enable(r.connected and bool(st) and r.state in ("Idle", "Stopped", "Aborted", "Complete"))
 
@@ -714,6 +722,98 @@ class Dashboard:
         self.read_result.set_text(f"Ended: {done.get('why')}, fit {done.get('fit')}{cp}. "
                                   "It is under Readings.")
 
+    # ------------------------------------------------------------ resume and end run
+    # Stopped with a run in progress offers Resume and End run (firmware
+    # run storage step 3; HMI rules: OPC UA PackML 6.3.6, Rockwell, Klipper;
+    # mock-up v43). End run cannot be undone, so it asks first (NN/g), with
+    # the mock-up's words: "End the run? It cannot be resumed. Its data is
+    # kept." and Keep run.
+
+    def _can_resume_run(self) -> bool:
+        r = self.r
+        return r.state == "Stopped" and r.mode == "Production" and bool(r.run_in_progress)
+
+    async def resume(self) -> None:
+        if self.r.state == "Held":
+            await self.unhold()
+        elif self._can_resume_run():
+            await self._run_resume()
+
+    async def _run_resume(self) -> None:
+        try:
+            ack, _ = await self.r.cmd("run_resume")
+        except (asyncio.TimeoutError, ConnectionError) as e:
+            ui.notify(f"Resume: no answer from the robot ({e.__class__.__name__}).", type="negative")
+            return
+        if not ack.get("ok"):
+            self.r.resume_refused(ack.get("why"))  # shown in the bar, with the way on
+
+    async def reset(self) -> None:
+        if self._can_resume_run():
+            self.end_dialog.open()  # in Production mode reset is End run
+        else:
+            await self.packml("reset")
+
+    def _end_run_dialog(self) -> None:
+        with ui.dialog().props("persistent") as self.end_dialog, ui.card().classes("sc-panel") \
+                .style("max-width: 520px"):
+            ui.html("<h2>End run</h2>", sanitize=False)
+            ui.label("End the run? It cannot be resumed. Its data is kept, on the robot and in this laptop's "
+                     "run folder.")
+            with ui.element("div").classes("sc-row").style("justify-content: flex-end; width: 100%"):
+                ix.Button("Keep run", self.end_dialog.close, "tertiary")
+                ix.Button("End run", self.end_run, "primary")
+
+    def ask_end_run(self) -> None:
+        self.end_dialog.open()
+
+    async def end_run(self) -> None:
+        self.end_dialog.close()
+        ack = await self.command("reset", what="End run")
+        if ack and ack.get("ok"):
+            ui.notify("Run ended. Its data is kept.")
+
+    async def _wait(self, cond, seconds: float, what: str) -> bool:
+        deadline = time.monotonic() + seconds
+        while not cond():
+            if time.monotonic() > deadline or not self.r.connected:
+                ui.notify(f"{what}: the robot did not get there in {seconds:g} s.", type="warning")
+                return False
+            await asyncio.sleep(0.05)
+        return True
+
+    async def set_dial_for_resume(self) -> None:
+        """dial_moved: the dial position is set in a Manual session, which
+        leaves the run in progress (firmware/README.md, "Setting the dial
+        position while a run is in progress"): Manual mode, Reset, the lock
+        profile if the robot restarted, Start, then the Manual tab."""
+        r = self.r
+        for op, args, cond, what in (
+                ("mode", {"mode": "manual"}, lambda: r.mode == "Manual", "Manual mode"),
+                ("reset", {}, lambda: r.state == "Idle", "Reset")):
+            ack = await self.command(op, what=what, **args)
+            if not (ack and ack.get("ok")) or not await self._wait(cond, 15, what):
+                return
+        await r.wait_background()  # the run values a restart lost go back first
+        ack = await self.command("start", what="Start", time=protocol.host_time())
+        if not (ack and ack.get("ok")) or not await self._wait(lambda: r.state == "Execute", 15, "Start"):
+            return
+        self.show("manual")
+        ui.notify("Turn the dial with the jog buttons, then Set zero (or type the number the dial shows). "
+                  "Then press Resume the run.")
+
+    async def resume_after_dial(self) -> None:
+        r = self.r
+        if r.state != "Stopped":
+            ack = await self.command("stop", what="Stop")
+            if not (ack and ack.get("ok")) or not await self._wait(lambda: r.state == "Stopped", 15, "Stop"):
+                return
+        ack = await self.command("mode", what="Auto mode", mode="production")
+        if not (ack and ack.get("ok")) or not await self._wait(lambda: r.mode == "Production", 15, "Auto mode"):
+            return
+        self.show("run")
+        await self._run_resume()
+
     async def unhold(self, wheels: int | None = None) -> None:
         args = {"wheels": wheels} if wheels is not None else {}
         await self.command("unhold", what="Resume", **args)
@@ -764,7 +864,7 @@ class Dashboard:
     def _header(self) -> None:
         r = self.r
         st = r.state
-        if self.changed("head", (r.connected, st, r.mode, r.why, bool(r.fault), r.simulated)):
+        if self.changed("head", (r.connected, st, r.mode, r.why, bool(r.fault), r.simulated, r.run_in_progress)):
             self.state_name.set_text(r.state_label)
             sub = []
             if r.mode:
@@ -779,7 +879,7 @@ class Dashboard:
             ok = r.connected
             self.b_start.enable(ok and st == "Idle")
             self.b_pause.enable(ok and st == "Execute" and r.mode == "Production")
-            self.b_resume.enable(ok and st == "Held")
+            self.b_resume.enable(ok and (st == "Held" or self._can_resume_run()))
             self.b_reset.enable(ok and st in ("Stopped", "Complete"))
             self.b_clear.enable(ok and st == "Aborted")
             self.b_stop.enable(ok)
@@ -799,7 +899,8 @@ class Dashboard:
     def _banner(self) -> None:
         r = self.r
         key = (r.state, r.why, (r.fault or {}).get("fault"), len(r.low_points), bool(r.wheel_count),
-               len(r.trials), len(r.wheel_ids), len(r.deferred), r.restart_pending, r.storage_n)
+               len(r.trials), len(r.wheel_ids), len(r.deferred), r.restart_pending, r.storage_n,
+               r.mode, r.run_in_progress, len(r.resumes))
         if not self.changed("banner", key):
             return
         self.banner.clear()
@@ -812,6 +913,23 @@ class Dashboard:
                           [("Clear fault", lambda: self.packml("clear"))])
             elif st in ("Held", "Holding") and r.why and r.why != "command":
                 self._hold_bar()
+            elif self._can_resume_run():
+                last = r.resumes[-1] if r.resumes else None
+                if last is not None and not last.get("ok"):
+                    why = last.get("why")
+                    first = (("Set dial position", self.set_dial_for_resume) if why in protocol.RESUME_NEEDS_DIAL
+                             else ("Resume", self.resume))
+                    self._bar("warning", f"Resume refused: {protocol.resume_text(why)} ({why})",
+                              [first, ("End run…", self.ask_end_run)])
+                else:
+                    self._bar("info", "Stopped. The motor is off, and the run is in progress on the robot. Resume "
+                              "goes on with the first position or trial combination that was not finished, from "
+                              "its first move. End run ends it.",
+                              [("Resume", self.resume), ("End run…", self.ask_end_run)])
+            elif r.mode == "Manual" and r.run_in_progress and st in ("Idle", "Execute", "Stopped"):
+                self._bar("info", "A run is in progress on the robot; this Manual session leaves it so. Set the dial "
+                          "position on the Manual tab, then resume the run.",
+                          [("Resume the run", self.resume_after_dial)])
             elif st == "Complete":
                 opened = [t for t in r.trials if t.get("opened")]
                 gate = [lp for lp in r.low_points if lp.get("ph") == 5 and lp.get("n") is not None]
@@ -892,7 +1010,7 @@ class Dashboard:
         if self.changed("run_table", (tuple((k, r.settings[k].get("v")) for k in keys), self.edit_key)):
             self.run_table.set_content(self.settings_table(keys, friendly=True))
             self.editors["run"][0].set_text(self.editor_text("run"))
-        if self.changed("contact", (len(r.positions), len(r.low_points), r.grad)):
+        if self.changed("contact", (len(r.positions), len(r.low_points), r.grad, len(r.resumes))):
             self.set_chart(self.contact_chart, charts.contact_options(r, self.theme["color"]))
 
     def _run_facts(self) -> tuple:
@@ -929,12 +1047,46 @@ class Dashboard:
                           if t.get("opened") else "did not open"))
         facts.append(("Readings", str(sum(1 for x in r.readings if x.source == "run"))))
         facts.append(("Run folder", str(self.s.recorder.folder)))
+        facts.extend(("Resumed", text) for text in self._resume_facts())
         stored = self._stored_on_robot()
         if stored:
             facts.append(("Stored on the robot", stored))
         if r.noise:
             facts.append(("Load cell noise", f"{r.noise.get('unm')} µN·m (limit {r.noise.get('lim_unm')})"))
         return tuple(facts)
+
+    def _resume_facts(self) -> list[str]:
+        """Each resume of this run, for readings that look odd after it
+        (Stuart, 29 Nov: does it note that power was cut and restarted?)."""
+        r = self.r
+        out, since = [], r.run_started or 0
+        for e in r.resumes:
+            if not e.get("ok"):
+                continue
+            at = e["host_t"]
+            restarts = [x for x in r.restarts if since <= x["host_t"] <= at]
+            since = at
+            i = e["pos_index"]
+
+            def pos(m: dict) -> str:
+                v = m.get("pos")
+                return fmt(float(v), 2) if isinstance(v, (int, float)) else fmt(v)
+            if i < len(r.positions):
+                where = f"before position {pos(r.positions[i])}"
+            elif r.positions:
+                where = f"after position {pos(r.positions[-1])}"
+            else:
+                where = "before the first position"
+            text = where + ("; after a robot restart (" + ", ".join(str(x.get("reset")) for x in restarts) + ")"
+                            if restarts else "")
+            if e.get("zero_set"):
+                text += "; dial position set again since"
+            elif e.get("moved_mdeg") is not None:
+                text += f"; the dial stood {e['moved_mdeg'] / 1000:.3f}° from where the last save left it"
+            if e.get("gap"):
+                text += "; the records after the last save were lost"
+            out.append(text)
+        return out
 
     def _stored_on_robot(self) -> str | None:
         """This run's file on the robot, from its `run_file` and `save` events."""

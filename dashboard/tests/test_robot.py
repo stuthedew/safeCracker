@@ -159,3 +159,118 @@ def test_the_run_file_and_its_saves_last_until_the_next_start():
     assert r.run_file["run"] == 13  # kept after the run
     r._handle({**state, "s": 9})
     assert r.run_file is None and r.save_n == 0 and r.last_save is None
+
+
+def _d(s, us):
+    return {"t": "d", "s": s, "us": us, "st": 0, "a": 0.0, "raw": 0, "f": 0}
+
+
+def test_samples_numbered_again_after_a_restart_start_a_new_numbering():
+    r = Robot(lambda: None)
+    for s in range(5000, 5010):
+        r._handle(_d(s, s * 12500))
+    r._handle({"t": "evt", "code": "reading", "s": 5008, "s0": 5001, "side": "left", "i": 0, "fit": "ok", "cp": 9.9})
+    r._handle({"t": "hello", "proto": 1, "reset": "power_on"})
+    r._handle(_d(0, 12500))  # no FRAM: the ring starts empty, and so do the numbers
+    assert r.sample_epoch == 1 and [x[0] for x in r.samples] == [0]
+    assert len(r.restarts) == 1 and r.restarts[0]["renumbered"] is True
+    old = r.readings[0]
+    assert old.epoch == 0 and r.samples_between(old.s0, old.s1, old.epoch) == []
+
+
+def test_a_reconnect_without_a_restart_keeps_the_samples():
+    r = Robot(lambda: None)
+    for s in range(100, 110):
+        r._handle(_d(s, s * 12500))
+    r._handle({"t": "hello", "proto": 1, "reset": "power_on"})  # the same reset reason as before
+    r._handle(_d(110, 110 * 12500))
+    assert r.sample_epoch == 0 and r.restarts == [] and len(r.samples) == 11
+
+
+def test_a_restart_with_fram_keeps_the_numbers_and_is_seen_by_the_time():
+    r = Robot(lambda: None)
+    for s in range(100, 110):
+        r._handle(_d(s, 60_000_000 + s))
+    r._handle({"t": "hello", "proto": 1, "reset": "software", "log": "fram"})
+    r._handle(_d(110, 2_000_000))  # the ring went on; the robot's clock started again
+    assert r.sample_epoch == 0 and len(r.restarts) == 1 and r.restarts[0]["renumbered"] is False
+
+
+def test_a_restart_without_fram_renumbers_even_when_the_new_count_is_ahead():
+    r = Robot(lambda: None)
+    for s in range(100, 110):
+        r._handle(_d(s, 1_400_000 + s))  # a short session before the restart
+    r._handle({"t": "hello", "proto": 1, "reset": "power_on", "log": "ram"})
+    r._handle(_d(150, 1_200_000))  # counted again from 0, past the old newest, before the reconnect
+    assert r.sample_epoch == 1 and [x[0] for x in r.samples] == [150]
+    assert r.restarts[0]["renumbered"] is True
+
+
+def test_a_resume_goes_on_with_the_run_and_keeps_its_positions():
+    r = Robot(lambda: None)
+    state = {"t": "evt", "code": "state", "name": "Starting", "sv": 3, "mode": "Production", "s": 1}
+    r._handle(state)
+    r._handle({"t": "evt", "code": "run_file", "s": 2, "ok": True, "run": 13, "deleted": 0, "ms": 41})
+    assert r.run_in_progress is True
+    r._handle({"t": "evt", "code": "position", "s": 3, "ph": 4, "pos": 2.5, "n": [2.5, 2.5, 59], "left": 5.5,
+               "right": 12.5})
+    r._handle({**state, "name": "Stopped", "sv": 2, "s": 4})
+    r._handle({"t": "evt", "code": "run_resume", "s": 5, "ok": True, "run": 13, "zero_set": True, "gap": False})
+    r._handle({**state, "s": 6})
+    assert len(r.positions) == 1 and r.run_file["run"] == 13 and len(r.resumes) == 1
+    r._handle({"t": "evt", "code": "save", "s": 7, "run": 14, "ok": True, "end": True, "ms": 30})
+    assert r.run_in_progress is True  # another run's file ended, as a Manual session's at its Stop
+    r._handle({"t": "evt", "code": "save", "s": 8, "run": 13, "ok": True, "end": True, "ms": 30})  # End run
+    assert r.run_in_progress is False
+
+
+def test_run_values_wait_while_a_resume_passes_through_idle():
+    r = Robot(lambda: None)
+    r.connected, r.mode, r.state, r.run_in_progress = True, "Production", "Idle", True
+    r._restore = {"grad": 100}
+    r._send_run_values()
+    assert r._restore == {"grad": 100}  # kept: the robot restores the run's settings itself
+    r._handle({"t": "evt", "code": "run_resume", "s": 5, "ok": True, "run": 13, "zero_set": True, "gap": False})
+    assert r._restore == {}
+
+
+def test_the_storage_line_says_whether_a_run_is_in_progress():
+    r = Robot(lambda: None)
+    line = {"t": "evt", "code": "storage", "fs": True, "fs_state": "ready", "ck": "valid", "ck_other_bad": False,
+            "run": 12, "ended": False}
+    r._handle(line)
+    assert r.run_in_progress is True
+    r._handle({**line, "ended": True})
+    assert r.run_in_progress is False
+    r._handle({**line, "ck": "none", "run": None, "ended": None})
+    assert r.run_in_progress is False
+
+
+def test_a_manual_session_during_a_run_keeps_the_run_file():
+    # firmware/README.md: a Manual Start while a run is in progress makes no file and no save.
+    r = Robot(lambda: None)
+    state = {"t": "evt", "code": "state", "name": "Starting", "sv": 3, "mode": "Production", "s": 1}
+    r._handle(state)
+    r._handle({"t": "evt", "code": "run_file", "s": 2, "ok": True, "run": 13, "deleted": 0, "ms": 41})
+    r._handle({"t": "evt", "code": "save", "s": 3, "run": 13, "ok": True, "end": False, "ms": 38})
+    r._handle({**state, "name": "Stopped", "sv": 2, "s": 4})
+    r._handle({**state, "name": "Idle", "sv": 4, "mode": "Manual", "s": 5})
+    r._handle({**state, "mode": "Manual", "s": 6})
+    assert r.run_file["run"] == 13 and r.save_n == 1 and r.run_in_progress is True
+
+
+def test_the_boot_count_in_hello_settles_a_restart():
+    r = Robot(lambda: None)
+    r._handle({"t": "hello", "proto": 1, "reset": "power_on", "log": "ram", "boot_n": 17})
+    for s in range(100, 110):
+        r._handle(_d(s, 1_400_000 + s))
+    r._handle({"t": "hello", "proto": 1, "reset": "power_on", "log": "ram", "boot_n": 17})
+    r._handle(_d(110, 1_400_110))
+    assert r.restarts == []
+    r._restart_sent = True  # a restart the robot did not carry out: the count says so
+    r._handle({"t": "hello", "proto": 1, "reset": "power_on", "log": "ram", "boot_n": 17})
+    r._handle(_d(111, 1_400_111))
+    assert r.restarts == [] and r._restart_sent is False
+    r._handle({"t": "hello", "proto": 1, "reset": "power_on", "log": "ram", "boot_n": 18})
+    r._handle(_d(150, 1_500_000))  # numbers and time both ahead, yet a new start
+    assert len(r.restarts) == 1 and r.restarts[0]["renumbered"] is True and r.sample_epoch == 1

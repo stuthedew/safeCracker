@@ -21,6 +21,7 @@ HEARTBEAT_S = 0.125  # a line at least every 125 ms (firmware/README.md, `ping`)
 JOG_REPEAT_S = 0.125  # hold-to-run: the robot stops a jog 0.5 s after the last one
 ACK_TIMEOUT_S = 2.0
 KEEP_SAMPLES = 80 * 180  # 3 minutes at the robot's 80 samples a second
+RESEND_KEEP = 800  # samples the robot keeps for `resend` (10 s); a plain reconnect is never further back
 RECONNECT_S = 1.0
 # How long a restart may take before the dashboard says the robot did not
 # come back: the chip's start, then Wi-Fi joining again; a USB link is back
@@ -49,6 +50,7 @@ class Reading:
     loc: bool = False  # locating reading: left out of the position's median
     bo: float | None = None  # free-running line of the position, degrees
     detail: dict | None = None  # the robot's `fit` event for a reading of a run
+    epoch: int = 0  # Robot.sample_epoch when it was made: its s0/s1 count in that numbering
     recorded: bool = False  # written to readings.csv
     t: float = field(default_factory=time.time)
 
@@ -70,6 +72,20 @@ class Robot:
         self.run_file: dict | None = None
         self.save_n = 0
         self.last_save: dict | None = None
+        # A run in progress in the robot's checkpoint (run storage step 3):
+        # Stopped then offers Resume (`run_resume`) and End run (`reset` in
+        # Production mode). None until the robot has said.
+        self.run_in_progress: bool | None = None
+        self.run_in_progress_id: int | None = None  # its number, as `storage`, `run_file` and `save` give it
+        self.resumes: list[dict] = []  # this run's `run_resume` events, with pos_index
+        self._resuming = False  # a resume was accepted: its Start goes on with the run
+        # Robot restarts seen on the link: the robot's time or sample numbers
+        # went back at the first sample after a hello, or a `restart` was sent.
+        self.restarts: list[dict] = []
+        self.sample_epoch = 0  # counts the times the robot's sample numbers started again
+        self.last_us: int | None = None
+        self._restart_sent = False
+        self._boot_n: int | None = None  # hello `boot_n`, the robot's count of its starts
         # Run values the dashboard has set. The robot keeps them in memory
         # only, "so the host sends them again after the robot restarts"
         # (firmware/README.md, Speeds); _restore lists those the robot's
@@ -187,11 +203,13 @@ class Robot:
         `"reset":"software"` (firmware/README.md, `restart`, and on-target
         check 8). Returns None once that `hello` has come, else why not."""
         before = self.hello_n
+        self._restart_sent = True
         try:
             ack, _ = await self.cmd("restart")
         except (asyncio.TimeoutError, ConnectionError):
             ack = None  # lost with the link: the hello decides
         if ack is not None and not ack.get("ok"):
+            self._restart_sent = False
             return ack.get("why") or "refused"
         deadline = time.monotonic() + timeout
         while self.hello_n == before or self.hello is None:
@@ -267,7 +285,23 @@ class Robot:
             raise ValueError("not one JSON object with a \"t\" field")
         if msg["t"] == "cmd" and "id" not in msg:
             msg["id"] = next(self._ids)
+        if msg["t"] == "cmd" and msg.get("op") in ("set", "unset"):
+            # A run value typed here is sent again after a restart too.
+            fut = self._acks[msg["id"]] = asyncio.get_running_loop().create_future()
+            task = asyncio.create_task(self._remember_typed(msg, fut))
+            self._background.add(task)
+            task.add_done_callback(self._background.discard)
         await self.send(msg)
+
+    async def _remember_typed(self, msg: dict, fut: asyncio.Future) -> None:
+        try:
+            ack = await asyncio.wait_for(fut, ACK_TIMEOUT_S)
+        except (asyncio.TimeoutError, ConnectionError):
+            return
+        finally:
+            self._acks.pop(msg["id"], None)
+        if ack.get("ok"):
+            self._remember(msg["op"], msg.get("k"), msg.get("v"))
 
     async def cmd(self, op: str, wait_done: bool = False, done_timeout: float | None = None,
                   **args) -> tuple[dict, dict | None]:
@@ -327,6 +361,7 @@ class Robot:
         if t == "d":
             if self._after_hello:  # the settings come between hello and the samples
                 self._after_hello = False
+                self._check_restart(m)
                 self._send_run_values()
             self._sample(m)
         elif t == "pong":
@@ -343,7 +378,8 @@ class Robot:
                 fut.set_result(m)
             if "fit" in m:
                 self._add_reading(Reading(len(self.readings) + 1, "manual", None, m["s0"], m["s1"],
-                                          robot_fit=m["fit"], robot_cp=m.get("cp"), why=m["why"]))
+                                          robot_fit=m["fit"], robot_cp=m.get("cp"), why=m["why"],
+                                          epoch=self.sample_epoch))
         elif t == "hello":
             self.hello = m
             self.hello_n += 1
@@ -360,17 +396,50 @@ class Robot:
         elif t == "evt":
             self._event(m)
 
+    def _check_restart(self, m: dict) -> None:
+        """The first sample after a hello: did the robot restart? Its time
+        counts from its start, and without FRAM its sample ring starts empty,
+        so the numbers start again (firmware: SampleLog::nextSeq() is 0 for an
+        empty ring). The samples kept here are then of an older numbering.
+        With FRAM (hello `log` "fram") the ring is kept and the numbers go on.
+        A hello with `boot_n` settles it; without one (older firmware) the
+        numbers, the time and the dashboard's own `restart` are the test."""
+        back_s = self.newest_s is not None and m["s"] + RESEND_KEEP < self.newest_s
+        back_t = self.last_us is not None and m["us"] < self.last_us
+        boot, before = (self.hello or {}).get("boot_n"), self._boot_n
+        if boot is not None:
+            self._boot_n = boot
+        if boot is not None and before is not None:
+            restarted = boot != before
+        else:
+            restarted = back_s or back_t or self._restart_sent
+        if not restarted:
+            self._restart_sent = False
+            return
+        self._restart_sent = False
+        renumbered = self.newest_s is not None and (back_s or (self.hello or {}).get("log") != "fram")
+        if renumbered:
+            self.sample_epoch += 1
+            self.samples.clear()
+            self.newest_s = None
+            self.resend_from = None
+        self.last_us = None
+        self.restarts.append({"reset": (self.hello or {}).get("reset"), "host_t": time.time(), "s": m["s"],
+                              "pos_index": len(self.positions), "renumbered": renumbered})
+        self._note("robot_restarted", reset=(self.hello or {}).get("reset"), renumbered=renumbered)
+
     def _sample(self, m: dict) -> None:
         row = (m["s"], m["us"], m["st"], m["a"], m["raw"], m["f"])
         s = row[0]
         if self.recorder:
-            self.recorder.sample(row)
+            self.recorder.sample(row, self.sample_epoch)
         if self.newest_s is not None and s > self.newest_s + 1 and self.resend_from is None:
             # A gap: ask again from the first missing sample (`resend`).
             self.resend_from = self.newest_s + 1
             asyncio.get_running_loop().create_task(self._resend(self.resend_from))
         if self.newest_s is None or s > self.newest_s:
             self.newest_s = s
+            self.last_us = row[1]
             self.samples.append(row)
         else:  # a resent sample, or a repeat
             i = bisect.bisect_left(self.samples, (s,))
@@ -398,10 +467,20 @@ class Robot:
             if self.state not in protocol.FAULT_STATES:
                 self.fault = None
             if self.state == "Starting" and prev != "Starting":
-                # Every Start makes a run file, in either unit mode.
-                self.run_file, self.save_n, self.last_save = None, 0, None
-                if self.mode == "Production":
-                    self._new_run()
+                if self._resuming:
+                    # A resume goes on in the same run and the same file
+                    # (firmware/README.md, "Runs stored on the robot").
+                    self._resuming = False
+                    self._note("run_resumed")
+                elif self.mode == "Manual" and self.run_in_progress:
+                    # A Manual session while a run is in progress makes no
+                    # file and no save: the run's file stays the one shown.
+                    pass
+                else:
+                    # Every other Start makes a run file, in either unit mode.
+                    self.run_file, self.save_n, self.last_save = None, 0, None
+                    if self.mode == "Production":
+                        self._new_run()
             if self.state == "Idle" and prev != "Idle" and not self._after_hello:
                 self._send_run_values()
             self.events.append({**m, "host_t": time.time()})
@@ -420,7 +499,7 @@ class Robot:
             # rose; any other line hands it on without one (_handle).
             self._pending = Reading(len(self.readings) + 1, "run", m["side"], m["s0"], m["s"],
                                     robot_fit=m["fit"], robot_cp=m.get("cp"), i=m.get("i"),
-                                    loc=bool(m.get("loc")), bo=m.get("bo"))
+                                    loc=bool(m.get("loc")), bo=m.get("bo"), epoch=self.sample_epoch)
         elif code == "fit":
             if self._pending is not None and self._pending.s1 == m["s"]:
                 self._pending.detail = m
@@ -453,11 +532,28 @@ class Robot:
         elif code == "storage":
             self.storage = m
             self.storage_n += 1
+            self.run_in_progress = m.get("ck") == "valid" and m.get("ended") is False
+            self.run_in_progress_id = m.get("run") if self.run_in_progress else None
         elif code == "run_file":
             self.run_file = m
+            if m.get("ok") and self.mode == "Production":
+                self.run_in_progress, self.run_in_progress_id = True, m.get("run")
         elif code == "save":
             self.save_n += 1
             self.last_save = m
+            # `end` true: that run's file is finished. A Manual session's own
+            # file ends at its Stop; the run in progress ends only with its
+            # own number (End run, or the run completed).
+            if m.get("ok") and m.get("end") and m.get("run") == self.run_in_progress_id:
+                self.run_in_progress, self.run_in_progress_id = False, None
+        elif code == "run_resume":
+            self.resumes.append({**m, "pos_index": len(self.positions), "host_t": time.time()})
+            if m.get("ok"):
+                self._resuming = True
+                self.run_in_progress, self.run_in_progress_id = True, m.get("run")
+                self._restore.clear()  # the robot put the run's own settings back
+            elif m.get("why") in ("run_ended", "no_checkpoint"):
+                self.run_in_progress, self.run_in_progress_id = False, None
         elif code == "dial_zero":
             self.zero_deg = m.get("a")
 
@@ -469,6 +565,7 @@ class Robot:
         self.trials.clear()
         self.wheel_ids.clear()
         self.deferred.clear()
+        self.resumes.clear()
         self._note("run_start")
 
     def _flush_pending(self) -> None:
@@ -496,11 +593,26 @@ class Robot:
         back in Idle."""
         if not self._restore or self.state != "Idle" or not self.connected:
             return
+        if self.mode == "Production" and self.run_in_progress:
+            # Idle on the way through a resume: the robot puts the run's own
+            # settings back itself (firmware/README.md, `run_resume`).
+            return
         values, self._restore = self._restore, {}
         self._note("run_values_sent_again", keys=sorted(values))
         task = asyncio.create_task(self._send_values(values))
         self._background.add(task)
         task.add_done_callback(self._background.discard)
+
+    def resume_refused(self, why: str | None) -> None:
+        """An `ack` that refused `run_resume`, kept with the run's resume
+        events so the screen shows the newest outcome."""
+        self.resumes.append({"ok": False, "why": why, "ack": True, "pos_index": len(self.positions),
+                             "host_t": time.time()})
+
+    async def wait_background(self) -> None:
+        """Waits for the commands sent in the background (the run values)."""
+        if self._background:
+            await asyncio.gather(*list(self._background), return_exceptions=True)
 
     async def _send_values(self, values: dict[str, int]) -> None:
         for k, v in values.items():
@@ -525,7 +637,9 @@ class Robot:
         s = self.settings.get(key)
         return None if s is None else s.get("v")
 
-    def samples_between(self, s0: int, s1: int) -> list[tuple]:
+    def samples_between(self, s0: int, s1: int, epoch: int | None = None) -> list[tuple]:
+        if epoch is not None and epoch != self.sample_epoch:
+            return []  # numbered before the robot's sample numbers started again
         lo = bisect.bisect_left(self.samples, (s0,))
         hi = bisect.bisect_right(self.samples, (s1, float("inf")))
         return self.samples[lo:hi]

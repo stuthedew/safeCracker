@@ -63,7 +63,7 @@ def reading_options(robot: Robot, r: Reading | None) -> dict:
         return {"title": {"text": "No reading chosen", "left": "center", "top": "middle",
                           "textStyle": {"fontSize": 14, "fontWeight": "normal"}},
                 "xAxis": {"show": False}, "yAxis": {"show": False}, "series": []}
-    rows = robot.samples_between(r.s0, r.s1)
+    rows = robot.samples_between(r.s0, r.s1, r.epoch)
     if not rows:
         return {"title": {"text": "The samples of this reading are no longer kept in memory; "
                                   "they are in samples.csv", "left": "center", "top": "middle",
@@ -239,6 +239,12 @@ def contact_options(robot: Robot, palette: list[str]) -> dict:
         marks.append({"xAxis": lp["n"], "lineStyle": {"type": "solid" if gate else "dashed"},
                       "label": {"formatter": f"{'Gate' if gate else 'Low point'} {lp['n']}",
                                 "position": "end" if gate else "insideStartTop"}})
+    # Where the run went on after a resume: the first position read after it.
+    for e in robot.resumes:
+        i = e["pos_index"]
+        if e.get("ok") and p_from <= i < len(robot.positions):
+            marks.append({"xAxis": robot.positions[i]["pos"], "lineStyle": {"type": "dotted"},
+                          "label": {"formatter": "Resumed", "position": "insideStartBottom"}})
     high = [lp["high"] for lp in low_points if lp.get("ph") == 4 and lp.get("high") is not None]
     width_series = next((x for x in series if x.get("xAxisIndex") == 1), None)
     if width_series is not None:

@@ -2,7 +2,8 @@
 // mode, an automatic run on the simulated wheel pack, labels, registers.
 //   node dashboard/tests/e2e_browser.js [shots folder] [color scheme] [device scale]
 // Needs Node's playwright package and a built simulator. Starts the dashboard itself.
-// SIM_ARGS adds simulator options, for example SIM_ARGS="--angle-src 1".
+// SIM_ARGS adds simulator options, for example SIM_ARGS="--angle-src 1". --noise 0.09 keeps the
+// Start noise check from failing by chance (firmware/README.md, `--noise`).
 const { chromium } = require('playwright');
 const { spawn } = require('child_process');
 const fs = require('fs'), os = require('os'), path = require('path');
@@ -12,16 +13,18 @@ const DPR = Number(process.argv[4] || 1);
 const PORT = 8000 + Math.floor(Math.random() * 900);
 const URL = `http://127.0.0.1:${PORT}/`;
 const out = (n) => path.join(SHOTS, `${n}.png`);
+let failPage = null;  // for a screenshot when a step fails
 (async () => {
   fs.mkdirSync(SHOTS, {recursive: true});
   const runs = fs.mkdtempSync(path.join(os.tmpdir(), 'sc-runs-'));
-  const app = spawn('python3', ['-m', 'safecracker_dashboard', '--sim', '--sim-speed', '20', `--sim-args=--wheel-pack ${process.env.SIM_ARGS || ''}`.trim(),
+  const app = spawn('python3', ['-m', 'safecracker_dashboard', '--sim', '--sim-speed', '20', `--sim-args=--wheel-pack --noise 0.09 ${process.env.SIM_ARGS || ''}`.trim(),
     '--runs', runs, '--no-browser', '--ui-port', String(PORT)], {cwd: path.join(__dirname, '..'), stdio: 'ignore'});
   process.on('exit', () => app.kill());
   for (let i = 0; i < 100; i++) { try { await fetch(URL); break; } catch (e) { await new Promise(r => setTimeout(r, 200)); } }
   const b = await chromium.launch();
   const ctx = await b.newContext({viewport: {width: 1440, height: 1000}, deviceScaleFactor: DPR, colorScheme: SCHEME});
   const p = await ctx.newPage();
+  failPage = p;
   const errs = [];
   p.on('console', m => { if (m.type() === 'error') errs.push(m.text().slice(0, 200)); });
   p.on('pageerror', e => errs.push('pageerror ' + e.message.slice(0, 200)));
@@ -36,21 +39,71 @@ const out = (n) => path.join(SHOTS, `${n}.png`);
   const waitTag = async (on, ms = 20000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await stallTag() === on) return; await p.waitForTimeout(100); } throw new Error('stall tag not ' + (on ? 'shown' : 'hidden')); };
   // The angle source through the restart banner, then back through Settings (firmware PR #107)
   const restartSteps = async () => {
-    await btn('Reset').click(); await waitState('Ready');
+    if (await state() !== 'Ready') { await btn('Reset').click(); await waitState('Ready'); }
     await tab('Console').click();
     await typeIn('Line', '{"t":"cmd","op":"set","k":"angle_src","v":1}'); await p.locator('ix-input.f-line input').press('Enter');
     await p.waitForTimeout(800);
-    await p.screenshot({path: out('09-restart-banner')});
+    await p.screenshot({path: out('13-restart-banner')});
     await btn('Restart now').click(); await waitTag(true); await waitState('Ready');
     await tab('Settings').click(); await p.waitForTimeout(500);
-    await p.screenshot({path: out('10-angle-steps'), fullPage: true});
+    await p.screenshot({path: out('14-angle-steps'), fullPage: true});
     await p.locator('ix-select.f-source').click(); await p.waitForTimeout(300);
     await p.locator('ix-select-item:visible', {hasText: 'Angle sensor'}).first().click(); await p.waitForTimeout(300);
     await btn('Use it and restart the robot').click(); await waitTag(false); await waitState('Ready');
     const grad = await p.locator('tr[data-k="grad"]:visible').first().textContent();
     console.log('grad after two restarts:', grad.trim());
     if (!/100/.test(grad)) throw new Error('run value grad not sent again after the restart');
-    await p.screenshot({path: out('11-angle-sensor'), fullPage: true});
+    await p.screenshot({path: out('14b-angle-sensor'), fullPage: true});
+  };
+  // Resume and End run (firmware PR #123): Stopped with a run in progress
+  const panel = (text) => p.locator('.sc-panel', {hasText: text}).first();
+  const endRun = async (shot) => {
+    await btn('End run…').click(); await p.waitForTimeout(600);
+    const dialog = p.locator('.q-dialog');
+    if (!(await dialog.isVisible())) throw new Error('no confirmation before End run');
+    if (shot) await p.screenshot({path: out(shot)});
+    await dialog.locator('ix-button', {hasText: 'Keep run'}).click(); await p.waitForTimeout(600);
+    if (await dialog.isVisible()) throw new Error('Keep run did not close the confirmation');
+    await btn('Reset').click(); await p.waitForTimeout(600);  // in Production mode Reset is End run: it asks too
+    await dialog.locator('ix-button', {hasText: 'End run'}).click();
+    await waitState('Ready', 15000);
+  };
+  const resumeSteps = async () => {
+    await panel('the run is in progress on the robot').waitFor({timeout: 10000});
+    await p.screenshot({path: out('09-stopped-run')});
+    await btn('Resume').click(); await waitState('Running', 20000);
+    await p.waitForTimeout(3000);
+    await p.keyboard.press('Escape'); await waitState('Stopped', 10000);
+    // A restart leaves the robot in Stopped with the run in progress.
+    await tab('Console').click();
+    await typeIn('Line', '{"t":"cmd","op":"restart"}'); await p.locator('ix-input.f-line input').press('Enter');
+    await p.waitForTimeout(3000); await waitState('Stopped', 20000);
+    await tab('Run').click();
+    await panel('the run is in progress on the robot').waitFor({timeout: 10000});
+    await btn('Resume').click();
+    await p.locator('text=after a robot restart').first().waitFor({timeout: 30000});
+    await waitState('Running', 15000);
+    await p.waitForTimeout(1500);
+    await p.screenshot({path: out('10-resumed'), fullPage: true});
+    // The dial position set in a Manual session, which leaves the run in progress.
+    await p.keyboard.press('Escape'); await waitState('Stopped', 10000);
+    await p.locator('ix-select.f-mode').click(); await p.waitForTimeout(300);
+    await p.locator('ix-select-item:visible', {hasText: 'Manual'}).first().click(); await p.waitForTimeout(600);
+    await panel('this Manual session leaves it so').waitFor({timeout: 10000});
+    await btn('Reset').click(); await waitState('Ready');
+    await btn('Start').click(); await waitState('Running');
+    await tab('Manual').click(); await p.waitForTimeout(300);
+    await btn('Set zero').click(); await p.waitForTimeout(500);
+    await p.screenshot({path: out('11-manual-in-run')});
+    await btn('Resume the run').click();
+    const resumed = () => p.locator('.sc-kv > div', {hasText: /^Resumed$/}).count();
+    const t0 = Date.now(); while (await resumed() < 3 && Date.now() - t0 < 30000) await p.waitForTimeout(200);
+    if (await resumed() < 3) throw new Error('the resume after the Manual session is not in the run facts');
+    await waitState('Running', 15000);
+    const facts = (await panel('Run folder').textContent()).replace(/\s+/g, ' ');
+    console.log('resumed:', facts.match(/Resumed.*?(?=Stored on the robot|Load cell|$)/)?.[0]);
+    await p.keyboard.press('Escape'); await waitState('Stopped', 10000);
+    await endRun('12-end-run');
   };
   // Format run storage asks first (firmware PR #116)
   const formatSteps = async () => {
@@ -58,7 +111,7 @@ const out = (n) => path.join(SHOTS, `${n}.png`);
     await btn('Format run storage').click(); await p.waitForTimeout(600);
     const dialog = p.locator('.q-dialog');
     if (!(await dialog.isVisible())) throw new Error('no confirmation before Format');
-    await p.screenshot({path: out('12-format-confirm')});
+    await p.screenshot({path: out('15-format-confirm')});
     await dialog.locator('ix-button', {hasText: 'Cancel'}).click(); await p.waitForTimeout(600);
     if (await dialog.isVisible()) throw new Error('Cancel did not close the confirmation');
     await btn('Format run storage').click(); await p.waitForTimeout(600);
@@ -66,7 +119,7 @@ const out = (n) => path.join(SHOTS, `${n}.png`);
     await p.locator('text=Run storage formatted').first().waitFor({timeout: 10000});
     const now = await p.locator('.sc-sub', {hasText: 'formatted at this start'}).first().textContent();
     console.log('storage:', now.trim());
-    await p.screenshot({path: out('13-format-done'), fullPage: true});
+    await p.screenshot({path: out('16-format-done'), fullPage: true});
   };
   console.log('state', await state());
   await waitState('Ready');
@@ -120,11 +173,15 @@ const out = (n) => path.join(SHOTS, `${n}.png`);
   await btn('Reset').click(); await waitState('Ready');
   await btn('Start').click(); await p.waitForTimeout(2000);
   await p.keyboard.press('Escape'); await waitState('Stopped', 10000);
-  if (!process.env.E2E_NO_RESTART) await restartSteps();
+  if (process.env.E2E_NO_RESTART) await endRun(); else { await resumeSteps(); await restartSteps(); }
   await formatSteps();
   console.log('errors', JSON.stringify(errs));
   if (errs.length) throw new Error('page errors');
   await b.close();
   console.log('PASS, screenshots in', SHOTS);
   process.exit(0);
-})().catch(e => { console.error('FAIL', e.message); process.exit(1); });
+})().catch(async e => {
+  console.error('FAIL', e.message);
+  if (failPage) await failPage.screenshot({path: out('fail'), fullPage: true}).catch(() => {});
+  process.exit(1);
+});

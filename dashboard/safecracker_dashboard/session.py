@@ -61,7 +61,7 @@ class Session:
         # confirmation travel after it is held against the rising line, not
         # fitted (firmware/README.md, `fit` event, rd_confirm_mdeg).
         end = (r.detail or {}).get("trig", r.s1)
-        rows = self.robot.samples_between(r.s0, end)
+        rows = self.robot.samples_between(r.s0, end, r.epoch)
         r.laptop = await asyncio.to_thread(analysis.fit_reading, rows, self.robot.number)
         self._maybe_record(r)
         for fn in list(self.on_fit):

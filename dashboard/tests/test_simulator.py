@@ -14,6 +14,10 @@ PLAIN = [("grad", 100), ("n_read", 3), ("cr_mid_mnum", 15000), ("cr_span_mnum", 
          ("feed_mnps", 1000)]  # the plain lock of firmware/host/tests/sil_test.py
 WHEEL_PACK = [("grad", 100), ("n_read", 1), ("cr_mid_mnum", 9000), ("cr_span_mnum", 6000),
               ("rd_stop_unm", 2000), ("feed_mnps", 1000)]  # mapping_run_test.cpp: contact region 5.5 to 12.5
+# The wheel pack's default noise, 0.11 mN·m, equals lc_noise_lim's default, so
+# about 1 Start in 66 met the fault lc_noise; at 0.09 it is about 1 in 9
+# million (firmware/README.md, `--noise`, firmware PR #123).
+WHEEL_PACK_ARGS = ["--wheel-pack", "--noise", "0.09"]
 
 
 async def until(cond, seconds: float, what: str) -> None:
@@ -155,7 +159,7 @@ def test_a_whole_run_on_the_wheel_pack(simulator, tmp_path):
     """Phases 2 to 8 to Complete (wheel_id_run_test.cpp): the gate of wheel 3
     at 53, then wheel 2's at 80 with wheel 3 parked, then the open lock."""
     async def main():
-        s, r = await start_session(simulator, tmp_path, speed=50, args=["--wheel-pack"], profile=WHEEL_PACK)
+        s, r = await start_session(simulator, tmp_path, speed=50, args=WHEEL_PACK_ARGS, profile=WHEEL_PACK)
         await manual_execute(r)
         await ok(r, "stop")
         await to_state(r, "Stopped")
@@ -212,7 +216,7 @@ def test_wheel_count_hold_goes_on_with_the_measured_count(simulator, tmp_path):
     run holds with why wheel_count; unhold with wheels = meas goes on (PR #92)."""
     async def main():
         profile = WHEEL_PACK + [("count_wheels", 0), ("wheels", 4)]
-        s, r = await start_session(simulator, tmp_path, speed=50, args=["--wheel-pack"], profile=profile)
+        s, r = await start_session(simulator, tmp_path, speed=50, args=WHEEL_PACK_ARGS, profile=profile)
         await manual_execute(r)
         await ok(r, "stop")
         await to_state(r, "Stopped")
@@ -310,5 +314,63 @@ def test_start_carries_the_laptop_time(simulator, tmp_path):
             await until(lambda: r.last_save is not None, 5, "the save of Stopping")
             assert r.last_save["ok"] and r.last_save["run"] == r.run_file["run"], r.last_save
         await s.close()
+
+    asyncio.run(main())
+
+
+def test_resume_and_end_run(simulator, tmp_path):
+    """Firmware PR #123: Stopped with a run in progress offers Resume
+    (`run_resume`), which goes on in the same run, and End run (`reset` in
+    Production mode). After a restart the robot stays in Stopped with the run
+    in progress, and a resume uses the checkpoint's dial position."""
+    async def main():
+        s, r = await start_session(simulator, tmp_path, speed=50, args=WHEEL_PACK_ARGS, profile=WHEEL_PACK)
+        await manual_execute(r)
+        await ok(r, "stop")
+        await to_state(r, "Stopped")
+        await ok(r, "mode", mode="production")
+        await ok(r, "reset")
+        await to_state(r, "Idle")
+        await ok(r, "set", k="resume_tol_mdeg", v=2000)  # robot setting: the dial check after a restart
+        await ok(r, "start", time=protocol.host_time())
+        await until(lambda: len(r.positions) >= 2, 60, "two positions")
+        await ok(r, "stop")
+        await to_state(r, "Stopped")
+        ack, _ = await r.cmd("run_resume")
+        if ack.get("why") == "bad_command":
+            await s.close()
+            return None  # firmware without run storage step 3
+        assert ack["ok"], ack
+        assert r.run_in_progress is True
+        await until(lambda: r.resumes and r.resumes[-1].get("ok") is not None, 10, "the run_resume event")
+        first = r.resumes[-1]
+        assert first["ok"] and first["zero_set"] is True, first
+        kept = len(r.positions)
+        await to_state(r, "Execute", 15)
+        assert len(r.positions) >= kept >= 2  # the run went on; its positions stayed
+        await until(lambda: len(r.positions) > kept, 60, "a position after the resume")
+        # A restart with the run in progress: Stopped, not Idle.
+        await ok(r, "stop")
+        await to_state(r, "Stopped")
+        assert await r.restart() is None
+        await until(lambda: r.storage is not None, 5, "the storage event")
+        assert r.storage["ended"] is False and r.run_in_progress is True and r.state == "Stopped"
+        assert r.restarts, "the restart was not seen"
+        n = len(r.resumes)
+        await ok(r, "run_resume")
+        await until(lambda: len(r.resumes) > n, 10, "the run_resume event")
+        second = r.resumes[-1]
+        assert second["ok"] and second["zero_set"] is False and second["moved_mdeg"] <= 2000, second
+        await to_state(r, "Execute", 15)
+        # End run.
+        await ok(r, "stop")
+        await to_state(r, "Stopped")
+        await ok(r, "reset")
+        await until(lambda: r.run_in_progress is False, 10, "the save with end true")
+        await to_state(r, "Idle")
+        assert r.last_save["end"] is True
+        assert r.restarts[-1]["renumbered"]  # the simulator's numbers go back to the last save
+        await s.close()
+        return r
 
     asyncio.run(main())
