@@ -8,12 +8,13 @@ This note belongs to the Dialing procedure work package (`firmware/README.md`, "
 
 - `firmware/libraries/SafecrackerCore/src/safecracker/moves.h` and `.cpp`: `DialSequence` works out the turns that dial a number onto a wheel (Reset, Go to number, the turn into the contact region, the plan of a Final turn, and which Mapping positions a reading would disturb). `FinalTurn` says when a Final turn has met the hard stop.
 - `procedure.h` and `.cpp`: the sequencer. It holds the run's list of trial combinations, dials each with the moves above, and asks the state machine for a watched travel (`ProcStep::Kind::Watch`) for the Final turn.
+- `procedure_block.cpp`: the procedure's part of the checkpoint (`Procedure::save`, `accepts`, `restore`).
 - `reading.h` and `.cpp`: one reading, with its confirmation travel and the shape that the false-contact checks use.
 - `wheel_count.h` and `.cpp`: `WheelCount` takes the samples of the six turns and gives the count, the mean torque of each turn and where each wheel was picked up.
 - `low_point.h` and `.cpp`: the low point of a graph of contact region widths, for Mapping and Narrowing.
 - `wheel_id.h` and `.cpp`: which wheel a gate number belongs to, from the widths of the test combinations.
 - `firmware/host/tests/moves_test.cpp`: the sequence checked against the lock makers' instructions and dialed on the simulated wheel pack (`host/sim/lock_model.h`).
-- `firmware/host/tests/procedure_test.cpp`: the sequencer with scripted readings (suite `Procedure`), and carried out step by step on the wheel-pack model with no motor and no clock (suite `WheelPack`).
+- `firmware/host/tests/procedure_test.cpp`: the sequencer with scripted readings (suite `Procedure`), and carried out step by step on the wheel-pack model with no motor and no clock (suite `WheelPack`), and the checkpoint's block (suite `Block`).
 - `firmware/host/tests/trial_test.cpp`: trial combinations on the whole simulated robot, with the wheel-pack model as the lock.
 - `firmware/host/tests/wheel_count_test.cpp`: the count from scripted turns. `count_run_test.cpp`: the wheel count on the whole simulated robot.
 - `firmware/host/tests/reading_test.cpp`: one reading from scripted samples. `false_contact_test.cpp`: the false-contact checks on simulated real contacts, drag bumps and bad samples.
@@ -490,7 +491,57 @@ These were decided on 28 Nov and are not reopened here ([short back-off review](
 
 ## What a checkpoint must hold
 
-The Run storage package saves and restores one fixed-size block that this package defines. It holds: phase, position index and wheel under test; the contact region; the wheel count and whether it was measured; each found number with its wheel; the 40 Mapping widths with their high level and scatter, the low point, the 11 Narrowing widths, the Narrowing's narrowest width, the two test numbers and the test widths of the gate being identified; the deferred positions (one bit for each position of the phase, whether the phase is reading them again, and the count of positions that failed in a row: 10 bytes); the learned opening stop position. With the widths saved, a resume goes on from the next position and does not read the phase again from its first. About 545 bytes for any dial. The run's list of trial combinations goes in the block too, because the checkpoint's settings slots hold one value per named setting and the list is not one (agreed with the Run storage thread, 28 Nov): 16 × 4 numbers, 16 lengths and a count, about 273 bytes. Together about 818 bytes by this count. The Run storage thread counts about 1,040 bytes for the same list with every width saved, and raised the block to 1,536 bytes for it (PR #89; `kProcedureBlockMax`, `checkpoint.h`).
+**Written** (`procedure_block.cpp`: `Procedure::save`, `accepts`, `restore`). It has not run on a board, and the state machine does not call it yet.
+
+The Run storage package saves one block that this package defines (`ProcedureBlock`, `checkpoint.h`). The block is 626 bytes for any dial, of the 1,536 the checkpoint allows (`kProcedureBlockMax`), and its layout version is 1 (`kProcedureBlockVersion`).
+
+**What a resume does.**
+
+- "A run resumes at the first unfinished position" (firmware architecture, "Checkpoints and resume"). The block holds what finished positions and trial combinations gave. A position or a trial combination that was not finished is dialed again from its first move, and its readings so far are not stored. A wheel count that was not finished starts again with its park.
+- The widths already read are stored, so a Mapping or a Narrowing goes on from the next position and not from its first.
+- A hold the procedure was asking for is asked for again: Held "waits for Unhold" (firmware architecture, state table), and a power cut is not an Unhold. After a restore `step()` gives the same hold with the same cause. The `wheel_count` hold still offers both counts and sends the `wheel_count` event with the turns it measured.
+- The positions Defer has left out are stored: "Deferred positions must survive a power cut: the checkpoint keeps their list, so a resume still redoes them" (dashboard design document, "When a reading fails").
+- The run's list of trial combinations is stored, because the checkpoint's settings slots hold one value per named setting and the list is not one (agreed with the Run storage thread, 28 Nov).
+- Not stored, and started as after a hold: the contact points the next locating readings start before, and the earlier slope of the slope check. The first position after a resume locates from the middle of the contact region, and its first accepted reading gives the slope again.
+- Not stored: an opening stop position. An opening ends the run, so a run in hand has none.
+
+**The three calls.**
+
+- `save(block)`: whenever the motor is still.
+- `accepts(block)`: the resume check "The procedure accepts its block" (run storage note, check 10). It changes nothing and does not read the settings, because the run's settings go back after it (check 11). `Procedure` is the `ProcedureCheck` that `planResume` takes.
+- `restore(block)`: after the run's settings are back. False, with nothing changed, when `accepts` refuses the block or one of its dial numbers is not on the dial of the settings. `step()` then gives the first move of the unfinished position or trial combination, or the hold.
+
+**Checks.** The block is stored data, so it is "checked and never asserted" (run storage note). `accepts` refuses a block when: the version or length is another one; the phase, wheel count, a flag or the hold is not a value the firmware writes; a dial number or a width is below 0 or at or above 1,000 numbers (the top of the `grad` setting); the place in the phase lies past its end; a deferred position lies past the end of the phase or, outside a redo, at or after the position that is due; the tests of Wheel identification are not one for each unknown wheel in order; fewer than two wheels are unknown in phases 4 to 6, or not exactly one in phase 8; a hold stands in a phase where the procedure never asks for it; the contact points are missing after phase 2.
+
+**Layout**, version 1. All numbers little-endian; dial numbers and widths are 4-byte signed, in thousandths of a number.
+
+| Bytes | Holds |
+| --- | --- |
+| 0 | Phase: 0 Trial combinations, 1 Contact region, 2 Wheel count, 3 Mapping, 4 Narrowing, 5 Wheel identification, 6 Last number, 7 done |
+| 1 | The wheel count the run goes on with |
+| 2 | Flags: 1 opened, 2 contact points known, 4 gate number known, 8 the phase is reading its deferred positions again |
+| 3 | Hold being asked for: 0 none, 1 `reading_rejected`, 2 `no_low_point`, 3 `wheel_unclear`, 4 `wheel_count` |
+| 4 | Which trial combination of the phase is due |
+| 5 | Which position of the phase is due |
+| 6 | Positions that failed in a row (Defer) |
+| 7 | Tests in this Wheel identification |
+| 8 to 15 | Deferred positions, one bit each, the phase's first position in bit 0 |
+| 16 to 23 | The left and the right contact point of phase 2 |
+| 24 to 43 | For each of 4 wheels: one byte, its number is known; then the 4 numbers |
+| 44 to 67 | The Mapping's high level, its scatter, its low point, the middle number of the Narrowing, the gate number, the Narrowing's narrowest width |
+| 68 to 227 | The 40 Mapping widths |
+| 228 to 271 | The 11 Narrowing widths |
+| 272 to 303 | Wheel identification: the wheels under test in order (4 bytes), whether each wheel is tested (4 bytes), each wheel's test width (4 numbers), the test number and the other test number |
+| 304 to 352 | The last wheel count: the measured count (0 for none), whether each pickup was found (4 bytes), the parked number, the mean torque of the six turns in µN·m, the 4 pickup numbers |
+| 353 to 625 | The list of trial combinations: the count, 16 lengths, 16 × 4 numbers |
+
+**Tests** (`procedure_test.cpp`, suite `Block`).
+
+- A simulated run on the wheel-pack model, with a wrong trial combination first, is saved at 21 of its 125 save points, from the first trial to the search of the last number. A second procedure restored from each block, on a copy of the lock as it stood, sends the same lines to the open lock as the run that was not interrupted.
+- With scripted readings: an unfinished position is dialed again and the positions read before it count in the low point; an unfinished trial combination starts from its Reset; the list of trial combinations comes back; the `reading_rejected` and `wheel_count` holds are asked for again; deferred positions are read again, also when the cut comes during the redo; a block for another dial is accepted and then refused by `restore`.
+- 9,000 damaged blocks, one to three bytes changed in blocks from six places of a run: each is refused, or restored and run on for 400 steps with no failed assertion.
+
+**What it leaves to the state machine** (Integration thread): calling `save` at each save point and `restore` after `planResume` (run storage note, "What the state machine must call", items 3 and 5).
 
 ## On-target checks
 
@@ -512,7 +563,7 @@ None of these can be done before a board and a lock exist.
 
 ## Pull requests
 
-One step each: the four moves (merged, PR #62); phases 1 and 8 (merged, PR #74); phase 3 (merged, PR #87); phases 4 and 5 (merged, PR #90); the wheel count named on Unhold (merged, PR #92); the decided items, one step each: the short back-off (merged, PR #94), the false-contact checks with the fit details (merged, PR #99), Defer (merged, PR #109), Defer in phase 6 (merged, PR #113); phases 6 and 7 (merged, PR #101, from a thread of its own); the Final-turn stop rule (this step, from the same thread).
+One step each: the four moves (merged, PR #62); phases 1 and 8 (merged, PR #74); phase 3 (merged, PR #87); phases 4 and 5 (merged, PR #90); the wheel count named on Unhold (merged, PR #92); the decided items, one step each: the short back-off (merged, PR #94), the false-contact checks with the fit details (merged, PR #99), Defer (merged, PR #109), Defer in phase 6 (merged, PR #113); phases 6 and 7 (merged, PR #101, from a thread of its own); the Final-turn stop rule (merged, PR #112, from the same thread); the procedure's block of the checkpoint (this step, PR #118).
 
 What Defer changed outside the package's own files (the same PR takes the reversal zone of the short back-off from the state machine, asked for by the firmware thread: `DialUnits::reversalMdeg`, and `Machine::reversalMdeg` is its override):
 

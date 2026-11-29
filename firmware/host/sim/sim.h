@@ -130,7 +130,8 @@ class CaptureLink : public safecracker::HostLink {
   void writeLine(const char* line, size_t len) override {
     lines.emplace_back(line, len);
     const bool sample = len > 8 && strncmp(line, "{\"t\":\"d\"", 8) == 0;
-    if (FILE* wire = (sample && !wireSamples) ? nullptr : unitWireLog()) {
+    const bool skip = !wireLines || (sample && !wireSamples);
+    if (FILE* wire = skip ? nullptr : unitWireLog()) {
       (void)fprintf(wire, "< %.*s\n", static_cast<int>(len), line);
     }
     if (roomBytes != SIZE_MAX) {
@@ -145,6 +146,10 @@ class CaptureLink : public safecracker::HostLink {
   // each, and a run through the Mapping sends 70,000 samples. Every other
   // line is still logged.
   bool wireSamples = true;
+  // A test that feeds the firmware damaged stored data sets this to false
+  // to keep every line out of the wire log: what the firmware then sends
+  // need not fit the schema, and there are many lines.
+  bool wireLines = true;
   // A test sets this to stand in for the robot's queue of lines: each line
   // takes its cost from it, and the test gives room back as the sending
   // task would.

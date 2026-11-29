@@ -27,6 +27,7 @@
 //  - phase 8, Last number: once every number but one is known, trial
 //    combinations with the last one at 40 places round the dial.
 #pragma once
+#include <stddef.h>
 #include <stdint.h>
 
 #include "safecracker/hal.h"
@@ -34,6 +35,7 @@
 #include "safecracker/moves.h"
 #include "safecracker/protocol.h"
 #include "safecracker/reading.h"
+#include "safecracker/run_store.h"
 #include "safecracker/settings.h"
 #include "safecracker/wheel_count.h"
 
@@ -176,10 +178,45 @@ struct ReadingOutcome {
                                // not known
 };
 
-class Procedure {
+// The procedure's part of the checkpoint (checkpoint.h, ProcedureBlock):
+// its layout version and its length. docs/firmware/dialing-procedure.md,
+// "What a checkpoint must hold", has the layout.
+constexpr uint16_t kProcedureBlockVersion = 1;
+constexpr size_t kProcedureBlockBytes = 626;
+static_assert(kProcedureBlockBytes <= kProcedureBlockMax,
+              "the checkpoint has room for the procedure's block");
+// The hold the procedure was asking for, as the block stores it.
+constexpr uint8_t kProcedureHoldNone = 0;
+constexpr uint8_t kProcedureHoldReadingRejected = 1;
+constexpr uint8_t kProcedureHoldNoLowPoint = 2;
+constexpr uint8_t kProcedureHoldWheelUnclear = 3;
+constexpr uint8_t kProcedureHoldWheelCount = 4;
+
+struct ProcedureSaved;
+
+class Procedure : public ProcedureCheck {
  public:
   Procedure(const Settings& settings, Reporter& out, const DialUnits& units,
             const TorqueLevels& torque);
+
+  // The checkpoint. save() can be called whenever the motor is still. A
+  // position or a trial combination that was not finished is not stored:
+  // "a run resumes at the first unfinished position" (design, "Checkpoints
+  // and resume").
+  //  - save() fills `b` with the run's progress: the phase and the place
+  //    in it, everything the phases have found, the positions Defer has
+  //    left out, the hold being asked for, and the run's list of trial
+  //    combinations.
+  //  - accepts() says whether restore() can take `b`. It changes nothing
+  //    and does not depend on the settings (run_store.h, planResume).
+  //  - restore() puts the procedure where save() left it, with the run's
+  //    settings already back in force. step() then gives the first move of
+  //    the unfinished position or trial combination, or the hold that was
+  //    being asked for. False, with nothing changed: accepts() refuses the
+  //    block, or one of its dial numbers is not on the dial of the settings.
+  void save(ProcedureBlock& b) const;
+  bool accepts(const ProcedureBlock& b) const override;
+  bool restore(const ProcedureBlock& b);
 
   // The run's list of trial combinations (phase 1), in thousandths of a
   // number. The list stays until it is cleared, as the run settings do.
@@ -245,19 +282,26 @@ class Procedure {
   }
 
  private:
+  // The checkpoint stores the phase by these values (procedure_block.cpp):
+  // a change to them is a new kProcedureBlockVersion.
   enum class Phase : uint8_t {
-    Trials,
-    ContactRegion,
-    WheelCount,
-    Mapping,
-    Narrowing,
-    WheelId,
-    LastNumber,
-    Done
+    Trials = 0,
+    ContactRegion = 1,
+    WheelCount = 2,
+    Mapping = 3,
+    Narrowing = 4,
+    WheelId = 5,
+    LastNumber = 6,
+    Done = 7
   };
 
   DialSequence sequence() const;
   int32_t middle(const DialSequence& seq) const;
+  void capture(ProcedureSaved& v) const;
+  void apply(const ProcedureSaved& v);
+  bool fitsDial(const ProcedureSaved& v) const;
+  uint8_t holdCode() const;
+  void setHold(uint8_t code);
   void enter(Phase p);
   void beginTrial();
   void beginWatch();
