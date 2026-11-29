@@ -10,6 +10,13 @@ namespace safecracker {
 namespace {
 
 constexpr int32_t kMax = INT32_MAX;
+// The most a sensor latency setting takes: just under 1 s. The slowest
+// settling time either chip has is 400 ms, the HX711's at 10 samples a
+// second ("Output settling time", RATE = 0, datasheet Table 2); the
+// AS5600's slowest filter settles in 2.2 ms (datasheet, T_SETTL1). The
+// `hello` line carries both figures and must fit a line of 256 characters:
+// with six digits each it does (Reporter::hello, protocol_test.cpp).
+constexpr int32_t kMaxLatencyUs = 999999;
 constexpr Layer R = Layer::Robot;
 constexpr Layer N = Layer::Run;
 
@@ -44,8 +51,8 @@ const SettingDef kDefs[kKeyCount] = {
     // The noise per sample that the reading calculation assumes (design
     // document, "Load cell health checks").
     {"lc_noise_lim", "uN.m", R, true, 110, 1, kMax},
-    {"lc_latency_us", "us", R, true, 0, 0, kMax},
-    {"enc_latency_us", "us", R, true, 2200, 0, kMax},
+    {"lc_latency_us", "us", R, true, 0, 0, kMaxLatencyUs},
+    {"enc_latency_us", "us", R, true, 2200, 0, kMaxLatencyUs},
     {"enc_filter", "", R, true, -1, -1, 31},
     // Read when the robot starts; a change waits for the next restart.
     {"angle_src", "", R, true, 0, 0, 1},

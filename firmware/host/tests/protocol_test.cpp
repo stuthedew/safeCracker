@@ -156,8 +156,8 @@ TEST(Reporter, HelloLeavesTheStartCountOutWhereItWouldNotFit) {
   sim::CaptureLink link;
   safecracker::Reporter r(link);
   // The longest hello of a robot built from this repository: the version
-  // text of an uncommitted build, both sensor latencies just under 1 s, and the
-  // largest count the settings store holds.
+  // text of an uncommitted build, both sensor latencies at the most their
+  // settings take, and the largest count the settings store holds.
   safecracker::HelloInfo h{"abcdef1-dirty", false, "AS5600",   4096,
                            999999,          false, "HX711",    999999,
                            "fram",          false, "power_on", 2147483647u};
