@@ -144,3 +144,18 @@ def test_the_newest_storage_line_is_kept():
     r._handle({"t": "evt", "code": "storage", "s": 1, "fs": False, "fs_state": "damaged", "ck": "none",
                "ck_other_bad": False})
     assert r.storage["fs_state"] == "damaged" and r.storage_n == 1
+
+
+def test_the_run_file_and_its_saves_last_until_the_next_start():
+    r = Robot(lambda: None)
+    state = {"t": "evt", "code": "state", "name": "Starting", "sv": 3, "mode": "Manual", "s": 1}
+    r._handle(state)
+    r._handle({"t": "evt", "code": "run_file", "s": 2, "ok": True, "run": 13, "deleted": 0, "ms": 41})
+    r._handle({"t": "evt", "code": "save", "s": 3, "run": 13, "ok": True, "end": False, "ms": 38})
+    r._handle({"t": "evt", "code": "save", "s": 4, "run": 13, "ok": False, "why": "flash_full", "end": False,
+               "ms": 12})
+    assert r.run_file["run"] == 13 and r.save_n == 2 and r.last_save["why"] == "flash_full"
+    r._handle({**state, "name": "Stopped", "sv": 2})
+    assert r.run_file["run"] == 13  # kept after the run
+    r._handle({**state, "s": 9})
+    assert r.run_file is None and r.save_n == 0 and r.last_save is None

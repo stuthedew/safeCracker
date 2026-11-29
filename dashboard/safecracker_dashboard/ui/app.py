@@ -498,7 +498,8 @@ class Dashboard:
     def _storage_tick(self) -> None:
         r = self.r
         st = r.storage
-        key = (r.connected, r.state, r.storage_n, bool(st))
+        off = r.setting("run_store") == 0
+        key = (r.connected, r.state, r.storage_n, bool(st), off)
         if not self.changed("storage", key):
             return
         if not st:
@@ -509,8 +510,10 @@ class Dashboard:
             if st.get("ck") == "valid":
                 ck = ck.format(run=st.get("run"), ended=", which ended" if st.get("ended") else
                                ", which had not ended")
-            self.storage_now.set_text(f"{protocol.FS_TEXT.get(st.get('fs_state'), '')} It holds {ck}.".strip()
-                                      if st.get("fs") else protocol.FS_TEXT.get(st.get("fs_state"), ""))
+            fs = protocol.FS_TEXT.get(st.get("fs_state"), "")
+            if off and st.get("fs"):
+                fs = "Runs are not stored on the robot: the robot setting run_store is 0."
+            self.storage_now.set_text(f"{fs} It holds {ck}.".strip() if st.get("fs") else fs)
         # Where `runs` is accepted: the driver is disabled (firmware/README.md).
         self.format_b.enable(r.connected and bool(st) and r.state in ("Idle", "Stopped", "Aborted", "Complete"))
 
@@ -649,7 +652,11 @@ class Dashboard:
         return ack
 
     async def packml(self, op: str) -> None:
-        await self.command(op, what={"hold": "Pause", "unhold": "Resume"}.get(op, op.capitalize()))
+        args = {}
+        if op == "start":
+            # Firmware without run storage ignores the field.
+            args["time"] = protocol.host_time()
+        await self.command(op, what={"hold": "Pause", "unhold": "Resume"}.get(op, op.capitalize()), **args)
 
     async def stop(self) -> None:
         # A second Stop while the robot is stopping disables the driver at
@@ -853,6 +860,16 @@ class Dashboard:
                       f"high level {fmt(high)} and the narrowest width {fmt(low)}; the widths were {widths}. "
                       "Dial the tests again, or press Stop.",
                       [("Dial the tests again", lambda: self.unhold())])
+        elif why in ("flash_full", "save_failed"):
+            # Unhold tries the save again (firmware/README.md, "Runs stored
+            # on the robot"); a format is accepted only once the robot stops.
+            self._bar("warning", "Paused by the robot: " + (
+                "its flash is full, so it could not save the run there. " if why == "flash_full" else
+                "it could not write the run to its flash. ") + "The laptop still records the run in its run "
+                "folder. Try the save again, or press Stop" + (
+                "; once the robot has stopped, Format run storage, under Settings, makes room."
+                if why == "flash_full" else "."),
+                [("Try the save again", lambda: self.unhold())])
         else:
             self._bar("warning", f"Paused by the robot: {why}.", [("Resume", lambda: self.unhold())])
 
@@ -912,9 +929,33 @@ class Dashboard:
                           if t.get("opened") else "did not open"))
         facts.append(("Readings", str(sum(1 for x in r.readings if x.source == "run"))))
         facts.append(("Run folder", str(self.s.recorder.folder)))
+        stored = self._stored_on_robot()
+        if stored:
+            facts.append(("Stored on the robot", stored))
         if r.noise:
             facts.append(("Load cell noise", f"{r.noise.get('unm')} µN·m (limit {r.noise.get('lim_unm')})"))
         return tuple(facts)
+
+    def _stored_on_robot(self) -> str | None:
+        """This run's file on the robot, from its `run_file` and `save` events."""
+        r = self.r
+        rf, last = r.run_file, r.last_save
+        if rf is None:
+            return "no: the robot setting run_store is 0" if r.setting("run_store") == 0 else None
+        if not rf.get("ok"):
+            why = rf.get("why")
+            return f"no: the run's file could not be made ({protocol.SAVE_WHY_TEXT.get(why, why)})"
+        text = f"run {rf.get('run')}"
+        deleted = rf.get("deleted") or 0
+        if deleted:
+            text += f", after deleting {deleted} copied run{'' if deleted == 1 else 's'} to make room"
+        saves = f"{r.save_n} save{'' if r.save_n == 1 else 's'}"
+        if last is not None and not last.get("ok"):
+            why = last.get("why")
+            return text + f"; the last save failed ({protocol.SAVE_WHY_TEXT.get(why, why)})"
+        if last is not None and last.get("end"):
+            return text + f"; file finished after {saves}"
+        return text + f"; {saves}" + ("" if r.state in ("Idle", "Stopped", "Aborted", "Complete") else " so far")
 
     def _manual_tick(self) -> None:
         r = self.r
