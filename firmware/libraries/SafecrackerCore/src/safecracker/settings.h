@@ -23,8 +23,10 @@ enum class Key : uint8_t {
   LcLatencyUs,
   EncLatencyUs,
   EncFilter,
-  StepSign,  // +1 or -1: encoder direction for a positive step
-  DialSign,  // +1 or -1: encoder direction for rising dial numbers
+  AngleSrc,     // 0 = the angle sensor, 1 = the step count (angle_source.h)
+  RevPlayMdeg,  // with the step count: play taken up after a reversal
+  StepSign,     // +1 or -1: encoder direction for a positive step
+  DialSign,     // +1 or -1: encoder direction for rising dial numbers
   RunCurrentMa,
   HoldCurrentMa,
   Chopper,

@@ -125,6 +125,7 @@ TEST(Reporter, EveryMessageIsValidAndFits) {
                            "AS5600",
                            4096,
                            2200,
+                           true,
                            "HX711",
                            0,
                            "fram",
