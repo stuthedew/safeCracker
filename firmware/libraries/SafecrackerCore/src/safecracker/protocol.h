@@ -38,6 +38,7 @@ enum class Op : uint8_t {
   Trial,        // add a trial combination to the run's list
   TrialsClear,  // empty that list
   DriverReg,    // read one register of the motor driver
+  Restart,      // restart the robot, as its reset button does
 };
 
 // One parsed line from the host. Numbers arrive as JSON numbers in the units
