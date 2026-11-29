@@ -41,6 +41,7 @@
         { "$ref": "#/$defs/evt_storage" },
         { "$ref": "#/$defs/evt_boot" },
         { "$ref": "#/$defs/evt_ring" },
+        { "$ref": "#/$defs/evt_health" },
         { "$ref": "#/$defs/evt_run" },
         { "$ref": "#/$defs/evt_runs" },
         { "$ref": "#/$defs/evt_run_file" },
@@ -731,6 +732,38 @@
         "cleared": { "$ref": "#/$defs/uint32" }
       },
       "required": ["t", "code", "s", "log", "slots", "records", "formatted", "mark_lost", "torn", "mark_ahead", "cleared"],
+      "additionalProperties": false
+    },
+    "evt_health": {
+      "description": "The health record: how the robot itself ran in the ms milliseconds before this line, which is the time since the health record before it or since Start. Written at the end of each position or trial combination, once a minute in Execute when none came, and where the run stops, completes or faults. gap_us: the longest time between two samples, a pause for a flash write left out. missed: sample numbers that never reached the state machine. ring: the most slots of the sample ring that were unsaved. bad: damaged lines received. lines_ns: lines the ring did not take. The other four come from the board and the simulator, together or not at all. mem: the least internal memory that was ever free since the robot started, in bytes. load: the load of processor core 0 and core 1 in percent, -1 when it is not known. tx_drop: lines for the host that found the robot's queue full. links: TCP connections the robot lost",
+      "type": "object",
+      "properties": {
+        "t": { "const": "evt" },
+        "code": { "const": "health" },
+        "s": { "$ref": "#/$defs/seq" },
+        "ms": { "$ref": "#/$defs/uint32" },
+        "gap_us": { "$ref": "#/$defs/uint32" },
+        "missed": { "$ref": "#/$defs/uint32" },
+        "ring": { "$ref": "#/$defs/uint32" },
+        "bad": { "$ref": "#/$defs/uint32" },
+        "lines_ns": { "$ref": "#/$defs/uint32" },
+        "mem": { "$ref": "#/$defs/uint32" },
+        "load": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": -1, "maximum": 100 },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "tx_drop": { "$ref": "#/$defs/uint32" },
+        "links": { "$ref": "#/$defs/uint32" }
+      },
+      "required": ["t", "code", "s", "ms", "gap_us", "missed", "ring", "bad", "lines_ns"],
+      "dependentRequired": {
+        "mem": ["load", "tx_drop", "links"],
+        "load": ["mem", "tx_drop", "links"],
+        "tx_drop": ["mem", "load", "links"],
+        "links": ["mem", "load", "tx_drop"]
+      },
       "additionalProperties": false
     },
     "evt_run": {

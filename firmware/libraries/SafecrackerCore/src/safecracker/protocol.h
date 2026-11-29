@@ -157,6 +157,19 @@ class LineStore {
   virtual void storeLine(const char* line, size_t len) = 0;
 };
 
+// What the state machine counts between two health records (design, "What
+// is saved besides samples").
+struct HealthRecord {
+  uint32_t ms = 0;        // time the record covers
+  uint32_t gapUs = 0;     // longest time between two samples, a pause for a
+                          // flash write left out
+  uint32_t missed = 0;    // samples numbered that never reached the state
+                          // machine
+  uint32_t ringMax = 0;   // most slots of the ring that were unsaved
+  uint32_t badLines = 0;  // damaged lines received
+  uint32_t linesNotStored = 0;  // lines the ring did not take
+};
+
 class Reporter {
  public:
   explicit Reporter(HostLink& link) : link_(link) {}
@@ -279,6 +292,15 @@ class Reporter {
   void boot(uint32_t seq, uint32_t count, const char* reset,
             const char* assertPlace, const char* fw, const char* logName,
             uint32_t unsaved);
+  // The health record: how the robot itself ran over the last `ms`
+  // milliseconds (HealthRecord). `sys` is left out where no monitor is set.
+  void health(uint32_t seq, const HealthRecord& h, const SystemHealth* sys);
+  // True once after each `position` or `trial` line: a position has ended.
+  bool takePositionEnded() {
+    const bool ended = positionEnded_;
+    positionEnded_ = false;
+    return ended;
+  }
   // The line after `boot`: what the sample ring's opening at this start-up
   // found (RecoveryReport), with the ring's size in slots.
   void ring(uint32_t seq, const char* logName, uint32_t slots,
@@ -334,6 +356,7 @@ class Reporter {
   LineStore* store_ = nullptr;
   bool storing_ = true;
   bool storedType_ = false;  // the line being built is of a stored type
+  bool positionEnded_ = false;
   uint32_t dropped_ = 0;
   uint8_t arena_[kJsonArenaBytes];
   char line_[kMaxLine + 1];

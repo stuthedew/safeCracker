@@ -259,6 +259,12 @@ TEST(Reporter, EveryMessageIsValidAndFits) {
                                      4294967295u, 4294967295u, 0});
   r.ring(4294967295u, "ram", 8190,
          safecracker::RecoveryReport{true, false, true, true, true, 0, 0, 0});
+  const safecracker::HealthRecord health{4294967295u, 4294967295u, 4294967295u,
+                                         4294967295u, 4294967295u, 4294967295u};
+  const safecracker::SystemHealth system{
+      4294967295u, {-1, 100}, 4294967295u, 4294967295u};
+  r.health(4294967295u, health, &system);
+  r.health(4294967295u, safecracker::HealthRecord{}, nullptr);
   r.storage(4294967295u, true, "formatted", "valid", true, true, 4294967295u,
             true);
   r.storage(4294967295u, false, "damaged", "other_version", true, false, 0,
@@ -290,7 +296,7 @@ TEST(Reporter, EveryMessageIsValidAndFits) {
               i % 2 == 0, -2147483647);
   }
   EXPECT_EQ(r.dropped(), 0u);
-  ASSERT_EQ(link.lines.size(), 48u + safecracker::kKeyCount);
+  ASSERT_EQ(link.lines.size(), 50u + safecracker::kKeyCount);
   for (const std::string& line : link.lines) {
     EXPECT_LE(line.size(), safecracker::kMaxLine) << line;
     EXPECT_EQ(line.rfind("{\"t\":\"", 0), 0u) << line;
