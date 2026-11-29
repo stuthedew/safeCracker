@@ -110,6 +110,7 @@ void FinalTurn::begin(int32_t riseCounts, int32_t refTareCounts,
   baseSet_ = false;
   baseN_ = 0;
   baseSum_ = 0;
+  peak_ = 0;
   stopMdeg_ = 0;
 }
 
@@ -139,7 +140,11 @@ bool FinalTurn::sample(const Sample& s) {
   }
   // Either way from the baseline, as in a reading: one load cell carries
   // both directions (docs/firmware-architecture.md, "Torque limit").
-  if (iabs(static_cast<int64_t>(s.raw) - base_) < rise_) {
+  const int64_t d = iabs(static_cast<int64_t>(s.raw) - base_);
+  if (d > peak_) {
+    peak_ = d > INT32_MAX ? INT32_MAX : static_cast<int32_t>(d);
+  }
+  if (d < rise_) {
     return false;
   }
   watching_ = false;
