@@ -392,6 +392,25 @@ TEST(RunCopy, AFullFlashHoldEndsOnceARunIsCopied) {
   ASSERT_TRUE(r.last("evt", "save", d));
   EXPECT_EQ(d["why"], "flash_full");
   ASSERT_TRUE(r.w().runUntil(State::Held, 1000));
+  // A dashboard that connects now asks for the list first, to know which
+  // run to copy: it is taken in Held, and names the old run as not copied.
+  r.w().capture.lines.clear();
+  ASSERT_TRUE(r.cmd("\"op\":\"runs\"")) << r.lastWhy;
+  ASSERT_TRUE(r.runUntilEvent("runs", 100));
+  ASSERT_TRUE(r.last("evt", "runs", d));
+  EXPECT_TRUE(d["ok"].as<bool>());
+  EXPECT_EQ(d["n"], 3);  // the old run, the Manual session, this run
+  bool oldListed = false;
+  for (const std::string& line : r.w().capture.lines) {
+    if (deserializeJson(d, line) == DeserializationError::Ok &&
+        d["t"] == "evt" && d["code"] == "run" && d["run"] == 1) {
+      oldListed = true;
+      EXPECT_FALSE(d["copied"].as<bool>());
+      EXPECT_EQ(d["bytes"].as<size_t>(), old.size());
+    }
+  }
+  EXPECT_TRUE(oldListed);
+  EXPECT_EQ(r.m().state(), State::Held);
   // The laptop copies the old run while the robot is held.
   const Read got = readRun(r, 1, 0, UINT32_MAX);
   ASSERT_TRUE(got.accepted) << r.lastWhy;

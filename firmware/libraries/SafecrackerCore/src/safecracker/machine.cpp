@@ -2040,19 +2040,43 @@ bool Machine::storageAtRest() const {
 // log data on the same condition: "if (hal.util->get_soft_armed()) { //
 // might be flying return; }" (AP_Logger_MAVLinkLogTransfer.cpp,
 // handle_log_send).
+//
+// It is also taken in Held with the motor at a stand, where a run's file is
+// read and marked (copyAtStandstill): a host that connects during a
+// `flash_full` hold needs the list to know which run to copy. The Sampler
+// is told of the flash access, and Unhold waits for the job, as for a read.
 void Machine::cmdRuns(const Message& m) {
   SAFECRACKER_ASSERT(m.op == Op::Runs);
-  if (!d_.storage.ready()) {
-    out_.ack(m.id, false, kNoStorage);
-  } else if (!storageAtRest()) {
-    out_.ack(m.id, false, "wrong_state");
-  } else if (listSending_ || save_ != SaveStep::None || copyBusy() ||
-             !d_.storage.request(Storage::Job::ListRuns)) {
-    out_.ack(m.id, false, kBusy);
-  } else {
-    listAsked_ = true;
-    out_.ack(m.id, true, nullptr);
+  const char* why = runCopyRefusal();
+  if (why == nullptr && !d_.storage.request(Storage::Job::ListRuns)) {
+    why = kBusy;
   }
+  if (why != nullptr) {
+    out_.ack(m.id, false, why);
+    return;
+  }
+  listAsked_ = true;
+  copyFlagged_ = d_.stepper.enabled();
+  d_.sampler.setFlashBusy(copyFlagged_);
+  copyJob_ = true;
+  out_.ack(m.id, true, nullptr);
+}
+
+// The Storage task has ended Job::ListRuns.
+void Machine::listDone(Status status) {
+  SAFECRACKER_ASSERT(copyJob_);
+  copyJob_ = false;
+  if (copyFlagged_) {
+    d_.sampler.setFlashBusy(false);
+    copyFlagged_ = false;
+  }
+  if (!listAsked_) {
+    return;  // a `hello` came since: nobody waits for the list
+  }
+  listAsked_ = false;
+  listSending_ = true;
+  listOk_ = status == Status::Ok;
+  listNext_ = 0;
 }
 
 // Formats the flash file system, on the host's word only. It is the way
@@ -2104,12 +2128,9 @@ void Machine::storageService() {
       readDone(status);
     } else if (job == Storage::Job::MarkCopied) {
       copyDone(status);
-    } else if (listAsked_) {  // false: a `hello` came since, nobody waits
+    } else {
       SAFECRACKER_ASSERT(job == Storage::Job::ListRuns);
-      listAsked_ = false;
-      listSending_ = true;
-      listOk_ = status == Status::Ok;
-      listNext_ = 0;
+      listDone(status);
     }
   }
   if (storageReportDue_ && !d_.storage.busy() &&

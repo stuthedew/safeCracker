@@ -1103,7 +1103,7 @@
       "additionalProperties": false
     },
     "cmd_runs": {
-      "description": "Lists the run files in the robot's flash: after the ack, one run event per file and a closing runs event. Accepted in Idle, Stopped, Aborted and Complete with the driver disabled; refused with wrong_state otherwise, with no_storage when the flash file system did not mount, and with busy while a list is in course. Start is refused with busy until the list has been read from flash",
+      "description": "Lists the run files in the robot's flash: after the ack, one run event per file and a closing runs event. Accepted in Idle, Stopped, Aborted and Complete with the driver disabled, and in Held with the motor at a stand; refused with wrong_state otherwise, with no_storage when the flash file system did not mount, and with busy while a list, a read, a run_copied or a save is in course. Start is refused with busy until the list has been read from flash",
       "type": "object",
       "properties": {
         "t": { "const": "cmd" },

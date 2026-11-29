@@ -243,7 +243,7 @@ Item 3 as built differs from the text below in two ways. `Job::Resume` runs `pla
 7. Before Start, in Idle: `makeRoom(runBytes, cp.runId, deleted)`. On `Status::Full`, refuse Start with `flash_full`. Then `nextRunId(cp.runId)` for the new run.
 8. A save that returns `Status::Full`: hold with `why` = `flash_full`, and retry the save after each `run_copied`.
 9. Protocol for the laptop's copy, as built (`firmware/README.md` has each line):
-   - `runs` replies with each run's id, size and whether it is copied (`listRuns()`);
+   - `runs` replies with each run's id, size and whether it is copied (`listRuns()`); it is taken where a run's file is read, Held at a standstill included;
    - `run_read` with `run`, `at` and `len` sends that part of the file as `run_data` lines of up to 144 bytes in base 64, then a closing `run_read` event (`readRun()`, 8,064 bytes a read); `run_read_stop` ends a read in course, and the closing event then has `why` `stopped`;
    - `run_copied` with `run`, `bytes` and `crc` calls `markCopied()`, and the `run_copied` event carries the result. Its refusals: `copy_mismatch` (Invalid), `run_open` (Refused), `not_found` (NotReady).
    All of these run only at standstill, and they take the flash mutex themselves, so the caller must not hold it.
