@@ -37,6 +37,9 @@
         { "$ref": "#/$defs/evt_dial_zero" },
         { "$ref": "#/$defs/evt_assert" },
         { "$ref": "#/$defs/evt_restart_needed" },
+        { "$ref": "#/$defs/evt_storage" },
+        { "$ref": "#/$defs/evt_run" },
+        { "$ref": "#/$defs/evt_runs" },
         { "$ref": "#/$defs/evt_update_status" },
         { "$ref": "#/$defs/evt_update" },
         { "$ref": "#/$defs/evt_wifi" },
@@ -63,7 +66,8 @@
         { "$ref": "#/$defs/cmd_trial" },
         { "$ref": "#/$defs/cmd_trials_clear" },
         { "$ref": "#/$defs/cmd_driver_reg" },
-        { "$ref": "#/$defs/cmd_restart" }
+        { "$ref": "#/$defs/cmd_restart" },
+        { "$ref": "#/$defs/cmd_runs" }
       ]
     },
 
@@ -168,7 +172,7 @@
                        "updating", "update_pending", "trials_full",
                        "trial_wheels", "trial_out_of_range",
                        "wheels_not_offered", "not_readable", "no_answer",
-                       "restarting"] },
+                       "restarting", "no_storage"] },
             { "type": "string", "pattern": "^(not_set|over_limit)(:[a-z0-9_]+)?$",
               "description": "Start refused: a setting it needs has no value, or is above its machine limit" },
             { "type": "string", "pattern": "^conflict:[a-z0-9_]+=-?[0-9]+$",
@@ -439,14 +443,15 @@
       "additionalProperties": false
     },
     "evt_deferred": {
-      "description": "Defer (run setting rd_defer 1): a reading at this Mapping (ph 4) or Narrowing (ph 5) position found no contact point or was rejected four times in a row. The position is left out and read again at the end of the phase, and the run goes on with the next position. pos is the number under test, n the positions of the phase that are deferred now, and why the cause of the hold the robot would have made with rd_defer 0",
+      "description": "Defer (run setting rd_defer 1): a reading at this Mapping (ph 4) or Narrowing (ph 5) position, or of this test combination of Wheel identification (ph 6), found no contact point or was rejected four times in a row. The position is left out and read again at the end of the phase, and the run goes on with the next position. pos is the number under test (in ph 6 the gate number), n the positions of the phase that are deferred now, and why the cause of the hold the robot would have made with rd_defer 0. wheel is sent in ph 6 only: the wheel the test combination moves off the gate, wheel 1 first",
       "type": "object",
       "properties": {
         "t": { "const": "evt" },
         "code": { "const": "deferred" },
         "s": { "$ref": "#/$defs/seq" },
-        "ph": { "enum": [4, 5] },
+        "ph": { "enum": [4, 5, 6] },
         "pos": { "$ref": "#/$defs/dial_number" },
+        "wheel": { "type": "integer", "minimum": 1, "maximum": 4 },
         "n": { "type": "integer", "minimum": 1, "maximum": 40 },
         "why": { "enum": ["reading_rejected"] }
       },
@@ -454,27 +459,28 @@
       "additionalProperties": false
     },
     "evt_redo": {
-      "description": "The phase has read its last position and now reads its n deferred positions again, lowest position first, before the widths are compared",
+      "description": "The phase has read its last position and now reads its n deferred positions again, lowest position first (in ph 6 lowest wheel first), before the widths are compared",
       "type": "object",
       "properties": {
         "t": { "const": "evt" },
         "code": { "const": "redo" },
         "s": { "$ref": "#/$defs/seq" },
-        "ph": { "enum": [4, 5] },
+        "ph": { "enum": [4, 5, 6] },
         "n": { "type": "integer", "minimum": 1, "maximum": 40 }
       },
       "required": ["t", "code", "s", "ph", "n"],
       "additionalProperties": false
     },
     "evt_redone": {
-      "description": "A deferred position was read again. ok true: it gave both contact points, and its position event came just before with the same s. ok false: a reading failed again, and the robot holds with why reading_rejected; Unhold takes the reading again. n is the positions still deferred",
+      "description": "A deferred position was read again. ok true: it gave both contact points, and its position event came just before with the same s. ok false: a reading failed again, and the robot holds with why reading_rejected; Unhold takes the reading again. n is the positions still deferred. wheel as in deferred",
       "type": "object",
       "properties": {
         "t": { "const": "evt" },
         "code": { "const": "redone" },
         "s": { "$ref": "#/$defs/seq" },
-        "ph": { "enum": [4, 5] },
+        "ph": { "enum": [4, 5, 6] },
         "pos": { "$ref": "#/$defs/dial_number" },
+        "wheel": { "type": "integer", "minimum": 1, "maximum": 4 },
         "ok": { "type": "boolean" },
         "n": { "type": "integer", "minimum": 0, "maximum": 40 }
       },
@@ -583,6 +589,56 @@
         "key": { "enum": ["angle_src"] }
       },
       "required": ["t", "code", "s", "key"],
+      "additionalProperties": false
+    },
+    "evt_storage": {
+      "description": "Run storage as the robot found it at start-up; follows each hello. fs false: the flash file system did not mount, so runs are not stored and runs is refused with no_storage. ck: what the two checkpoint copies held. run and ended are sent when ck is valid: the run the checkpoint names, and whether that run has ended",
+      "type": "object",
+      "properties": {
+        "t": { "const": "evt" },
+        "code": { "const": "storage" },
+        "s": { "$ref": "#/$defs/seq" },
+        "fs": { "type": "boolean" },
+        "ck": { "enum": ["valid", "none", "damaged", "other_version"] },
+        "ck_other_bad": { "type": "boolean",
+                          "description": "A checkpoint copy exists that fails its check" },
+        "run": { "$ref": "#/$defs/uint32" },
+        "ended": { "type": "boolean" }
+      },
+      "required": ["t", "code", "s", "fs", "ck", "ck_other_bad"],
+      "dependentRequired": { "run": ["ended"], "ended": ["run"] },
+      "if": { "properties": { "ck": { "const": "valid" } } },
+      "then": { "required": ["run", "ended"] },
+      "else": { "not": { "required": ["run"] } },
+      "additionalProperties": false
+    },
+    "evt_run": {
+      "description": "One run file in the robot's flash, in the answer to the command runs. run is the run's number (the robot has no clock, so runs are counted). copied: the laptop has confirmed its copy of the whole file",
+      "type": "object",
+      "properties": {
+        "t": { "const": "evt" },
+        "code": { "const": "run" },
+        "s": { "$ref": "#/$defs/seq" },
+        "run": { "$ref": "#/$defs/uint32" },
+        "bytes": { "$ref": "#/$defs/uint32" },
+        "copied": { "type": "boolean" }
+      },
+      "required": ["t", "code", "s", "run", "bytes", "copied"],
+      "additionalProperties": false
+    },
+    "evt_runs": {
+      "description": "The end of the answer to the command runs. n run events came before it. more: flash holds more run files than the 128 the list can hold. free: free bytes in flash. ok false: the directory could not be read, n is 0 and no run event came",
+      "type": "object",
+      "properties": {
+        "t": { "const": "evt" },
+        "code": { "const": "runs" },
+        "s": { "$ref": "#/$defs/seq" },
+        "ok": { "type": "boolean" },
+        "n": { "type": "integer", "minimum": 0, "maximum": 128 },
+        "more": { "type": "boolean" },
+        "free": { "$ref": "#/$defs/uint32" }
+      },
+      "required": ["t", "code", "s", "ok", "n", "more", "free"],
       "additionalProperties": false
     },
     "evt_update_status": {
@@ -894,6 +950,17 @@
         "t": { "const": "cmd" },
         "id": { "$ref": "#/$defs/uint32" },
         "op": { "const": "restart" }
+      },
+      "required": ["t", "id", "op"],
+      "additionalProperties": false
+    },
+    "cmd_runs": {
+      "description": "Lists the run files in the robot's flash: after the ack, one run event per file and a closing runs event. Accepted in Idle, Stopped, Aborted and Complete with the driver disabled; refused with wrong_state otherwise, with no_storage when the flash file system did not mount, and with busy while a list is in course. Start is refused with busy until the list has been read from flash",
+      "type": "object",
+      "properties": {
+        "t": { "const": "cmd" },
+        "id": { "$ref": "#/$defs/uint32" },
+        "op": { "const": "runs" }
       },
       "required": ["t", "id", "op"],
       "additionalProperties": false

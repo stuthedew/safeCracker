@@ -69,6 +69,11 @@ void Machine::begin(ResetReason reason, const char* assertPlace) {
   // sensor choice does in ArduPilot ("Reboot required") and in Klipper
   // (the configuration file is read at start).
   d_.angle.useSteps(settings_.get(Key::AngleSrc) == 1);
+  // Run storage reads its newest checkpoint now, while no task runs and
+  // the driver is disabled (docs/firmware/run-storage.md, "What the state
+  // machine must call", item 1). The angle sensor is chosen, so the run
+  // files can keep the angle in its counts.
+  d_.storage.begin(d_.angle.countsPerRev());
   // The ring may hold samples from before this start, and the sequence
   // numbers go on from them (hal.h, SampleLog).
   const uint32_t nextSeq = d_.log.nextSeq();
@@ -244,6 +249,13 @@ bool Machine::startAllowed(StartRefusal& r) const {
   r = StartRefusal{};
   if (startHold_ != nullptr) {
     r.why = startHold_;  // an update is being written or awaits confirmation
+    return false;
+  }
+  if (d_.storage.busy()) {
+    // Starting enables the driver, and a flash access suspends the sensor
+    // tasks (design, "No flash access while the motor turns"): the job ends
+    // first.
+    r.why = kBusy;
     return false;
   }
   r.why = "not_set";
@@ -918,6 +930,7 @@ void Machine::tick() {
   const int64_t now = d_.clock.nowUs();
   tickSupervision(now);
   releaseLog();
+  storageService();
   switch (state_) {
     case State::Resetting:
       tickResetting(now);
@@ -1196,6 +1209,8 @@ void Machine::handleLine(const char* line, size_t len, size_t link) {
   switch (m.type) {
     case MsgType::Hello:
       resending_ = false;  // a resend belongs to the session that asked
+      listAsked_ = false;  // and so does a list of runs
+      listSending_ = false;
       sendHello();
       out_.state(state_, mode_, lastSeq_, holdWhy());
       out_.dialZero(lastSeq_, zeroSet_, zeroMdeg_);
@@ -1208,6 +1223,7 @@ void Machine::handleLine(const char* line, size_t len, size_t link) {
         out_.network(net_.online, net_.ip, net_.host, net_.port, lastSeq_);
       }
       reportUpdateStatus();
+      reportStorage();
       break;
     case MsgType::Ping:
       out_.pong(m.n);
@@ -1640,6 +1656,87 @@ void Machine::cmdDriverReg(const Message& m) {
   }
 }
 
+// Run storage as begin() found it, after each `hello`. The host learns here
+// that runs are not stored (the file system did not mount) and which run a
+// checkpoint names. The stored boot record will carry the same fields
+// (docs/firmware/run-storage.md, "What the state machine must call").
+void Machine::reportStorage() {
+  const CheckpointReport& rep = d_.storage.checkpointReport();
+  const bool hasRun = rep.found == CheckpointFound::Valid;
+  const Checkpoint& cp = d_.storage.checkpoint();
+  out_.storage(lastSeq_, d_.storage.ready(), checkpointFoundName(rep.found),
+               rep.otherDamaged, hasRun, hasRun ? cp.runId : 0,
+               hasRun && cp.status == RunStatus::Ended);
+}
+
+// The run files in flash, for the laptop's copy. The answer is one `run`
+// line per file and a closing `runs` line, as MAVLink's LOG_REQUEST_LIST is
+// answered with one LOG_ENTRY per log, each carrying the "Total number of
+// logs" (common.xml, messages 117 and 118).
+//
+// Reading the directory is a flash access, so the list is taken only where
+// the motor cannot start: the driver is disabled, and Start is refused
+// until the job has ended (startAllowed). ArduPilot serves its log list and
+// log data on the same condition: "if (hal.util->get_soft_armed()) { //
+// might be flying return; }" (AP_Logger_MAVLinkLogTransfer.cpp,
+// handle_log_send).
+void Machine::cmdRuns(const Message& m) {
+  SAFECRACKER_ASSERT(m.op == Op::Runs);
+  const bool atRest = (state_ == State::Idle || state_ == State::Stopped ||
+                       state_ == State::Aborted || state_ == State::Complete) &&
+                      !d_.stepper.enabled();
+  if (!d_.storage.ready()) {
+    out_.ack(m.id, false, kNoStorage);
+  } else if (!atRest) {
+    out_.ack(m.id, false, "wrong_state");
+  } else if (listSending_ || !d_.storage.request(Storage::Job::ListRuns)) {
+    out_.ack(m.id, false, kBusy);
+  } else {
+    listAsked_ = true;
+    out_.ack(m.id, true, nullptr);
+  }
+}
+
+// Picks up what the Storage task has finished, and sends the list of runs
+// in portions, as a resend goes out (resendService): a portion ends where
+// the link has room only for its reserve. PX4 sends its log list the same
+// way, one entry at a time while "get_free_tx_buf() > MAVLINK_PACKET_SIZE"
+// (mavlink_log_handler.cpp, state_listing).
+void Machine::storageService() {
+  Storage::Job job = Storage::Job::None;
+  Status status = Status::Ok;
+  if (d_.storage.takeResult(job, status)) {
+    SAFECRACKER_ASSERT(job == Storage::Job::ListRuns);
+    if (listAsked_) {  // false: a `hello` came since, and nobody waits
+      listAsked_ = false;
+      listSending_ = true;
+      listOk_ = status == Status::Ok;
+      listNext_ = 0;
+    }
+  }
+  if (!listSending_) {
+    return;
+  }
+  const size_t count = listOk_ ? d_.storage.runCount() : 0;
+  SAFECRACKER_ASSERT(listNext_ <= count && count <= kMaxRuns);
+  for (size_t i = 0; i <= kMaxRuns; ++i) {
+    if (d_.links.room() <
+        kAnswerReserveBytes + kMaxLine + kQueuedLineOverhead) {
+      return;  // the next tick carries on
+    }
+    if (listNext_ == count) {
+      out_.runs(lastSeq_, listOk_, static_cast<uint32_t>(count),
+                listOk_ && d_.storage.moreRuns(),
+                listOk_ ? d_.storage.freeBytes() : 0);
+      listSending_ = false;
+      return;
+    }
+    const RunEntry& e = d_.storage.run(listNext_);
+    out_.run(lastSeq_, e.runId, e.bytes, e.copied);
+    ++listNext_;
+  }
+}
+
 void Machine::handleCommand(const Message& m) {
   switch (m.op) {
     case Op::Packml:
@@ -1669,6 +1766,9 @@ void Machine::handleCommand(const Message& m) {
       break;
     case Op::Restart:
       cmdRestart(m);
+      break;
+    case Op::Runs:
+      cmdRuns(m);
       break;
     default:
       cmdManual(m);

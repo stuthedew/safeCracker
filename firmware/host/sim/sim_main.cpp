@@ -244,10 +244,12 @@ void reportNetwork(sim::SimWifi& wifi, int tcpPort, const char* host,
   machine.onNetwork(info);
 }
 
-// What a restart of the robot keeps: the settings in flash, the Wi-Fi
-// credentials and the host name, and where the dial stands.
+// What a restart of the robot keeps: the settings in flash, the files of
+// the flash file system, the Wi-Fi credentials and the host name, and where
+// the dial stands.
 struct Kept {
   std::map<std::string, int32_t> settings;
+  std::map<std::string, std::vector<uint8_t>> files;
   sim::MemCredentials credentials;
   sim::MemNames names;
   double dialDeg = 0;
@@ -263,6 +265,7 @@ void runUntilRestart(int server, const Options& o, Kept& kept,
   TcpLink link;
   auto world = std::make_unique<sim::World>(o.params, &link);
   world->store.values = kept.settings;
+  world->fs.files = kept.files;
   world->angle.dialDeg = kept.dialDeg;
   world->dialOffsetDeg = kept.dialDeg;  // the step count starts at 0
   if (kept.wheelPack) world->wheelPack = kept.wheelPack;
@@ -302,6 +305,7 @@ void runUntilRestart(int server, const Options& o, Kept& kept,
     close(link.fd);
   }
   kept.settings = world->store.values;
+  kept.files = world->fs.files;
   kept.dialDeg = world->angle.dialDeg;
   kept.stopButton = world->stepper.stopButtonPressed();
   kept.wheelPack = world->wheelPack;

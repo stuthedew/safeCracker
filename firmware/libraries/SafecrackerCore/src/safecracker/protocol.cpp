@@ -145,6 +145,10 @@ bool parseOtherCmd(const char* op, JsonObjectConst o, Message& m) {
     m.op = Op::Restart;
     return true;
   }
+  if (strcmp(op, "runs") == 0) {
+    m.op = Op::Runs;
+    return true;
+  }
   return parseDriverRegCmd(op, o, m) || parseTrialCmd(op, o, m);
 }
 
@@ -414,6 +418,47 @@ void Reporter::dialZero(uint32_t seq, bool set, int32_t zeroMdeg) {
   ReporterAccess::send(*this, doc);
 }
 
+void Reporter::storage(uint32_t seq, bool fileSystem, const char* checkpoint,
+                       bool otherCopyDamaged, bool hasRun, uint32_t runId,
+                       bool runEnded) {
+  SAFECRACKER_ASSERT(checkpoint != nullptr);
+  SAFECRACKER_DOC("evt");
+  doc["code"] = "storage";
+  doc["s"] = seq;
+  doc["fs"] = fileSystem;
+  doc["ck"] = checkpoint;
+  doc["ck_other_bad"] = otherCopyDamaged;
+  if (hasRun) {
+    doc["run"] = runId;
+    doc["ended"] = runEnded;
+  }
+  ReporterAccess::send(*this, doc);
+}
+
+// One line per run file, as MAVLink's log list is one LOG_ENTRY message per
+// log (common.xml, message 118).
+void Reporter::run(uint32_t seq, uint32_t runId, uint32_t bytes, bool copied) {
+  SAFECRACKER_DOC("evt");
+  doc["code"] = "run";
+  doc["s"] = seq;
+  doc["run"] = runId;
+  doc["bytes"] = bytes;
+  doc["copied"] = copied;
+  ReporterAccess::send(*this, doc);
+}
+
+void Reporter::runs(uint32_t seq, bool ok, uint32_t count, bool more,
+                    uint32_t freeBytes) {
+  SAFECRACKER_DOC("evt");
+  doc["code"] = "runs";
+  doc["s"] = seq;
+  doc["ok"] = ok;
+  doc["n"] = count;
+  doc["more"] = more;
+  doc["free"] = freeBytes;
+  ReporterAccess::send(*this, doc);
+}
+
 void Reporter::network(bool online, const char* ip, const char* host,
                        uint16_t port, uint32_t seq) {
   SAFECRACKER_ASSERT(ip != nullptr && host != nullptr);
@@ -592,15 +637,19 @@ void Reporter::lowPoint(int phase, bool found, int32_t lowMnum,
   ReporterAccess::send(*this, doc);
 }
 
-void Reporter::deferred(int phase, int32_t posMnum, int count, const char* why,
-                        uint32_t seq) {
+void Reporter::deferred(int phase, int32_t posMnum, int wheel, int count,
+                        const char* why, uint32_t seq) {
   SAFECRACKER_ASSERT(count >= 1);
   SAFECRACKER_ASSERT(why != nullptr);
+  SAFECRACKER_ASSERT(wheel >= 0 && wheel <= kMaxCombination);
   SAFECRACKER_DOC("evt");
   doc["code"] = "deferred";
   doc["s"] = seq;
   doc["ph"] = phase;
   doc["pos"] = milli(posMnum);
+  if (wheel > 0) {
+    doc["wheel"] = wheel;
+  }
   doc["n"] = count;
   doc["why"] = why;
   ReporterAccess::send(*this, doc);
@@ -616,14 +665,18 @@ void Reporter::redo(int phase, int count, uint32_t seq) {
   ReporterAccess::send(*this, doc);
 }
 
-void Reporter::redone(int phase, int32_t posMnum, bool ok, int left,
+void Reporter::redone(int phase, int32_t posMnum, int wheel, bool ok, int left,
                       uint32_t seq) {
   SAFECRACKER_ASSERT(left >= 0);
+  SAFECRACKER_ASSERT(wheel >= 0 && wheel <= kMaxCombination);
   SAFECRACKER_DOC("evt");
   doc["code"] = "redone";
   doc["s"] = seq;
   doc["ph"] = phase;
   doc["pos"] = milli(posMnum);
+  if (wheel > 0) {
+    doc["wheel"] = wheel;
+  }
   doc["ok"] = ok;
   doc["n"] = left;
   ReporterAccess::send(*this, doc);
