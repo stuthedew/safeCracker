@@ -258,6 +258,29 @@ TEST(FinalTurn, EndsAtTheFirstSampleThatHasRisenByTheStopRise) {
   EXPECT_EQ(turn.stopMdeg(), 2045);
 }
 
+TEST(FinalTurn, KeepsTheHighestRiseOfATurnThatMeetsNoStop) {
+  // The rise of a turn that met no stop is what fin_stop_unm must stay
+  // above (dialing-procedure.md, "How large the rise is").
+  FinalTurn turn;
+  turn.begin(40000, 100000, 600000);
+  EXPECT_FALSE(turn.baseKnown());
+  baseline(turn, 130000);
+  EXPECT_TRUE(turn.baseKnown());
+  EXPECT_EQ(turn.peakCounts(), 0);
+  safecracker::Sample s{};
+  const int32_t raws[4] = {130000 + 9000, 130000 - 12000, 130000 + 5000,
+                           130000 + 11999};
+  for (int i = 0; i < 4; ++i) {
+    s.raw = raws[i];
+    s.angleMdeg = 2000 + i * 45;
+    EXPECT_FALSE(turn.sample(s));
+  }
+  EXPECT_EQ(turn.peakCounts(), 12000);  // either way, as the stop rise
+  EXPECT_FALSE(turn.stopped());
+  turn.begin(40000, 100000, 600000);  // the next watched part starts afresh
+  EXPECT_EQ(turn.peakCounts(), 0);
+}
+
 TEST(FinalTurn, TheBaselineIsTheMeanOfTheFirstDegree) {
   FinalTurn turn;
   turn.begin(40000, 0, 600000);

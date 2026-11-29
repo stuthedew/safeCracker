@@ -349,8 +349,8 @@ TEST(Procedure, AFinalTurnWithoutAHardStopGoesOnToTheNextCombination) {
   r.proc.start();
   for (int i = 0; i < 4; ++i) (void)r.move();
   r.watch(-1);
-  EXPECT_TRUE(
-      r.sent(R"("code":"trial","s":1,"ph":1,"n":[45,23,78],"opened":false})"));
+  EXPECT_TRUE(r.sent(
+      R"("code":"trial","s":1,"ph":1,"n":[45,23,78],"opened":false,"peak_unm":134000})"));
   EXPECT_EQ(r.move().mnum, 10000);  // the Reset of the second combination
   for (int i = 0; i < 3; ++i) (void)r.move();
   r.watch(-1);
@@ -382,7 +382,7 @@ TEST(Procedure, ALastNumberInsideTheContactRegionIsWatchedFromThere) {
   ASSERT_EQ(st.kind, ProcStep::Kind::Watch);  // no fast part
   EXPECT_EQ(st.travelMnum, -31000);           // from 10 down to 79
   r.watch(-1);
-  EXPECT_TRUE(r.sent(R"("n":[45,23,10],"opened":false})"));
+  EXPECT_TRUE(r.sent(R"("n":[45,23,10],"opened":false,"peak_unm":134000})"));
 }
 
 TEST(Procedure, ALastNumberPastTheContactRegionGoesRoundToTheRegion) {
@@ -435,7 +435,7 @@ TEST(Procedure, WithNoWatchZoneSettingTheTurnIsWatchedRoundToTheLastNumber) {
   ASSERT_EQ(st.kind, ProcStep::Kind::Watch);
   EXPECT_EQ(st.travelMnum, -46000);
   r.watch(-1);
-  EXPECT_TRUE(r.sent(R"("n":[45,23,78],"opened":false})"));
+  EXPECT_TRUE(r.sent(R"("n":[45,23,78],"opened":false,"peak_unm":134000})"));
 }
 
 TEST(Procedure, AFinalTurnIsAlwaysShorterThanOneTurn) {
@@ -1787,7 +1787,7 @@ TEST(WheelPack, AWrongTrialCombinationPassesAndTheRightOneOpens) {
   EXPECT_TRUE(b.rig.proc.opened());
   EXPECT_TRUE(b.lock.gatesAligned());
   EXPECT_EQ(b.trials(), 2);
-  EXPECT_TRUE(b.rig.sent(R"("n":[10,20,30],"opened":false})"));
+  EXPECT_TRUE(b.rig.sent(R"("n":[10,20,30],"opened":false,"peak_unm":)"));
   EXPECT_TRUE(b.rig.sent(R"("n":[35,80,53],"opened":true,"stop":)"));
   // The bolt's travel is 20 degrees past the contact point at 7.67: the
   // hard stop is at 2.1. The turn ended there, below the torque limit.
@@ -1825,7 +1825,7 @@ TEST(WheelPack, TheLastNumberIsFoundWithTheOtherTwoKnown) {
   ASSERT_TRUE(b.run());
   EXPECT_TRUE(b.rig.proc.opened());
   EXPECT_EQ(b.trials(), 22);
-  EXPECT_TRUE(b.rig.sent(R"("ph":8,"n":[35,80,0],"opened":false})"));
+  EXPECT_TRUE(b.rig.sent(R"("ph":8,"n":[35,80,0],"opened":false,"peak_unm":)"));
   EXPECT_TRUE(b.rig.sent(R"("ph":8,"n":[35,80,52.5],"opened":true)"));
   EXPECT_LT(b.watchPeakMnm, 300.0);
 }
@@ -1848,7 +1848,7 @@ TEST(WheelPack, AllFortyLastNumbersAreTriedWhenNoneOpens) {
   ASSERT_TRUE(b.run());
   EXPECT_FALSE(b.rig.proc.opened());
   EXPECT_EQ(b.trials(), safecracker::kLastNumberTrials);
-  EXPECT_TRUE(b.rig.sent(R"("n":[36,20,97.5],"opened":false})"));
+  EXPECT_TRUE(b.rig.sent(R"("n":[36,20,97.5],"opened":false,"peak_unm":)"));
 }
 
 TEST(WheelPack, AFourWheelLockOpensWithTheFourWheelSequence) {

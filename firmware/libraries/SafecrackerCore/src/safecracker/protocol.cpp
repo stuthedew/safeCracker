@@ -621,7 +621,7 @@ void Reporter::wheelId(int32_t gateMnum, const int32_t* widthMnum,
 }
 
 void Reporter::trial(int phase, const int32_t* mnum, int count, bool opened,
-                     int32_t stopMnum, uint32_t seq) {
+                     int32_t stopMnum, int32_t peakUnm, uint32_t seq) {
   SAFECRACKER_ASSERT(mnum != nullptr);
   SAFECRACKER_ASSERT(count >= 2 && count <= kMaxCombination);
   SAFECRACKER_DOC("evt");
@@ -635,6 +635,8 @@ void Reporter::trial(int phase, const int32_t* mnum, int count, bool opened,
   doc["opened"] = opened;
   if (opened) {
     doc["stop"] = milli(stopMnum);
+  } else if (peakUnm >= 0) {
+    doc["peak_unm"] = peakUnm;
   }
   ReporterAccess::send(*this, doc);
 }

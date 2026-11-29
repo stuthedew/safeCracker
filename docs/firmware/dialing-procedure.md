@@ -115,6 +115,15 @@ The baseline is the mean load over the first degree of watched travel past the r
 
 The sources agree on the direction and on where the number comes from. They leave the value before any opening is logged open.
 
+**How large the rise is: the rule once turns are logged (added 29 Nov, Stuart: "Yes" to writing it).** The stop rise has to stay above the load of a turn that meets no stop, and the sources above say to take it from the machine's own data and keep it low. Statistics gives the rule for a limit that a stated share of future values stays below, from a sample of past ones: the one-sided upper tolerance limit.
+
+- The data. Every trial combination whose Final turn meets no stop reports its highest rise above the turn's own baseline, `peak_unm` of the `trial` event (added 29 Nov). That is the load that must not end a turn: on a wrong combination, the nose climbing out of the cam gate. Phase 8 alone gives up to 40 a run, so the data gathers by itself. Only turns on the same lock with the same watch speed and run current belong in one sample.
+- The limit. NIST: "What interval guarantees that p percent of population measurements will not exceed an upper limit?", answered by Y_U = Ȳ + k1·s, with Ȳ and s the mean and standard deviation of the N logged rises and k1 from p, the confidence γ and N (Natrella's formula, [NIST e-Handbook 7.2.6.3](https://www.itl.nist.gov/div898/handbook/prc/section2/prc263.htm)). `fin_stop_unm` is set to Y_U, rounded up. Set no higher: "Keep `trigger_force` low" (Klipper, above).
+- The coverage p. A run makes at most 56 Final turns: 16 trial combinations from the run's list and 40 in phase 8. A false "opened" in any of them ends the run with the lock shut. Holding that to 1 run in 20, the same 5% as the wheel count's critical level (Currie, "The smallest rise that counts"), needs p^56 ≥ 0.95, so p = 0.95^(1/56) = 0.99908 per turn (my arithmetic). It treats the turns as independent. With γ = 0.95 and p = 0.99908, k1 is 5.2 for N = 10, 4.3 for N = 20, 3.9 for N = 40 and 3.6 for N = 80 (Natrella's approximation as NIST gives it, my arithmetic). Design change 4 adds Final turns in phases 4 to 7; p is then worked out again from the new count.
+- Normal data only. The k1 factor assumes normal data, and NIST warns that "If the distribution is not normal, tolerance intervals based on this assumption will not provide coverage for the intended proportion" ([7.2.6.4](https://www.itl.nist.gov/div898/handbook/prc/section2/prc264.htm)). The logged rises are first drawn on a normal probability plot: "the points should form an approximate straight line" ([1.3.3.21](https://www.itl.nist.gov/div898/handbook/eda/section3/normprpl.htm)). If they do not, the Box-Cox normality plot finds a transformation that does ([1.3.3.6](https://www.itl.nist.gov/div898/handbook/eda/section3/boxcox.htm)), and the limit is worked out on the transformed values. The limit that needs no assumption, the largest of N values, is no use here. NIST 7.2.6.4 gives it for two sides; for one side the largest of N values stays above a share p with confidence 1 − p^N, and for p = 0.99908 and γ = 0.95 that needs about 3,300 turns (my arithmetic).
+- The ceiling. The limit must leave room for the overshoot below the torque limit: at least (1 + the load cell's latency in samples) × 13 mN·m between baseline + `fin_stop_unm` and the torque limit (calculation below). If Y_U leaves less, the stop and the climb-out cannot both be told apart and stopped in time at that watch speed. The watch speed is lowered, which shrinks the rise per sample in proportion, or the torque limit is raised within the damage limit (design document, R11).
+- The bolt. On an opening the bolt slides before the stop, and that load is seen only on openings: on-target check 3. If it is above Y_U, a turn ends while the bolt is still moving. The robot then reports opened with the right combination and a stop short of where the bolt is fully back. That error costs less than a false "opened", so the rule is set by the turns that meet no stop, and check 3 says whether the bolt's load is below it.
+
 **Calculation: how fast the load rises at the stop (my arithmetic).** The torque limit is checked on every sample before anything else, so an opening would end as a fault if the load passed the limit in the same sample as the stop rise. At the feed rate it cannot, because the stepper motor is itself a spring between the commanded angle and the dial.
 
 - The motor's torque follows "T = - h sin ( ((π / 2) / S) θ )", with h the holding torque and S the step angle ([Jones, Stepping Motor Physics](https://homepage.cs.uiowa.edu/~dwjones/step/physics.html)). At small angles that is a stiffness of (π/2)(h/S). With h = 0.44 N·m at the rated current (motor data sheet, `motor_model.h`) and S = 1.8°: 22 N·m/rad, or 0.38 N·m/°. The design document uses the same formula.
@@ -128,7 +137,7 @@ The same figures bound a faster watch speed: speed ≤ room ÷ (0.38 N·m/° × 
 
 - `fin_stop_unm` set: that rise ends the turn.
 - Not set: half the room between the baseline and the torque limit. The half is preliminary and has no source. It is kept as the starting value because the two ways of being wrong differ. Too high, and every opening puts more load on the lock and the gripper, and less room is left for a faster watch speed; the opening is still seen. Too low, and the load of the nose climbing out of the cam gate, or of the bolt sliding, ends the turn early: the robot reports opened when the lock is not, or reports the stop short of where the bolt is fully back.
-- The first logged opening with a known combination shows both loads, and `fin_stop_unm` is then set above them (on-target checks 3 and 4).
+- Every turn that meets no stop sends `peak_unm`, its highest rise above its baseline, in the `trial` event. Once enough are logged, `fin_stop_unm` is set to their upper tolerance limit (on-target checks 3 and 4; rule in "How large the rise is: the rule once turns are logged"). The calculation belongs on the laptop, from the run folders; the dashboard does not offer it yet.
 - On the simulated robot the Final turn of the right combination ends at 165 mN·m with the dial at 1.93; the model's hard stop begins at 2.1. With a wrong combination the watched travel stays below 40 mN·m (`trial_test.cpp`, `procedure_test.cpp`).
 
 ### Where the watch zone ends
@@ -156,7 +165,7 @@ Five run settings give the zone and the stop (`firmware/README.md`, "Host protoc
 | `fin_past_mnum` | The zone ends this far past the contact region while no opening stop position is known | Not set, which means just under one turn (decided 28 Nov). A lock profile for an S&G lock can set 26 numbers, the largest S&G figure above |
 | `open_stop_mnum` | Opening stop position. With it, the zone ends the watch margin past it | Not set. The `trial` event of an opening gives it as `stop`, and the lock profile keeps it (dial speeds document: "The robot learns where the stop is the first time it opens the lock, and the lock profile keeps it"). The margin past the stop has no source: it is the same length as the margin before the region |
 | `fin_mnps` | Final-turn watch speed | Not set, which means the measurement feed rate (dial speeds document: "the default stays at the measurement feed rate until the gripper design gives a calculated stiffness") |
-| `fin_stop_unm` | Final-turn stop rise: the rise above the turn's own baseline that ends it | Not set, which means half the room between the baseline and the torque limit. Preliminary: "How the Final turn sees the hard stop" |
+| `fin_stop_unm` | Final-turn stop rise: the rise above the turn's own baseline that ends it | Not set, which means half the room between the baseline and the torque limit. Preliminary until turns are logged; then the upper tolerance limit of their `peak_unm`: "How the Final turn sees the hard stop" |
 
 The contact region is the one phase 2 measured. During phase 1, which comes before phase 2, it is the one the run settings give: `cr_mid_mnum` plus and minus `cr_span_mnum`.
 
@@ -439,8 +448,8 @@ None of these can be done before a board and a lock exist.
 
 1. Wheel count on the vault: the torque rises once per turn for 3 turns and is level after. Record the size of each rise and the dial number of each pickup.
 2. Pickup numbers in both directions: within 2 numbers of the parked number means movable flys.
-3. A known combination as a trial combination: the Final turn ends at a hard stop inside the watch zone, below the torque limit, and the robot reports opened. Record the stop position and the highest torque.
-4. A wrong combination: the Final turn passes the contact region without ending. Record the highest torque while the nose climbs out of the cam gate.
+3. A known combination as a trial combination: the Final turn ends at a hard stop inside the watch zone, below the torque limit, and the robot reports opened. Record the stop position, the highest torque, and from the samples the load while the bolt slides before the stop. That load should be below `fin_stop_unm`.
+4. Wrong combinations: the Final turn passes the contact region without ending. Record `peak_unm` of each `trial` event, the highest rise while the nose climbs out of the cam gate. At least 20 turns, drawn on a normal probability plot, give the first upper tolerance limit for `fin_stop_unm` (k1 = 4.3); a whole phase 8 gives up to 40.
 5. The same number dialed 10 times from different starting numbers, read back with the encoder: the spread of the stopping position.
 6. Mapping positions beside a parked wheel (within 5 numbers): the parked wheel's readings do not change. This checks limit 1.
 7. The vault with lever #1: the run notices the opening during phase 7.
@@ -452,7 +461,9 @@ None of these can be done before a board and a lock exist.
 
 ## Pull requests
 
-One step each: the four moves (merged, PR #62); phases 1 and 8 (merged, PR #74); phase 3 (merged, PR #87); phases 4 and 5 (merged, PR #90); the wheel count named on Unhold (merged, PR #92); the decided items, one step each: the short back-off (merged, PR #94), the false-contact checks with the fit details (merged, PR #99), Defer; phases 6 and 7 (this step, from a thread of its own).
+One step each: the four moves (merged, PR #62); phases 1 and 8 (merged, PR #74); phase 3 (merged, PR #87); phases 4 and 5 (merged, PR #90); the wheel count named on Unhold (merged, PR #92); the decided items, one step each: the short back-off (merged, PR #94), the false-contact checks with the fit details (merged, PR #99), Defer; phases 6 and 7 (merged, PR #101, from a thread of its own); the Final-turn stop rule (this step, from the same thread).
+
+What the Final-turn stop rule changed outside the package's own files: `protocol.h` and `.cpp`, the `trial` event's `peak_unm` (`Reporter::trial`); `firmware/protocol/protocol.schema.json` and the `trial` row of `firmware/README.md`, "Host protocol".
 
 What phases 6 and 7 changed outside the package's own files:
 

@@ -200,6 +200,7 @@ void Procedure::beginTrial() {
   watchZone(seq, start, region, zone);
   plan_ = seq.finalTurn(combo_[n - 1], start, region, zone);
   stage_ = 0;
+  trialPeak_ = -1;
 }
 
 // Where the watched part of a Final turn starts, how far into it the
@@ -526,6 +527,9 @@ void Procedure::watchDone(uint32_t seq) {
   const int n = wheels_;
   SAFECRACKER_ASSERT(phase_ == Phase::Trials || phase_ == Phase::LastNumber);
   SAFECRACKER_ASSERT(stage_ == n || stage_ == n + 2);
+  if (final_.baseKnown() && final_.peakCounts() > trialPeak_) {
+    trialPeak_ = final_.peakCounts();
+  }
   // The turn ended at the hard stop of the retracted bolt, or at the end of
   // the watch zone without one.
   if (final_.stopped()) {
@@ -538,11 +542,15 @@ void Procedure::watchDone(uint32_t seq) {
 }
 
 // Reports the trial combination, then ends the run, dials the next one or
-// goes on to the next phase.
+// goes on to the next phase. A turn that met no stop reports its highest
+// rise: the logged rises of such turns set fin_stop_unm
+// (dialing-procedure.md, "How large the rise is").
 void Procedure::endTrial(bool opened, uint32_t seq) {
+  const int32_t peakUnm =
+      !opened && trialPeak_ >= 0 ? torque_.countsToUnm(trialPeak_) : -1;
   out_.trial(phase_ == Phase::Trials ? kPhaseTrials : kPhaseLastNumber, combo_,
              wheels_, opened, opened ? units_.mdegToMnum(final_.stopMdeg()) : 0,
-             seq);
+             peakUnm, seq);
   if (opened) {
     opened_ = true;
     enter(Phase::Done);
