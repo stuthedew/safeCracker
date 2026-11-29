@@ -356,6 +356,20 @@ void setup() {
   // and the step pulse generator.
   const bool stepsReady = motor.begin();
   Serial.begin(115200);
+#if ARDUHAL_LOG_LEVEL > ARDUHAL_LOG_LEVEL_NONE
+  // A build with the core's log on (build.code_debug above 0) sends the log
+  // to the USB port. Left alone, the core writes it to UART0
+  // (s_uart_debug_nr is 0 in esp32-hal-uart.c), whose pins D0 and D1 belong
+  // to the driver's UART1 here, and log_printfv() waits until UART0 has
+  // sent each message at 115,200 baud. A board with no AS5600 logs two
+  // failed reads a millisecond, so the Encoder task never waited and the
+  // task watchdog restarted the board (on-target run, 29 Nov 2026).
+  // setDebugOutput(true) calls uartSetDebug(NULL), which ends that wait, and
+  // hands each character to tud_cdc_n_write_char(), which drops it rather
+  // than wait when the USB buffer is full (USBCDC.cpp, arduino-esp32
+  // 3.3.13). Log text then shares the port with the JSON lines.
+  Serial.setDebugOutput(true);
+#endif
   // Without the store every setting reads as not set.
   flashMutex.begin();
   logLock.begin();
