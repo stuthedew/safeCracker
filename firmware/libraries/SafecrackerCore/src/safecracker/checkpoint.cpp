@@ -140,6 +140,7 @@ void writeBody(Writer& w, const Checkpoint& cp) {
   w.u32(cp.lastRecord);
   w.u8(cp.hasSample ? 1 : 0);
   w.u32(cp.lastSeq);
+  w.u8(cp.ringLost ? 1 : 0);
   w.u8(cp.zeroSet ? 1 : 0);
   w.u32(static_cast<uint32_t>(cp.zeroMdeg));
   w.u32(static_cast<uint32_t>(cp.angleMdeg));
@@ -164,6 +165,7 @@ bool readBody(Reader& r, Checkpoint& cp) {
   cp.lastRecord = r.u32();
   ok = r.flag(cp.hasSample) && ok;
   cp.lastSeq = r.u32();
+  ok = r.flag(cp.ringLost) && ok;
   ok = r.flag(cp.zeroSet) && ok;
   cp.zeroMdeg = static_cast<int32_t>(r.u32());
   cp.angleMdeg = static_cast<int32_t>(r.u32());

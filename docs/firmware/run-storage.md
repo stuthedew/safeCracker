@@ -38,21 +38,21 @@ Status, step by step:
 
 ## The checkpoint record
 
-All numbers are little-endian. One copy is 2,273 bytes. Format version 1 changed twice before any board stored it: step 3 added the encoder reading (bytes 43 to 46), and the procedure block grew from 1,024 to 1,536 bytes.
+All numbers are little-endian. One copy is 2,274 bytes. Format version 1 changed three times before any board stored it: step 3 added the encoder reading (bytes 44 to 47), the procedure block grew from 1,024 to 1,536 bytes, and the "ring lost" flag was added (byte 34).
 
 | Bytes | Content |
 | --- | --- |
 | 0 to 15 | Header: `SCCP`, format version (2), zero (2), length of the copy (4), generation count (4) |
-| 16 to 56 | Run status (1: in progress, 2: ended), run id, ring id, last ring record saved, a flag and the sequence number of the last sample saved, a flag and the dial position offset, the dial angle at the save (0.001°), the encoder's own reading and its counts per turn (2 + 2), the robot's time at the save (µs) |
-| 57 to 728 | Run settings: a count, then 32 entries of name (16), value (4) and set flag (1) |
-| 729 to 2268 | Procedure block: its version (2), its length (2), 1,536 bytes |
-| 2269 to 2272 | CRC-32 of bytes 0 to 2268 |
+| 16 to 57 | Run status (1: in progress, 2: ended), run id, ring id, last ring record saved, a flag and the sequence number of the last sample saved, the "ring lost" flag (1: the sample ring was formatted since a save of this run, and no resume has reported it yet), a flag and the dial position offset, the dial angle at the save (0.001°), the encoder's own reading and its counts per turn (2 + 2), the robot's time at the save (µs), the count of run settings (2) |
+| 58 to 729 | Run settings: 32 entries of name (16), value (4) and set flag (1) |
+| 730 to 2269 | Procedure block: its version (2), its length (2), 1,536 bytes |
+| 2270 to 2273 | CRC-32 of bytes 0 to 2269 |
 
 ### Procedure block
 
 The thread "Write remaining dialing phases" defines and fills it: version 1 (`kProcedureBlockVersion`), 626 bytes for any dial (`kProcedureBlockBytes`, `procedure.h`; a `static_assert` there holds it within `kProcedureBlockMax`). It holds the widths of each position read, 40 Mapping and 11 Narrowing at 4 bytes each, so a resume goes on from the next position. It also holds the deferred positions as a 64-bit mask, the hold being asked for, the last wheel count (49 bytes) and the trial list (273 bytes). The byte layout is in `dialing-procedure.md`, "What a checkpoint must hold". The earlier estimates in this note (545, 818 and 1,040 bytes) are superseded.
 
-The block was raised from 1,024 to 1,536 bytes (PR #89) when the estimate passed 1,024. At 626 bytes it now has 910 bytes to spare. A copy is 2,273 bytes, one 4 KB flash block, so the flash margin below is unchanged. Keeping 1,536 costs about 1 KB of RAM; it was kept for room as the procedure grows.
+The block was raised from 1,024 to 1,536 bytes (PR #89) when the estimate passed 1,024. At 626 bytes it now has 910 bytes to spare. A copy is 2,274 bytes, one 4 KB flash block, so the flash margin below is unchanged. Keeping 1,536 costs about 1 KB of RAM; it was kept for room as the procedure grows.
 
 A block can pass check 10 and still fail: `restore()` returns false when one of its dial numbers is not on the dial of the restored settings. Integration treats that as `procedure_rejected` too.
 
@@ -158,7 +158,7 @@ The rule is the one rsync's `--remove-source-files` uses: it deletes a source fi
 | Blocks | What takes them | Source |
 | --- | --- | --- |
 | 1 | Appending to a file copies its incomplete last block to a new one: "just copy out the last block if it is incomplete" | `lfs_ctz_extend` in [lfs.c](https://github.com/littlefs-project/littlefs/blob/master/lfs.c) |
-| 1 | The checkpoint copy rewritten whole. At 2,273 bytes it fits one block but is too large to live inside the metadata: inline files must be "<= cache_size, <= attr_max, and <= block_size/8", and block_size/8 is 512 bytes | `inline_max` in [lfs.h](https://github.com/littlefs-project/littlefs/blob/master/lfs.h) |
+| 1 | The checkpoint copy rewritten whole. At 2,274 bytes it fits one block but is too large to live inside the metadata: inline files must be "<= cache_size, <= attr_max, and <= block_size/8", and block_size/8 is 512 bytes | `inline_max` in [lfs.h](https://github.com/littlefs-project/littlefs/blob/master/lfs.h) |
 | 2 × 2 | Each of the save's two commits (run file, checkpoint) may move its metadata to a new pair of blocks. A pair is split once it passes half full (DESIGN.md: "we split the metadata pair once we exceed 50% capacity"), and moved after `block_cycles` erases ("evicts metadata logs and moves the metadata to another block", lfs.h) | `lfs_dir_alloc`: "allocate pair of dir blocks" |
 
 The block size is 4,096 bytes: esp_littlefs's "ESP32 can only operate at 4kb" ([esp_littlefs.c](https://github.com/joltwallet/esp_littlefs/blob/master/src/esp_littlefs.c)). The free space the robot reads errs on the safe side. esp_littlefs counts used bytes as `block_size * lfs_fs_size()`, and littlefs warns that this count "is best effort. If files share COW structures, the returned size may be larger than the filesystem actually is" (lfs.h).
@@ -190,7 +190,7 @@ On-target check 7 confirms the 24 KB on the board.
 On success the file is open again, the run settings are back, and the plan gives:
 - the dial position offset for this start-up;
 - how far the dial moved while the robot was off;
-- whether the sample ring was formatted since the save;
+- whether the sample ring was formatted since the save. The save at a restart puts the new ring's id into the checkpoint, so that save also sets the checkpoint's "ring lost" flag, and a second restart before the resume still reports the loss. The run's first save after the resume clears the flag. ext4 keeps what it found in its stored record in the same way: its superblock state holds "Errors detected" ([ext4 super block](https://docs.kernel.org/filesystems/ext4/super.html)), and "a file system error will cause e2fsck(8) to check the file system on the next boot" ([tune2fs(8)](https://man7.org/linux/man-pages/man8/tune2fs.8.html), option -e);
 - the run's `auto_resume` setting.
 
 The procedure then continues at the first unfinished position (design, "Checkpoints and resume").
@@ -264,7 +264,7 @@ The run store takes the ring id from `SampleLog::ringId()`. The Sampler does not
 | `SaveRule.*` | Not due one slot below 75%, due at 75%; a commit clears it and `logSaved()` turns true; the protocol name |
 | `RunSave.*` | The state machine's side, on the simulator: a Start makes the file with its header and what the ring held before; a bad `time` is refused; a Stop saves every record once; a run saves after each trial combination and ends its file at Complete; Holding saves; a new Start ends the run before it; a fault saves up to the fault record; the 75% rule saves in Execute with no state change; a failed save holds with `save_failed` or `flash_full` and Unhold retries; a failed last save keeps the records for the next run's file and refuses `restart`; Manual mode goes on unstored after a failed save; Start is refused with `no_storage` or `flash_full` unless `run_store` is 0; a file that cannot be made is the fault `run_store` with the driver never enabled; a Stop while the file is made; a jog of 130 s and a Final turn of about 200 s are stored whole |
 | `FullFlash.*` | Only run files are listed; run ids go up past every file and the checkpoint; a copy is marked only when its size and CRC match, never for the open run or while the motor turns; copied runs go oldest first, never an uncopied run or the one named, and every copied run when the room needs them all; a save deletes a copied run or holds with the records kept, then goes on once a run is copied; a cut during a mark or a delete leaves each run under one name |
-| `RunResume.*` | The state machine's side, on the simulator: a stopped run goes on from its checkpoint and tries every combination once; a run cut by a power failure ends with the same trials as the uncut run, and its file holds both start-ups; a dial that moved is refused until its position is set; a ring lost in the cut leaves a gap and the run goes on; `auto_resume` goes on with no command; nothing to resume and a missing run file are refused, and End run still ends the run; a refused Start leaves the run in progress; a Stop during the checks gives the resume up; a run that met a fault goes on after Clear; End run after a power cut finishes the run's file |
+| `RunResume.*` | The state machine's side, on the simulator: a stopped run goes on from its checkpoint and tries every combination once; a run cut by a power failure ends with the same trials as the uncut run, and its file holds both start-ups; a dial that moved is refused until its position is set; a ring lost in the cut leaves a gap and the run goes on, and the loss is still reported when the robot restarts once more before the resume; `auto_resume` goes on with no command; nothing to resume and a missing run file are refused, and End run still ends the run; a refused Start leaves the run in progress; a Stop during the checks gives the resume up; a run that met a fault goes on after Clear; End run after a power cut finishes the run's file |
 | `RunCopy.*` | The laptop's copy, on the simulator: a whole run comes back byte for byte in lines of at most 256 characters; a part is read from any byte, and past the end gives no byte; a run is marked only when size and CRC-32 match, is then listed as copied and can still be read; the refusals (fields missing, no such run, a second read, Execute, the run in progress, no file system); a `hello` ends a read; `run_read_stop` ends one while a part is read and between two lines of a part, and the next read goes on from there; a run held by a full flash goes on by itself once the laptop has copied an older run in Held |
 | `Base64.*` | The test vectors of RFC 4648, section 10; the alphabet's last characters; a buffer too small gets nothing |
 | `Resume.*` | A resume from the checkpoint keeps every dial number; a small move across the encoder's wrap is accepted; `auto_resume` follows the run setting; a formatted ring is reported and the run goes on; each of the 15 failures gives its name and leaves the settings unchanged; the tolerance is inclusive; names are distinct snake_case; Set zero after the restart replaces the angle check and keeps the rest |

@@ -245,6 +245,32 @@ TEST(RunResume, ADialThatMovedIsRefusedUntilItsPositionIsSet) {
   expectWhole(fileOf(*b, kRun2));
 }
 
+// The ring is lost in one power cut, and the robot starts once more before
+// the resume, this time with the ring it formatted kept (FRAM). The save at
+// the first restart put the new ring's id into the checkpoint, so only the
+// checkpoint's own mark still says that records were lost.
+TEST(RunResume, ARingLostIsStillReportedAfterAnotherRestart) {
+  Rig a(wheelPack());
+  toFirstSave(a);
+  auto b = powerCycled(a, false);
+  ASSERT_EQ(b->m().state(), State::Stopped);
+  EXPECT_TRUE(stored(*b).ringLost);
+  auto c = powerCycled(*b);
+  ASSERT_EQ(c->m().state(), State::Stopped);
+  ASSERT_TRUE(c->cmd("\"op\":\"run_resume\"")) << c->lastWhy;
+  ASSERT_TRUE(c->runUntilEvent("run_resume", 2000));
+  JsonDocument d;
+  ASSERT_TRUE(c->last("evt", "run_resume", d));
+  ASSERT_TRUE(d["ok"].as<bool>()) << d["why"].as<const char*>();
+  EXPECT_TRUE(d["gap"].as<bool>());
+  // The run's next save takes the mark out of the checkpoint.
+  ASSERT_TRUE(c->w().runUntil(State::Execute, 3000));
+  ASSERT_TRUE(c->runUntilEvent("save", 60000));
+  EXPECT_FALSE(stored(*c).ringLost);
+  ASSERT_TRUE(c->w().runUntil(State::Complete, 600000));
+  EXPECT_EQ(trials(*c).size(), 2u);
+}
+
 // A sample ring that does not survive a power cut (no FRAM): the records
 // after the last save are lost, the file says so, and the run goes on.
 TEST(RunResume, ARingLostInThePowerCutLeavesAGapAndTheRunGoesOn) {

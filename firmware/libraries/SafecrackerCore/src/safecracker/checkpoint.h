@@ -74,6 +74,9 @@ struct Checkpoint {
   uint32_t lastRecord;  // last ring record saved to flash, 0 = none
   bool hasSample;       // false until the first sample is saved
   uint32_t lastSeq;     // sequence number of the last sample saved
+  // The ring was formatted since a save of this run, and no resume has
+  // reported it yet. Storage sets it (Storage::saveDraft).
+  bool ringLost;
 
   // Dial position (Set zero) and the dial angle at the save, which resume
   // compares with the angle after a restart (U16).
@@ -96,7 +99,7 @@ struct Checkpoint {
 // Size of one stored copy, in bytes: a 16-byte header, the fields, and a
 // CRC-32 at the end.
 constexpr size_t kCheckpointBytes =
-    16 + 41 + kSavedSettingsMax * 21 + 4 + kProcedureBlockMax + 4;
+    16 + 42 + kSavedSettingsMax * 21 + 4 + kProcedureBlockMax + 4;
 
 // Copies every setting of the run layer (Settings::def(k).layer) into the
 // record, by name.

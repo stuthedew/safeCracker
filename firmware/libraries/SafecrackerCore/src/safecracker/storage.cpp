@@ -34,6 +34,7 @@ void Storage::begin(uint32_t angleCountsPerRev) {
                                   ? static_cast<uint16_t>(angleCountsPerRev)
                                   : 0);
   checkpoints_->load(checkpoint_, report_);
+  ringLost_ = report_.found == CheckpointFound::Valid && checkpoint_.ringLost;
   survey();
 }
 
@@ -261,6 +262,7 @@ Status Storage::openRun() {
 }
 
 Status Storage::saveDraft() {
+  draft_.ringLost = ringLost_;
   const Status s = runs_->commit(draft_);
   if (s == Status::Ok) {
     checkpoint_ = draft_;
@@ -309,8 +311,13 @@ Status Storage::saveTail() {
   }
   openRunId_ = checkpoint_.runId;
   // The save puts this ring's id into the checkpoint, so the fact that the
-  // ring is another one is kept here for the resume's report.
-  ringLost_ = checkpoint_.ringId != runs_->ringId();
+  // ring is another one goes into the checkpoint with it (saveDraft). A
+  // second restart before the resume then still finds it there. ext4 keeps
+  // what it found in its stored record in the same way: the superblock's
+  // state holds "Errors detected", and "a file system error will cause
+  // e2fsck(8) to check the file system on the next boot"
+  // (docs.kernel.org/filesystems/ext4/super.html; tune2fs(8), option -e).
+  ringLost_ = ringLost_ || checkpoint_.ringId != runs_->ringId();
   draft_ = checkpoint_;
   return saveDraft();
 }
@@ -326,7 +333,8 @@ Status Storage::resume() {
   resumePlan_.ringChanged = resumePlan_.ringChanged || ringLost_;
   const bool ok = resumePlan_.why == ResumeWhy::Ok;
   // The loss is reported by the resume that goes on from it, once. A later
-  // resume of the same run answers for the saves since then.
+  // resume of the same run answers for the saves since then. The run's next
+  // save takes the mark out of the checkpoint.
   if (ok) {
     ringLost_ = false;
   }

@@ -141,6 +141,7 @@ Checkpoint recordFor(uint32_t n) {
   cp.lastRecord = 70000 + 13 * n;
   cp.hasSample = n % 3 != 0;
   cp.lastSeq = 50000 + 11 * n;
+  cp.ringLost = n % 4 == 1;
   cp.zeroSet = n % 2 == 0;
   cp.zeroMdeg = -123456 + static_cast<int32_t>(n);
   cp.angleMdeg = 7200000 + 31 * static_cast<int32_t>(n);
@@ -164,10 +165,11 @@ bool same(const Checkpoint& a, const Checkpoint& b) {
   if (a.status != b.status || a.runId != b.runId ||
       a.generation != b.generation || a.ringId != b.ringId ||
       a.lastRecord != b.lastRecord || a.hasSample != b.hasSample ||
-      a.lastSeq != b.lastSeq || a.zeroSet != b.zeroSet ||
-      a.zeroMdeg != b.zeroMdeg || a.angleMdeg != b.angleMdeg ||
-      a.encCounts != b.encCounts || a.encCpr != b.encCpr ||
-      a.savedUs != b.savedUs || a.settingCount != b.settingCount ||
+      a.lastSeq != b.lastSeq || a.ringLost != b.ringLost ||
+      a.zeroSet != b.zeroSet || a.zeroMdeg != b.zeroMdeg ||
+      a.angleMdeg != b.angleMdeg || a.encCounts != b.encCounts ||
+      a.encCpr != b.encCpr || a.savedUs != b.savedUs ||
+      a.settingCount != b.settingCount ||
       a.procedure.version != b.procedure.version ||
       a.procedure.len != b.procedure.len) {
     return false;
@@ -283,8 +285,9 @@ TEST(Checkpoint, ImpossibleValuesAreDamaged) {
   safecracker::encodeCheckpoint(cp, good);
   const size_t statusAt = 16;
   const size_t hasSampleAt = 16 + 13;
-  const size_t encCountsHighAt = 16 + 28;  // a reading past counts per turn
-  for (size_t at : {statusAt, hasSampleAt, encCountsHighAt}) {
+  const size_t ringLostAt = 16 + 18;
+  const size_t encCountsHighAt = 16 + 29;  // a reading past counts per turn
+  for (size_t at : {statusAt, hasSampleAt, ringLostAt, encCountsHighAt}) {
     uint8_t buf[kCheckpointBytes];
     memcpy(buf, good, sizeof buf);
     buf[at] = at == encCountsHighAt ? 0xFF : 7;

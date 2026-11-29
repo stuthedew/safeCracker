@@ -273,6 +273,8 @@ class Storage {
   ResumePlan resumePlan_{};
   // Job::Tail found another ring than the checkpoint names: the ring was
   // formatted since the run's last save (a ring in RAM after a power cut).
+  // Every save writes it into the checkpoint (Checkpoint::ringLost), and
+  // begin() reads it back.
   bool ringLost_ = false;
   Settings resumeSettings_;  // the stored run settings are checked on these
   uint32_t readRun_ = 0;     // Job::ReadRun and Job::MarkCopied
