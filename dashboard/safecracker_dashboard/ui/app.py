@@ -1285,7 +1285,7 @@ class Dashboard:
                 n_other = len([c for c in protocol.fault_codes(int(r.fault.get("bits") or 0))
                                if c != r.fault.get("fault")])
                 sub.append(protocol.fault_title(r.fault.get("fault"))
-                           + (f" (and {n_other} other fault{'s' if n_other > 1 else ''})" if n_other else ""))
+                           + (f" +{n_other}" if n_other else ""))
             elif st in ("Held", "Holding") and r.why:
                 sub.append("paused by you" if r.why == "command" else f"paused by the robot: {r.why}")
             self.state_sub.set_text(", ".join(sub))
@@ -1346,8 +1346,9 @@ class Dashboard:
             if r.copies.notice:
                 self._bar(r.copies.notice[0], r.copies.notice[1], [])
             if st in protocol.FAULT_STATES and r.fault:
-                title, text = self._fault_text()
-                self._bar("alarm", text, [("Clear fault", lambda: self.packml("clear"))], title=title)
+                title, text, details = self._fault_text()
+                self._bar("alarm", text, [("Clear fault", lambda: self.packml("clear"))], title=title,
+                          details=details)
             elif st in ("Held", "Holding") and r.why and r.why != "command":
                 self._hold_bar()
             elif self._can_resume_run():
@@ -1446,37 +1447,35 @@ class Dashboard:
         else:
             self._bar("warning", f"Paused by the robot: {why}.", [("Resume", lambda: self.unhold())])
 
-    def _fault_text(self) -> tuple[str, str]:
-        """The fault banner: title; what happened and what to do; a Clear
-        that did not hold; the details. Alarm rationalization (ISA-18.2)
-        gives each alarm its cause, consequence and corrective action, and
-        Siemens iX asks alarm text to say exactly what happened."""
+    def _fault_text(self) -> tuple[str, str, str]:
+        """The fault banner as title, what to do, and details. The banner
+        shows the first two; the details wait behind a Details link (NN/g,
+        progressive disclosure). One idea per sentence (Google Technical
+        Writing One; PlainLanguage.gov)."""
         r = self.r
         code = r.fault.get("fault")
         title, what, todo = protocol.FAULT_HELP.get(code, (str(code), "", "Press Clear fault once the cause is gone."))
-        lines = [f"{what} What to do: {todo}".strip()]
         st = r.self_test
         if code == "self_test" and st:
             names = {"driver": "motor driver", "encoder": "angle sensor", "load_cell": "load cell"}
             failed = [n for k, n in names.items() if st.get(k) is False]
             if failed:
-                lines.append(f"Did not answer: {', '.join(failed)}.")
+                todo = f"Check the {' and '.join(failed)}, then press Clear fault."
+        lines = [todo]
         # A fault raised in Clearing is a Clear that did not hold. Each try
         # makes a new record, so the time changes with every press: an alarm
         # system answers a reset of an alarm whose condition is still active
         # with an error, not with silence.
         if r.fault.get("state") == "Clearing" and r.faults and r.faults[-1]["host_t"] >= self.clear_sent_t:
             at = datetime.fromtimestamp(r.faults[-1]["host_t"]).strftime("%H:%M:%S")
-            lines.append(f"Your Clear at {at} did not hold: the fault came back at once, so its cause is still there.")
+            lines.append(f"Clear at {at} failed: the cause is still there.")
+        details = [what, f"Code {code}, in state {r.fault.get('state')}."]
         others = [c for c in protocol.fault_codes(int(r.fault.get("bits") or 0)) if c != code]
-        detail = f"Details: code {code}, raised in state {r.fault.get('state')}."
         if others:
-            detail += " Also on record since the last Clear that worked: " + ", ".join(
-                f"{protocol.fault_title(c)} ({c})" for c in others) + "."
-        lines.append(detail)
-        return title, "\n".join(lines)
+            details.append("Also on record: " + ", ".join(f"{protocol.fault_title(c)} ({c})" for c in others) + ".")
+        return title, "\n".join(lines), "\n".join(d for d in details if d)
 
-    def _bar(self, kind: str, text: str, buttons, title: str | None = None) -> None:
+    def _bar(self, kind: str, text: str, buttons, title: str | None = None, details: str | None = None) -> None:
         color = {"alarm": "var(--theme-color-alarm)", "warning": "var(--theme-color-warning)",
                  "info": "var(--theme-color-info)"}[kind]
         with ui.element("div").classes("sc-panel").style(f"border-left: 4px solid {color}; flex-direction: row;"
@@ -1485,6 +1484,9 @@ class Dashboard:
                 if title:
                     ui.label(title).style("font-weight: 700")
                 ui.label(text).style("white-space: pre-line")
+                if details:
+                    with ui.expansion("Details").props("dense").classes("sc-sub"):
+                        ui.label(details).style("white-space: pre-line")
             for text_b, fn in buttons:
                 ix.Button(text_b, fn, "primary" if kind != "info" else "secondary")
 
