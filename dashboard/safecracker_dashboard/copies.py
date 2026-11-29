@@ -44,6 +44,9 @@ READ_IDLE_S = 10.0  # no `run_data` line for this long: the read is given up
 COPIED_WAIT_S = 20.0  # the robot reads its whole file for the CRC-32
 SHOW_AFTER_S = 1.0  # iX: no progress indicator for operations under one second
 HOLD_RETRY_S = 30.0  # in a flash_full hold, a failed copy is tried again this often
+HOLD_BUSY_S = 1.0  # in a hold, a copy refused `busy` (a storage job in course) is tried again this soon
+HOLD_BUSY_TRIES = 10  # ... this many times in a row, then every HOLD_RETRY_S
+SAVE_WAIT_S = 20.0  # in a flash_full hold, the save the robot retries after each `run_copied`
 READ_ALL = 0xFFFFFFFF  # `len` for "to the end of the file" (firmware/README.md)
 
 
@@ -89,10 +92,12 @@ class RunCopies:
         self.purpose: str | None = None  # "start" (the copy before Start) or "hold" (a flash_full hold)
         self.notice: tuple[str, str] | None = None  # why the last Start was not sent, until the next
         self.hold: dict | None = None  # the copy for a flash_full hold: {"state", "why"?}
+        self.hold_saved: bool | None = None  # in a hold: whether the robot's last save went through
         self._listing: list[dict] | None = None
         self._list_f: asyncio.Future | None = None
         self._read: dict | None = None
         self._copied_f: tuple[int, asyncio.Future] | None = None
+        self._save_f: asyncio.Future | None = None  # in a hold: the save that follows a `run_copied`
         self._cancel = False
         self._hold_task: asyncio.Task | None = None
 
@@ -113,6 +118,9 @@ class RunCopies:
         elif code == "run_copied":
             if self._copied_f is not None and m.get("run") == self._copied_f[0] and not self._copied_f[1].done():
                 self._copied_f[1].set_result(m)
+        elif code == "save":
+            if self._save_f is not None and not self._save_f.done():
+                self._save_f.set_result(m)
 
     def on_data(self, m: dict) -> None:
         """One `run_data` line. Runs in the link's read loop, so it never raises."""
@@ -137,7 +145,8 @@ class RunCopies:
             self.progress["done"] = self.progress["before"] + rd["at"]
 
     def link_closed(self) -> None:
-        for fut in (self._list_f, self._read and self._read["fut"], self._copied_f and self._copied_f[1]):
+        for fut in (self._list_f, self._read and self._read["fut"], self._copied_f and self._copied_f[1],
+                    self._save_f):
             if fut is not None and not fut.done():
                 fut.set_exception(ConnectionError("link closed"))
 
@@ -146,13 +155,17 @@ class RunCopies:
         robot save and carry on (firmware/README.md: after a `run_copied` in
         Held the robot tries the save again and issues Unhold itself)."""
         r = self.robot
-        if r.state == "Held" and r.why == "flash_full" and self.can_copy():
+        if self._held() and self.can_copy():
             if self._hold_task is None or self._hold_task.done():
                 self._hold_task = asyncio.get_running_loop().create_task(self._copy_for_hold())
         elif r.state not in ("Held", "Holding"):
             self.hold = None
 
     # ------------------------------------------------------------ status
+
+    def _held(self) -> bool:
+        r = self.robot
+        return r.state == "Held" and r.why == "flash_full" and r.connected
 
     def can_copy(self) -> bool:
         r = self.robot
@@ -207,17 +220,25 @@ class RunCopies:
     async def copy_uncopied(self, skip: int | None = None, purpose: str = "start") -> list[dict]:
         """Copies every run the robot has not marked as copied, oldest first.
         Returns the copies confirmed. A run in progress (`run_open`) or one
-        deleted meanwhile (`not_found`) is passed over."""
+        deleted meanwhile (`not_found`) is passed over.
+
+        In a flash_full hold the robot tries its save again after each
+        confirmed copy, and unholds by itself when the save goes through
+        (firmware machine.cpp, copyDone and saveDone). Its next copy command
+        would meet `busy` during that save, so the copy waits for the save's
+        answer: saved, it ends; still full, it copies the next run.
+        `self.hold_saved` keeps the last answer."""
         if self.busy:
             raise CopyError("busy")
         self.busy, self._cancel, self.purpose = True, False, purpose
+        self.hold_saved = None
         done: list[dict] = []
         try:
             try:
                 listing = await self.list()
             except CopyError as e:
-                # `runs` is refused in Held, where `run_read` and `run_copied`
-                # are served (firmware/README.md): the last list stands in.
+                # Firmware before PR #129 refuses `runs` in Held, where
+                # `run_read` and `run_copied` are served: the last list stands in.
                 if e.why != "wrong_state":
                     raise
                 if self.listed_t is None:
@@ -229,6 +250,8 @@ class RunCopies:
             for i, x in enumerate(todo):
                 if self._cancel:
                     raise CopyError("cancelled", x["run"])
+                if purpose == "hold" and (self.hold_saved or not self._held()):
+                    break  # the robot saved and carries on: the other runs wait for the next Start
                 self.progress.update(index=i, run=x["run"])
                 try:
                     done.append(await self.copy_run(x["run"], x.get("bytes", 0)))
@@ -236,6 +259,9 @@ class RunCopies:
                     if e.why not in ("run_open", "not_found"):
                         e.run = x["run"]
                         raise
+                else:
+                    if purpose == "hold":
+                        self.hold_saved = await self._saved()
                 self.progress["before"] += x.get("bytes", 0)
             return done
         except CopyError as e:
@@ -332,8 +358,12 @@ class RunCopies:
             pass
 
     async def _confirm(self, run: int, size: int, crc: int) -> dict:
-        fut = asyncio.get_running_loop().create_future()
+        loop = asyncio.get_running_loop()
+        fut = loop.create_future()
         self._copied_f = (run, fut)
+        if self.purpose == "hold":
+            # The robot's save follows the `run_copied` event at once.
+            self._save_f = loop.create_future()
         try:
             ack, _ = await self.robot.cmd("run_copied", run=run, bytes=size, crc=crc)
             if not ack.get("ok"):
@@ -344,19 +374,50 @@ class RunCopies:
         finally:
             self._copied_f = None
 
+    async def _saved(self) -> bool:
+        """The answer to the save the robot tries again after a confirmed copy
+        in a flash_full hold: True when it went through. A save that does not
+        come counts as not saved, and the copy goes on."""
+        fut = self._save_f
+        if fut is None:
+            return False
+        try:
+            m = await asyncio.wait_for(fut, SAVE_WAIT_S)
+            return bool(m.get("ok"))
+        except asyncio.TimeoutError:
+            return False
+        finally:
+            self._save_f = None
+
     async def _copy_for_hold(self) -> None:
-        r = self.robot
-        while r.state == "Held" and r.why == "flash_full" and r.connected:
-            self.hold = {"state": "copying"}
-            try:
-                done = await self.copy_uncopied(skip=r.run_in_progress_id, purpose="hold")
-            except CopyError as e:
-                self.hold = {"state": "failed", "why": e.why, "run": e.run}
-            except ConnectionError:
-                return
-            else:
-                # Copied runs let the robot save and unhold; none left means
-                # this run fills the flash alone (End run is the way out).
-                self.hold = {"state": "copied" if done else "nothing", "n": len(done)}
-                return
-            await asyncio.sleep(HOLD_RETRY_S)
+        busy_n = 0
+        try:
+            while self._held():
+                self.hold = {"state": "copying"}
+                try:
+                    done = await self.copy_uncopied(skip=self.robot.run_in_progress_id, purpose="hold")
+                except CopyError as e:
+                    if e.why == "busy" and busy_n < HOLD_BUSY_TRIES:
+                        # A storage job in course (firmware runCopyRefusal):
+                        # it ends within moments, so the next try comes soon.
+                        busy_n += 1
+                        wait = HOLD_BUSY_S
+                    else:
+                        busy_n = 0
+                        self.hold = {"state": "failed", "why": e.why, "run": e.run}
+                        wait = HOLD_RETRY_S
+                except ConnectionError:
+                    return
+                else:
+                    # A save that went through lets the robot unhold by itself.
+                    # None copied, or every run copied and the save still
+                    # full: this run fills the flash alone (End run is the way out).
+                    saved = bool(done) and bool(self.hold_saved)
+                    self.hold = {"state": "copied" if saved else "nothing", "n": len(done)}
+                    return
+                t_end = time.monotonic() + wait
+                while self._held() and time.monotonic() < t_end:
+                    await asyncio.sleep(min(0.5, wait))
+        finally:
+            if self.robot.state not in ("Held", "Holding"):
+                self.hold = None  # the hold has ended: no bar to show

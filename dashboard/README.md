@@ -118,9 +118,11 @@ cancels the copy and the Start; a dropped link stops both; the part copied so
 far is kept, and the next copy goes on from its end. A copy that fails for
 another reason, a full laptop disk among them, is reported and Start is still
 sent: the robot decides. In a `flash_full` hold the dashboard copies the
-uncopied runs by itself, after which the robot saves and carries on (`runs` is
-refused in Held, so the list from before Start is used until the firmware
-serves it there). The run fact "Stored on the robot" adds "copied to the
+uncopied runs by itself, one at a time: after each confirmed copy the robot
+tries its save again, and the dashboard waits for that save's answer. Saved,
+the robot carries on by itself; still full, the next run is copied. `runs` is
+served in Held since firmware PR #129; with older firmware the list from
+before Start stands in. The run fact "Stored on the robot" adds "copied to the
 laptop", and Settings shows the robot's last list and free room. How fast a
 copy is over USB and Wi-Fi is not measured yet (firmware on-target check 14);
 the simulator sends a file at once. The run file format (chunks, compressed
@@ -180,7 +182,8 @@ laptop's clock that makes a run file and saves it, a resume, a restart with
 the run in progress and End run, and a copy of a stored run that the robot
 confirms. `test_copies.py` checks the copy against a stand-in robot: every
 uncopied run, a copy that goes on from where it stopped, a mismatch, a run in
-progress, Stop, and a `flash_full` hold. The tests skip themselves when the simulator is not built;
+progress, Stop, and a `flash_full` hold, where the stand-in saves after each
+copy and refuses commands `busy` meanwhile, as the firmware does. The tests skip themselves when the simulator is not built;
 the GitHub check builds it first and fails on a skip.
 
 The browser test starts the dashboard with the simulator and clicks through

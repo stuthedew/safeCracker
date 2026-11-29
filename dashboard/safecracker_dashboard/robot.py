@@ -554,6 +554,7 @@ class Robot:
         elif code == "save":
             self.save_n += 1
             self.last_save = m
+            self.copies.on_event(m)  # in a flash_full hold, the save after a copy (copies.py)
             # `end` true: that run's file is finished. A Manual session's own
             # file ends at its Stop; the run in progress ends only with its
             # own number (End run, or the run completed).
