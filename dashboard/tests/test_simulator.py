@@ -271,3 +271,19 @@ def test_restart_applies_the_angle_source(simulator, tmp_path):
         await s.close()
 
     asyncio.run(main())
+
+
+def test_format_run_storage(simulator, tmp_path):
+    """Firmware PR #116: storage after each hello; storage_format deletes the
+    stored runs, and a new storage event says when the format has ended."""
+    async def main():
+        s, r = await start_session(simulator, tmp_path, speed=1)
+        await until(lambda: r.storage is not None, 2, "the storage event after hello")
+        assert r.storage["fs"] is True and r.storage["fs_state"] == "ready"
+        assert await r.format_storage() is None
+        assert r.storage["fs_state"] == "formatted"
+        await ok(r, "stop")  # the format has ended: commands are taken again
+        await to_state(r, "Stopped")
+        await s.close()
+
+    asyncio.run(main())

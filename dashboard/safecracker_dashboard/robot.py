@@ -26,6 +26,7 @@ RECONNECT_S = 1.0
 # come back: the chip's start, then Wi-Fi joining again; a USB link is back
 # sooner. A wait, not a limit the robot is held to.
 RESTART_WAIT_S = 30.0
+FORMAT_WAIT_S = 60.0  # a format erases the data partition; a wait, not a limit
 
 
 @dataclass
@@ -62,6 +63,8 @@ class Robot:
         self.link_name = ""
         self.last_rx = 0.0
         self.hello_n = 0  # hellos since the dashboard started, over every link
+        self.storage: dict | None = None  # the newest `storage` event: run storage on the robot
+        self.storage_n = 0
         # Run values the dashboard has set. The robot keeps them in memory
         # only, "so the host sends them again after the robot restarts"
         # (firmware/README.md, Speeds); _restore lists those the robot's
@@ -146,6 +149,7 @@ class Robot:
         self.connected = True
         self._hello.clear()
         self.zero_deg = None  # until the robot's dial_zero, which follows the hello
+        self.storage = None  # until the robot's storage event, which follows the hello
         self._note("connected", link=self.link_name)
         reader = asyncio.create_task(self._read_loop())
         beat = asyncio.create_task(self._heartbeat())
@@ -191,6 +195,23 @@ class Robot:
             await asyncio.sleep(0.05)
         reset = self.hello.get("reset")
         return None if reset == "software" else f"reset_{reset}"
+
+    async def format_storage(self, timeout: float = FORMAT_WAIT_S) -> str | None:
+        """Formats the robot's run storage (`storage_format`): every stored
+        run and the checkpoint are deleted. The format has ended when the next
+        `storage` event comes (firmware/README.md). Returns None when that
+        event says runs can be stored, else why not."""
+        before = self.storage_n
+        ack, _ = await self.cmd("storage_format")
+        if not ack.get("ok"):
+            return ack.get("why") or "refused"
+        deadline = time.monotonic() + timeout
+        while self.storage_n == before:
+            if time.monotonic() > deadline or not self.connected:
+                return "no_answer"
+            await asyncio.sleep(0.05)
+        st = self.storage or {}
+        return None if st.get("fs") else f"fs_{st.get('fs_state')}"
 
     async def wait_hello(self, timeout: float = 5.0) -> dict:
         await asyncio.wait_for(self._hello.wait(), timeout)
@@ -421,6 +442,9 @@ class Robot:
             self.deferred.append(m)
         elif code == "driver_reg":
             self.driver_regs[m["reg"]] = {**m, "host_t": time.time()}
+        elif code == "storage":
+            self.storage = m
+            self.storage_n += 1
         elif code == "dial_zero":
             self.zero_deg = m.get("a")
 
