@@ -14,6 +14,7 @@ from datetime import datetime
 from nicegui import app, ui
 
 from .. import protocol, tmc2209
+from ..copies import HOLD_RETRY_S, CopyError
 from ..robot import RESTART_WAIT_S, Reading
 from ..session import Session
 from . import charts, ix
@@ -118,7 +119,7 @@ class Dashboard:
             with ui.element("div").classes("sc-btns"):
                 self.mode_sel = ix.Select("Mode", {"production": "Auto", "manual": "Manual"}, "production",
                                           on_change=self.set_mode, width="120px")
-                self.b_start = ix.Button("Start", lambda: self.packml("start"), "primary", "play")
+                self.b_start = ix.Button("Start", self.start, "primary", "play")
                 self.b_pause = ix.Button("Pause", lambda: self.packml("hold"), "secondary", "pause")
                 self.b_resume = ix.Button("Resume", self.resume, "secondary", "play")
                 self.b_reset = ix.Button("Reset", self.reset, "secondary", "refresh")
@@ -129,6 +130,15 @@ class Dashboard:
             for key, name in VIEWS:
                 self.tabs[key] = ui.label(name).classes("sc-tab").on("click", lambda k=key: self.show(k))
         self.banner = ui.element("div").classes("sc-banner")
+        # The copy before Start, once it lasts a second: iX linear,
+        # determinate progress indicator with a label naming the process and
+        # helper text with the amount (ix.siemens.io, progress indicator;
+        # dashboard design, "Copy before Start").
+        with ui.element("div").classes("sc-banner") as self.copy_panel:
+            with ui.element("div").classes("sc-panel"):
+                self.copy_bar = ui.element("ix-progress-indicator").props(
+                    "type=linear size=md min=0 max=100 value=0").style("width: 100%")
+        self.copy_panel.set_visibility(False)
         self._end_run_dialog()
         self.views = {}
         with ui.element("div").classes("sc-body"):
@@ -459,6 +469,10 @@ class Dashboard:
                 self.format_b = ix.Button("Format run storage", self.ask_format, "secondary", "trashcan")
             ui.label("Accepted in Ready, Stopped, Finished and Fault. The laptop keeps its own record of every "
                      "run in its run folders either way.").classes("sc-sub")
+            if self.r.copies.folder is not None:
+                ui.label("Before each Start the laptop copies the runs the robot has not marked as copied, into "
+                         f"{self.r.copies.folder}. The robot deletes only copied runs, oldest first, when a new "
+                         "run needs room.").classes("sc-sub").style("overflow-wrap: anywhere")
         # Confirmation before a step that cannot be undone: Siemens iX message
         # modal ("Use a clear, outcome-oriented title", "Do communicate
         # consequences clearly for destructive actions", "Close on backdrop
@@ -500,7 +514,9 @@ class Dashboard:
         r = self.r
         st = r.storage
         off = r.setting("run_store") == 0
-        key = (r.connected, r.state, r.storage_n, bool(st), off, r.run_in_progress, r.run_in_progress_id)
+        c = r.copies
+        key = (r.connected, r.state, r.storage_n, bool(st), off, r.run_in_progress, r.run_in_progress_id,
+               c.listed_t, len(c.copied))
         if not self.changed("storage", key):
             return
         if not st:
@@ -521,6 +537,11 @@ class Dashboard:
                 now = f" Run {r.run_in_progress_id} is in progress now."
             elif r.run_in_progress is False:
                 now = " No run is in progress now."
+            if c.listed_t is not None:
+                n, k = len(c.runs), sum(1 for v in c.runs.values() if v.get("copied"))
+                free = f"; {c.free / 1e6:.1f} MB free" if c.free is not None else ""
+                now += (f" At {datetime.fromtimestamp(c.listed_t).strftime('%H:%M')} it held {n} "
+                        f"run{'' if n == 1 else 's'}, {k} copied to the laptop{free}.")
             self.storage_now.set_text(f"{fs} When it started, it held {ck}.{now}".strip() if st.get("fs") else fs)
         # Where `runs` is accepted: the driver is disabled (firmware/README.md).
         self.format_b.enable(r.connected and bool(st) and r.state in ("Idle", "Stopped", "Aborted", "Complete"))
@@ -659,6 +680,53 @@ class Dashboard:
             ui.notify(f"{what or op.capitalize()} refused: {protocol.why_text(ack.get('why'))}.", type="warning")
         return ack
 
+    async def start(self) -> None:
+        """Start, after copying every run the robot has not marked as copied
+        (Stuart, 28 Nov; dashboard design, "Copy before Start"): the robot
+        then deletes only copied runs when the new run needs room, so its
+        flash_full refusal can only follow a copy that failed."""
+        r = self.r
+        if r.copies.busy:
+            return
+        r.copies.notice = None
+        if r.copies.can_copy():
+            disk_full = False
+            try:
+                done = await r.copies.copy_uncopied(skip=r.run_in_progress_id if r.run_in_progress else None)
+            except ConnectionError:
+                r.copies.notice = ("warning", "Copy stopped: the link to the robot dropped. Start was not sent, and "
+                                  "the runs not yet copied stay on the robot. Press Start when the link is back.")
+                return
+            except CopyError as e:
+                done = e.done
+                what = f"Run {e.run}" if e.run is not None else "The robot's runs"
+                if e.why == "cancelled":
+                    r.copies.notice = ("info", f"Start cancelled: Stop pressed. {what} stays on the robot, "
+                                      "not yet copied to the laptop.")
+                    return
+                disk_full = e.why == "disk_full"
+                if e.run is not None or e.why not in ("busy",):
+                    ui.notify(f"{what} {'was' if e.run is not None else 'were'} not copied to the laptop: "
+                              f"{protocol.COPY_WHY_TEXT.get(e.why, e.why)}. "
+                              f"{'It stays' if e.run is not None else 'They stay'} on the robot.",
+                              type="warning", multi_line=True)
+            for rec in done:
+                self._notify_copied(rec)
+            await self.packml("start")
+            if disk_full:
+                ui.notify("The laptop disk is full: this run is saved on the robot only until it is copied. Free "
+                          "space on the laptop; the next Start copies the runs then.", type="warning", multi_line=True)
+            return
+        await self.packml("start")
+
+    def _notify_copied(self, rec: dict) -> None:
+        size = f"{rec['bytes'] / 1e3:.0f} kB" if rec["bytes"] < 1e6 else f"{rec['bytes'] / 1e6:.1f} MB"
+        if rec.get("bad_at") is None:
+            ui.notify(f"Copied run {rec['run']} to the laptop ({size}).")
+        else:
+            ui.notify(f"Copied run {rec['run']} to the laptop ({size}). The copy is exact, but the robot's file "
+                      f"holds a damaged part from byte {rec['bad_at']} on.", type="warning", multi_line=True)
+
     async def packml(self, op: str) -> None:
         args = {}
         if op == "start":
@@ -670,6 +738,7 @@ class Dashboard:
         # A second Stop while the robot is stopping disables the driver at
         # once (machine.cpp, Machine::command).
         self.r.jog_release()
+        self.r.copies.cancel()  # Stop cancels the Start that waits for the copy
         await self.command("stop", what="Stop")
 
     async def set_mode(self, mode: str) -> None:
@@ -844,6 +913,7 @@ class Dashboard:
     def tick(self) -> None:
         self._header()
         self._banner()
+        self._copy_tick()
         v = self.view
         if v == "run":
             self._run_tick()
@@ -864,7 +934,8 @@ class Dashboard:
     def _header(self) -> None:
         r = self.r
         st = r.state
-        if self.changed("head", (r.connected, st, r.mode, r.why, bool(r.fault), r.simulated, r.run_in_progress)):
+        if self.changed("head", (r.connected, st, r.mode, r.why, bool(r.fault), r.simulated, r.run_in_progress,
+                                 r.copies.busy)):
             self.state_name.set_text(r.state_label)
             sub = []
             if r.mode:
@@ -877,7 +948,7 @@ class Dashboard:
             self.sim_tag.set_visibility(r.simulated)
             self.stall_tag.set_visibility(r.stall_check is False)
             ok = r.connected
-            self.b_start.enable(ok and st == "Idle")
+            self.b_start.enable(ok and st == "Idle" and not r.copies.busy)  # off during the copy before Start
             self.b_pause.enable(ok and st == "Execute" and r.mode == "Production")
             self.b_resume.enable(ok and (st == "Held" or self._can_resume_run()))
             self.b_reset.enable(ok and st in ("Stopped", "Complete"))
@@ -896,16 +967,39 @@ class Dashboard:
         if self.changed("link", text):
             self.link_text.set_text(text)
 
+    def _copy_tick(self) -> None:
+        r = self.r
+        p = r.copies.shown_progress()
+        if p is None:
+            if self.changed("copy", None):
+                self.copy_panel.set_visibility(False)
+            return
+        n = p["runs"]
+        label = (f"Copying {n} run{'' if n == 1 else 's'} to the laptop "
+                 + ("before Start" if p.get("purpose") == "start" else "so the robot can make room and carry on"))
+        total = max(p["total"], 1)
+        pc = min(100, round(100 * p["done"] / total))
+        if p["total"] < 1e6:
+            helper = f"{p['done'] / 1e3:.0f} of {p['total'] / 1e3:.0f} kB ({pc}%)"
+        else:
+            helper = f"{p['done'] / 1e6:.1f} of {p['total'] / 1e6:.1f} MB ({pc}%)"
+        if self.changed("copy", (label, helper)):
+            self.copy_bar._props.update({"label": label, "helper-text": helper, "value": pc})
+            self.copy_bar.update()
+            self.copy_panel.set_visibility(True)
+
     def _banner(self) -> None:
         r = self.r
         key = (r.state, r.why, (r.fault or {}).get("fault"), len(r.low_points), bool(r.wheel_count),
                len(r.trials), len(r.wheel_ids), len(r.deferred), r.restart_pending, r.storage_n,
-               r.mode, r.run_in_progress, len(r.resumes))
+               r.mode, r.run_in_progress, len(r.resumes), r.copies.notice, str(r.copies.hold))
         if not self.changed("banner", key):
             return
         self.banner.clear()
         st = r.state
         with self.banner:
+            if r.copies.notice:
+                self._bar(r.copies.notice[0], r.copies.notice[1], [])
             if st in protocol.FAULT_STATES and r.fault:
                 code = r.fault.get("fault")
                 self._bar("alarm", f"Fault: {protocol.FAULT_TEXT.get(code, code)} ({code}, in state "
@@ -978,6 +1072,24 @@ class Dashboard:
                       f"high level {fmt(high)} and the narrowest width {fmt(low)}; the widths were {widths}. "
                       "Dial the tests again, or press Stop.",
                       [("Dial the tests again", lambda: self.unhold())])
+        elif why == "flash_full" and r.copies.hold is not None:
+            # The laptop copies the runs the robot holds; after a copy is
+            # confirmed in Held the robot saves, deleting the copied run, and
+            # unholds by itself (firmware/README.md, "Runs stored on the robot").
+            h = r.copies.hold
+            head = "Paused by the robot: its flash is full, so it could not save the run there. "
+            if h["state"] in ("copying", "copied"):
+                text = (head + "The laptop is copying the runs the robot holds; once one is copied, the robot "
+                        "deletes it, saves and carries on by itself.")
+            elif h["state"] == "nothing":
+                text = (head + "Every other run on it is copied already, so this run fills the flash alone. Press "
+                        "Stop, then End run ends the run and keeps its data.")
+            else:
+                what = f"copy run {h['run']}" if h.get("run") is not None else "copy the robot's runs"
+                text = (head + f"The laptop could not {what}: "
+                        f"{protocol.COPY_WHY_TEXT.get(h.get('why'), h.get('why'))}. It tries again every "
+                        f"{HOLD_RETRY_S:.0f} s. The laptop still records the run in its run folder.")
+            self._bar("warning", text, [("Try the save again", lambda: self.unhold())])
         elif why in ("flash_full", "save_failed"):
             # Unhold tries the save again (firmware/README.md, "Runs stored
             # on the robot"); a format is accepted only once the robot stops.
@@ -1106,7 +1218,8 @@ class Dashboard:
             why = last.get("why")
             return text + f"; the last save failed ({protocol.SAVE_WHY_TEXT.get(why, why)})"
         if last is not None and last.get("end"):
-            return text + f"; file finished after {saves}"
+            copied = (r.copies.runs.get(rf.get("run")) or {}).get("copied")
+            return text + f"; file finished after {saves}" + ("; copied to the laptop" if copied else "")
         return text + f"; {saves}" + ("" if r.state in ("Idle", "Stopped", "Aborted", "Complete") else " so far")
 
     def _manual_tick(self) -> None:

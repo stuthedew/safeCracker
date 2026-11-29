@@ -157,7 +157,11 @@ let failPage = null;  // for a screenshot when a step fails
   await p.locator('ix-select-item:visible', {hasText: 'Auto'}).first().click(); await p.waitForTimeout(600);
   await btn('Reset').click(); await waitState('Ready');
   await tab('Run').click();
-  await btn('Start').click(); await p.waitForTimeout(8000);
+  // Start copies the Manual session's run file to the laptop first (copy before Start).
+  await btn('Start').click();
+  await p.locator('.q-notification', {hasText: /Copied run \d+ to the laptop/}).first().waitFor({timeout: 15000});
+  console.log('copy:', (await p.locator('.q-notification', {hasText: 'Copied run'}).first().textContent()).trim());
+  await p.waitForTimeout(8000);
   await p.screenshot({path: out('05-run-mid')});
   await waitState('Finished', 480000);  // phases 1 to 8 on the wheel pack: about 60 simulated minutes
   await p.waitForTimeout(1000);
@@ -169,6 +173,7 @@ let failPage = null;  // for a screenshot when a step fails
   await tab('Settings').click(); await p.waitForTimeout(500);
   await btn('Read registers').click(); await p.waitForTimeout(1500);
   await p.screenshot({path: out('08-settings'), fullPage: true});
+  console.log('runs:', (await p.locator('.sc-sub', {hasText: 'copied to the laptop'}).first().textContent()).trim());
   // Esc is Stop, except while typing
   await btn('Reset').click(); await waitState('Ready');
   await btn('Start').click(); await p.waitForTimeout(2000);

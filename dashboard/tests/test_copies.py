@@ -1,0 +1,226 @@
+"""The laptop's copy of the runs stored on the robot, against a robot stand-in
+that answers `runs`, `run_read` and `run_copied` as firmware/README.md says."""
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import struct
+import zlib
+
+from safecracker_dashboard import copies
+from safecracker_dashboard.copies import CopyError, RunCopies, check_chunks
+
+
+def chunk(kind: int, payload: bytes) -> bytes:
+    """A run file chunk as the firmware's sealAt writes it (run_store.cpp)."""
+    head = b"SCHK" + struct.pack("<BBHIIIHH", kind, 0, len(payload), 7, 0, 0, 1, 0)
+    body = head + payload
+    return body + struct.pack("<I", zlib.crc32(body[4:]))
+
+
+class Robot:
+    """Answers the copy commands from `files`, a run number -> bytes map."""
+
+    def __init__(self, files: dict[int, bytes], folder):
+        self.files = files
+        self.marked: set[int] = set()
+        self.open: set[int] = set()
+        self.mismatch_once: set[int] = set()
+        self.stall_after: int | None = None  # stop sending a file after this many bytes
+        self.sent: list[dict] = []
+        self.hello = {"boot_n": 3, "fw": "test"}
+        self.connected, self.storage = True, {"fs": True}
+        self.state, self.why, self.run_in_progress_id = "Idle", None, None
+        self.copies = RunCopies(self, folder)
+
+    def setting(self, key):
+        return None
+
+    def _note(self, what, **info):
+        pass
+
+    async def send(self, msg):
+        self.sent.append(msg)
+
+    async def cmd(self, op, **a):
+        self.sent.append({"op": op, **a})
+        c, loop = self.copies, asyncio.get_running_loop()
+        if op == "runs":
+            def answer():
+                for n, data in sorted(self.files.items()):
+                    c.on_event({"code": "run", "run": n, "bytes": len(data), "copied": n in self.marked})
+                c.on_event({"code": "runs", "ok": True, "n": len(self.files), "more": False, "free": 9_000_000})
+            loop.call_soon(answer)
+        elif op == "run_read":
+            n, at = a["run"], a["at"]
+            data = self.files[n]
+
+            def answer():
+                if n in self.open:
+                    c.on_event({"code": "run_read", "run": n, "ok": False, "why": "run_open", "at": at, "n": 0,
+                                "bytes": len(data)})
+                    return
+                pos = at
+                end = len(data) if self.stall_after is None else min(len(data), self.stall_after)
+                while pos < end:
+                    part = data[pos:min(pos + 144, end)]
+                    c.on_data({"t": "run_data", "run": n, "at": pos, "b64": base64.b64encode(part).decode()})
+                    pos += len(part)
+                if self.stall_after is None:
+                    c.on_event({"code": "run_read", "run": n, "ok": True, "at": at, "n": pos - at, "bytes": len(data)})
+            loop.call_soon(answer)
+        elif op == "run_copied":
+            n = a["run"]
+
+            def answer():
+                if n in self.mismatch_once:
+                    self.mismatch_once.discard(n)
+                    c.on_event({"code": "run_copied", "run": n, "ok": False, "why": "copy_mismatch"})
+                    return
+                good = a["bytes"] == len(self.files[n]) and a["crc"] == zlib.crc32(self.files[n])
+                if good:
+                    self.marked.add(n)
+                c.on_event({"code": "run_copied", "run": n, "ok": good, **({} if good else {"why": "copy_mismatch"})})
+            loop.call_soon(answer)
+        elif op == "run_read_stop":
+            return {"ok": False, "why": "bad_command"}, None
+        return {"ok": True}, None
+
+
+def run_file(n_chunks: int, seed: int) -> bytes:
+    return b"".join(chunk(5, bytes((seed + i + j) % 256 for j in range(300))) for i in range(n_chunks))
+
+
+def test_chunks_are_checked_as_the_firmware_writes_them():
+    data = chunk(1, b"format=safecracker-run\n") + chunk(5, b"\x01" * 2048)
+    assert check_chunks(data) == {"chunks": 2, "bad_at": None}
+    torn = data[:-3]  # a power cut in the middle of the last chunk
+    assert check_chunks(torn) == {"chunks": 1, "bad_at": len(chunk(1, b"format=safecracker-run\n"))}
+    flipped = bytearray(data)
+    flipped[30] ^= 1
+    assert check_chunks(bytes(flipped))["bad_at"] == 0
+
+
+def test_every_uncopied_run_is_copied_and_confirmed(tmp_path):
+    files = {3: run_file(4, 1), 4: run_file(9, 2), 5: run_file(2, 3)}
+
+    async def main():
+        r = Robot(files, tmp_path / "robot-runs")
+        r.marked.add(3)
+        done = await r.copies.copy_uncopied()
+        assert [x["run"] for x in done] == [4, 5] and r.marked == {3, 4, 5}
+        for rec in done:
+            path = tmp_path / "robot-runs" / rec["file"]
+            assert path.read_bytes() == files[rec["run"]]
+            assert rec["file"] == f"run-{rec['run']}-{zlib.crc32(files[rec['run']]):08x}.scr"
+            assert rec["bad_at"] is None and rec["boot_n"] == 3
+        lines = (tmp_path / "robot-runs" / "copies.jsonl").read_text().splitlines()
+        assert [json.loads(x)["run"] for x in lines] == [4, 5]
+        assert not list((tmp_path / "robot-runs").glob("*.part"))
+        assert await r.copies.copy_uncopied() == []  # nothing left to copy
+        assert r.copies.free == 9_000_000 and all(v["copied"] for v in r.copies.runs.values())
+
+    asyncio.run(main())
+
+
+def test_a_copy_goes_on_from_where_it_stopped(tmp_path, monkeypatch):
+    monkeypatch.setattr(copies, "READ_IDLE_S", 0.3)
+    files = {7: run_file(30, 5)}
+
+    async def main():
+        r = Robot(files, tmp_path / "robot-runs")
+        r.stall_after = 4000  # the robot stops sending, as when the link stalls
+        try:
+            await r.copies.copy_uncopied()
+            raise AssertionError("the stalled copy did not fail")
+        except CopyError as e:
+            assert e.why == "no_answer" and e.run == 7
+        part = tmp_path / "robot-runs" / "run-7.part"
+        assert part.stat().st_size == 4000
+        assert {"t": "hello", "proto": 1} in r.sent  # ends the robot's read while run_read_stop is unknown
+        r.stall_after = None
+        done = await r.copies.copy_uncopied()
+        assert done[0]["bytes"] == len(files[7])
+        reads = [m for m in r.sent if m.get("op") == "run_read"]
+        assert reads[-1]["at"] == 4000
+
+    asyncio.run(main())
+
+
+def test_a_mismatch_copies_the_run_again_and_a_run_in_progress_is_passed_over(tmp_path):
+    files = {1: run_file(3, 9), 2: run_file(3, 10)}
+
+    async def main():
+        r = Robot(files, tmp_path / "robot-runs")
+        r.mismatch_once.add(1)
+        r.open.add(2)
+        done = await r.copies.copy_uncopied()
+        assert [x["run"] for x in done] == [1] and r.marked == {1}
+        assert len([m for m in r.sent if m.get("op") == "run_read" and m["run"] == 1]) == 2
+
+    asyncio.run(main())
+
+
+def test_stop_cancels_the_copy_and_keeps_its_part(tmp_path):
+    files = {1: run_file(3, 1), 2: run_file(3, 2)}
+
+    async def main():
+        r = Robot(files, tmp_path / "robot-runs")
+        task = asyncio.create_task(r.copies.copy_uncopied())
+        await asyncio.sleep(0)
+        r.copies.cancel()
+        try:
+            await task
+            raise AssertionError("not cancelled")
+        except CopyError as e:
+            assert e.why == "cancelled"
+        assert r.copies.busy is False and r.copies.progress is None
+
+    asyncio.run(main())
+
+
+def test_a_flash_full_hold_starts_the_copy(tmp_path):
+    files = {1: run_file(3, 1), 2: run_file(3, 2)}
+
+    async def main():
+        r = Robot(files, tmp_path / "robot-runs")
+        r.state, r.why, r.run_in_progress_id = "Held", "flash_full", 2
+        r.copies.on_state()
+        await r.copies._hold_task
+        assert r.marked == {1} and r.copies.hold == {"state": "copied", "n": 1}
+        r.state, r.why = "Execute", None  # the robot saved and unheld by itself
+        r.copies.on_state()
+        assert r.copies.hold is None
+
+    asyncio.run(main())
+
+
+def test_in_a_hold_the_last_list_stands_in_for_runs(tmp_path):
+    # firmware/README.md: `runs` is refused in Held; `run_read` and `run_copied` are served there.
+    files = {1: run_file(3, 1), 2: run_file(3, 2), 3: run_file(3, 3)}
+
+    async def main():
+        r = Robot(files, tmp_path / "robot-runs")
+        await r.copies.list()  # before Start
+        held = Robot.cmd
+
+        async def cmd(self, op, **a):
+            if op == "runs":
+                return {"ok": False, "why": "wrong_state"}, None
+            return await held(self, op, **a)
+        r.cmd = cmd.__get__(r)
+        r.state, r.why, r.run_in_progress_id = "Held", "flash_full", 3
+        r.copies.on_state()
+        await r.copies._hold_task
+        assert r.marked == {1, 2} and r.copies.hold == {"state": "copied", "n": 2}
+        r2 = Robot(files, tmp_path / "other")
+        r2.cmd = cmd.__get__(r2)
+        r2.state, r2.why = "Held", "flash_full"
+        try:
+            await r2.copies.copy_uncopied()
+            raise AssertionError("copied without a list")
+        except CopyError as e:
+            assert e.why == "not_listed"
+
+    asyncio.run(main())

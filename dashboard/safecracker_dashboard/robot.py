@@ -15,6 +15,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from . import protocol
+from .copies import RunCopies
 from .links import Link
 
 HEARTBEAT_S = 0.125  # a line at least every 125 ms (firmware/README.md, `ping`)
@@ -92,6 +93,8 @@ class Robot:
         # settings after a hello show as lost, until the robot is in Idle.
         self.run_values: dict[str, int] = {}
         self._restore: dict[str, int] = {}
+        # The laptop's copies of the runs stored on the robot (run storage step 4).
+        self.copies = RunCopies(self, recorder.runs_dir / "robot-runs" if recorder else None)
         self._after_hello = False
         self.latency_ms: float | None = None
         self._pings: dict[int, float] = {}
@@ -190,6 +193,7 @@ class Robot:
                 fut.set_exception(ConnectionError("link closed"))
         self._acks.clear()
         self._dones.clear()
+        self.copies.link_closed()
         if self.link is not None:
             with contextlib.suppress(Exception):
                 await self.link.close()
@@ -234,6 +238,7 @@ class Robot:
                 return "no_answer"
             await asyncio.sleep(0.05)
         st = self.storage or {}
+        self.copies.forget()
         return None if st.get("fs") else f"fs_{st.get('fs_state')}"
 
     async def wait_hello(self, timeout: float = 5.0) -> dict:
@@ -259,6 +264,11 @@ class Robot:
                 return
             self.last_rx = time.time()
             msg = protocol.decode(line)
+            if msg is not None and msg["t"] == "run_data":
+                # A stored run's bytes: they go to its copy in robot-runs/,
+                # not to wire.jsonl or the console (copies.py).
+                self.copies.on_data(msg)
+                continue
             if self.recorder:
                 self.recorder.wire("rx", msg, line)
             if msg is not None:
@@ -486,6 +496,9 @@ class Robot:
             self.events.append({**m, "host_t": time.time()})
             if self.recorder:
                 self.recorder.event(m)
+            self.copies.on_state()
+        elif code in ("run", "runs", "run_read", "run_copied"):
+            self.copies.on_event(m)
         elif code == "fault":
             self.fault = m
         elif code == "tare":

@@ -153,6 +153,28 @@ RESUME_TEXT = {
                         "as after a firmware update.",
     "no_storage": "The robot's flash file system did not mount.",
 }
+# Why a copy of a stored run did not finish: the robot's names from `run_read`
+# and `run_copied` (firmware/README.md) and the laptop's own (copies.py).
+COPY_WHY_TEXT = {
+    "not_found": "the robot has no such run any more",
+    "run_open": "the run is in progress, so its file is not finished",
+    "read_failed": "the robot could not read the run's file",
+    "copy_mismatch": "the copy's size or CRC-32 differed from the robot's file twice",
+    "wrong_state": "the robot went on, so it stopped sending the file",
+    "busy": "the robot was busy with another storage job",
+    "no_storage": "the robot's flash file system did not mount",
+    "list_failed": "the robot could not read its flash directory",
+    "not_listed": "the robot lists its runs only when stopped, and this dashboard has not listed them since it "
+                  "started",
+    "stopped": "the read was stopped (run_read_stop)",
+    "cancelled": "Stop was pressed",
+    "disk_full": "the laptop disk is full",
+    "disk_error": "the laptop could not write the copy",
+    "no_answer": "the robot stopped answering",
+    "out_of_order": "a part of the file arrived out of order",
+    "bad_line": "a part of the file arrived damaged",
+    "short": "the robot sent fewer bytes than its file has",
+}
 RESUME_RETRY = {"motor_running": "Make sure nothing turns the dial, then press Resume to check again, or end the run."}
 # Refusals whose way on is to set the dial position in a Manual session:
 # with it set since the start, the resume uses it and skips the dial check.
