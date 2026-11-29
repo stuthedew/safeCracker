@@ -2,15 +2,16 @@
 // Design: docs/firmware-architecture.md. Build: firmware/README.md.
 //
 // This sketch is the Target layer. The logic is in the SafecrackerCore
-// library, which also builds for the host. Four FreeRTOS tasks run it
+// library, which also builds for the host. Five FreeRTOS tasks run it
 // (target_tasks.h, target_sensors.h): the Encoder task reads the dial angle
 // every 1 ms, the Load cell task reads each load cell sample, the Procedure
 // task owns the state machine, and the Communication task serves USB and
 // Wi-Fi. A stalled TCP client can hold the Communication task for up to
 // 10 s (NetworkClient::write retries 10 times with a 1 s wait each); the
-// other tasks do not wait for it. FastAccelStepper adds a task of its own
-// that refills the step commands (target_tmc2209.h). The Storage task
-// arrives with run storage.
+// other tasks do not wait for it. The Storage task is the fifth: it does
+// the work on the flash file system that the state machine asks for
+// (safecracker/storage.h). FastAccelStepper adds a task of its own that
+// refills the step commands (target_tmc2209.h).
 #include <SafecrackerCore.h>
 #include <SafecrackerDevices.h>
 #include <Wire.h>
@@ -26,6 +27,7 @@
 #include "target_hx711.h"
 #include "target_net.h"
 #include "target_ota.h"
+#include "target_run_store.h"
 #include "target_sensors.h"
 #include "target_tasks.h"
 #include "target_tmc2209.h"
@@ -80,9 +82,17 @@ target::LogSwitch sampleLog(ramLog);
 safecracker::StepAngle stepAngle(stepper, board::kStepsPerRev);
 safecracker::AngleSource angleSource(angleSensor, stepAngle);
 safecracker::Sampler sampler(stepper, angleSource, sampleLog, spinlock);
+// Run storage (docs/firmware/run-storage.md): LittleFS on the data
+// partition and the Storage task's logic. setup() mounts the file system
+// and builds the run store and the checkpoint copies in PSRAM
+// (target_run_store.h).
+target::LittleFsFileSystem flashFs;
+safecracker::Storage storage(safecracker::Storage::Deps{flashFs, flashMutex});
+target::StorageWake storageWake;
 safecracker::Machine machine(
     safecracker::Machine::Deps{espClock, stepper, angleSource, loadCell,
-                               sampleLog, store, links, sampler, flashMutex},
+                               sampleLog, store, links, sampler, flashMutex,
+                               storage},
     safecracker::MachineConfig{
         board::kStepsPerRev, SAFECRACKER_FW_VERSION, false, board::kMotor,
         safecracker::tmc2209::maxRunCurrentMa(board::kDriverSenseMilliohm)});
@@ -110,19 +120,24 @@ std::atomic<bool> updateAllowed{false};
 // The host's `restart` was accepted (Procedure task writes, Communication
 // task reads and restarts the chip).
 std::atomic<bool> restartRequested{false};
+// The Storage task has started and waits for work.
+std::atomic<bool> storageStarted{false};
 
 StackType_t procedureStack[target::kTaskStackBytes];
 StackType_t communicationStack[target::kTaskStackBytes];
 StackType_t encoderStack[target::kTaskStackBytes];
 StackType_t loadCellStack[target::kTaskStackBytes];
+StackType_t storageStack[target::kTaskStackBytes];
 StaticTask_t procedureControl;
 StaticTask_t communicationControl;
 StaticTask_t encoderControl;
 StaticTask_t loadCellControl;
+StaticTask_t storageControl;
 // Set before the Communication task exists, which reads them.
 TaskHandle_t procedureHandle = nullptr;
 TaskHandle_t encoderHandle = nullptr;
 TaskHandle_t loadCellHandle = nullptr;
+TaskHandle_t storageHandle = nullptr;
 
 // For the on-target check of the tasks (firmware/README.md). In a build
 // with the core's debug level at Info it logs, every 10 s, the least stack
@@ -140,7 +155,8 @@ void logTaskMargins() {
   }
   nextUs += 10000000;
   log_i(
-      "stack free: procedure %u, communication %u, encoder %u, load cell %u; "
+      "stack free: procedure %u, communication %u, encoder %u, load cell %u, "
+      "storage %u; "
       "queue: most %u of %u bytes, %u lines dropped; samples dropped %u; "
       "data-ready interrupt on core %d; motor supply %d mV",
       static_cast<unsigned>(uxTaskGetStackHighWaterMark(procedureHandle)),
@@ -148,6 +164,7 @@ void logTaskMargins() {
       static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)),
       static_cast<unsigned>(uxTaskGetStackHighWaterMark(encoderHandle)),
       static_cast<unsigned>(uxTaskGetStackHighWaterMark(loadCellHandle)),
+      static_cast<unsigned>(uxTaskGetStackHighWaterMark(storageHandle)),
       static_cast<unsigned>(outbound.highWater()),
       static_cast<unsigned>(safecracker::kOutboundQueueBytes),
       static_cast<unsigned>(outbound.dropped()),
@@ -176,6 +193,39 @@ void procedureTask(void*) {
     updateAllowed.store(machine.updateAllowed());
     restartRequested.store(machine.restartRequested());
     procedureRan.store(true);
+  }
+}
+
+// The Storage task: it sleeps until the state machine asks for a job, runs
+// it, and sleeps again. Every access to the flash file system after
+// setup() happens here.
+void storageTask(void*) {
+  storageStarted.store(true);
+  for (;;) {
+    target::StorageWake::wait();
+    while (storage.work()) {
+    }
+  }
+}
+
+// Mounts the flash file system and builds the run store, before any task
+// exists. A partition that does not mount is left as it is, because
+// formatting it deletes every stored run: the robot reports it (`storage`
+// after each hello) and stores no runs. The same holds for a board whose
+// PSRAM gave no block for the run store.
+void openRunStorage() {
+  const safecracker::Status mounted = flashFs.mount();
+  if (mounted != safecracker::Status::Ok) {
+    log_w("the flash file system did not mount: runs are not stored");
+  }
+  storage.setFileSystemReady(mounted == safecracker::Status::Ok);
+  storage.setWaker(&storageWake);
+  target::RunStorage* built =
+      target::RunStorage::build(flashFs, sampleLog, flashMutex, stepper);
+  if (built != nullptr) {
+    storage.attach(built->runs, built->checkpoints);
+  } else {
+    log_w("no PSRAM block for the run store: runs are not stored");
   }
 }
 
@@ -226,9 +276,9 @@ void communicationTask(void*) {
     network.service(wifi, tcp, machineCalls, hostName.name());
     // A new image is confirmed only when every task of this firmware has
     // made a full pass (design, "Firmware update", step 6).
-    otaUpdate.service(
-        wifi.online(), updateAllowed.load(),
-        procedureRan.load() && encoder.ran() && loadCellReader.ran());
+    otaUpdate.service(wifi.online(), updateAllowed.load(),
+                      procedureRan.load() && encoder.ran() &&
+                          loadCellReader.ran() && storageStarted.load());
     outbound.drain();
     if (restartRequested.load()) {
       // The acknowledgement was queued before the flag was set.
@@ -307,6 +357,7 @@ void setup() {
       safecracker::assertPlace(assertRecord, place, sizeof(place));
   safecracker::clearAssert(assertRecord);
   openSampleLog();
+  openRunStorage();  // before machine.begin(), which reads the checkpoint
   // The sensors. Their tasks start at the end of setup().
   target::waitForSensorPowerUp();
   if (!angleBus.begin()) {
@@ -340,6 +391,11 @@ void setup() {
     }
     wifiSetup.begin();  // joins the stored network, if there is one
   }
+  // The Storage task exists before the task that asks it for work.
+  storageHandle =
+      target::startTask(storageTask, "storage", target::kStoragePriority,
+                        target::kStorageCore, storageStack, &storageControl);
+  storageWake.attach(storageHandle);
   // From here on the state machine belongs to the Procedure task.
   procedureHandle = target::startTask(
       procedureTask, "procedure", target::kProcedurePriority,

@@ -19,6 +19,7 @@
 
 #include "SafecrackerCore.h"
 #include "lock_model.h"
+#include "mem_fs.h"
 #include "safecracker/devices/sample_ring.h"
 #include "safecracker/devices/tmc2209.h"
 
@@ -504,13 +505,16 @@ class World {
         sampler(stepper, angleSource, log, spin),
         machine(
             safecracker::Machine::Deps{clock, stepper, angleSource, loadCell,
-                                       log, store, links, sampler, flash},
+                                       log, store, links, sampler, flash,
+                                       storage},
             safecracker::MachineConfig{
                 kStepsPerRev, "sim", true, safecracker::kMotor17Hs19OnTmc2209,
                 safecracker::tmc2209::maxRunCurrentMa(kDriverSenseMilliohm)}) {
     (void)links.add(link != nullptr ? *link : capture);
     safecracker::RecoveryReport report{};
     (void)log.open(report);  // a blank store: the ring is formatted
+    storage.attach(runStore, checkpoints);
+    storage.setFileSystemReady(true);
     if (p.wheelPack) wheelPack.emplace(*p.wheelPack);
   }
 
@@ -585,6 +589,10 @@ class World {
       machine.onSample(s);
     }
     machine.tick();
+    // The Storage task: it runs the job that waits.
+    if (storageRuns) {
+      (void)storage.work();
+    }
   }
 
   void runMs(int64_t ms) {
@@ -628,9 +636,25 @@ class World {
   static constexpr uint32_t kLogBytes = 262144;
   std::mt19937 rng_;
   uint8_t logBuf_[kLogBytes] = {};
+  uint8_t stage_[16384] = {};  // the run store's stage buffer
 
  public:
   SimLog log;
+  // Run storage: the flash file system in memory, the checkpoint copies as
+  // two of its files, the run files, and the Storage task's logic. step()
+  // runs the job that waits, as the robot's Storage task does; `storageRuns`
+  // false holds the job back. A test that needs a robot whose file system
+  // did not mount calls storage.setFileSystemReady(false) before
+  // machine.begin().
+  Power flashPower;
+  MemFs fs{flashPower};
+  safecracker::FileCheckpointStore checkpointStore{fs};
+  safecracker::Checkpoints checkpoints{checkpointStore, flash, stepper};
+  safecracker::RunStore runStore{
+      safecracker::RunStore::Deps{fs, log, checkpoints, flash, stepper}, stage_,
+      sizeof(stage_)};
+  safecracker::Storage storage{safecracker::Storage::Deps{fs, flash}};
+  bool storageRuns = true;
   safecracker::Sampler sampler;
   safecracker::Machine machine;
 

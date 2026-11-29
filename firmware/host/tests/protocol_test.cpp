@@ -187,12 +187,17 @@ TEST(Reporter, EveryMessageIsValidAndFits) {
   r.driverReg(4294967295u, 127, 4294967295u);
   r.dialZero(4294967295u, true, -2147483647);
   r.dialZero(4294967295u, false, 0);
+  // The run is named only with a valid checkpoint (schema, evt_storage).
+  r.storage(4294967295u, true, "valid", true, true, 4294967295u, true);
+  r.storage(4294967295u, false, "other_version", true, false, 0, false);
+  r.run(4294967295u, 4294967295u, 4294967295u, true);
+  r.runs(4294967295u, true, 128, true, 4294967295u);
   for (size_t i = 0; i < safecracker::kKeyCount; ++i) {
     r.setting(safecracker::Settings::def(static_cast<safecracker::Key>(i)),
               i % 2 == 0, -2147483647);
   }
   EXPECT_EQ(r.dropped(), 0u);
-  ASSERT_EQ(link.lines.size(), 25u + safecracker::kKeyCount);
+  ASSERT_EQ(link.lines.size(), 29u + safecracker::kKeyCount);
   for (const std::string& line : link.lines) {
     EXPECT_LE(line.size(), safecracker::kMaxLine) << line;
     EXPECT_EQ(line.rfind("{\"t\":\"", 0), 0u) << line;

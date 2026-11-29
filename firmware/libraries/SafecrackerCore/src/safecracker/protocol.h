@@ -39,6 +39,7 @@ enum class Op : uint8_t {
   TrialsClear,  // empty that list
   DriverReg,    // read one register of the motor driver
   Restart,      // restart the robot, as its reset button does
+  Runs,         // list the run files in flash
 };
 
 // One parsed line from the host. Numbers arrive as JSON numbers in the units
@@ -219,6 +220,20 @@ class Reporter {
                   const bool* pickFound, uint32_t seq);
   void driverReg(uint32_t seq, uint8_t reg, uint32_t value);
   void dialZero(uint32_t seq, bool set, int32_t zeroMdeg);
+  // Run storage as the robot found it at start-up: whether the flash file
+  // system mounted, what the checkpoint copies held (`checkpoint`:
+  // checkpointFoundName), and the run the checkpoint names, when it holds
+  // one.
+  void storage(uint32_t seq, bool fileSystem, const char* checkpoint,
+               bool otherCopyDamaged, bool hasRun, uint32_t runId,
+               bool runEnded);
+  // One run file in flash, in the answer to `runs`.
+  void run(uint32_t seq, uint32_t runId, uint32_t bytes, bool copied);
+  // The end of that answer: how many `run` lines came before it, whether
+  // flash holds more runs than the list can, and the free room in flash.
+  // `ok` false: the file system could not be read, and no `run` line came.
+  void runs(uint32_t seq, bool ok, uint32_t count, bool more,
+            uint32_t freeBytes);
   void pong(uint32_t n);
   void network(bool online, const char* ip, const char* host, uint16_t port,
                uint32_t seq);
