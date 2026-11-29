@@ -56,9 +56,10 @@ TEST(MappingRun, ARunFindsTheGateOfTheWheelTheFenceRestsOn) {
   r.w().capture.lines.clear();
   r.w().capture.wireSamples = false;
   EXPECT_TRUE(r.cmd("\"op\":\"start\"")) << r.lastWhy;
-  ASSERT_TRUE(r.w().runUntil(State::Complete, 1200000));  // no host needed
+  // To the end of the Narrowing; no host needed.
+  ASSERT_TRUE(r.runUntilEvent("low_point", 1200000));
+  ASSERT_TRUE(r.runUntilEvent("low_point", 1200000));
   EXPECT_EQ(r.count("evt", "fault"), 0);
-  EXPECT_FALSE(r.w().stepper.enabled());
 
   const std::vector<double> map = widths(r, safecracker::kPhaseMapping);
   ASSERT_EQ(map.size(), 40U);

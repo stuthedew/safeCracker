@@ -28,6 +28,7 @@
         { "$ref": "#/$defs/evt_trial" },
         { "$ref": "#/$defs/evt_wheel_count" },
         { "$ref": "#/$defs/evt_low_point" },
+        { "$ref": "#/$defs/evt_wheel_id" },
         { "$ref": "#/$defs/evt_otpw" },
         { "$ref": "#/$defs/evt_driver_reg" },
         { "$ref": "#/$defs/evt_dial_zero" },
@@ -239,7 +240,7 @@
     },
 
     "evt_state": {
-      "description": "State change, with the PackML state value and the unit mode. Holding and Held add why, the cause of the hold: command (the host's hold command), reading_rejected (the robot held after a reading_rejected event), wheel_count (count_wheels is 0 and the measured wheel count of the wheel_count event differs from the wheels setting) or no_low_point (the robot held after a low_point event whose n is null)",
+      "description": "State change, with the PackML state value and the unit mode. Holding and Held add why, the cause of the hold: command (the host's hold command), reading_rejected (the robot held after a reading_rejected event), wheel_count (count_wheels is 0 and the measured wheel count of the wheel_count event differs from the wheels setting), no_low_point (the robot held after a low_point event whose n is null) or wheel_unclear (the robot held after a wheel_id event whose wheel is null)",
       "type": "object",
       "properties": {
         "t": { "const": "evt" },
@@ -248,7 +249,7 @@
         "sv": { "type": "integer", "minimum": 1, "maximum": 17 },
         "mode": { "enum": ["Production", "Manual"] },
         "s": { "$ref": "#/$defs/seq" },
-        "why": { "enum": ["command", "reading_rejected", "wheel_count", "no_low_point"] }
+        "why": { "enum": ["command", "reading_rejected", "wheel_count", "no_low_point", "wheel_unclear"] }
       },
       "required": ["t", "code", "name", "sv", "mode", "s"],
       "if": { "properties": { "name": { "enum": ["Holding", "Held"] } } },
@@ -366,13 +367,13 @@
       "additionalProperties": false
     },
     "evt_position": {
-      "description": "Both contact points at one position (median of the readings). ph is the phase: 2 the contact region, 4 Mapping, 5 Narrowing. pos is the number under test; in phase 2 it is the middle of the contact region setting. n is the number dialed on each wheel, wheel 1 first",
+      "description": "Both contact points at one position (median of the readings). ph is the phase: 2 the contact region, 4 Mapping, 5 Narrowing, 6 a test combination of Wheel identification. pos is the number under test; in phase 2 it is the middle of the contact region setting, in phase 6 the gate number. n is the number dialed on each wheel, wheel 1 first",
       "type": "object",
       "properties": {
         "t": { "const": "evt" },
         "code": { "const": "position" },
         "s": { "$ref": "#/$defs/seq" },
-        "ph": { "enum": [2, 4, 5] },
+        "ph": { "enum": [2, 4, 5, 6] },
         "pos": { "$ref": "#/$defs/dial_number" },
         "n": {
           "type": "array",
@@ -384,6 +385,28 @@
         "right": { "$ref": "#/$defs/dial_number" }
       },
       "required": ["t", "code", "s", "ph", "pos", "n", "left", "right"],
+      "additionalProperties": false
+    },
+    "evt_wheel_id": {
+      "description": "Wheel identification (phase 6) has read its test combinations for the gate number n. w is the contact region width of each wheel's test, wheel 1 first, null for a wheel already known. high is the Mapping's high level and low the Narrowing's narrowest width, in dial numbers. A test above the level halfway between them reads high; wheel is the one wheel whose test reads high, and its number is n. wheel is null when no test or more than one reads high; the robot then holds with why wheel_unclear",
+      "type": "object",
+      "properties": {
+        "t": { "const": "evt" },
+        "code": { "const": "wheel_id" },
+        "s": { "$ref": "#/$defs/seq" },
+        "ph": { "const": 6 },
+        "n": { "$ref": "#/$defs/dial_number" },
+        "wheel": { "oneOf": [{ "type": "integer", "minimum": 1, "maximum": 4 }, { "type": "null" }] },
+        "w": {
+          "type": "array",
+          "items": { "oneOf": [{ "type": "number", "minimum": 0 }, { "type": "null" }] },
+          "minItems": 2,
+          "maxItems": 4
+        },
+        "high": { "type": "number", "minimum": 0 },
+        "low": { "type": "number", "minimum": 0 }
+      },
+      "required": ["t", "code", "s", "ph", "n", "wheel", "w", "high", "low"],
       "additionalProperties": false
     },
     "evt_low_point": {
