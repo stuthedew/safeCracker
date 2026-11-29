@@ -214,9 +214,11 @@ def contact_options(robot: Robot, palette: list[str]) -> dict:
     chart palette; red and amber stay for alarms and holds (HMI rules)."""
     RIGHT, WIDTH = palette[0], palette[2]
     grad = robot.grad or 100
+    p_from, lp_from = robot.mapping_from  # the wheel now searched (phase 7 maps again)
+    positions, low_points = robot.positions[p_from:], robot.low_points[lp_from:]
     series = []
     for ph in PHASES:
-        pos = [p for p in robot.positions if p.get("ph") == ph]
+        pos = [p for p in positions if p.get("ph") == ph]
         if not pos:
             continue
         sym = SYMBOLS[ph]
@@ -229,14 +231,14 @@ def contact_options(robot: Robot, palette: list[str]) -> dict:
                        "animation": False,
                        "data": [[p["pos"], round(p["right"] - p["left"], 3)] for p in pos]})
     marks = []
-    for lp in robot.low_points:
+    for lp in low_points:
         if lp.get("n") is None:
             continue
         gate = lp.get("ph") == 5
         marks.append({"xAxis": lp["n"], "lineStyle": {"type": "solid" if gate else "dashed"},
                       "label": {"formatter": f"{'Gate' if gate else 'Low point'} {lp['n']}",
                                 "position": "end" if gate else "insideStartTop"}})
-    high = [lp["high"] for lp in robot.low_points if lp.get("ph") == 4 and lp.get("high") is not None]
+    high = [lp["high"] for lp in low_points if lp.get("ph") == 4 and lp.get("high") is not None]
     width_series = next((x for x in series if x.get("xAxisIndex") == 1), None)
     if width_series is not None:
         data = [*marks]
