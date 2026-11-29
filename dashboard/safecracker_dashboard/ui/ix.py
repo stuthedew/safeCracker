@@ -82,6 +82,8 @@ body, .nicegui-content { background: var(--theme-color-1); color: var(--theme-co
 .sc-log { height: 460px; overflow: auto; background: var(--theme-color-1); border: 1px solid var(--theme-color-soft-bdr);
   padding: 8px; }
 .sc-hidden { display: none !important; }
+.sc-err { margin: 0; color: var(--theme-color-alarm-text, var(--theme-color-alarm)); }
+.sc-center { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 16px 0; text-align: center; }
 .sc-tag { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px;
   border: 1px solid var(--theme-color-soft-bdr); color: var(--theme-color-soft-text); }
 ix-input, ix-number-input, ix-select { min-width: 110px; }
@@ -134,19 +136,34 @@ class Field:
     """ix-input; `value` follows what is typed."""
 
     def __init__(self, label: str, value="", width: str = "140px", on_enter: Callable | None = None,
-                 placeholder: str = ""):
+                 placeholder: str = "", password: bool = False, helper: str = "", max_length: int | None = None,
+                 on_change: Callable[[str], None] | None = None):
         self.value = "" if value is None else str(value)
         self.el = ui.element("ix-input").classes(slug(label)).style(f"width:{width}")
         self.el.props["label"] = label
         self.el.props["value"] = self.value
         if placeholder:
             self.el.props["placeholder"] = placeholder
+        if password:  # masked, with iX's show/hide button
+            self.el.props["type"] = "password"
+        if helper:
+            self.el.props["helper-text"] = helper
+        if max_length:
+            self.el.props["max-length"] = max_length
+        self._on_change = on_change
         self.el.on("value-change", self._changed, ["detail"])
         if on_enter:
             self.el.on("keydown.enter", lambda: on_enter())
 
     def _changed(self, e) -> None:
         self.value = "" if e.args.get("detail") is None else str(e.args["detail"])
+        # Kept in the element too, without sending it: a redraw of the
+        # element puts back the value it holds, not the one it was made with.
+        # Not a password, which stays in this object alone (improv.py).
+        if self.el.props.get("type") != "password":
+            self.el.props["value"] = self.value
+        if self._on_change:
+            self._on_change(self.value)
 
     def set(self, value) -> None:
         self.value = "" if value is None else str(value)

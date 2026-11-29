@@ -141,6 +141,42 @@ the simulator sends a file at once. The run file format (chunks, compressed
 samples) is not decoded on the laptop yet; its chunks are checked
 (`copies.jsonl`, `bad_at`).
 
+**Wi-Fi setup over USB.** Settings, Wi-Fi and host name, gives the robot
+its network and its host name with Improv Wi-Fi over serial
+([Improv via Serial](https://www.improv-wifi.com/serial/)), the protocol the
+robot answers on its USB port between the JSON lines (firmware/README.md,
+"Links and Wi-Fi"). The dialogs follow the mock-up (v28 Wi-Fi, v43 host name),
+whose flow and words come from the Improv serial SDK's dialog and ESP Web
+Tools: Configure Wi-Fi scans, lists each network with its signal and whether
+it needs a password, takes a password, and shows "Robot connected to the
+network" with the address from the robot's `wifi` event. A wrong password
+gives "Unable to connect", and the robot goes back to the network it had. The
+robot reports Improv's Stopped state while its motor driver is on, and then
+the dialog says to stop the robot; the buttons are off while it can move.
+The USB port used is the dashboard's own link when that is USB (or the
+simulator, whose port stands for it); when the dashboard drives the robot over
+Wi-Fi, or cannot reach it yet, it opens the Nano ESP32 on this computer's USB
+for the length of one step and sends no `hello`, so the Wi-Fi link stays in
+command. A robot found as `name.local` is followed to a new host name.
+
+The password is handled as the OWASP
+[Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html)
+asks for "Authentication passwords" ("should usually not be recorded directly
+in the logs"): it goes from the field into one Improv packet written straight
+to the USB port, never through the code that writes `wire.jsonl`, the console
+or a note, and the dashboard keeps no copy. The robot never sends it back.
+Improv packets from the robot are kept out of the lines too. Wi-Fi setup is
+offered only in a browser on the computer the dashboard runs on: the page is
+plain HTTP, and from a phone (`--bind`) the password would cross the network
+unencrypted ([CWE-319](https://cwe.mitre.org/data/definitions/319): "Before
+transmitting, encrypt the data"). The robot's own TCP port has no Improv, so
+nothing is sent there. Improv over serial itself is not encrypted; reading
+the password on the cable takes the cable. The robot does not report the
+name of its network, so Settings shows online or not, the address and the
+host name. A test searches every file the dashboard wrote for the password
+it sent, and `.gitignore` keeps run folders made inside the repository out of
+git.
+
 ## What a run folder holds
 
 Every start makes a folder under `~/safecracker-runs/` (`--runs` changes it),
@@ -172,9 +208,9 @@ chunk, if any).
 | Header: state, faults, Start, Pause, Resume, Reset, Clear fault, Stop; "Stall detection off" while the dial angle is the motor step count | Trial combination editor |
 | Manual mode: dial position and Set zero, hold-to-run jog, Go to, one reading | Runs page, replay and reject-rate drift |
 | Automatic run, phases 1 to 8, with its holds (wheel count, no low point, rejected readings, unclear wheel); deferred positions | Result screen |
-| Readings: plot of each reading with the robot's two lines and the laptop fit, the stop-rise sample, the confirmation travel and both false-contact checks against their limits; live trace; labels | Wi-Fi setup and firmware update dialogs |
+| Readings: plot of each reading with the robot's two lines and the laptop fit, the stop-rise sample, the confirmation travel and both false-contact checks against their limits; live trace; labels | Firmware update dialog |
 | Contact point graph by position; Resume and End run; copies of the robot's runs before Start | Decoding the robot's run files on the laptop |
-| Settings table; dial angle source (angle sensor or motor step count) applied with a restart; run storage on the robot, and Format run storage after a confirmation; TMC2209 registers read as Klipper's [`DUMP_TMC`](https://www.klipper3d.org/G-Codes.html#dump_tmc) lists them | Phone layout |
+| Settings table; Wi-Fi network and host name over USB; dial angle source (angle sensor or motor step count) applied with a restart; run storage on the robot, and Format run storage after a confirmation; TMC2209 registers read as Klipper's [`DUMP_TMC`](https://www.klipper3d.org/G-Codes.html#dump_tmc) lists them | Phone layout |
 | Console of every line (pings and samples hidden unless asked) | |
 
 ## Tests
@@ -193,7 +229,12 @@ the run values back, a format of the robot's run storage, and a Start with the
 laptop's clock that makes a run file and saves it, a resume, a restart with
 the run in progress and End run, a copy of a stored run that the robot
 confirms, and a `flash_full` hold that ends once the dashboard has copied an
-older run (the simulator's `flash_free` line, firmware PR #131). `test_copies.py` checks the copy against a stand-in robot: every
+older run (the simulator's `flash_free` line, firmware PR #131), and Wi-Fi
+setup over the simulator's port (a scan, a refused password, a join, a new
+host name, the refusal while the motor driver is on, and no copy of the
+password in any file). `test_improv.py` checks the Improv framing and packets
+against `firmware/tools/wifi_setup.py`, and that Improv never goes over the
+robot's Wi-Fi link. `test_copies.py` checks the copy against a stand-in robot: every
 uncopied run, a copy that goes on from where it stopped, a mismatch, a run in
 progress, Stop, and a `flash_full` hold, where the stand-in saves after each
 copy and refuses commands `busy` meanwhile, as the firmware does. The tests skip themselves when the simulator is not built;
