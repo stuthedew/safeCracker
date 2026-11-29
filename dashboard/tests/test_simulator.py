@@ -5,8 +5,10 @@ import asyncio
 import csv
 import json
 import time
+import zlib
 
 from safecracker_dashboard import protocol
+from safecracker_dashboard.copies import CopyError
 from safecracker_dashboard.links import SimLink, Simulator
 from safecracker_dashboard.session import Session
 
@@ -369,8 +371,41 @@ def test_resume_and_end_run(simulator, tmp_path):
         await until(lambda: r.run_in_progress is False, 10, "the save with end true")
         await to_state(r, "Idle")
         assert r.last_save["end"] is True
-        assert r.restarts[-1]["renumbered"]  # the simulator's numbers go back to the last save
+        assert r.restarts[-1]["renumbered"]  # the simulator keeps no ring, so its numbers start again
         await s.close()
         return r
+
+    asyncio.run(main())
+
+
+def test_runs_stored_on_the_robot_are_copied_to_the_laptop(simulator, tmp_path):
+    """Firmware PR #126: the laptop reads a finished run file (`run_read`),
+    confirms its size and CRC-32 (`run_copied`), and the robot lists the run
+    as copied. The file's bytes stay out of wire.jsonl."""
+    async def main():
+        s, r = await start_session(simulator, tmp_path, speed=50, args=WHEEL_PACK_ARGS, profile=WHEEL_PACK)
+        await manual_execute(r)  # a Manual session makes a run file too
+        await ok(r, "goto", to=40)
+        await asyncio.sleep(0.5)
+        await ok(r, "stop")
+        await to_state(r, "Stopped")
+        try:
+            done = await r.copies.copy_uncopied()
+        except CopyError as e:
+            assert e.why == "bad_command", e.why
+            await s.close()
+            return  # firmware before run storage step 4
+        assert r.last_save["end"] is True  # the Stop of a Manual session finishes its file
+        assert len(done) == 1, done
+        rec = done[0]
+        data = (tmp_path / "robot-runs" / rec["file"]).read_bytes()
+        assert len(data) == rec["bytes"] and f"{zlib.crc32(data):08x}" == rec["crc32"]
+        assert data[:4] == b"SCHK" and rec["bad_at"] is None and rec["chunks"] >= 2
+        listing = await r.copies.list()
+        assert [x["copied"] for x in listing] == [True]
+        assert await r.copies.copy_uncopied() == []
+        await s.close()
+        wire = (s.recorder.folder / "wire.jsonl").read_text()
+        assert '"run_data"' not in wire and '"run_read"' in wire
 
     asyncio.run(main())

@@ -102,8 +102,30 @@ when the numbers went back or the robot has no FRAM, it keeps the older samples
 apart (`numbering` in `samples.csv` and `readings.csv`), so a reading's samples
 are never mixed with later ones. A restart after a session shorter than the
 time to reconnect shows neither change and is missed, unless `hello` carries
-`boot_n`, the robot's count of its starts (promised for run storage step 4):
-when two `hello` lines both carry it, a change of count is the test.
+`boot_n`, the robot's count of its starts (firmware PR #126): when two
+`hello` lines both carry it, a change of count is the test.
+
+**Copies of the robot's runs.** Start first copies every run the robot has not
+marked as copied (Stuart, 28 Nov; design, "Copy before Start"), so the robot,
+which deletes only copied runs when a new run needs room, refuses Start with
+`flash_full` only after a copy failed. The copy is `runs`, then `run_read` for
+each uncopied run, then `run_copied` with the copy's size and CRC-32; the robot
+marks the run only when both match its file (firmware/README.md). The laptop
+writes the copy to disk and syncs it before it confirms. A copy that lasts a
+second or more shows an iX linear progress bar ("Copying 1 run to the laptop
+before Start", "31 of 143 kB (21%)"), and Start is off meanwhile. Stop or Esc
+cancels the copy and the Start; a dropped link stops both; the part copied so
+far is kept, and the next copy goes on from its end. A copy that fails for
+another reason, a full laptop disk among them, is reported and Start is still
+sent: the robot decides. In a `flash_full` hold the dashboard copies the
+uncopied runs by itself, after which the robot saves and carries on (`runs` is
+refused in Held, so the list from before Start is used until the firmware
+serves it there). The run fact "Stored on the robot" adds "copied to the
+laptop", and Settings shows the robot's last list and free room. How fast a
+copy is over USB and Wi-Fi is not measured yet (firmware on-target check 14);
+the simulator sends a file at once. The run file format (chunks, compressed
+samples) is not decoded on the laptop yet; its chunks are checked
+(`copies.jsonl`, `bad_at`).
 
 ## What a run folder holds
 
@@ -113,13 +135,20 @@ named by local date and time. Its `datapackage.json` describes each file
 
 | File | What it holds |
 |---|---|
-| `wire.jsonl` | Every line in and out, with the laptop's time and direction |
+| `wire.jsonl` | Every line in and out, with the laptop's time and direction, except `run_data` (a stored run's bytes, which go to `robot-runs/`) |
 | `meta.json` | The robot's `hello`, the link, the dashboard version |
 | `samples.csv` | Every sample: number, robot time, motor steps, angle (degrees), load cell counts, flags, numbering |
 | `events.csv` | Every event |
 | `readings.csv` | Every reading: its first and last sample, the robot's fit, contact point and angle, the sample that reached the stop rise, the line and slope check values, the laptop's fit and contact point, numbering |
 | `contacts.csv` | Left and right contact points and width at each position of a run |
 | `labels.csv` | Labels given on the Readings screen (real contact, false contact, unclear) and notes |
+
+Copies of the runs stored on the robot go to `robot-runs/` beside the run
+folders: `run-<n>-<crc32>.scr` for each copy the robot confirmed (the robot's
+own file, byte for byte), `run-<n>.part` for a copy not finished yet, and
+`copies.jsonl` with one line per confirmed copy (run, size, CRC-32, laptop
+time, `boot_n`, firmware version, chunk count and the offset of a damaged
+chunk, if any).
 
 ## What this slice has, and what comes later
 
@@ -130,7 +159,7 @@ named by local date and time. Its `datapackage.json` describes each file
 | Manual mode: dial position and Set zero, hold-to-run jog, Go to, one reading | Runs page, replay and reject-rate drift |
 | Automatic run, phases 1 to 8, with its holds (wheel count, no low point, rejected readings, unclear wheel); deferred positions | Result screen |
 | Readings: plot of each reading with the robot's two lines and the laptop fit, the stop-rise sample, the confirmation travel and both false-contact checks against their limits; live trace; labels | Wi-Fi setup and firmware update dialogs |
-| Contact point graph by position | Resume and copying a run |
+| Contact point graph by position; Resume and End run; copies of the robot's runs before Start | Decoding the robot's run files on the laptop |
 | Settings table; dial angle source (angle sensor or motor step count) applied with a restart; run storage on the robot, and Format run storage after a confirmation; TMC2209 registers read as Klipper's [`DUMP_TMC`](https://www.klipper3d.org/G-Codes.html#dump_tmc) lists them | Phone layout |
 | Console of every line (pings and samples hidden unless asked) | |
 
@@ -147,8 +176,11 @@ manual reading, a jog, the dial zero after `hello`, a whole wheel-pack run
 (gate 53; the laptop and robot fits agree within 0.06 numbers), the wheel count
 hold, a reconnect, a restart that applies the step-count angle and gets
 the run values back, a format of the robot's run storage, and a Start with the
-laptop's clock that makes a run file and saves it, and a resume, a restart with
-the run in progress and End run. The tests skip themselves when the simulator is not built;
+laptop's clock that makes a run file and saves it, a resume, a restart with
+the run in progress and End run, and a copy of a stored run that the robot
+confirms. `test_copies.py` checks the copy against a stand-in robot: every
+uncopied run, a copy that goes on from where it stopped, a mismatch, a run in
+progress, Stop, and a `flash_full` hold. The tests skip themselves when the simulator is not built;
 the GitHub check builds it first and fails on a skip.
 
 The browser test starts the dashboard with the simulator and clicks through
