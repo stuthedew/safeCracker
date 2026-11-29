@@ -188,8 +188,10 @@ TEST(Reporter, EveryMessageIsValidAndFits) {
   r.dialZero(4294967295u, true, -2147483647);
   r.dialZero(4294967295u, false, 0);
   // The run is named only with a valid checkpoint (schema, evt_storage).
-  r.storage(4294967295u, true, "valid", true, true, 4294967295u, true);
-  r.storage(4294967295u, false, "other_version", true, false, 0, false);
+  r.storage(4294967295u, true, "formatted", "valid", true, true, 4294967295u,
+            true);
+  r.storage(4294967295u, false, "damaged", "other_version", true, false, 0,
+            false);
   r.run(4294967295u, 4294967295u, 4294967295u, true);
   r.runs(4294967295u, true, 128, true, 4294967295u);
   for (size_t i = 0; i < safecracker::kKeyCount; ++i) {

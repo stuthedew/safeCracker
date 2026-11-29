@@ -219,6 +219,7 @@ def run_list(r):
     found = r.wait(lambda m: m["t"] == "evt" and m.get("code") == "storage",
                    2, "storage", start=0)
     assert found["fs"] is True and found["ck"] == "none", found
+    assert found["fs_state"] == "ready", found
     assert "run" not in found and found["ck_other_bad"] is False, found
     mark = len(r.msgs)
     r.cmd("runs")
@@ -228,6 +229,11 @@ def run_list(r):
     assert end["free"] > 0, end
     assert not [m for m in r.msgs[mark:]
                 if m["t"] == "evt" and m.get("code") == "run"]
+    mark = len(r.msgs)
+    r.cmd("storage_format")
+    found = r.wait(lambda m: m["t"] == "evt" and m.get("code") == "storage",
+                   2, "storage after the format", start=mark)
+    assert found["fs"] is True and found["fs_state"] == "formatted", found
 
 
 def restart(r, port):

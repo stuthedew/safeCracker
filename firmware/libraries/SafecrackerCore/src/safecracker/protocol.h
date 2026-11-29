@@ -34,12 +34,13 @@ enum class Op : uint8_t {
   Read,     // one reading
   Set,
   Unset,
-  Settings,     // report every setting
-  Trial,        // add a trial combination to the run's list
-  TrialsClear,  // empty that list
-  DriverReg,    // read one register of the motor driver
-  Restart,      // restart the robot, as its reset button does
-  Runs,         // list the run files in flash
+  Settings,       // report every setting
+  Trial,          // add a trial combination to the run's list
+  TrialsClear,    // empty that list
+  DriverReg,      // read one register of the motor driver
+  Restart,        // restart the robot, as its reset button does
+  Runs,           // list the run files in flash
+  StorageFormat,  // format the flash file system: every run is lost
 };
 
 // One parsed line from the host. Numbers arrive as JSON numbers in the units
@@ -199,8 +200,10 @@ class Reporter {
   // A trial combination was dialed and its Final turn has ended. `phase` is
   // the design's number of the phase that dialed it, and `stopMnum` the dial
   // number at the hard stop, sent when the lock opened.
+  // `peakUnm` is the highest rise above the turn's baseline of a turn that
+  // met no stop, in micronewton-metres, or -1 when not sent.
   void trial(int phase, const int32_t* mnum, int count, bool opened,
-             int32_t stopMnum, uint32_t seq);
+             int32_t stopMnum, int32_t peakUnm, uint32_t seq);
   // The wheel count has ended (phase 3). `used` is the count the run goes
   // on with, and `measured` the count the six turns gave, 0 when they gave
   // none. `levelUnm` holds the mean running torque of each of the `turns`
@@ -224,9 +227,11 @@ class Reporter {
   // system mounted, what the checkpoint copies held (`checkpoint`:
   // checkpointFoundName), and the run the checkpoint names, when it holds
   // one.
-  void storage(uint32_t seq, bool fileSystem, const char* checkpoint,
-               bool otherCopyDamaged, bool hasRun, uint32_t runId,
-               bool runEnded);
+  // `fsState`: fileSystemStateName, what the mount at start-up or a format
+  // since made of the file system.
+  void storage(uint32_t seq, bool fileSystem, const char* fsState,
+               const char* checkpoint, bool otherCopyDamaged, bool hasRun,
+               uint32_t runId, bool runEnded);
   // One run file in flash, in the answer to `runs`.
   void run(uint32_t seq, uint32_t runId, uint32_t bytes, bool copied);
   // The end of that answer: how many `run` lines came before it, whether

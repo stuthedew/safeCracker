@@ -146,6 +146,12 @@ class FinalTurn {
   int32_t stopMdeg() const { return stopMdeg_; }
   // The stop rise in use, once the baseline is known; 0 before.
   int32_t riseCounts() const { return baseSet_ ? rise_ : 0; }
+  // Whether the baseline is known.
+  bool baseKnown() const { return baseSet_; }
+  // The highest rise above the baseline, either way, of the samples after
+  // it: the load of a turn that met no stop, which fin_stop_unm must stay
+  // above (dialing-procedure.md, "How large the rise is"). 0 before.
+  int32_t peakCounts() const { return peak_; }
 
  private:
   int32_t rise_ = 0;
@@ -158,6 +164,7 @@ class FinalTurn {
   int32_t baseN_ = 0;
   int64_t baseSum_ = 0;
   int32_t base_ = 0;
+  int32_t peak_ = 0;
   int32_t stopMdeg_ = 0;
 };
 

@@ -226,6 +226,8 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   void cmdDriverReg(const Message& m);
   void cmdRestart(const Message& m);
   void cmdRuns(const Message& m);
+  void cmdStorageFormat(const Message& m);
+  bool storageAtRest() const;
   void reportStorage();
   void storageService();
   const char* cmdDial(const Message& m);
@@ -366,6 +368,9 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   uint32_t resendLast_ = 0;
 
   // The answer to `runs`: asked of the Storage task, then sent in portions.
+  // The `storage` event is owed: a `hello` came while a storage job was in
+  // course, or a format has ended.
+  bool storageReportDue_ = false;
   bool listAsked_ = false;    // the list job is in course for the host
   bool listSending_ = false;  // its result is being sent
   bool listOk_ = false;
