@@ -1473,4 +1473,130 @@ TEST(DriverRegister, AWriteOnlyRegisterAndASilentDriverAreRefused) {
   EXPECT_EQ(r.count("evt", "driver_reg"), 1);
 }
 
+// Runs until the move under way has ended.
+bool moveEnds(Rig& r) {
+  for (int i = 0; i < 20000 && r.w().stepper.isRunning(); ++i) {
+    r.w().runMs(1);
+  }
+  r.w().runMs(50);  // the `done` line
+  return !r.w().stepper.isRunning();
+}
+
+// The check of the driver's DIAG wire on a new board
+// (docs/firmware/motor-driver.md, on-target check 10).
+TEST(DiagWire, TheTestMakesTheWireGoHighWhileTheDialTurns) {
+  Rig r;
+  r.toManualExecute();
+  JsonDocument doc;
+  ASSERT_TRUE(r.cmd("\"op\":\"diag\""));
+  ASSERT_TRUE(r.last("evt", "diag", doc));
+  EXPECT_FALSE(doc["test"].as<bool>());
+  EXPECT_FALSE(doc["high"].as<bool>());
+  EXPECT_FALSE(doc["seen"].as<bool>());
+  // Without the test a move leaves the wire low.
+  ASSERT_TRUE(r.cmd("\"op\":\"goto\",\"to\":50,\"dir\":1,\"turns\":0"));
+  r.w().runMs(200);
+  ASSERT_TRUE(r.w().stepper.isRunning());
+  ASSERT_TRUE(r.cmd("\"op\":\"diag\""));
+  ASSERT_TRUE(r.last("evt", "diag", doc));
+  EXPECT_FALSE(doc["high"].as<bool>());
+  // The switch waits for the move to end.
+  EXPECT_FALSE(r.cmd("\"op\":\"diag_test\",\"on\":true"));
+  EXPECT_EQ(r.lastWhy, "busy");
+  ASSERT_TRUE(moveEnds(r));
+
+  ASSERT_TRUE(r.cmd("\"op\":\"diag_test\",\"on\":true")) << r.lastWhy;
+  ASSERT_TRUE(r.last("evt", "diag", doc));
+  EXPECT_TRUE(doc["test"].as<bool>());
+  EXPECT_FALSE(doc["high"].as<bool>());  // the motor stands still
+  EXPECT_FALSE(doc["seen"].as<bool>());
+  ASSERT_TRUE(r.cmd("\"op\":\"goto\",\"to\":0,\"dir\":-1,\"turns\":0"));
+  r.w().runMs(200);
+  ASSERT_TRUE(r.w().stepper.isRunning());
+  ASSERT_TRUE(r.cmd("\"op\":\"diag\""));
+  ASSERT_TRUE(r.last("evt", "diag", doc));
+  EXPECT_TRUE(doc["high"].as<bool>());
+  EXPECT_TRUE(doc["seen"].as<bool>());
+  // After the move the wire is low again, and the robot remembers that it
+  // was high: the host need not ask at the right moment.
+  ASSERT_TRUE(moveEnds(r));
+  ASSERT_TRUE(r.cmd("\"op\":\"diag\""));
+  ASSERT_TRUE(r.last("evt", "diag", doc));
+  EXPECT_TRUE(doc["test"].as<bool>());
+  EXPECT_FALSE(doc["high"].as<bool>());
+  EXPECT_TRUE(doc["seen"].as<bool>());
+
+  ASSERT_TRUE(r.cmd("\"op\":\"diag_test\",\"on\":false"));
+  ASSERT_TRUE(r.last("evt", "diag", doc));
+  EXPECT_FALSE(doc["test"].as<bool>());
+  EXPECT_FALSE(doc["seen"].as<bool>());
+}
+
+// A board whose pin A2 is not on the driver's DIAG output: the answer the
+// check exists to give.
+TEST(DiagWire, AWireThatIsNotConnectedNeverGoesHigh) {
+  Rig r;
+  r.w().stepper.diagWired = false;
+  r.toManualExecute();
+  ASSERT_TRUE(r.cmd("\"op\":\"diag_test\",\"on\":true"));
+  ASSERT_TRUE(r.cmd("\"op\":\"goto\",\"to\":50,\"dir\":1,\"turns\":0"));
+  ASSERT_TRUE(moveEnds(r));
+  JsonDocument doc;
+  ASSERT_TRUE(r.cmd("\"op\":\"diag\""));
+  ASSERT_TRUE(r.last("evt", "diag", doc));
+  EXPECT_TRUE(doc["test"].as<bool>());
+  EXPECT_FALSE(doc["seen"].as<bool>());
+}
+
+// The configuration written before every enable switches the test off, so
+// it never reaches a run.
+TEST(DiagWire, TheNextStartSwitchesTheTestOff) {
+  Rig r;
+  r.toManualExecute();
+  ASSERT_TRUE(r.cmd("\"op\":\"diag_test\",\"on\":true"));
+  ASSERT_TRUE(r.cmd("\"op\":\"stop\""));
+  ASSERT_TRUE(r.w().runUntil(State::Stopped, 2000));
+  ASSERT_TRUE(r.cmd("\"op\":\"reset\""));
+  ASSERT_TRUE(r.w().runUntil(State::Idle, 2000));
+  ASSERT_TRUE(r.cmd("\"op\":\"start\"")) << r.lastWhy;
+  ASSERT_TRUE(r.w().runUntil(State::Execute, 3000));
+  ASSERT_TRUE(r.cmd("\"op\":\"goto\",\"to\":50,\"dir\":1,\"turns\":0"));
+  r.w().runMs(200);
+  ASSERT_TRUE(r.w().stepper.isRunning());
+  EXPECT_FALSE(r.w().stepper.diagHigh());
+  JsonDocument doc;
+  ASSERT_TRUE(r.cmd("\"op\":\"diag\""));
+  ASSERT_TRUE(r.last("evt", "diag", doc));
+  EXPECT_FALSE(doc["test"].as<bool>());
+  EXPECT_FALSE(doc["high"].as<bool>());
+  EXPECT_FALSE(doc["seen"].as<bool>());
+}
+
+TEST(DiagWire, TheSwitchIsRefusedOutsideManualExecuteAndWithSpreadCycle) {
+  Rig r;
+  r.toIdle();
+  EXPECT_FALSE(r.cmd("\"op\":\"diag_test\",\"on\":true"));
+  EXPECT_EQ(r.lastWhy, "wrong_state");
+  EXPECT_TRUE(r.cmd("\"op\":\"diag\""));  // the read is taken in every state
+  // StallGuard works in StealthChop only.
+  r.runSettings();
+  ASSERT_TRUE(r.cmd("\"op\":\"set\",\"k\":\"chopper\",\"v\":1")) << r.lastWhy;
+  ASSERT_TRUE(r.cmd("\"op\":\"stop\""));
+  ASSERT_TRUE(r.w().runUntil(State::Stopped, 1000));
+  ASSERT_TRUE(r.cmd("\"op\":\"mode\",\"mode\":\"manual\""));
+  ASSERT_TRUE(r.cmd("\"op\":\"reset\""));
+  ASSERT_TRUE(r.w().runUntil(State::Idle, 2000));
+  ASSERT_TRUE(r.cmd("\"op\":\"start\"")) << r.lastWhy;
+  ASSERT_TRUE(r.w().runUntil(State::Execute, 3000));
+  EXPECT_FALSE(r.cmd("\"op\":\"diag_test\",\"on\":true"));
+  EXPECT_EQ(r.lastWhy, "spreadcycle");
+  EXPECT_TRUE(r.cmd("\"op\":\"diag_test\",\"on\":false"));
+  // The Stop button opens the driver's supply: the driver does not answer.
+  Rig s;
+  s.toManualExecute();
+  s.w().stepper.pressStopButton();
+  EXPECT_FALSE(s.cmd("\"op\":\"diag_test\",\"on\":true"));
+  EXPECT_EQ(s.lastWhy, "no_answer");
+}
+
 }  // namespace

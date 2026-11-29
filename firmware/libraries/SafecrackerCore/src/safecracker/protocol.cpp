@@ -148,6 +148,21 @@ bool parseDriverRegCmd(const char* op, JsonObjectConst o, Message& m) {
   return readInt(o, "reg", m.reg, true) && m.reg >= 0 && m.reg <= 127;
 }
 
+// The check of the motor driver's DIAG wire on a new board
+// (docs/firmware/motor-driver.md, on-target check 10).
+bool parseDiagCmd(const char* op, JsonObjectConst o, Message& m) {
+  if (strcmp(op, "diag") == 0) {
+    m.op = Op::Diag;
+    return true;
+  }
+  if (strcmp(op, "diag_test") != 0 || !o["on"].is<bool>()) {
+    return false;
+  }
+  m.op = Op::DiagTest;
+  m.on = o["on"].as<bool>();
+  return true;
+}
+
 // The laptop's copy of a run (docs/firmware/run-storage.md, item 9).
 // `run_read` asks as MAVLink's LOG_REQUEST_DATA does, with the log's id,
 // "Offset into the log" and "Number of bytes" (common.xml, message 119).
@@ -194,7 +209,7 @@ bool parseOtherCmd(const char* op, JsonObjectConst o, Message& m) {
     return true;
   }
   return parseDriverRegCmd(op, o, m) || parseTrialCmd(op, o, m) ||
-         parseRunCopyCmd(op, o, m);
+         parseRunCopyCmd(op, o, m) || parseDiagCmd(op, o, m);
 }
 
 // The host's clock in a Start command, as RFC 3339 writes a date and time:
@@ -491,6 +506,16 @@ void Reporter::event(const char* code, uint32_t seq) {
   SAFECRACKER_DOC("evt");
   doc["code"] = code;
   doc["s"] = seq;
+  ReporterAccess::send(*this, doc);
+}
+
+void Reporter::diag(uint32_t seq, bool test, bool high, bool seen) {
+  SAFECRACKER_DOC("evt");
+  doc["code"] = "diag";
+  doc["s"] = seq;
+  doc["test"] = test;
+  doc["high"] = high;
+  doc["seen"] = seen;
   ReporterAccess::send(*this, doc);
 }
 

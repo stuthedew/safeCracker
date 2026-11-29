@@ -170,6 +170,17 @@ class StepperDriver {
     (void)value;
     return Status::Timeout;
   }
+  // The check of the driver's DIAG wire on a new board (host commands
+  // diag_test and diag; docs/firmware/motor-driver.md, on-target check 10).
+  // On: the driver reports a stall on every full step while the motor turns
+  // in StealthChop, so its DIAG output goes high. configure() switches it
+  // off again. Timeout: the driver did not answer.
+  virtual Status setStallOutputTest(bool on) {
+    (void)on;
+    return Status::Timeout;
+  }
+  // The level of the DIAG wire now.
+  virtual bool diagHigh() { return false; }
   // True while the hardware Stop button is pressed. The button opens the
   // enable line and the driver's motor supply, so the driver neither moves
   // nor answers until the button is released. Valid in every state, and

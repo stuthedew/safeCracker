@@ -764,6 +764,8 @@ Fault Machine::enableDriver() {
   // The registers are written before every enable, as Klipper does
   // (tmc.py, _do_enable): the driver may have lost its supply since.
   const Status configured = d_.stepper.configure(dc);
+  diagTest_ = false;  // configure() writes the stall output off
+  diagSeen_ = false;
   if (configured != Status::Ok) {
     return configureFault(configured);
   }
@@ -1088,6 +1090,8 @@ Status Machine::rewriteDriver() {
   dc.tbl = settings_.get(Key::ScTbl);
   dc.hstrt = settings_.get(Key::ScHstrt);
   dc.hend = settings_.get(Key::ScHend);
+  diagTest_ = false;  // configure() writes the stall output off
+  diagSeen_ = false;
   return d_.stepper.configure(dc);
 }
 
@@ -1230,6 +1234,7 @@ void Machine::tick() {
   storageService();
   resumeService();
   saveService(now);
+  diagService();
   switch (state_) {
     case State::Resetting:
       tickResetting(now);
@@ -2010,6 +2015,67 @@ void Machine::cmdDriverReg(const Message& m) {
     out_.driverReg(lastSeq_, static_cast<uint8_t>(m.reg), value);
   } else {
     out_.ack(m.id, false, s == Status::Invalid ? "not_readable" : "no_answer");
+  }
+}
+
+// The check of the motor driver's DIAG wire on a new board
+// (docs/firmware/motor-driver.md, on-target check 10). The firmware does
+// not use DIAG, so nothing else shows whether the wire on pin A2 is the
+// driver's DIAG output. The test makes the driver report a stall on every
+// full step in StealthChop; the host then jogs slowly and asks with `diag`.
+//
+// Other firmwares offer the two halves as two commands. Klipper's
+// SET_TMC_FIELD changes a driver field and "is intended for low-level
+// diagnostics and debugging only because changing the fields during
+// run-time can lead to undesired and potentially dangerous behavior";
+// its QUERY_ENDSTOPS reports a pin's state and "is typically used to verify
+// that an endstop is working correctly" (Klipper, G-Codes). Here the switch
+// writes two fixed values and nothing else, in keeping with driver_reg,
+// which only reads.
+//
+// Accepted in Execute in Manual mode with no move under way: the driver has
+// its supply and its configuration there, and the configuration written
+// before every enable switches the test off again, so it never reaches a
+// run. StallGuard works in StealthChop only, so with SpreadCycle chosen the
+// wire would stay low whatever its wiring.
+void Machine::cmdDiagTest(const Message& m) {
+  SAFECRACKER_ASSERT(m.op == Op::DiagTest);
+  const char* why = nullptr;
+  if (state_ != State::Execute || mode_ != UnitMode::Manual) {
+    why = "wrong_state";
+  } else if (move_.kind != MoveKind::None || save_ != SaveStep::None) {
+    why = kBusy;
+  } else if (m.on && settings_.get(Key::Chopper) != 0) {
+    why = "spreadcycle";
+  } else if (d_.stepper.setStallOutputTest(m.on) != Status::Ok) {
+    why = "no_answer";
+  }
+  if (why != nullptr) {
+    out_.ack(m.id, false, why);
+    return;
+  }
+  diagTest_ = m.on;
+  diagSeen_ = false;
+  out_.ack(m.id, true, nullptr);
+  out_.diag(lastSeq_, diagTest_, d_.stepper.diagHigh(), diagSeen_);
+}
+
+// The DIAG wire's level, in every state, as driver_reg is. `seen` keeps a
+// high level that has gone again: Marlin notes of its own report of pin
+// states that "Trinamic's Sensorless Homing only sends a short pulse"
+// (Marlin, M119).
+void Machine::cmdDiag(const Message& m) {
+  SAFECRACKER_ASSERT(m.op == Op::Diag);
+  const bool high = d_.stepper.diagHigh();
+  diagSeen_ = diagSeen_ || (diagTest_ && high);
+  out_.ack(m.id, true, nullptr);
+  out_.diag(lastSeq_, diagTest_, high, diagSeen_);
+}
+
+// Each pass while the test is on: remember a high level.
+void Machine::diagService() {
+  if (diagTest_ && !diagSeen_ && d_.stepper.diagHigh()) {
+    diagSeen_ = true;
   }
 }
 
@@ -2958,30 +3024,47 @@ void Machine::handleCommand(const Message& m) {
     case Op::DriverReg:
       cmdDriverReg(m);
       break;
+    case Op::DiagTest:
+      cmdDiagTest(m);
+      break;
+    case Op::Diag:
+      cmdDiag(m);
+      break;
     case Op::Restart:
       cmdRestart(m);
       break;
+    default:
+      if (!handleStorageCommand(m)) {
+        cmdManual(m);
+      }
+      break;
+  }
+}
+
+// The commands of run storage and of the laptop's copy. False: `m` is none
+// of them.
+bool Machine::handleStorageCommand(const Message& m) {
+  switch (m.op) {
     case Op::Runs:
       cmdRuns(m);
-      break;
+      return true;
     case Op::StorageFormat:
       cmdStorageFormat(m);
-      break;
+      return true;
     case Op::RunResume:
       cmdRunResume(m);
-      break;
+      return true;
     case Op::RunRead:
       cmdRunRead(m);
-      break;
+      return true;
     case Op::RunCopied:
       cmdRunCopied(m);
-      break;
+      return true;
     case Op::RunReadStop:
       cmdRunReadStop(m);
-      break;
+      return true;
     default:
-      cmdManual(m);
-      break;
+      return false;
   }
 }
 

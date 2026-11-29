@@ -224,6 +224,7 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   void abortWith(uint32_t bits);
   void fail(Fault f);
   void handleCommand(const Message& m);
+  bool handleStorageCommand(const Message& m);
   void resendStart(uint32_t from);
   void resendService();
   void cmdMode(const Message& m);
@@ -233,6 +234,9 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   void cmdTrial(const Message& m);
   void cmdUnholdWheels(const Message& m);
   void cmdDriverReg(const Message& m);
+  void cmdDiagTest(const Message& m);
+  void cmdDiag(const Message& m);
+  void diagService();
   void cmdRestart(const Message& m);
   void cmdRuns(const Message& m);
   void cmdStorageFormat(const Message& m);
@@ -424,6 +428,10 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
 
   // Dial position
   bool zeroSet_ = false;
+  // The DIAG wire check (cmdDiagTest): the stall output test is on, and
+  // the wire was high on a pass since it was switched on.
+  bool diagTest_ = false;
+  bool diagSeen_ = false;
   int32_t zeroMdeg_ = 0;
 
   // Move and reading
