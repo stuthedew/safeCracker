@@ -321,3 +321,16 @@ def test_a_fram_restart_repeats_only_numbers_the_robot_did_not_store():
     r._handle({"t": "hello", "proto": 1, "reset": "software", "log": "fram", "boot_n": 6})
     r._handle(_d(103, 3_000))
     assert r.restarts[-1]["renumbered"] is True and r.sample_epoch == 1 and [x[0] for x in r.samples] == [103]
+
+
+def test_each_fault_record_is_kept_once_in_order():
+    r = Robot(lambda: None)
+    r._handle({"t": "hello", "proto": 1, "boot_n": 6})
+    first = {"t": "evt", "code": "fault", "fault": "self_test", "bits": 2048, "state": "Resetting",
+             "s": 0, "us": 8528157, "a": 0, "raw": 0}
+    second = {**first, "fault": "encoder", "bits": 2064, "state": "Clearing", "us": 11562307}
+    r._handle(first)
+    r._handle(second)
+    r._handle(second)  # sent again after the next hello
+    assert [(f["fault"], f["bits"]) for f in r.faults] == [("self_test", 2048), ("encoder", 2064)]
+    assert r.fault["fault"] == "encoder"

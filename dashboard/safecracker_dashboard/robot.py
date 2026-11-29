@@ -120,6 +120,9 @@ class Robot:
         self.mode: str | None = None
         self.why: str | None = None
         self.fault: dict | None = None
+        # Every fault record since the dashboard started, oldest first, each once
+        # (the robot sends its newest record again after each `hello`).
+        self.faults: list[dict] = []
         self.settings: dict[str, dict] = {}
         self.samples: list[tuple] = []  # (s, us, st, a, raw, f), sorted by s
         self.newest_s: int | None = None
@@ -516,6 +519,11 @@ class Robot:
             self.copies.on_event(m)
         elif code == "fault":
             self.fault = m
+            boot = (self.hello or {}).get("boot_n")
+            key = (boot, m.get("us"), m.get("fault"), m.get("bits"))
+            if all(f["key"] != key for f in self.faults):
+                self.faults.append({**m, "key": key, "host_t": time.time()})
+                del self.faults[:-50]
         elif code == "tare":
             self.tare_counts = m.get("counts")
         elif code == "lc_noise":

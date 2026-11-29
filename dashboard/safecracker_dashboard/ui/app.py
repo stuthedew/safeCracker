@@ -934,14 +934,15 @@ class Dashboard:
     def _header(self) -> None:
         r = self.r
         st = r.state
-        if self.changed("head", (r.connected, st, r.mode, r.why, (r.fault or {}).get("fault"), r.simulated,
+        fault_key = ((r.fault or {}).get("fault"), (r.fault or {}).get("bits"))
+        if self.changed("head", (r.connected, st, r.mode, r.why, fault_key, r.simulated,
                                  r.run_in_progress, r.copies.busy)):
             self.state_name.set_text(r.state_label)
             sub = []
             if r.mode:
                 sub.append("Auto" if r.mode == "Production" else r.mode)
             if r.fault:
-                sub.append(f"fault {r.fault.get('fault')}")
+                sub.append(f"fault {protocol.fault_summary(r.fault)}")
             elif st in ("Held", "Holding") and r.why:
                 sub.append("paused by you" if r.why == "command" else f"paused by the robot: {r.why}")
             self.state_sub.set_text(", ".join(sub))
@@ -990,8 +991,8 @@ class Dashboard:
 
     def _banner(self) -> None:
         r = self.r
-        key = (r.state, r.why, (r.fault or {}).get("fault"), len(r.low_points), bool(r.wheel_count),
-               len(r.trials), len(r.wheel_ids), len(r.deferred), r.restart_pending, r.storage_n,
+        key = (r.state, r.why, (r.fault or {}).get("fault"), (r.fault or {}).get("bits"), len(r.low_points),
+               bool(r.wheel_count), len(r.trials), len(r.wheel_ids), len(r.deferred), r.restart_pending, r.storage_n,
                r.mode, r.run_in_progress, len(r.resumes), r.copies.notice, str(r.copies.hold))
         if not self.changed("banner", key):
             return
@@ -1002,8 +1003,10 @@ class Dashboard:
                 self._bar(r.copies.notice[0], r.copies.notice[1], [])
             if st in protocol.FAULT_STATES and r.fault:
                 code = r.fault.get("fault")
+                others = [c for c in protocol.fault_codes(int(r.fault.get("bits") or 0)) if c != code]
+                also = f" Other faults since the last Clear that worked: {', '.join(others)}." if others else ""
                 self._bar("alarm", f"Fault: {protocol.FAULT_TEXT.get(code, code)} ({code}, in state "
-                          f"{r.fault.get('state')}). Clear fault acknowledges it once the cause is gone.",
+                          f"{r.fault.get('state')}).{also} Clear fault acknowledges it once the cause is gone.",
                           [("Clear fault", lambda: self.packml("clear"))])
             elif st in ("Held", "Holding") and r.why and r.why != "command":
                 self._hold_bar()
@@ -1159,6 +1162,12 @@ class Dashboard:
                           if t.get("opened") else "did not open"))
         facts.append(("Readings", str(sum(1 for x in r.readings if x.source == "run"))))
         facts.append(("Run folder", str(self.s.recorder.folder)))
+        # Every fault record since the dashboard started, newest first: the
+        # first-out fault, then the others on record (ISA-18.2 keeps a history
+        # of alarms beside the active ones).
+        for f in reversed(r.faults[-10:]):
+            facts.append((f"Fault {datetime.fromtimestamp(f['host_t']).strftime('%H:%M:%S')}",
+                          f"{protocol.fault_summary(f)}, in {f.get('state')}"))
         facts.extend(("Resumed", text) for text in self._resume_facts())
         stored = self._stored_on_robot()
         if stored:
