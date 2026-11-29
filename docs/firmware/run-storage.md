@@ -48,9 +48,11 @@ All numbers are little-endian. One copy is 2,273 bytes. Format version 1 changed
 
 ### Procedure block
 
-The thread "Write remaining dialing phases" defines and fills it. Its estimate for a 100-graduation dial is about 545 bytes: phase state 16, contact region 8, wheel count 4, found numbers for up to 5 wheels 25, Mapping 40 positions × 2 contact points × 4 bytes = 320, Narrowing 11 × 2 × 4 = 88, Wheel identification 40, and the deferred list, one byte per position, 40. The design's phase table gives the 40 and 11 positions. The dialing thread has since confirmed that the block has a fixed size for any dial, because Mapping takes 40 positions whatever the graduations, and added the learned opening stop position (4 bytes). About 549 bytes, inside the 1,024 offered (`dialing-procedure.md`, "What a checkpoint must hold").
+The thread "Write remaining dialing phases" defines and fills it: version 1 (`kProcedureBlockVersion`), 626 bytes for any dial (`kProcedureBlockBytes`, `procedure.h`; a `static_assert` there holds it within `kProcedureBlockMax`). It holds the widths of each position read, 40 Mapping and 11 Narrowing at 4 bytes each, so a resume goes on from the next position. It also holds the deferred positions as a 64-bit mask, the hold being asked for, the last wheel count (49 bytes) and the trial list (273 bytes). The byte layout is in `dialing-procedure.md`, "What a checkpoint must hold". The earlier estimates in this note (545, 818 and 1,040 bytes) are superseded.
 
-The dialing thread's list then grew with the trial list (16 combinations of up to 4 numbers, about 273 bytes), the wheel count's state, and the widths of the positions already read in Mapping and Narrowing (40 + 11 × 4 bytes = 204), for about 1,040 bytes in all. Without the widths, a resume would read the phase's positions again from the first. The block was raised to 1,536 bytes so that it holds them. A copy is then 2,273 bytes, still one 4 KB flash block, so the flash margin below is unchanged.
+The block was raised from 1,024 to 1,536 bytes (PR #89) when the estimate passed 1,024. At 626 bytes it now has 910 bytes to spare. A copy is 2,273 bytes, one 4 KB flash block, so the flash margin below is unchanged. Keeping 1,536 costs about 1 KB of RAM; it was kept for room as the procedure grows.
+
+A block can pass check 10 and still fail: `restore()` returns false when one of its dial numbers is not on the dial of the restored settings. Integration treats that as `procedure_rejected` too.
 
 ## The run file
 
