@@ -191,6 +191,13 @@ class RunStore {
   // Copies unsaved ring records into the stage buffer. Allowed while the
   // motor turns. Status::Full: the buffer is full; commit() makes room.
   Status stage();
+  // While the motor turns, for a move that lasts longer than the ring:
+  // stage(), then the ring is told that the staged records are saved, so
+  // that it takes new ones in their place. Until the next commit() those
+  // records are in the stage buffer only, which a power cut empties: the
+  // file then has a Gap chunk in their place. Status::Full: the stage
+  // buffer is full, and the ring was released as far as the buffer holds.
+  Status stageAhead();
   // At standstill: stage(), then the four steps of a save. Fills the
   // storage fields of `cp` (ring id, last record, last sample) before it
   // saves it. Status::Refused while the motor turns, with nothing written.
@@ -218,6 +225,10 @@ class RunStore {
   // `needBytes` plus kFlashMarginBytes are free. Status::Full when no
   // copied run is left and the room is still short.
   Status makeRoom(uint32_t needBytes, uint32_t keepRunId, uint32_t& deleted);
+  // The bytes of the runs makeRoom() may delete: every copied run but
+  // `keepRunId`. Status::Full: flash holds more run files than kMaxRuns,
+  // and the sum leaves the rest out.
+  Status copiedBytes(uint32_t keepRunId, uint64_t& bytes);
 
   // The encoder's counts per turn, which lets the angle be coded in counts
   // (encodeSampleBlock). 0, the default, codes it in 0.001 degrees.
@@ -291,14 +302,14 @@ class RunStore {
 //
 // "If unsaved samples pass 75% of the ring, the firmware holds at the end of
 // the current reading, saves, and carries on" (design, "Data logging",
-// item 5). The state machine asks saveDue() once per reading and, when it
-// is true, holds with the cause kHoldWhyLogSave, commits, and unholds.
+// item 5). The state machine asks saveDue() whenever the motor stands
+// between two moves and, when it is true, saves before the next move
+// (Machine::saveService). It stays in Execute for this: see the design,
+// "Saving a run as built".
 // The threshold works as a write-ahead log's size trigger: "SQLite does a
 // checkpoint automatically when the WAL file reaches a threshold size"
 // (https://www.sqlite.org/wal.html).
 constexpr uint32_t kSaveDuePercent = 75;
-// The Holding and Held state line's `why` for this hold.
-inline constexpr char kHoldWhyLogSave[] = "log_save";
 // The reason a firmware update is not accepted while the ring holds records
 // that are not in flash: a new firmware may read another ring layout and
 // refuse the old records (sample-log.md, "another layout is refused").

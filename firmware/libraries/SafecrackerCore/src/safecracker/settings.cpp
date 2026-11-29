@@ -70,6 +70,8 @@ const SettingDef kDefs[kKeyCount] = {
     {"enc_age_ms", "ms", R, false, 0, 1, kMax},
     {"move_margin_ms", "ms", R, false, 0, 0, kMax},
     {"resume_tol_mdeg", "mdeg", R, false, 0, 0, kMax},
+    // 1: storage phase 1, "store everything" (design, "Storage phases").
+    {"run_store", "", R, true, 1, 0, 1},
     {"auto_resume", "", N, true, 0, 0, 1},
     {"grad", "graduations", N, false, 0, 1, 1000},
     {"n_read", "readings", N, false, 0, 1, 9},

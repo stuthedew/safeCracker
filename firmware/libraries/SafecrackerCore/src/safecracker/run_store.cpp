@@ -824,6 +824,29 @@ Status RunStore::stage() {
   return Status::Ok;
 }
 
+// A log that cannot be written out is given more room, and loses records
+// only when that is used up too. PX4's logger writes through a buffer in
+// RAM: "It causes a dropout if the write buffer fills up during this time"
+// and "Increasing the log buffer helps" (PX4, Logging, "Dropouts"). SQLite
+// lets its write-ahead log grow while a checkpoint cannot complete: "the
+// WAL file will grow without bound" (https://www.sqlite.org/wal.html).
+Status RunStore::stageAhead() {
+  const Status s = stage();
+  if (s != Status::Ok && s != Status::Full) {
+    return s;
+  }
+  // Every record below next_ is in a sealed chunk, in the open chunk or in
+  // the sample block: all three are kept until commit() has written them.
+  const uint32_t held = next_ - 1;
+  if (held > d_.log.savedThrough()) {
+    const Status m = d_.log.markSavedThrough(held);
+    if (m != Status::Ok) {
+      return m;
+    }
+  }
+  return s;
+}
+
 Status RunStore::writeStaged() {
   sealChunk();
   if (used_ == 0) {
@@ -1059,6 +1082,23 @@ uint32_t RunStore::nextRunId(uint32_t atLeast) {
   return top + 1;
 }
 
+Status RunStore::copiedBytes(uint32_t keepRunId, uint64_t& bytes) {
+  bytes = 0;
+  RunEntry* runs = runs_;
+  size_t n = 0;
+  const Status s = listRuns(runs, kMaxRuns, n);
+  if (s != Status::Ok && s != Status::Full) {
+    return s;
+  }
+  SAFECRACKER_ASSERT(n <= kMaxRuns);
+  for (size_t i = 0; i < n; ++i) {
+    if (runs[i].copied && runs[i].runId != keepRunId) {
+      bytes += runs[i].bytes;
+    }
+  }
+  return s;
+}
+
 Status RunStore::fileCrc(uint32_t runId, uint32_t& bytes, uint32_t& crc) {
   if (d_.stepper.isRunning()) {
     return Status::Refused;
@@ -1123,8 +1163,10 @@ Status RunStore::makeRoom(uint32_t needBytes, uint32_t keepRunId,
   RunEntry* runs = runs_;
   size_t n = 0;
   (void)listRuns(runs, kMaxRuns, n);
-  // Each pass deletes one file or stops; the list bounds the loop.
-  for (size_t pass = 0; pass <= n; ++pass) {
+  // Each pass deletes one file or stops; the list as first read bounds the
+  // loop, with one more pass to look at the room after the last file went.
+  const size_t listed = n;
+  for (size_t pass = 0; pass <= listed; ++pass) {
     d_.flashMutex.lock();
     const uint32_t freeNow = d_.fs.freeBytes();
     d_.flashMutex.unlock();

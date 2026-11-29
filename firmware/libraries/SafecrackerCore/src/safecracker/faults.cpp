@@ -39,6 +39,8 @@ const char* faultCode(Fault f) {
       return "step_generator";
     case Fault::LcNoise:
       return "lc_noise";
+    case Fault::RunStore:
+      return "run_store";
     case Fault::Count:
       break;
   }

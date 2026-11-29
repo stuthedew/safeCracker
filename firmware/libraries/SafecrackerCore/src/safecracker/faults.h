@@ -28,6 +28,7 @@ enum class Fault : uint8_t {
   StepGenerator,   // the step pulse generator did not start, or refused a
                    // move or a speed
   LcNoise,         // load cell noise in Starting over its limit
+  RunStore,        // the run's file could not be made in Starting
   Count
 };
 

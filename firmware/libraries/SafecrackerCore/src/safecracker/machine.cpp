@@ -6,12 +6,44 @@
 #include <string.h>
 
 #include "safecracker/assert.h"
+#include "safecracker/crc32.h"
 
 namespace safecracker {
 
 namespace {
 
 int64_t iabs(int64_t v) { return v < 0 ? -v : v; }
+
+// Steps of Starting (Machine::tickStarting), in order: the run's file is
+// asked for and awaited with the driver still disabled, then the driver is
+// enabled, then the load cell is tared.
+constexpr int kStartFile = 0;
+constexpr int kStartWait = 1;
+constexpr int kStartEnable = 2;
+constexpr int kStartTare = 3;
+
+// One line of the run header, `key=value`. False when it does not fit.
+bool headerText(char* out, size_t size, size_t& len, const char* key,
+                const char* value) {
+  if (len >= size) {
+    return false;
+  }
+  const int n = snprintf(out + len, size - len, "%s=%s\n", key, value);
+  if (n <= 0 || static_cast<size_t>(n) >= size - len) {
+    return false;
+  }
+  len += static_cast<size_t>(n);
+  return true;
+}
+
+bool headerNumber(char* out, size_t size, size_t& len, const char* key,
+                  int64_t value) {
+  char text[24];
+  const int n =
+      snprintf(text, sizeof(text), "%lld", static_cast<long long>(value));
+  return n > 0 && n < static_cast<int>(sizeof(text)) &&
+         headerText(out, size, len, key, text);
+}
 
 // What the driver's registers are written from.
 const Key kDriverKeys[] = {Key::RunCurrentMa, Key::HoldCurrentMa, Key::Chopper};
@@ -285,17 +317,40 @@ bool Machine::speedsAllowed(StartRefusal& r) const {
   return r.why == nullptr;
 }
 
+// What run storage has against a Start, or nullptr.
+const char* Machine::storageRefusal() const {
+  if (d_.storage.busy()) {
+    // Starting enables the driver, and a flash access suspends the sensor
+    // tasks (design, "No flash access while the motor turns"): the job ends
+    // first.
+    return kBusy;
+  }
+  if (save_ != SaveStep::None) {
+    return kBusy;  // the save after a stop or a fault has not ended
+  }
+  // A run is stored on the robot, so Start needs the place to store it:
+  // ArduPilot refuses to arm with "Logging failed" or "No SD card" unless
+  // that check is switched off (AP_Arming.cpp, logging_checks), and PX4
+  // with "Missing FMU SD Card" (sdcardCheck.cpp). The setting run_store at
+  // 0 is this robot's switch.
+  if (!storesRuns()) {
+    return nullptr;
+  }
+  if (!d_.storage.ready()) {
+    return kNoStorage;
+  }
+  // Full: no copied run is left to delete.
+  return d_.storage.roomForRun() ? nullptr : kWhyFlashFull;
+}
+
 bool Machine::startAllowed(StartRefusal& r) const {
   r = StartRefusal{};
   if (startHold_ != nullptr) {
     r.why = startHold_;  // an update is being written or awaits confirmation
     return false;
   }
-  if (d_.storage.busy()) {
-    // Starting enables the driver, and a flash access suspends the sensor
-    // tasks (design, "No flash access while the motor turns"): the job ends
-    // first.
-    r.why = kBusy;
+  r.why = storageRefusal();
+  if (r.why != nullptr) {
     return false;
   }
   r.why = "not_set";
@@ -430,7 +485,9 @@ int64_t Machine::moveDeadline(int64_t now, int32_t steps, uint32_t feed,
 Status Machine::beginMove(MoveKind kind, uint32_t id, int32_t deltaMdeg,
                           uint32_t speedMHz) {
   SAFECRACKER_ASSERT(kind != MoveKind::None);
-  if (move_.kind != MoveKind::None) {
+  // No move starts while a save is wanted or in course: flash is written
+  // only at standstill.
+  if (move_.kind != MoveKind::None || save_ != SaveStep::None) {
     return Status::Refused;
   }
   if (!checkDriver()) {  // driver flags are read before every move
@@ -687,23 +744,40 @@ void Machine::tickResetting(int64_t now) {
   }
 }
 
+// Starting, the run's file made: enables the driver and begins the tare.
+void Machine::startEnable() {
+  const Fault f = enableDriver();
+  if (f != Fault::None) {
+    fail(f);
+    return;
+  }
+  tareSum_ = 0;
+  tareN_ = 0;
+  tareNoise_.reset();
+  // A new run has logged no running torque yet.
+  runTorqueUnm_ = 0;
+  torqueRapidMrps_ = 0;
+  marginWarned_ = false;
+  step_ = kStartTare;
+}
+
 void Machine::tickStarting() {
   static_assert(kTareSamples > 0, "the tare is a mean over these samples");
-  SAFECRACKER_ASSERT(step_ == 0 || step_ == 1);
-  if (step_ == 0) {
-    const Fault f = enableDriver();
-    if (f != Fault::None) {
-      fail(f);
+  SAFECRACKER_ASSERT(step_ >= kStartFile && step_ <= kStartTare);
+  if (step_ == kStartFile) {
+    // The run begins here, so that the first checkpoint holds its block.
+    proc_.start();
+    if (storesRuns()) {
+      askRunFile();  // "Opens the run log with the driver still disabled"
       return;
     }
-    tareSum_ = 0;
-    tareN_ = 0;
-    tareNoise_.reset();
-    // A new run has logged no running torque yet.
-    runTorqueUnm_ = 0;
-    torqueRapidMrps_ = 0;
-    marginWarned_ = false;
-    step_ = 1;
+    step_ = kStartEnable;
+  }
+  if (step_ == kStartWait) {
+    return;  // runOpened() goes on, or raises the fault run_store
+  }
+  if (step_ == kStartEnable) {
+    startEnable();
     return;
   }
   if (tareN_ < kTareSamples) {
@@ -736,7 +810,6 @@ void Machine::tickStarting() {
     fail(Fault::LcNoise);
     return;
   }
-  proc_.start();
   complete();
 }
 
@@ -808,6 +881,9 @@ void Machine::procEnd(const ProcStep& st) {
 void Machine::tickProcedure(int64_t now) {
   Status s = Status::Ok;
   if (move_.kind == MoveKind::None) {
+    if (!savedForNextMove()) {
+      return;  // a save point: the next move waits for the save
+    }
     const ProcStep st = proc_.step();
     if (st.kind == ProcStep::Kind::GoToNumber) {
       s = beginMove(MoveKind::Goto, 0, deltaToNumber(st.mnum, st.dir, st.turns),
@@ -829,6 +905,7 @@ void Machine::tickProcedure(int64_t now) {
       endMove("target");
       proc_.moveDone();
     }
+    blockCheck_ = true;  // the procedure may have finished a position
   }
   // The driver check before the move has passed (a failed check has left
   // Execute), so what refused the move is the step pulse generator.
@@ -918,18 +995,34 @@ void Machine::tickSupervision(int64_t now) {
 
 // Holding: controlled stop with the driver left enabled (stop category 2).
 // Stopping: controlled stop, then the driver is disabled (stop category 1).
+//
+// Both end with a save: Holding "saves a checkpoint", Stopping does
+// "checkpoint and copy FRAM to flash" once the driver is disabled (design,
+// "States"). The state completes when the save has ended, whatever its
+// result: a stop is never kept waiting by flash that cannot be written.
 void Machine::tickControlledStop(bool disable) {
   SAFECRACKER_ASSERT(state_ == State::Holding || state_ == State::Stopping);
   if (step_ == 0) {
     d_.stepper.stopMove();
     step_ = 1;
-  } else if (!d_.stepper.isRunning()) {
+  } else if (step_ == 1) {
+    // A run's file that is being opened, or an earlier save, ends first.
+    if (d_.stepper.isRunning() || openAsked_ || save_ != SaveStep::None) {
+      return;
+    }
     endMove(disable ? "stopped" : "held");
     if (disable) {
       d_.stepper.disable();
     } else {
       holdMdeg_ = d_.sampler.angleMdeg();
     }
+    // The hold after a failed save does not try the same save again:
+    // Unhold does.
+    if (storing_ && (disable || !saveFailed_)) {
+      wantSave(disable ? SaveKind::Last : SaveKind::Progress);
+    }
+    step_ = 2;
+  } else if (save_ == SaveStep::None) {
     complete();
   }
 }
@@ -943,18 +1036,26 @@ void Machine::tickUnholding() {
     out_.selfTest(drv, enc, lc, 0, lastSeq_);
     fail(Fault::SelfTest);
   } else {
-    proc_.resume();  // the interrupted reading starts again
+    proc_.resume();       // the interrupted reading starts again
+    saveFailed_ = false;  // Unhold tries a failed save again
+    blockCheck_ = true;
     complete();
   }
 }
 
-// Run storage is not written yet, so nothing copies the ring to flash. The
-// ring stops when it is full of records that are not saved (hal.h), so the
-// records are released here without being saved once half the ring is
-// unsaved. The ring then still holds its newest records, at least half its
-// length, as fault data. Run storage replaces this with the copy to flash
-// and the 75% rule of the design ("Data logging").
+// While no run is stored, nothing copies the ring to flash. The ring stops
+// when it is full of records that are not saved (hal.h), so the records are
+// released here without being saved once half the ring is unsaved. The
+// ring then still holds its newest records, at least half its length, as
+// fault data, and a run that starts finds in it what led up to Start.
+//
+// While a run is stored nothing is released: the saves move the records to
+// the run's file. After a run's last save has failed the ring also keeps
+// its records, for the next run's file or until a format.
 void Machine::releaseLog() {
+  if (storing_ || unsaved_ || openAsked_) {
+    return;
+  }
   const uint32_t capacity = d_.log.capacity();
   if (capacity == 0 || d_.log.unsavedCount() < capacity / 2) {
     return;
@@ -966,11 +1067,40 @@ void Machine::releaseLog() {
   }
 }
 
+// "Disables the driver, then writes the result and copies FRAM to flash"
+// (design, "States"). The run's file is finished with it.
+void Machine::tickCompleting() {
+  if (step_ == 0) {
+    d_.stepper.disable();
+    if (storing_) {
+      wantSave(SaveKind::End);
+    }
+    step_ = 1;
+  } else if (save_ == SaveStep::None) {
+    complete();
+  }
+}
+
+// Uncontrolled stop (stop category 0): the fault reaction has run.
+void Machine::tickAborting(int64_t now) {
+  endMove("fault");
+  out_.fault(fault_, faultBits_, faultState_, lastSeq_, now,
+             d_.sampler.angleMdeg(), d_.sampler.lastRaw());
+  // The run's records up to the fault, and the fault record itself, go to
+  // flash once the motor stands: the ring alone keeps them only until newer
+  // samples take their place. Aborted does not wait for it.
+  if (storing_) {
+    wantSave(SaveKind::Last);
+  }
+  complete();
+}
+
 void Machine::tick() {
   const int64_t now = d_.clock.nowUs();
   tickSupervision(now);
   releaseLog();
   storageService();
+  saveService(now);
   switch (state_) {
     case State::Resetting:
       tickResetting(now);
@@ -992,18 +1122,13 @@ void Machine::tick() {
       tickUnholding();
       break;
     case State::Completing:
-      d_.stepper.disable();
-      complete();
+      tickCompleting();
       break;
     case State::Stopping:
       tickControlledStop(true);
       break;
     case State::Aborting:
-      // Uncontrolled stop (stop category 0): the fault reaction has run.
-      endMove("fault");
-      out_.fault(fault_, faultBits_, faultState_, lastSeq_, now,
-                 d_.sampler.angleMdeg(), d_.sampler.lastRaw());
-      complete();
+      tickAborting(now);
       break;
     case State::Clearing:
       tickClearing();
@@ -1029,7 +1154,8 @@ void Machine::onSample(const Sample& s) {
     if (stCount_ == 0 || s.raw > stMax_) stMax_ = s.raw;
     ++stCount_;
   }
-  if (state_ == State::Starting && step_ == 1 && tareN_ < kTareSamples) {
+  if (state_ == State::Starting && step_ == kStartTare &&
+      tareN_ < kTareSamples) {
     tareSum_ += s.raw;
     tareNoise_.add(s.raw);
     ++tareN_;
@@ -1367,6 +1493,29 @@ bool Machine::chopperConflict(Key k, int32_t value, char* why, size_t size) {
   return true;
 }
 
+// Why a setting cannot change now, or nullptr.
+const char* Machine::settingRefusal(bool robot) const {
+  // Settings change in Idle. Robot settings also change in Aborted, as
+  // Grbl takes its settings in Idle and in Alarm (system.c): a setting that
+  // keeps the fault from clearing could not be corrected otherwise.
+  if (state_ != State::Idle && !(robot && state_ == State::Aborted)) {
+    return "wrong_state";
+  }
+  // While an update image is written the flash mutex is held from
+  // updateBegin() to updateEnd(), and a robot setting is saved under the
+  // same mutex. The setting waits for the update to end.
+  if (robot && updating_) {
+    return "updating";
+  }
+  // A storage job holds the flash mutex for each of its writes, and a robot
+  // setting is saved under the same mutex in this pass, which must not
+  // wait that long.
+  if (robot && (d_.storage.busy() || save_ != SaveStep::None)) {
+    return kBusy;
+  }
+  return nullptr;
+}
+
 void Machine::cmdSetting(const Message& m) {
   SAFECRACKER_ASSERT(m.op == Op::Set || m.op == Op::Unset);
   Key k = Key::Count;
@@ -1374,19 +1523,10 @@ void Machine::cmdSetting(const Message& m) {
     out_.ack(m.id, false, "unknown_key");
     return;
   }
-  // Settings change in Idle. Robot settings also change in Aborted, as
-  // Grbl takes its settings in Idle and in Alarm (system.c): a setting that
-  // keeps the fault from clearing could not be corrected otherwise.
   const bool robot = Settings::def(k).layer == Layer::Robot;
-  if (state_ != State::Idle && !(robot && state_ == State::Aborted)) {
-    out_.ack(m.id, false, "wrong_state");
-    return;
-  }
-  // While an update image is written the flash mutex is held from
-  // updateBegin() to updateEnd(), and a robot setting is saved under the
-  // same mutex. The setting waits for the update to end.
-  if (robot && updating_) {
-    out_.ack(m.id, false, "updating");
+  const char* refusal = settingRefusal(robot);
+  if (refusal != nullptr) {
+    out_.ack(m.id, false, refusal);
     return;
   }
   // The driver's full-scale current is fixed by the board, so the table of
@@ -1434,7 +1574,8 @@ bool Machine::updateAllowed() const {
   return (state_ == State::Idle || state_ == State::Stopped ||
           state_ == State::Aborted) &&
          !d_.stepper.enabled() && startHold_ == nullptr &&
-         !d_.storage.busy();  // a flash job ends before the image is written
+         !d_.storage.busy() &&  // a flash job ends before the image is written
+         save_ == SaveStep::None && !unsaved_;
 }
 
 // A restart is taken where an update is, because an update ends in one:
@@ -1450,8 +1591,14 @@ void Machine::cmdRestart(const Message& m) {
     out_.ack(m.id, false, startHold_);
     return;
   }
-  if (d_.storage.busy()) {
+  if (d_.storage.busy() || save_ != SaveStep::None) {
     out_.ack(m.id, false, kBusy);  // a flash job is not cut short
+    return;
+  }
+  if (unsaved_) {
+    // The ring holds records of a run whose last save failed. A ring kept
+    // in PSRAM loses them at a restart.
+    out_.ack(m.id, false, kUpdateWhyLogUnsaved);
     return;
   }
   if (!updateAllowed()) {
@@ -1650,8 +1797,8 @@ void Machine::cmdManual(const Message& m) {
     out_.ack(m.id, true, nullptr);
     return;
   }
-  if (move_.kind != MoveKind::None) {
-    out_.ack(m.id, false, "busy");
+  if (move_.kind != MoveKind::None || save_ != SaveStep::None) {
+    out_.ack(m.id, false, kBusy);  // a move, or a save between two moves
     return;
   }
   Status s = Status::Ok;
@@ -1775,7 +1922,8 @@ void Machine::cmdRuns(const Message& m) {
     out_.ack(m.id, false, kNoStorage);
   } else if (!storageAtRest()) {
     out_.ack(m.id, false, "wrong_state");
-  } else if (listSending_ || !d_.storage.request(Storage::Job::ListRuns)) {
+  } else if (listSending_ || save_ != SaveStep::None ||
+             !d_.storage.request(Storage::Job::ListRuns)) {
     out_.ack(m.id, false, kBusy);
   } else {
     listAsked_ = true;
@@ -1796,7 +1944,8 @@ void Machine::cmdStorageFormat(const Message& m) {
     out_.ack(m.id, false, kNoStorage);  // no memory for the run store
   } else if (!storageAtRest()) {
     out_.ack(m.id, false, "wrong_state");
-  } else if (listSending_ || !d_.storage.request(Storage::Job::Format)) {
+  } else if (listSending_ || save_ != SaveStep::None ||
+             !d_.storage.request(Storage::Job::Format)) {
     out_.ack(m.id, false, kBusy);
   } else {
     out_.ack(m.id, true, nullptr);
@@ -1812,8 +1961,18 @@ void Machine::storageService() {
   Storage::Job job = Storage::Job::None;
   Status status = Status::Ok;
   if (d_.storage.takeResult(job, status)) {
-    if (job == Storage::Job::Format) {
+    if (job == Storage::Job::OpenRun) {
+      runOpened(status);
+    } else if (job == Storage::Job::Save) {
+      saveDone(status);
+    } else if (job == Storage::Job::Stage) {
+      // Anything but Ok: the stage buffer is full, or the ring could not
+      // be read. Nothing more is asked for until the next save.
+      stageAsked_ = false;
+      stageSpent_ = status != Status::Ok;
+    } else if (job == Storage::Job::Format) {
       storageReportDue_ = true;  // the answer to storage_format
+      unsaved_ = false;          // the run's file went with the rest
     } else if (listAsked_) {     // false: a `hello` came since, nobody waits
       SAFECRACKER_ASSERT(job == Storage::Job::ListRuns);
       listAsked_ = false;
@@ -1854,12 +2013,298 @@ void Machine::storageService() {
   out_.setStoring(true);
 }
 
+// ------------------------------------------------------- run storage
+//
+// docs/firmware/run-storage.md, "What the state machine must call". The
+// Storage task does the work on flash (storage.h): this side says when,
+// fills the run header and the checkpoint, and acts on the result.
+
+// The robot setting run_store: 1, a run is stored on the robot; 0, it is
+// not, and Start does not need run storage.
+bool Machine::storesRuns() const { return settings_.get(Key::RunStore) == 1; }
+
+// The run header (run-storage.md, "The run file": Info), as key=value
+// lines: what the robot is, how it is set up, and the clocks. PX4 puts the
+// same in a log's first messages: "software version, message format,
+// initial parameter values" (ULog file format); ArduPilot writes VER and
+// one PARM for each parameter. Returns the length.
+size_t Machine::runHeader(char* out, size_t size) const {
+  size_t len = 0;
+  bool ok =
+      headerText(out, size, len, "fw", cfg_.fwVersion) &&
+      headerNumber(out, size, len, "proto", kProtocolVersion) &&
+      headerNumber(out, size, len, "boot_n", bootCount_) &&
+      headerText(out, size, len, "mode", modeName(mode_)) &&
+      // The host's clock at Start, empty when it sent none, beside
+      // the robot's own time since it started.
+      headerText(out, size, len, "host_time", hostTime_) &&
+      headerNumber(out, size, len, "robot_us", d_.clock.nowUs()) &&
+      headerText(out, size, len, "angle", d_.angle.name()) &&
+      headerNumber(out, size, len, "angle_cpr", d_.angle.countsPerRev()) &&
+      headerText(out, size, len, "load", d_.loadCell.name()) &&
+      headerText(out, size, len, "log", d_.log.name()) &&
+      headerNumber(out, size, len, "log_keeps",
+                   d_.log.survivesPowerLoss() ? 1 : 0) &&
+      headerNumber(out, size, len, "sim", cfg_.simulated ? 1 : 0) &&
+      headerNumber(out, size, len, "steps_rev", cfg_.stepsPerRev);
+  if (zeroSet_) {
+    ok = ok && headerNumber(out, size, len, "zero_mdeg", zeroMdeg_);
+  }
+  // Every setting, the robot's and the run's: `set.name=value`, and no
+  // value for one that is not set.
+  for (size_t i = 0; i < kKeyCount && ok; ++i) {
+    const Key k = static_cast<Key>(i);
+    char key[4 + kSettingNameBytes];
+    const int n = snprintf(key, sizeof(key), "set.%s", Settings::def(k).name);
+    ok = n > 0 && n < static_cast<int>(sizeof(key));
+    if (ok && settings_.isSet(k)) {
+      ok = headerNumber(out, size, len, key, settings_.get(k));
+    } else if (ok) {
+      ok = headerText(out, size, len, key, "");
+    }
+  }
+  SAFECRACKER_ASSERT(ok);  // kRunInfoMax holds every line (storage.h)
+  return len;
+}
+
+// The checkpoint of this moment (run-storage.md, item 5). The Storage task
+// adds where the copy from the ring has got. A run in Manual mode has
+// nothing to resume, so its record says the run ended from the first save.
+void Machine::fillCheckpoint(Checkpoint& cp, SaveKind kind) const {
+  const bool resumable = mode_ == UnitMode::Production && kind != SaveKind::End;
+  cp.status = resumable ? RunStatus::InProgress : RunStatus::Ended;
+  cp.runId = d_.storage.openRunId();
+  cp.zeroSet = zeroSet_;
+  cp.zeroMdeg = zeroMdeg_;
+  cp.angleMdeg = d_.sampler.angleMdeg();
+  cp.encCounts = d_.sampler.encCounts();
+  const uint32_t cpr = d_.angle.countsPerRev();
+  cp.encCpr = cpr <= UINT16_MAX ? static_cast<uint16_t>(cpr) : 0;
+  cp.savedUs = d_.clock.nowUs();
+  captureRunSettings(settings_, cp);
+  if (mode_ == UnitMode::Production) {
+    proc_.save(cp.procedure);
+  } else {
+    cp.procedure.version = 0;  // an empty block
+    cp.procedure.len = 0;
+  }
+}
+
+uint32_t Machine::blockCrc(const ProcedureBlock& b) {
+  SAFECRACKER_ASSERT(b.len <= kProcedureBlockMax);
+  const uint8_t head[4] = {
+      static_cast<uint8_t>(b.version), static_cast<uint8_t>(b.version >> 8),
+      static_cast<uint8_t>(b.len), static_cast<uint8_t>(b.len >> 8)};
+  return crc32Final(crc32Update(crc32Update(kCrc32Start, head, sizeof(head)),
+                                b.bytes, b.len));
+}
+
+// Starting, driver still disabled: asks the Storage task for the run's
+// file. The job ends the run before this one, makes room, writes the file
+// with its header and saves the first checkpoint (Storage::openRun).
+void Machine::askRunFile() {
+  SAFECRACKER_ASSERT(state_ == State::Starting && !storing_ && !openAsked_);
+  // startAllowed() saw the Storage task idle, and it takes no job in
+  // Starting but this one.
+  SAFECRACKER_ASSERT(!d_.storage.busy() && save_ == SaveStep::None);
+  d_.storage.setRunInfoLen(
+      runHeader(d_.storage.runInfo(), kRunInfoMax - kRunLineMax));
+  Checkpoint& cp = d_.storage.draft();
+  fillCheckpoint(cp, SaveKind::Progress);
+  draftCrc_ = blockCrc(cp.procedure);
+  saveT0_ = d_.clock.nowUs();
+  if (!d_.storage.request(Storage::Job::OpenRun)) {
+    fail(Fault::RunStore);
+    return;
+  }
+  openAsked_ = true;
+  step_ = kStartWait;
+}
+
+const char* Machine::saveWhy(Status status) {
+  if (status == Status::Ok) {
+    return nullptr;
+  }
+  return status == Status::Full ? kWhyFlashFull : kHoldSaveFailed;
+}
+
+uint32_t Machine::sinceSaveAskedMs() const {
+  const int64_t us = d_.clock.nowUs() - saveT0_;
+  return us <= 0 ? 0 : static_cast<uint32_t>((us + 500) / 1000);
+}
+
+// The Storage task has ended Job::OpenRun.
+void Machine::runOpened(Status status) {
+  SAFECRACKER_ASSERT(openAsked_);
+  openAsked_ = false;
+  const bool ok = status == Status::Ok;
+  out_.runFile(lastSeq_, ok, saveWhy(status), d_.storage.openRunId(),
+               d_.storage.deletedRuns(), sinceSaveAskedMs());
+  if (ok) {
+    storing_ = true;
+    stageSpent_ = false;  // a new file starts with an empty stage buffer
+    unsaved_ = false;     // what the ring held went into this file
+    saveFailed_ = false;
+    blockCheck_ = false;
+    savedCrc_ = draftCrc_;
+  }
+  if (state_ == State::Starting && step_ == kStartWait) {
+    if (ok) {
+      step_ = kStartEnable;
+    } else {
+      fail(Fault::RunStore);  // the driver was never enabled
+    }
+  } else if (ok) {
+    // Stop or a fault came while the file was written. The run ends before
+    // it moved; its file takes what the ring holds and is left.
+    wantSave(SaveKind::Last);
+  }
+}
+
+// A save point. The save itself starts in saveService(), once the motor
+// stands and the Storage task is free.
+void Machine::wantSave(SaveKind kind) {
+  SAFECRACKER_ASSERT(storing_);
+  if (save_ == SaveStep::Asked) {
+    // A later save point during a save: one more save follows it.
+    saveAgain_ = true;
+    againKind_ = kind > againKind_ ? kind : againKind_;
+    return;
+  }
+  saveKind_ =
+      (save_ == SaveStep::Wanted && saveKind_ > kind) ? saveKind_ : kind;
+  save_ = SaveStep::Wanted;
+}
+
+// Before each move of the procedure: true when nothing has to be saved
+// first. The procedure's block of the checkpoint changes when a position or
+// a trial combination is finished, a phase ends or the procedure asks for a
+// hold (procedure.h, save()), so a changed block is a save point: "The
+// firmware saves a checkpoint after each position, while the motor is
+// stopped" (design, "Checkpoints and resume").
+bool Machine::savedForNextMove() {
+  if (save_ != SaveStep::None) {
+    return false;
+  }
+  if (!storing_ || !blockCheck_) {
+    return true;
+  }
+  if (d_.storage.busy()) {
+    // The Storage task is copying the ring for a long move
+    // (saveService). The checkpoint's draft is filled only while that
+    // task is idle, so the next move waits for it.
+    return false;
+  }
+  blockCheck_ = false;
+  ProcedureBlock& block = d_.storage.draft().procedure;
+  proc_.save(block);
+  if (blockCrc(block) == savedCrc_) {
+    return true;
+  }
+  wantSave(SaveKind::Progress);
+  return false;
+}
+
+// Starts the save that is wanted, and applies the save rule: "If unsaved
+// samples pass 75% of the ring, the firmware holds at the end of the
+// current reading, saves, and carries on" (design, "Data logging", item 5).
+// The pause is taken where the motor already stands between two moves, in
+// Execute, and in Held, where samples keep arriving for as long as the hold
+// lasts. After a save that failed, the rule waits for Unhold.
+void Machine::saveService(int64_t now) {
+  if (save_ == SaveStep::None && storing_ && !saveFailed_ && saveDue(d_.log)) {
+    const bool running = state_ == State::Execute || state_ == State::Held;
+    if (running && move_.kind == MoveKind::None) {
+      wantSave(SaveKind::Progress);
+    } else if (running && !stageAsked_ && !stageSpent_ && !d_.storage.busy()) {
+      // A move that outlasts the ring. Flash cannot be written while the
+      // motor turns, so the Storage task copies the ring's records into
+      // the run store's buffer in PSRAM and the ring takes new ones
+      // (RunStore::stageAhead). The save after the move writes them.
+      stageAsked_ = d_.storage.request(Storage::Job::Stage);
+    }
+  }
+  if (save_ != SaveStep::Wanted || d_.storage.busy() ||
+      d_.stepper.isRunning() || move_.kind != MoveKind::None) {
+    return;
+  }
+  Checkpoint& cp = d_.storage.draft();
+  fillCheckpoint(cp, saveKind_);
+  draftCrc_ = blockCrc(cp.procedure);
+  // With the driver enabled the sensor tasks miss samples while flash is
+  // written: the Sampler pauses its checks for that time and marks the gap
+  // (design, "No flash access while the motor turns", item 4).
+  const bool enabled = d_.stepper.enabled();
+  d_.storage.setSave(saveKind_ == SaveKind::End, !enabled);
+  d_.sampler.setFlashBusy(enabled);
+  saveFlagged_ = enabled;
+  saveT0_ = now;
+  save_ = SaveStep::Asked;
+  if (!d_.storage.request(Storage::Job::Save)) {
+    saveDone(Status::NotReady);  // run storage is gone
+  }
+}
+
+// The Storage task has ended Job::Save, with every record up to the save
+// in the run's file, or with the ring still holding them.
+void Machine::saveDone(Status status) {
+  SAFECRACKER_ASSERT(save_ == SaveStep::Asked && storing_);
+  if (saveFlagged_) {
+    d_.sampler.setFlashBusy(false);
+    saveFlagged_ = false;
+  }
+  const bool ok = status == Status::Ok;
+  const SaveKind kind = saveKind_;
+  save_ = SaveStep::None;
+  stageSpent_ = false;  // a save empties the stage buffer, or will again
+  out_.save(lastSeq_, d_.storage.draft().runId, ok, saveWhy(status),
+            kind == SaveKind::End, sinceSaveAskedMs());
+  saveFailed_ = !ok;
+  if (ok) {
+    savedCrc_ = draftCrc_;
+  }
+  if (saveAgain_) {
+    saveAgain_ = false;
+    saveKind_ = againKind_;
+    againKind_ = SaveKind::Progress;
+    save_ = SaveStep::Wanted;
+    return;
+  }
+  if (kind != SaveKind::Progress) {
+    // The run has stopped, ended or met a fault. Nothing more is stored
+    // for it. If this save failed, the ring keeps the run's last records.
+    storing_ = false;
+    unsaved_ = !ok;
+    saveFailed_ = false;
+    return;
+  }
+  if (ok) {
+    return;
+  }
+  if (mode_ == UnitMode::Manual) {
+    // Manual mode has no Hold. The session goes on and is not stored from
+    // here: the `save` event has said so.
+    storing_ = false;
+    saveFailed_ = false;
+  } else if (state_ == State::Execute) {
+    // "A save that returns Status::Full: hold with why = flash_full"
+    // (run-storage.md, item 8); any other failed save holds the same way.
+    holdWhy_ = saveWhy(status);
+    command(Command::Hold, 0, false);
+  }
+}
+
 void Machine::handleCommand(const Message& m) {
   switch (m.op) {
     case Op::Packml:
       if (m.command == Command::Unhold && m.wheels != 0) {
         cmdUnholdWheels(m);
       } else {
+        if (m.command == Command::Start) {
+          // The host's clock at Start, for the run header: the robot has
+          // no clock of its own.
+          (void)snprintf(hostTime_, sizeof(hostTime_), "%s", m.hostTime);
+        }
         command(m.command, m.id, true);
       }
       break;

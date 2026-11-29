@@ -41,6 +41,8 @@
         { "$ref": "#/$defs/evt_boot" },
         { "$ref": "#/$defs/evt_run" },
         { "$ref": "#/$defs/evt_runs" },
+        { "$ref": "#/$defs/evt_run_file" },
+        { "$ref": "#/$defs/evt_save" },
         { "$ref": "#/$defs/evt_update_status" },
         { "$ref": "#/$defs/evt_update" },
         { "$ref": "#/$defs/evt_wifi" },
@@ -114,7 +116,8 @@
                "run_cur_ma", "hold_cur_ma", "chopper", "sc_toff", "sc_tbl",
                "sc_hstrt", "sc_hend", "torque_lim_unm", "ferr_lim_mdeg",
                "max_speed_mrps", "max_accel_mrps2", "lc_bad_max", "lc_age_ms",
-               "enc_age_ms", "move_margin_ms", "resume_tol_mdeg", "auto_resume",
+               "enc_age_ms", "move_margin_ms", "resume_tol_mdeg", "run_store",
+               "auto_resume",
                "grad", "n_read", "cr_mid_mnum", "cr_span_mnum", "rd_stop_unm",
                "feed_mnps", "rapid_mrps", "accel_mrps2", "open_up", "wheels",
                "fin_margin_mnum", "fin_past_mnum", "fin_mnps", "fin_stop_unm",
@@ -174,7 +177,8 @@
                        "updating", "update_pending", "trials_full",
                        "trial_wheels", "trial_out_of_range",
                        "wheels_not_offered", "not_readable", "no_answer",
-                       "restarting", "no_storage"] },
+                       "restarting", "no_storage", "flash_full",
+                       "log_unsaved"] },
             { "type": "string", "pattern": "^(not_set|over_limit)(:[a-z0-9_]+)?$",
               "description": "Start refused: a setting it needs has no value, or is above its machine limit" },
             { "type": "string", "pattern": "^conflict:[a-z0-9_]+=-?[0-9]+$",
@@ -249,7 +253,7 @@
     },
 
     "evt_state": {
-      "description": "State change, with the PackML state value and the unit mode. Holding and Held add why, the cause of the hold: command (the host's hold command), reading_rejected (the robot held after a reading_rejected event), wheel_count (count_wheels is 0 and the measured wheel count of the wheel_count event differs from the wheels setting), no_low_point (the robot held after a low_point event whose n is null) or wheel_unclear (the robot held after a wheel_id event whose wheel is null)",
+      "description": "State change, with the PackML state value and the unit mode. Holding and Held add why, the cause of the hold: command (the host's hold command), reading_rejected (the robot held after a reading_rejected event), wheel_count (count_wheels is 0 and the measured wheel count of the wheel_count event differs from the wheels setting), no_low_point (the robot held after a low_point event whose n is null), wheel_unclear (the robot held after a wheel_id event whose wheel is null), flash_full or save_failed (the robot held after a save event with ok false and the same why; unhold tries the save again)",
       "type": "object",
       "properties": {
         "t": { "const": "evt" },
@@ -258,7 +262,7 @@
         "sv": { "type": "integer", "minimum": 1, "maximum": 17 },
         "mode": { "enum": ["Production", "Manual"] },
         "s": { "$ref": "#/$defs/seq" },
-        "why": { "enum": ["command", "reading_rejected", "wheel_count", "no_low_point", "wheel_unclear"] }
+        "why": { "enum": ["command", "reading_rejected", "wheel_count", "no_low_point", "wheel_unclear", "flash_full", "save_failed"] }
       },
       "required": ["t", "code", "name", "sv", "mode", "s"],
       "if": { "properties": { "name": { "enum": ["Holding", "Held"] } } },
@@ -267,7 +271,7 @@
       "additionalProperties": false
     },
     "evt_fault": {
-      "description": "Fault record: first fault, all fault bits, state, sample number, time, angle, load cell counts. fault none with bits 0: the host sent the abort command and no fault was found. driver_settings: the driver refused its settings and wrote no register. step_generator: the step pulse generator did not start, or refused a move or a speed",
+      "description": "Fault record: first fault, all fault bits, state, sample number, time, angle, load cell counts. fault none with bits 0: the host sent the abort command and no fault was found. driver_settings: the driver refused its settings and wrote no register. step_generator: the step pulse generator did not start, or refused a move or a speed. run_store: the run's file could not be made in Starting (the run_file event before it says why); the driver was never enabled",
       "type": "object",
       "properties": {
         "t": { "const": "evt" },
@@ -275,7 +279,7 @@
         "fault": { "enum": ["none", "torque_limit", "following_error", "load_cell_data", "encoder",
                             "driver", "driver_comm", "sample_log", "motion_timeout",
                             "stop_button", "reset_reason", "self_test", "tare",
-                            "driver_settings", "step_generator", "lc_noise"] },
+                            "driver_settings", "step_generator", "lc_noise", "run_store"] },
         "bits": { "$ref": "#/$defs/uint32", "description": "One bit per fault (faults.h faultBit)" },
         "state": { "$ref": "#/$defs/state_name" },
         "s": { "$ref": "#/$defs/seq" },
@@ -662,6 +666,44 @@
       "required": ["t", "code", "s", "ok", "n", "more", "free"],
       "additionalProperties": false
     },
+    "evt_run_file": {
+      "description": "Starting has made the file of the run that begins (ok true), or could not (ok false, and the fault run_store follows). run: the run's number, as in the run events. deleted: copied runs the robot deleted to make room. why: flash_full (no copied run is left to delete) or save_failed (flash could not be written). ms: how long the job took. Sent only while the robot setting run_store is 1",
+      "type": "object",
+      "properties": {
+        "t": { "const": "evt" },
+        "code": { "const": "run_file" },
+        "s": { "$ref": "#/$defs/seq" },
+        "ok": { "type": "boolean" },
+        "run": { "$ref": "#/$defs/uint32" },
+        "deleted": { "type": "integer", "minimum": 0, "maximum": 128 },
+        "why": { "enum": ["flash_full", "save_failed"] },
+        "ms": { "$ref": "#/$defs/uint32" }
+      },
+      "required": ["t", "code", "s", "ok", "ms"],
+      "if": { "properties": { "ok": { "const": true } } },
+      "then": { "required": ["run", "deleted"], "not": { "required": ["why"] } },
+      "else": { "required": ["why"], "not": { "anyOf": [{ "required": ["run"] }, { "required": ["deleted"] }] } },
+      "additionalProperties": false
+    },
+    "evt_save": {
+      "description": "A save to flash has ended: the ring's unsaved records went into the file of run, and the checkpoint was saved (ok true), or flash could not be written and the ring keeps the records (ok false, with why flash_full or save_failed). A save comes after each finished position or trial combination, when the ring is three quarters unsaved, in Holding, in Stopping, in Completing and after a fault. end true: the run is complete and its file is finished. ms: how long the save took. After a failed save in Execute the robot holds with the same why; in Manual mode the session goes on and is no longer stored",
+      "type": "object",
+      "properties": {
+        "t": { "const": "evt" },
+        "code": { "const": "save" },
+        "s": { "$ref": "#/$defs/seq" },
+        "run": { "$ref": "#/$defs/uint32" },
+        "ok": { "type": "boolean" },
+        "why": { "enum": ["flash_full", "save_failed"] },
+        "end": { "type": "boolean" },
+        "ms": { "$ref": "#/$defs/uint32" }
+      },
+      "required": ["t", "code", "s", "run", "ok", "end", "ms"],
+      "if": { "properties": { "ok": { "const": true } } },
+      "then": { "not": { "required": ["why"] } },
+      "else": { "required": ["why"] },
+      "additionalProperties": false
+    },
     "evt_update_status": {
       "description": "Result of the last firmware update and the update key built in; follows each hello",
       "type": "object",
@@ -806,17 +848,23 @@
       "maxItems": 4
     },
     "cmd_packml": {
-      "description": "PackML command. unhold can carry wheels, the wheel count the run goes on with: accepted only while the robot is held with why wheel_count, and only when it is the meas or the wheels setting of that hold's wheel_count event; otherwise refused with wheels_not_offered and the hold stays. The robot then sends the wheel_count event again with n set to that count. Without wheels, unhold goes on with the wheels setting",
+      "description": "PackML command. start can carry time, the host's clock as an RFC 3339 date and time (for example 2026-11-29T02:30:00.250-06:00): the robot has no clock, and writes it into the header of the run's file. unhold can carry wheels, the wheel count the run goes on with: accepted only while the robot is held with why wheel_count, and only when it is the meas or the wheels setting of that hold's wheel_count event; otherwise refused with wheels_not_offered and the hold stays. The robot then sends the wheel_count event again with n set to that count. Without wheels, unhold goes on with the wheels setting",
       "type": "object",
       "properties": {
         "t": { "const": "cmd" },
         "id": { "$ref": "#/$defs/uint32" },
         "op": { "enum": ["reset", "start", "stop", "hold", "unhold", "abort", "clear"] },
-        "wheels": { "type": "integer", "minimum": 2, "maximum": 4 }
+        "wheels": { "type": "integer", "minimum": 2, "maximum": 4 },
+        "time": { "type": "string", "minLength": 20, "maxLength": 35,
+                  "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}[0-9.:+Zz-]*$" }
       },
       "required": ["t", "id", "op"],
-      "if": { "required": ["wheels"] },
-      "then": { "properties": { "op": { "const": "unhold" } } },
+      "allOf": [
+        { "if": { "required": ["wheels"] },
+          "then": { "properties": { "op": { "const": "unhold" } } } },
+        { "if": { "required": ["time"] },
+          "then": { "properties": { "op": { "const": "start" } } } }
+      ],
       "additionalProperties": false
     },
     "cmd_mode": {
