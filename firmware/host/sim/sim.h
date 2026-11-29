@@ -26,6 +26,26 @@
 
 namespace sim {
 
+// A normal deviate with mean 0, the same on every platform: Marsaglia's
+// polar method on the 32-bit Mersenne Twister, whose output the C++
+// standard fixes. std::normal_distribution is not portable: libstdc++
+// (Linux) returns the second value of each polar pair (random.tcc,
+// `__ret = __y * __mult`) and libc++ (macOS) the first (normal_distribution.h,
+// `__up = __u * __fp`), so the same seed gave the simulated lock other
+// noise on a Mac.
+inline double gaussian(std::mt19937& rng, double sigma) {
+  // Each 32-bit draw is exact in a double.
+  constexpr double kScale = 1.0 / 4294967296.0;  // 2^-32
+  for (;;) {
+    const double u = 2.0 * ((static_cast<double>(rng()) + 0.5) * kScale) - 1.0;
+    const double v = 2.0 * ((static_cast<double>(rng()) + 0.5) * kScale) - 1.0;
+    const double s = u * u + v * v;
+    if (s < 1.0) {  // never 0: u and v are never 0
+      return sigma * u * sqrt(-2.0 * log(s) / s);
+    }
+  }
+}
+
 constexpr int32_t kStepsPerRev = 3200;  // 200 full steps x 16 microsteps
 // The BTT module's sense resistors (safecracker/board_nano_carrier.h).
 constexpr int32_t kDriverSenseMilliohm = 110;
@@ -652,11 +672,11 @@ class World {
         torque_ = copysign(lock.stallMnm, torque);
       }
       if (physicsUs_ % kLoadCellPeriodUs == 0 && loadCellRuns) {
-        std::normal_distribution<double> noise(
-            0.0, wheelPack ? wheelPack->params().noiseMnm : lock.noiseMnm);
+        const double noise = gaussian(
+            rng_, wheelPack ? wheelPack->params().noiseMnm : lock.noiseMnm);
         loadCell.value =
-            lock.tareCounts + static_cast<int32_t>(lround(
-                                  (torque_ + noise(rng_)) * lock.countsPerMnm));
+            lock.tareCounts +
+            static_cast<int32_t>(lround((torque_ + noise) * lock.countsPerMnm));
         lcPending_ = true;
         lcTimeUs_ = physicsUs_;
       }
