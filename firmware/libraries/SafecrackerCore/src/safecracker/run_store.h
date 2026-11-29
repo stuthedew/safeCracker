@@ -54,6 +54,9 @@ class FileSystem {
     uint32_t bytes;
   };
   virtual Status list(Entry* out, size_t max, size_t& count) = 0;
+  // Makes a new, empty file system on the partition: every file is lost.
+  // Status::Ok: the new file system is mounted. No file may be open.
+  virtual Status format() = 0;
 };
 
 // The two checkpoint copies as two files, written whole at each save.

@@ -41,11 +41,25 @@ class StorageWaker {
   virtual void wake() = 0;
 };
 
+// The flash file system as the robot found it when it started, or as a
+// format job left it (design, "Storage task as built").
+enum class FileSystemState : uint8_t {
+  Ready,      // it mounted
+  Formatted,  // the partition held no file system: it was formatted and
+              // mounted at this start, or by the host's command since
+  Damaged,    // a file system is there and does not mount. Nothing formats
+              // it but the host's command, because that deletes every run
+  Failed,     // no file system could be made: the partition is missing or
+              // cannot be read, or the format failed
+};
+const char* fileSystemStateName(FileSystemState s);
+
 class Storage {
  public:
   enum class Job : uint8_t {
     None,
     ListRuns,  // the run files in flash and the free room
+    Format,    // a new, empty file system: every run and checkpoint is lost
   };
 
   struct Deps {
@@ -64,20 +78,30 @@ class Storage {
     runs_ = &runs;
     checkpoints_ = &checkpoints;
   }
-  // Whether the file system mounted. Until this is called with true, no
-  // job is accepted and nothing reads flash.
-  void setFileSystemReady(bool ready) { fsReady_ = ready; }
+  // What the sketch found when it mounted the file system. Until this is
+  // called with Ready or Formatted, nothing reads flash, and the only job
+  // accepted is Job::Format.
+  void setFileSystemState(FileSystemState s) { fsState_.store(s); }
   void setWaker(StorageWaker* waker) { waker_ = waker; }
   // Reads the newest checkpoint and tells the run store the angle sensor's
   // counts per turn (0: not known). The Machine calls it once its settings
   // have chosen the angle sensor.
   void begin(uint32_t angleCountsPerRev);
 
-  // Run storage can be used: the file system mounted and attach() gave the
-  // run store.
-  bool ready() const { return fsReady_ && runs_ != nullptr; }
-  // What begin() found. `checkpoint()` holds a record only when the report
-  // says CheckpointFound::Valid.
+  // Run storage can be used: the file system is mounted and attach() gave
+  // the run store.
+  bool ready() const {
+    const FileSystemState s = fsState_.load();
+    return attached() &&
+           (s == FileSystemState::Ready || s == FileSystemState::Formatted);
+  }
+  // attach() gave the run store. Without it no job is accepted.
+  bool attached() const { return runs_ != nullptr; }
+  FileSystemState fileSystemState() const { return fsState_.load(); }
+  // What begin() found, or the Format job since. `checkpoint()` holds a
+  // record only when the report says CheckpointFound::Valid. Both belong to
+  // the Storage task while a job is in course: read them only while busy()
+  // is false.
   const CheckpointReport& checkpointReport() const { return report_; }
   const Checkpoint& checkpoint() const { return checkpoint_; }
 
@@ -85,7 +109,8 @@ class Storage {
 
   // Asks for a job. False, with nothing changed, while another job is in
   // course or its result has not been taken, or when run storage is not
-  // ready.
+  // ready. Job::Format needs only attached(): it is the way out of a file
+  // system that does not mount.
   bool request(Job job);
   // A job was asked for and its result has not been taken yet.
   bool busy() const { return phase_.load() != Phase::Idle; }
@@ -109,12 +134,15 @@ class Storage {
   enum class Phase : uint8_t { Idle, Requested, Running, Done };
 
   Status listRuns();
+  Status format();
 
   Deps d_;
   RunStore* runs_ = nullptr;
   Checkpoints* checkpoints_ = nullptr;
   StorageWaker* waker_ = nullptr;
-  bool fsReady_ = false;
+  // Written by the sketch before the tasks start, then only by the Storage
+  // task in a Format job; the asking task reads it at any time.
+  std::atomic<FileSystemState> fsState_{FileSystemState::Failed};
   CheckpointReport report_{CheckpointFound::None, 0, false, 0};
   Checkpoint checkpoint_{};
 

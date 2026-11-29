@@ -56,11 +56,23 @@ struct RunStorage {
 class LittleFsFileSystem : public safecracker::FileSystem {
  public:
   // Mounts LittleFS by the partition label `ffat` at /littlefs. It does not
-  // format: a partition that fails to mount is reported, and formatting it
-  // (which deletes every stored run) is the caller's decision.
+  // format: start() decides that.
   safecracker::Status mount();
-  // Formats the data partition. Every run file and checkpoint is lost.
-  safecracker::Status format();
+  // Mounts the file system when the robot starts, and formats the partition
+  // first when it holds no littlefs at all, as on a new board. A littlefs
+  // that is there and does not mount is left as it is and reported as
+  // Damaged: formatting deletes every stored run, so only the host's
+  // command does that (firmware-architecture.md, "Storage task as built").
+  safecracker::FileSystemState start();
+  // Whether one of the partition's first two blocks carries littlefs's
+  // magic string: "the magic string "littlefs" will always reside at
+  // offset=8 in a valid littlefs superblock", and the superblock is "rooted
+  // on the blocks 0 and 1" (littlefs SPEC.md).
+  enum class Found : uint8_t { Nothing, FileSystem, Unreadable };
+  Found probe() const;
+  // Formats the data partition and mounts it. Every run file and
+  // checkpoint is lost.
+  safecracker::Status format() override;
 
   safecracker::Status open(const char* path, bool truncate) override;
   safecracker::Status append(const uint8_t* data, size_t len) override;

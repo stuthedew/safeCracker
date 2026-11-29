@@ -514,7 +514,7 @@ class World {
     safecracker::RecoveryReport report{};
     (void)log.open(report);  // a blank store: the ring is formatted
     storage.attach(runStore, checkpoints);
-    storage.setFileSystemReady(true);
+    storage.setFileSystemState(safecracker::FileSystemState::Ready);
     if (p.wheelPack) wheelPack.emplace(*p.wheelPack);
   }
 
@@ -644,7 +644,7 @@ class World {
   // two of its files, the run files, and the Storage task's logic. step()
   // runs the job that waits, as the robot's Storage task does; `storageRuns`
   // false holds the job back. A test that needs a robot whose file system
-  // did not mount calls storage.setFileSystemReady(false) before
+  // did not mount calls storage.setFileSystemState() before
   // machine.begin().
   Power flashPower;
   MemFs fs{flashPower};

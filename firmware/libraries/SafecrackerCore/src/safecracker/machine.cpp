@@ -1223,7 +1223,12 @@ void Machine::handleLine(const char* line, size_t len, size_t link) {
         out_.network(net_.online, net_.ip, net_.host, net_.port, lastSeq_);
       }
       reportUpdateStatus();
-      reportStorage();
+      // What a storage job is working on is the Storage task's until the
+      // job has ended (storage.h): the report then follows the job.
+      storageReportDue_ = d_.storage.busy();
+      if (!storageReportDue_) {
+        reportStorage();
+      }
       break;
     case MsgType::Ping:
       out_.pong(m.n);
@@ -1359,7 +1364,8 @@ void Machine::holdStart(const char* why) {
 bool Machine::updateAllowed() const {
   return (state_ == State::Idle || state_ == State::Stopped ||
           state_ == State::Aborted) &&
-         !d_.stepper.enabled() && startHold_ == nullptr;
+         !d_.stepper.enabled() && startHold_ == nullptr &&
+         !d_.storage.busy();  // a flash job ends before the image is written
 }
 
 // A restart is taken where an update is, because an update ends in one:
@@ -1373,6 +1379,10 @@ void Machine::cmdRestart(const Message& m) {
   SAFECRACKER_ASSERT(m.op == Op::Restart);
   if (startHold_ != nullptr) {
     out_.ack(m.id, false, startHold_);
+    return;
+  }
+  if (d_.storage.busy()) {
+    out_.ack(m.id, false, kBusy);  // a flash job is not cut short
     return;
   }
   if (!updateAllowed()) {
@@ -1661,12 +1671,22 @@ void Machine::cmdDriverReg(const Message& m) {
 // checkpoint names. The stored boot record will carry the same fields
 // (docs/firmware/run-storage.md, "What the state machine must call").
 void Machine::reportStorage() {
+  SAFECRACKER_ASSERT(!d_.storage.busy());  // see storage.h, checkpointReport
   const CheckpointReport& rep = d_.storage.checkpointReport();
   const bool hasRun = rep.found == CheckpointFound::Valid;
   const Checkpoint& cp = d_.storage.checkpoint();
-  out_.storage(lastSeq_, d_.storage.ready(), checkpointFoundName(rep.found),
-               rep.otherDamaged, hasRun, hasRun ? cp.runId : 0,
-               hasRun && cp.status == RunStatus::Ended);
+  out_.storage(lastSeq_, d_.storage.ready(),
+               fileSystemStateName(d_.storage.fileSystemState()),
+               checkpointFoundName(rep.found), rep.otherDamaged, hasRun,
+               hasRun ? cp.runId : 0, hasRun && cp.status == RunStatus::Ended);
+}
+
+// Where a storage job is taken: the driver is disabled and no run is under
+// way, and no update holds the flash mutex.
+bool Machine::storageAtRest() const {
+  return (state_ == State::Idle || state_ == State::Stopped ||
+          state_ == State::Aborted || state_ == State::Complete) &&
+         !d_.stepper.enabled() && !updating_;
 }
 
 // The run files in flash, for the laptop's copy. The answer is one `run`
@@ -1682,17 +1702,34 @@ void Machine::reportStorage() {
 // handle_log_send).
 void Machine::cmdRuns(const Message& m) {
   SAFECRACKER_ASSERT(m.op == Op::Runs);
-  const bool atRest = (state_ == State::Idle || state_ == State::Stopped ||
-                       state_ == State::Aborted || state_ == State::Complete) &&
-                      !d_.stepper.enabled();
   if (!d_.storage.ready()) {
     out_.ack(m.id, false, kNoStorage);
-  } else if (!atRest) {
+  } else if (!storageAtRest()) {
     out_.ack(m.id, false, "wrong_state");
   } else if (listSending_ || !d_.storage.request(Storage::Job::ListRuns)) {
     out_.ack(m.id, false, kBusy);
   } else {
     listAsked_ = true;
+    out_.ack(m.id, true, nullptr);
+  }
+}
+
+// Formats the flash file system, on the host's word only. It is the way
+// out of a file system that does not mount, and it deletes every run and
+// checkpoint in flash: the dashboard asks before it sends this. MAVLink has
+// the command, MAV_CMD_STORAGE_FORMAT, "Format a storage medium. Once
+// format is complete, a STORAGE_INFORMATION message is sent" (common.xml,
+// command 526); here the `storage` event follows the format in the same
+// way. It is taken where the list is, and Start waits for it.
+void Machine::cmdStorageFormat(const Message& m) {
+  SAFECRACKER_ASSERT(m.op == Op::StorageFormat);
+  if (!d_.storage.attached()) {
+    out_.ack(m.id, false, kNoStorage);  // no memory for the run store
+  } else if (!storageAtRest()) {
+    out_.ack(m.id, false, "wrong_state");
+  } else if (listSending_ || !d_.storage.request(Storage::Job::Format)) {
+    out_.ack(m.id, false, kBusy);
+  } else {
     out_.ack(m.id, true, nullptr);
   }
 }
@@ -1706,13 +1743,20 @@ void Machine::storageService() {
   Storage::Job job = Storage::Job::None;
   Status status = Status::Ok;
   if (d_.storage.takeResult(job, status)) {
-    SAFECRACKER_ASSERT(job == Storage::Job::ListRuns);
-    if (listAsked_) {  // false: a `hello` came since, and nobody waits
+    if (job == Storage::Job::Format) {
+      storageReportDue_ = true;  // the answer to storage_format
+    } else if (listAsked_) {     // false: a `hello` came since, nobody waits
+      SAFECRACKER_ASSERT(job == Storage::Job::ListRuns);
       listAsked_ = false;
       listSending_ = true;
       listOk_ = status == Status::Ok;
       listNext_ = 0;
     }
+  }
+  if (storageReportDue_ && !d_.storage.busy() &&
+      d_.links.room() >= kAnswerReserveBytes + kMaxLine + kQueuedLineOverhead) {
+    storageReportDue_ = false;
+    reportStorage();
   }
   if (!listSending_) {
     return;
@@ -1769,6 +1813,9 @@ void Machine::handleCommand(const Message& m) {
       break;
     case Op::Runs:
       cmdRuns(m);
+      break;
+    case Op::StorageFormat:
+      cmdStorageFormat(m);
       break;
     default:
       cmdManual(m);
