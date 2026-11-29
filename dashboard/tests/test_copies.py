@@ -20,7 +20,12 @@ def chunk(kind: int, payload: bytes) -> bytes:
 
 
 class Robot:
-    """Answers the copy commands from `files`, a run number -> bytes map."""
+    """Answers the copy commands from `files`, a run number -> bytes map.
+
+    In a flash_full hold it saves after each confirmed copy, as the firmware
+    does (machine.cpp, copyDone): `save_ok` gives each save's result, and a
+    save that goes through unholds. While it saves, the copy commands are
+    refused `busy` (machine.cpp, runCopyRefusal)."""
 
     def __init__(self, files: dict[int, bytes], folder):
         self.files = files
@@ -28,6 +33,10 @@ class Robot:
         self.open: set[int] = set()
         self.mismatch_once: set[int] = set()
         self.stall_after: int | None = None  # stop sending a file after this many bytes
+        self.save_ok: list[bool] = []  # in a hold, the result of each save after a copy (default: saved)
+        self.saving = False
+        self.refused: list[str] = []  # commands refused busy
+        self.runs_busy = 0  # refuse this many `runs` busy, as during a storage job
         self.sent: list[dict] = []
         self.hello = {"boot_n": 3, "fw": "test"}
         self.connected, self.storage = True, {"fs": True}
@@ -43,9 +52,22 @@ class Robot:
     async def send(self, msg):
         self.sent.append(msg)
 
+    def _save_after_copy(self):
+        ok = self.save_ok.pop(0) if self.save_ok else True
+        self.saving = False
+        self.copies.on_event({"code": "save", "run": self.run_in_progress_id, "ok": ok, "end": False, "ms": 38,
+                              **({} if ok else {"why": "flash_full"})})
+        if ok:
+            self.state, self.why = "Execute", None  # Unhold by itself
+            self.copies.on_state()
+
     async def cmd(self, op, **a):
         self.sent.append({"op": op, **a})
         c, loop = self.copies, asyncio.get_running_loop()
+        if op in ("runs", "run_read", "run_copied") and (self.saving or (op == "runs" and self.runs_busy)):
+            self.runs_busy -= op == "runs" and not self.saving
+            self.refused.append(op)
+            return {"ok": False, "why": "busy"}, None
         if op == "runs":
             def answer():
                 for n, data in sorted(self.files.items()):
@@ -82,6 +104,9 @@ class Robot:
                 if good:
                     self.marked.add(n)
                 c.on_event({"code": "run_copied", "run": n, "ok": good, **({} if good else {"why": "copy_mismatch"})})
+                if good and self.state == "Held" and self.why == "flash_full":
+                    self.saving = True
+                    loop.call_later(0.05, self._save_after_copy)
             loop.call_soon(answer)
         elif op == "run_read_stop":
             return {"ok": False, "why": "bad_command"}, None
@@ -181,23 +206,69 @@ def test_stop_cancels_the_copy_and_keeps_its_part(tmp_path):
 
 
 def test_a_flash_full_hold_starts_the_copy(tmp_path):
-    files = {1: run_file(3, 1), 2: run_file(3, 2)}
+    files = {1: run_file(3, 1), 2: run_file(3, 2), 3: run_file(3, 3)}
 
     async def main():
         r = Robot(files, tmp_path / "robot-runs")
-        r.state, r.why, r.run_in_progress_id = "Held", "flash_full", 2
+        r.state, r.why, r.run_in_progress_id = "Held", "flash_full", 3
         r.copies.on_state()
-        await r.copies._hold_task
-        assert r.marked == {1} and r.copies.hold == {"state": "copied", "n": 1}
-        r.state, r.why = "Execute", None  # the robot saved and unheld by itself
-        r.copies.on_state()
+        await asyncio.wait_for(r.copies._hold_task, 5)
+        # Run 1 made room: the robot saved and carried on, so run 2 waits for the next Start.
+        assert r.marked == {1} and r.state == "Execute" and r.refused == []
+        assert not [m for m in r.sent if m.get("op") == "run_read" and m["run"] == 2]
         assert r.copies.hold is None
 
     asyncio.run(main())
 
 
+def test_in_a_hold_the_copy_waits_for_each_save(tmp_path):
+    # machine.cpp copyDone: the save is tried again after each copy, and the
+    # next copy command would meet `busy` while it runs.
+    files = {1: run_file(3, 1), 2: run_file(3, 2), 3: run_file(3, 3), 4: run_file(3, 4)}
+
+    async def main():
+        r = Robot(files, tmp_path / "robot-runs")
+        r.state, r.why, r.run_in_progress_id = "Held", "flash_full", 4
+        r.save_ok = [False, True]  # run 1 freed too little; run 2 was enough
+        r.copies.on_state()
+        await asyncio.wait_for(r.copies._hold_task, 5)
+        assert r.marked == {1, 2} and r.state == "Execute" and r.refused == []
+
+    asyncio.run(main())
+
+
+def test_in_a_hold_with_every_run_copied_and_still_full_this_run_fills_the_flash(tmp_path):
+    files = {1: run_file(3, 1), 2: run_file(3, 2), 3: run_file(3, 3)}
+
+    async def main():
+        r = Robot(files, tmp_path / "robot-runs")
+        r.state, r.why, r.run_in_progress_id = "Held", "flash_full", 3
+        r.save_ok = [False, False]
+        r.copies.on_state()
+        await asyncio.wait_for(r.copies._hold_task, 5)
+        assert r.marked == {1, 2} and r.state == "Held"
+        assert r.copies.hold == {"state": "nothing", "n": 2}
+
+    asyncio.run(main())
+
+
+def test_in_a_hold_a_busy_robot_is_asked_again_soon(tmp_path, monkeypatch):
+    monkeypatch.setattr(copies, "HOLD_BUSY_S", 0.05)
+    files = {1: run_file(3, 1), 2: run_file(3, 2)}
+
+    async def main():
+        r = Robot(files, tmp_path / "robot-runs")
+        r.state, r.why, r.run_in_progress_id = "Held", "flash_full", 2
+        r.runs_busy = 2  # a storage job in course when the hold began
+        r.copies.on_state()
+        await asyncio.wait_for(r.copies._hold_task, 5)
+        assert r.refused == ["runs", "runs"] and r.marked == {1} and r.copies.hold is None
+
+    asyncio.run(main())
+
+
 def test_in_a_hold_the_last_list_stands_in_for_runs(tmp_path):
-    # firmware/README.md: `runs` is refused in Held; `run_read` and `run_copied` are served there.
+    # Firmware before PR #129 refuses `runs` in Held; `run_read` and `run_copied` are served there.
     files = {1: run_file(3, 1), 2: run_file(3, 2), 3: run_file(3, 3)}
 
     async def main():
@@ -211,9 +282,10 @@ def test_in_a_hold_the_last_list_stands_in_for_runs(tmp_path):
             return await held(self, op, **a)
         r.cmd = cmd.__get__(r)
         r.state, r.why, r.run_in_progress_id = "Held", "flash_full", 3
+        r.save_ok = [False, True]
         r.copies.on_state()
-        await r.copies._hold_task
-        assert r.marked == {1, 2} and r.copies.hold == {"state": "copied", "n": 2}
+        await asyncio.wait_for(r.copies._hold_task, 5)
+        assert r.marked == {1, 2} and r.state == "Execute"
         r2 = Robot(files, tmp_path / "other")
         r2.cmd = cmd.__get__(r2)
         r2.state, r2.why = "Held", "flash_full"
