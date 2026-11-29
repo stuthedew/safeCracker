@@ -74,7 +74,9 @@ The TCP stream stands for the robot's USB serial port, so it also answers Improv
 | `--hard-stop N` | Adds a hard stop at N degrees |
 | `--wheel-pack` | Uses the wheel-pack model in place of the single contact region: three wheels with the combination 35-80-53, lost motion, gates and a bolt that retracts (`docs/firmware/lock-simulator.md`). `--left`, `--right` and `--hard-stop` then have no effect, and `--preset` sets the torque limit to 0.3 N·m, twice the model's running torque |
 | `--seed N` | Seed of the simulated noise |
-| `--angle-src 1` | Starts the robot with the setting `angle_src` at 1: the dial angle is the step count, as on a robot without an angle sensor ("Dial angle from the step count" below). The simulator keeps no settings from one start to the next, so the option stands for the setting and the restart that applies it |
+| `--angle-src 1` | Starts the robot with the setting `angle_src` at 1: the dial angle is the step count, as on a robot without an angle sensor ("Dial angle from the step count" below). The simulator keeps its settings over a `restart` command but not from one start of the program to the next, so the option stands for the setting and the restart that applies it |
+
+The `restart` command starts the simulated firmware again and closes the connection, as the robot's links drop when its chip restarts. The settings, the Wi-Fi credentials, the host name, the dial's position and the Stop button stay as they were.
 
 One line is for the simulator alone: `{"t":"sim","op":"stop_button","pressed":true}` presses the hardware Stop button, and `"pressed":false` releases it. The simulator answers with the same line plus `"ok":true`, or `"ok":false` for a line it does not understand. While the button is pressed the simulated driver does not answer, and after the release it reports a reset, as the real driver does when its supply is cut (design, "Hardware Stop button").
 
@@ -105,6 +107,7 @@ Host to robot:
 | `{"t":"cmd","id":13,"op":"trial","n":[35,80,53]}` | Adds a trial combination to the run's list, first number first. Accepted in Idle. The list holds 16; one more is refused with `trials_full`. A run dials the list in order before anything else (phase 1) |
 | `{"t":"cmd","id":14,"op":"trials_clear"}` | Empties the list of trial combinations. Accepted in Idle |
 | `{"t":"cmd","id":15,"op":"driver_reg","reg":6}` | Reads one register of the motor driver (TMC2209), for the checks on a new board. `reg` is the register address in the datasheet's register map, 0 to 127. Accepted in every state. The 15 registers the datasheet marks R or RW are read: `0` GCONF, `1` GSTAT, `2` IFCNT, `5` OTP_READ, `6` IOIN, `7` FACTORY_CONF, `18` TSTEP, `65` SG_RESULT, `106` MSCNT, `107` MSCURACT, `108` CHOPCONF, `111` DRV_STATUS, `112` PWMCONF, `113` PWM_SCALE, `114` PWM_AUTO. Any other address is refused with `not_readable`, and a driver that does not answer (12 V off, Stop button pressed) with `no_answer`. There is no command that writes a register: the settings do that, within their limits |
+| `{"t":"cmd","id":16,"op":"restart"}` | Restarts the robot, as the reset button on the Nano ESP32 does. Accepted in Idle, Stopped and Aborted, where the driver is disabled; refused with `wrong_state` in any other state, and with `updating` or `update_pending` during a firmware update. After the `ack` the robot sends what waits, restarts 0.1 s later, and the links drop. The next `hello` reports `"reset":"software"`. Between the `ack` and the restart, Start is refused with `restarting`. It applies a setting that is read at start (`restart_needed`) |
 
 `dial`, `jog`, `jog_stop`, `goto` and `read` are accepted in Execute in Manual mode. Numbers in commands are in dial numbers and mN·m. Settings are whole numbers in the unit each `set` message names.
 
@@ -123,7 +126,7 @@ Speeds are set in two layers (design, "Speeds and accelerations"):
 **Dial angle from the step count.** A robot with no angle sensor (AS5600) can run with the count of step pulses as its dial angle. It is for a test of the contact point detection before the sensor is fitted (design, "Dial angle from the step count").
 
 1. In Idle or Aborted, send `{"t":"cmd","id":1,"op":"set","k":"angle_src","v":1}`. The robot answers with the `set` line and `evt` `restart_needed`.
-2. Restart the robot: press the reset button on the Nano ESP32, or switch its power off and on.
+2. Restart the robot: send `{"t":"cmd","id":2,"op":"restart"}`. The reset button on the Nano ESP32, or its power off and on, does the same.
 3. `hello` now shows `"name":"steps"` for the angle sensor and `"ferr_check":false`.
 
 What changes while it is on:
@@ -326,7 +329,8 @@ The motor driver in the sketch has not run on a board. Use the same build with t
 6. Encoder period with the motor running: repeat check 8 of the sensor tasks during a jog at 2.4 rev/s. FastAccelStepper's task has the highest priority on the same core, so this shows what it takes from the Encoder task.
 7. Stack and time: after a run of several minutes, record `stack free` for the Procedure task, which now also makes the driver's UART calls.
 
-8. Dial angle from the step count, on a board with no AS5600: follow "Dial angle from the step count" under "Host protocol". Expect `hello` to name `steps`, Reset to reach Idle with `"encoder":true` in `self_test`, and after Start a jog to change `a` in the `d` lines by 360 for one turn of the motor, with the same sign as `st`.
+8. Restart on the host's command: in Idle send `{"t":"cmd","id":1,"op":"restart"}`. Expect the `ack`, the USB port and the TCP connection to drop, and after reconnecting `hello` with `"reset":"software"` and the state Idle. Over Wi-Fi the `ack` may be lost with the connection; the `hello` after it is the proof. Then Start, and send it again in Execute: expect `wrong_state` and the motor still enabled.
+9. Dial angle from the step count, on a board with no AS5600: follow "Dial angle from the step count" under "Host protocol". Expect `hello` to name `steps`, Reset to reach Idle with `"encoder":true` in `self_test`, and after Start a jog to change `a` in the `d` lines by 360 for one turn of the motor, with the same sign as `st`.
 
 Then the motor driver's own 11 checks (`docs/firmware/motor-driver.md`, "On-target checks"). Where a check reads a register, send `driver_reg` with the register's address ("Host protocol"). One check has no command yet: check 10 (the DIAG wire) needs the stall output test switched on and pin A2 read.
 
