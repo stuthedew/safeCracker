@@ -15,6 +15,8 @@
 #include "safecracker/motor_model.h"
 #include "safecracker/packml.h"
 #include "safecracker/protocol.h"
+#include "safecracker/run_store.h"
 #include "safecracker/sampler.h"
 #include "safecracker/settings.h"
+#include "safecracker/storage.h"
 #include "safecracker/update_guard.h"

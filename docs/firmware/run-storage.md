@@ -29,7 +29,9 @@ Status, step by step:
 - `firmware/libraries/SafecrackerCore/src/safecracker/checkpoint.h` and `.cpp`: the record (`Checkpoint`), its encoding, the store interface `CheckpointStore` and the two-copy logic (`Checkpoints`).
 - `firmware/libraries/SafecrackerCore/src/safecracker/crc32.h` and `.cpp`: the one CRC-32 of the firmware. The sample ring moves to it in a pull request of the Sample log package.
 - `firmware/libraries/SafecrackerCore/src/safecracker/run_store.h` and `.cpp`: the file system interface `FileSystem`, the checkpoint copies as two files (`FileCheckpointStore`), the run file and the save sequence (`RunStore`).
-- `firmware/safecracker/target_run_store.h` and `.cpp`: `FileSystem` over LittleFS on the `ffat` partition. It compiles in the robot build; nothing calls it yet.
+- `firmware/safecracker/target_run_store.h` and `.cpp`: `FileSystem` over LittleFS on the `ffat` partition, and `RunStorage`, which builds the run store and the checkpoint copies in PSRAM. The sketch mounts the file system at start-up.
+- `firmware/libraries/SafecrackerCore/src/safecracker/storage.h` and `.cpp`: the Storage task's logic. The state machine asks it for a job (so far: the list of runs) and picks the result up later.
+- `firmware/host/sim/mem_fs.h`: the file system in memory that the tests and the simulator use.
 - `firmware/host/tests/run_store_test.cpp`: the tests.
 
 ## The checkpoint record
@@ -224,6 +226,8 @@ For the robot that means Set zero. When the zero has been set since the restart,
 ## What the state machine must call
 
 These go to the Integration thread, and to the dialing thread for the procedure block.
+
+Connected so far (29 Nov, Integration thread): item 1, without the stored boot record, and the `runs` command of item 9. The calls go through the Storage task's logic, `safecracker/storage.h`: the state machine asks it for a job and never calls the run store itself. What `Checkpoints::load()` found goes to the host in the `storage` event after each `hello`. Items 2 to 8 and the rest of item 9 are open (firmware architecture, "Storage task as built").
 
 1. At start-up, after the settings are loaded and before the driver can be enabled: `Checkpoints::load()`. Report `checkpointFoundName(report.found)` and `report.otherDamaged` in the boot record.
 2. In Starting, before the driver is enabled: `RunStore::openRun(runId, info, infoLen)` with the run header as `key=value` lines. Once at start-up, `RunStore::setAngleCountsPerRev(angle.countsPerRev())`, so the angle is coded in counts. The `RunStore` object holds about 22 KB (the sample block, the codec's working memory, two chunk buffers and the directory listing), so it belongs in static memory, not on a task's stack.

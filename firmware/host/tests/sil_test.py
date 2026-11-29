@@ -213,6 +213,23 @@ def stop_button(r):
     assert r.wait(lambda m: m["t"] == "sim", 2, "reply")["ok"] is False
 
 
+def run_list(r):
+    """Run storage at start-up: the file system is there, no checkpoint is
+    stored yet, and the list of runs is empty."""
+    found = r.wait(lambda m: m["t"] == "evt" and m.get("code") == "storage",
+                   2, "storage", start=0)
+    assert found["fs"] is True and found["ck"] == "none", found
+    assert "run" not in found and found["ck_other_bad"] is False, found
+    mark = len(r.msgs)
+    r.cmd("runs")
+    end = r.wait(lambda m: m["t"] == "evt" and m.get("code") == "runs",
+                 2, "runs", start=mark)
+    assert end["ok"] and end["n"] == 0 and not end["more"], end
+    assert end["free"] > 0, end
+    assert not [m for m in r.msgs[mark:]
+                if m["t"] == "evt" and m.get("code") == "run"]
+
+
 def restart(r, port):
     """The setting angle_src is read when the robot starts: set it, restart
     on the host's command, and the robot comes back with the step count as
@@ -272,6 +289,7 @@ def main():
         assert hello["proto"] == 1 and hello["sim"] is True, hello
         assert {"angle", "load"} <= set(hello["sensors"]), hello
         r.wait_state("Idle", 3)
+        run_list(r)
         wifi_setup(r, port)
         # The lock profile. Rapid speed and acceleration stay at "Max".
         for key, value in [("grad", 100), ("n_read", 3), ("cr_mid_mnum", 15000),

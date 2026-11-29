@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "mem_fs.h"
 #include "safecracker/checkpoint.h"
 #include "safecracker/crc32.h"
 #include "safecracker/devices/sample_ring.h"
@@ -28,6 +29,8 @@ using safecracker::Key;
 using safecracker::RunStatus;
 using safecracker::Settings;
 using safecracker::Status;
+using sim::MemFs;
+using sim::Power;
 
 namespace {
 
@@ -595,121 +598,6 @@ TEST(CheckpointPower, CutWithARandomByteAtTheCut) {
 }
 
 // ------------------------------------------------------------ run files
-
-// Counts every write that reaches flash or the FRAM chip. A power cut falls
-// before operation number `budget`: that operation and every later one fail
-// with nothing changed, until restart().
-struct Power {
-  size_t budget = SIZE_MAX;
-  size_t ops = 0;
-  bool dead = false;
-  bool spend() {
-    if (dead) return false;
-    if (budget == 0) {
-      dead = true;
-      return false;
-    }
-    if (budget != SIZE_MAX) --budget;
-    ++ops;
-    return true;
-  }
-  void restart() {
-    dead = false;
-    budget = SIZE_MAX;
-  }
-};
-
-// A file system with littlefs's commit rule: what is appended reaches the
-// file only at sync() or close(); a cut loses it. Opening with `truncate`
-// empties the file at the same moment.
-class MemFs : public safecracker::FileSystem {
- public:
-  explicit MemFs(Power& p) : power(p) {}
-  Status open(const char* path, bool truncate) override {
-    if (failOpens > 0) {
-      --failOpens;
-      return Status::IoError;
-    }
-    if (!power.spend()) return Status::IoError;
-    EXPECT_TRUE(openPath.empty());  // one file open at a time
-    openPath = path;
-    working = truncate ? std::vector<uint8_t>() : files[path];
-    return Status::Ok;
-  }
-  Status append(const uint8_t* d, size_t n) override {
-    if (openPath.empty()) return Status::Invalid;
-    if (!power.spend()) return Status::IoError;
-    working.insert(working.end(), d, d + n);
-    return Status::Ok;
-  }
-  Status sync() override {
-    if (openPath.empty()) return Status::Invalid;
-    if (!power.spend()) return Status::IoError;
-    files[openPath] = working;
-    return Status::Ok;
-  }
-  Status close() override {
-    if (openPath.empty()) return Status::Invalid;
-    const Status s = sync();
-    openPath.clear();
-    return s;
-  }
-  Status size(const char* path, uint32_t& bytes) override {
-    auto it = files.find(path);
-    if (it == files.end()) return Status::NotReady;
-    bytes = static_cast<uint32_t>(it->second.size());
-    return Status::Ok;
-  }
-  Status read(const char* path, uint32_t off, uint8_t* out, size_t len,
-              size_t& got) override {
-    auto it = files.find(path);
-    if (it == files.end()) return Status::NotReady;
-    const std::vector<uint8_t>& f = it->second;
-    got = off >= f.size() ? 0 : std::min(len, f.size() - off);
-    if (got > 0) memcpy(out, f.data() + off, got);
-    return Status::Ok;
-  }
-  Status remove(const char* path) override {
-    if (!power.spend()) return Status::IoError;
-    files.erase(path);
-    return Status::Ok;
-  }
-  Status rename(const char* from, const char* to) override {
-    if (!power.spend()) return Status::IoError;
-    auto it = files.find(from);
-    if (it == files.end()) return Status::NotReady;
-    files[to] = it->second;  // one step, as littlefs's atomic rename
-    files.erase(from);
-    return Status::Ok;
-  }
-  uint32_t freeBytes() override {
-    size_t used = working.size();
-    for (const auto& [name, f] : files) used += f.size();
-    return used >= capacity ? 0 : static_cast<uint32_t>(capacity - used);
-  }
-  Status list(Entry* out, size_t max, size_t& count) override {
-    count = 0;
-    for (const auto& [name, f] : files) {
-      if (count == max) return Status::Full;
-      const char* n = name.c_str() + (name[0] == '/' ? 1 : 0);
-      snprintf(out[count].name, sizeof out[count].name, "%s", n);
-      out[count].bytes = static_cast<uint32_t>(f.size());
-      ++count;
-    }
-    return Status::Ok;
-  }
-  void restart() {
-    openPath.clear();
-    working.clear();
-  }
-
-  Power& power;
-  std::map<std::string, std::vector<uint8_t>> files;
-  std::string openPath;
-  std::vector<uint8_t> working;
-  int failOpens = 0;  // the next opens fail, as a flash error would
-  size_t capacity = size_t{1} << 22;
-};
 
 // The ring's bytes in memory, with every write counted by `power`.
 class CutRingStore : public safecracker::RingStore {

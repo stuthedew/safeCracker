@@ -4,13 +4,9 @@
 // (safecracker/run_store.h). This has NOT run on a board yet; the checks to
 // run on the first board are in docs/firmware/run-storage.md.
 //
-// Use, at initialization and before the tasks start:
-//   target::LittleFsFileSystem flashFs;
-//   if (flashFs.mount() != Ok) { ...report it; runs are not stored... }
-//   safecracker::FileCheckpointStore ckStore(flashFs);
-//   safecracker::Checkpoints checkpoints(ckStore, flashMutex, stepper);
-//   safecracker::RunStore runs({flashFs, sampleLog, checkpoints, flashMutex,
-//                               stepper}, stageBuffer, stageBytes);
+// The sketch mounts it in setup(), before the tasks start, and hands it to
+// the run store and to the Storage task's logic (safecracker/storage.h).
+// Once the tasks run, only the Storage task calls it.
 // Every call below touches flash: call it only at standstill, under the
 // flash mutex, with the Sampler's flash-busy flag set (design, "Flash
 // rule"). RunStore takes the mutex itself.
@@ -20,6 +16,42 @@
 #include <safecracker/run_store.h>
 
 namespace target {
+
+// The run store's stage buffer, in PSRAM: as large as the 256 KB sample
+// ring, so that stage() can copy ahead of a save for as long as the ring
+// can hold unsaved records. The size is judgment. A smaller buffer loses
+// nothing: a full one only leaves the rest of the copy to the save
+// (run_store.h, stage()).
+constexpr size_t kStageBytes = 256 * 1024;
+
+// The run store and the checkpoint copies, about 28 KB together. build()
+// makes them once, in setup(), in a block from PSRAM with the stage buffer
+// behind it, because the memory for the firmware's fixed variables is
+// nearly full (firmware-architecture.md, "Storage task as built"). Flash
+// can be written from PSRAM: esp_flash_write() copies such data through
+// internal memory first ("when the cache is disabled, only the DRAM can be
+// read, check whether we need to copy the data first", esp_flash_api.c).
+struct RunStorage {
+  RunStorage(safecracker::FileSystem& fs, safecracker::SampleLog& log,
+             safecracker::Lockable& flashMutex,
+             const safecracker::StepperDriver& stepper, uint8_t* stage,
+             size_t stageBytes)
+      : checkpointStore(fs),
+        checkpoints(checkpointStore, flashMutex, stepper),
+        runs(safecracker::RunStore::Deps{fs, log, checkpoints, flashMutex,
+                                         stepper},
+             stage, stageBytes) {}
+  // nullptr when no PSRAM block of the size was to be had. Run storage is
+  // then off.
+  static RunStorage* build(safecracker::FileSystem& fs,
+                           safecracker::SampleLog& log,
+                           safecracker::Lockable& flashMutex,
+                           const safecracker::StepperDriver& stepper);
+
+  safecracker::FileCheckpointStore checkpointStore;
+  safecracker::Checkpoints checkpoints;
+  safecracker::RunStore runs;
+};
 
 class LittleFsFileSystem : public safecracker::FileSystem {
  public:

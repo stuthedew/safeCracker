@@ -23,6 +23,7 @@
 #include "safecracker/reading.h"
 #include "safecracker/sampler.h"
 #include "safecracker/settings.h"
+#include "safecracker/storage.h"
 #include "safecracker/update_guard.h"
 
 namespace safecracker {
@@ -99,6 +100,13 @@ static_assert(kTareSamples <= LineNoise::kMaxSamples,
 constexpr char kHoldCommand[] = "command";  // the host's hold command
 // Why Start is refused between an accepted `restart` and the restart.
 constexpr char kRestarting[] = "restarting";
+// Why Start and a second `runs` are refused while the Storage task works
+// on a job. ArduPilot answers a second log request the same way: "Log
+// download in progress" (AP_Logger_MAVLinkLogTransfer.cpp).
+constexpr char kBusy[] = "busy";
+// Why a command that needs run storage is refused when the flash file
+// system did not mount.
+constexpr char kNoStorage[] = "no_storage";
 // The newest 10 s of samples, kept in RAM for `resend` (controller document;
 // design document, "What the controller document fixes", item 6).
 constexpr size_t kResendSamples = 800;
@@ -119,6 +127,7 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
     LinkSwitch& links;
     Sampler& sampler;
     Lockable& flashMutex;
+    Storage& storage;
   };
 
   Machine(const Deps& deps, const MachineConfig& config);
@@ -216,6 +225,9 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   void cmdUnholdWheels(const Message& m);
   void cmdDriverReg(const Message& m);
   void cmdRestart(const Message& m);
+  void cmdRuns(const Message& m);
+  void reportStorage();
+  void storageService();
   const char* cmdDial(const Message& m);
   const char* cmdJog(const Message& m, int64_t now, Status& s);
   const char* cmdGotoOrRead(const Message& m, Status& s);
@@ -352,6 +364,12 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   bool resending_ = false;
   uint32_t resendNext_ = 0;
   uint32_t resendLast_ = 0;
+
+  // The answer to `runs`: asked of the Storage task, then sent in portions.
+  bool listAsked_ = false;    // the list job is in course for the host
+  bool listSending_ = false;  // its result is being sent
+  bool listOk_ = false;
+  size_t listNext_ = 0;  // the next run of the list to send
 };
 
 }  // namespace safecracker
