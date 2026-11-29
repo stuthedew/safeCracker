@@ -54,6 +54,21 @@ TEST(Settings, RangeIsChecked) {
   EXPECT_FALSE(s.isSet(Key::TorqueLimitUnm));
 }
 
+// The sensor latency settings end just under 1 s. The slowest settling time
+// of either chip, the HX711's 400 ms at 10 samples a second, is inside the
+// range, and with six digits each the `hello` line fits its 256 characters
+// (Reporter.HelloLeavesTheStartCountOutWhereItWouldNotFit).
+TEST(Settings, SensorLatenciesEndBelowOneSecond) {
+  safecracker::Settings s;
+  for (Key k : {Key::LcLatencyUs, Key::EncLatencyUs}) {
+    EXPECT_EQ(s.set(k, 400000), safecracker::Status::Ok);
+    EXPECT_EQ(s.set(k, 999999), safecracker::Status::Ok);
+    EXPECT_EQ(s.set(k, 1000000), safecracker::Status::Invalid);
+    EXPECT_EQ(s.set(k, -1), safecracker::Status::Invalid);
+    EXPECT_EQ(s.get(k), 999999);
+  }
+}
+
 // A value that goes into a TMC2209 register field is refused when it is
 // set if the field cannot hold it (docs/firmware/motor-driver.md).
 TEST(Settings, DriverRegisterFieldsHaveTheChipsRanges) {

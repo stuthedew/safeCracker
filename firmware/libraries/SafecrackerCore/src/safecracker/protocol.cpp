@@ -403,7 +403,8 @@ void Reporter::hello(const HelloInfo& h) {
   // should be omitted, and the reply sent as is" (RFC 2181, section 9,
   // https://www.rfc-editor.org/rfc/rfc2181#section-9). A build from this
   // repository (version text of 7 characters, 13 with "-dirty") sends the
-  // count while both latency settings are below 1 s (protocol_test.cpp).
+  // count with any latency setting: those end at 999,999 us (settings.cpp;
+  // protocol_test.cpp).
   if (measureJson(doc) > kMaxLine) {
     doc.remove("boot_n");
   }
