@@ -548,14 +548,20 @@ class Robot:
 
     @property
     def deferred_now(self) -> list[dict]:
-        """Positions put off and not yet read again, from the newest
-        `deferred` and `redone` lines (the dialing procedure's Defer)."""
+        """Positions put off and not yet read again (the dialing procedure's
+        Defer). A position leaves the list with its `redone` ok true, or with
+        a later `position` line for it: after `redone` ok false the robot
+        holds, and Unhold takes the reading again (firmware/README.md)."""
         left: dict[tuple, dict] = {}
         for e in self.deferred:
             if e.get("code") == "deferred":
                 left[(e.get("ph"), e.get("pos"))] = e
             elif e.get("code") == "redone" and e.get("ok"):
                 left.pop((e.get("ph"), e.get("pos")), None)
+        for p in self.positions:
+            e = left.get((p.get("ph"), p.get("pos")))
+            if e is not None and p.get("s", -1) > e.get("s", -1):
+                del left[(p["ph"], p["pos"])]
         return list(left.values())
 
     @property
