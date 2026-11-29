@@ -179,6 +179,19 @@ class Reporter {
   // graph and `highMnum` the width it is measured from.
   void lowPoint(int phase, bool found, int32_t lowMnum, int32_t widthMnum,
                 int32_t highMnum, uint32_t seq);
+  // Defer (run setting rd_defer). A position whose reading failed was left
+  // out, to be read again at the end of its phase; `count` positions of the
+  // phase are deferred now. `why` is the cause of the hold the robot would
+  // have made without Defer.
+  void deferred(int phase, int32_t posMnum, int count, const char* why,
+                uint32_t seq);
+  // The phase has read its last position and now reads its `count` deferred
+  // positions again.
+  void redo(int phase, int count, uint32_t seq);
+  // A deferred position was read again. `ok`: it gave both contact points,
+  // and its `position` event came just before; otherwise the robot holds.
+  // `left` positions are still deferred.
+  void redone(int phase, int32_t posMnum, bool ok, int left, uint32_t seq);
   // A trial combination was dialed and its Final turn has ended. `phase` is
   // the design's number of the phase that dialed it, and `stopMnum` the dial
   // number at the hard stop, sent when the lock opened.

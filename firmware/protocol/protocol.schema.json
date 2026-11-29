@@ -25,6 +25,9 @@
         { "$ref": "#/$defs/evt_fit" },
         { "$ref": "#/$defs/evt_position" },
         { "$ref": "#/$defs/evt_reading_rejected" },
+        { "$ref": "#/$defs/evt_deferred" },
+        { "$ref": "#/$defs/evt_redo" },
+        { "$ref": "#/$defs/evt_redone" },
         { "$ref": "#/$defs/evt_trial" },
         { "$ref": "#/$defs/evt_wheel_count" },
         { "$ref": "#/$defs/evt_low_point" },
@@ -112,7 +115,7 @@
                "open_stop_mnum", "count_wheels", "count_rise_unm",
                "rd_bo_mdeg", "rd_bo_lo_mdeg", "rd_bo_hi_mdeg", "rd_bo_cycle",
                "rd_confirm_mdeg", "rd_line_max", "rd_slope_lo", "rd_slope_hi",
-               "rd_slope_min", "rd_slope_max"]
+               "rd_slope_min", "rd_slope_max", "rd_defer"]
     },
 
     "hello": {
@@ -425,7 +428,7 @@
       "additionalProperties": false
     },
     "evt_reading_rejected": {
-      "description": "A reading found no contact point, or its fit was rejected four times in a row; the robot is holding",
+      "description": "A reading found no contact point, or it was rejected four times in a row by the fit or by a false-contact check; the robot is holding. With rd_defer 1 it is sent only when the robot holds: in the contact region, at the third position in a row to fail, and after a redone event with ok false",
       "type": "object",
       "properties": {
         "t": { "const": "evt" },
@@ -433,6 +436,49 @@
         "s": { "$ref": "#/$defs/seq" }
       },
       "required": ["t", "code", "s"],
+      "additionalProperties": false
+    },
+    "evt_deferred": {
+      "description": "Defer (run setting rd_defer 1): a reading at this Mapping (ph 4) or Narrowing (ph 5) position found no contact point or was rejected four times in a row. The position is left out and read again at the end of the phase, and the run goes on with the next position. pos is the number under test, n the positions of the phase that are deferred now, and why the cause of the hold the robot would have made with rd_defer 0",
+      "type": "object",
+      "properties": {
+        "t": { "const": "evt" },
+        "code": { "const": "deferred" },
+        "s": { "$ref": "#/$defs/seq" },
+        "ph": { "enum": [4, 5] },
+        "pos": { "$ref": "#/$defs/dial_number" },
+        "n": { "type": "integer", "minimum": 1, "maximum": 40 },
+        "why": { "enum": ["reading_rejected"] }
+      },
+      "required": ["t", "code", "s", "ph", "pos", "n", "why"],
+      "additionalProperties": false
+    },
+    "evt_redo": {
+      "description": "The phase has read its last position and now reads its n deferred positions again, lowest position first, before the widths are compared",
+      "type": "object",
+      "properties": {
+        "t": { "const": "evt" },
+        "code": { "const": "redo" },
+        "s": { "$ref": "#/$defs/seq" },
+        "ph": { "enum": [4, 5] },
+        "n": { "type": "integer", "minimum": 1, "maximum": 40 }
+      },
+      "required": ["t", "code", "s", "ph", "n"],
+      "additionalProperties": false
+    },
+    "evt_redone": {
+      "description": "A deferred position was read again. ok true: it gave both contact points, and its position event came just before with the same s. ok false: a reading failed again, and the robot holds with why reading_rejected; Unhold takes the reading again. n is the positions still deferred",
+      "type": "object",
+      "properties": {
+        "t": { "const": "evt" },
+        "code": { "const": "redone" },
+        "s": { "$ref": "#/$defs/seq" },
+        "ph": { "enum": [4, 5] },
+        "pos": { "$ref": "#/$defs/dial_number" },
+        "ok": { "type": "boolean" },
+        "n": { "type": "integer", "minimum": 0, "maximum": 40 }
+      },
+      "required": ["t", "code", "s", "ph", "pos", "ok", "n"],
       "additionalProperties": false
     },
     "evt_trial": {

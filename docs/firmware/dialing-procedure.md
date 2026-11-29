@@ -37,6 +37,8 @@ This note belongs to the Dialing procedure work package (`firmware/README.md`, "
 | Kaba-Mas | US 2005/0261804 A1, "Mechanical lock manipulation device and method", published 2005 ([Google Patents](https://patents.google.com/patent/US20050261804A1/en)) |
 | Currie | L. A. Currie, "Limits for Qualitative Detection and Quantitative Determination", Analytical Chemistry 40, 1968, as summarised with its table by NIST ([NIST SP 958, pp. 164–166](https://nvlpubs.nist.gov/nistpubs/sp958-lide/html/164-166.html)) |
 | IEEE 181 | N. Paulter, D. Larson and J. Blair, "The IEEE Standard on Transitions, Pulses, and Related Waveforms, Std-181-2003", IEEE Trans. Instrum. Meas. 53(4), 2004, which quotes the standard's definitions ([NIST copy](https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=31389)) |
+| Tosi 2017 | D. Tosi, "Review and Analysis of Peak Tracking Techniques for Fiber Bragg Grating Sensors", Sensors 17(10):2368, 2017 ([MDPI](https://www.mdpi.com/1424-8220/17/10/2368)). Read to the end of section 3.3.1; its later sections were not reachable |
+| Tosi 2012 | D. Tosi, M. Olivero and G. Perrone, "Performance analysis of peak tracking techniques for fiber Bragg grating interrogation systems", J. Microw. Optoelectron. Electromagn. Appl. 11(2):252–262, 2012 ([doi](https://doi.org/10.1590/S2179-10742012000200003)) |
 | NIST outliers | NIST/SEMATECH e-Handbook of Statistical Methods, section 1.3.5.17, "Detection of Outliers" ([page](https://www.itl.nist.gov/div898/handbook/eda/section3/eda35h.htm)) |
 | NASA handbook | NASA-HDBK-8739.19-4, "Estimation and Evaluation of Measurement Decision Risk", section 3.5 ([PDF](https://standards.nasa.gov/sites/default/files/standards/NASA/Baseline/0/nasa-hdbk-873919-4.pdf)) |
 | Mosher | M. Mosher, A. Pryor and E. Huff, NASA Ames, "Evaluation of standard gear metrics in helicopter flight operation" ([PDF](https://ntrs.nasa.gov/api/citations/20020006173/downloads/20020006173.pdf)) |
@@ -206,6 +208,8 @@ The Final turn starts from the last number, which can lie anywhere on the dial.
 
 **Run settings.** `rd_bo_mdeg` 5000 (0.001°), `rd_bo_lo_mdeg` 3000, `rd_bo_hi_mdeg` 8000, `rd_bo_cycle` 1. `rd_bo_mdeg` 0 is the long approach: every reading from the middle and no locating reading, which test T3 needs for its 10 long approaches a side. The shortest line is 1.5°, the shortest one the review refits a logged reading with; Start is refused below it (`under_limit:rd_bo_mdeg`).
 
+**The reversal zone** in the lead is the state machine's (`DialUnits::reversalMdeg`): 1° with the angle sensor, and 1° plus the robot setting `rev_play_mdeg` (1.2° to start with) when the dial angle comes from the step count, because the step count moves at once while the dial waits for the windup and the play (firmware architecture; PR #102). The samples of that travel do not count for the fit, so the free-running line starts after it.
+
 **The `reading` event** gains `s0`, the first sample of the reading's move (asked for by the dashboard); `bo`, the position's line in degrees; and `"loc":true` on a locating reading.
 
 **On the simulated robot** (`machine_test.cpp`, `mapping_run_test.cpp`). Each repeat starts 6° before its contact point and the locating readings start from the middle; every reading is within 0.125 of a number. A whole run with the three lines in turn finds the gate at 53 as before. Time for one Mapping position on the model, whose contact region is 7 numbers wide, at 1 number/s and 1 rev/s (measured in the simulation):
@@ -256,6 +260,36 @@ The saving is smaller than the review's 88 s to 45 s, which is for a contact reg
 The slope column holds each reading against the true slope, as the review did. On the robot the earlier slope is a measurement too. Against the median of three earlier readings the slope check rejects 0 of 2,000 real contacts at 0.55 mN·m/° and 2.55% at 2 mN·m/° (same test file). A rejected reading costs one repeat, about 3 s on the simulated robot; four in a row hold the run. This is an input for the planned re-evaluation of the cutoffs (review, item 6).
 
 **On the simulated robot.** Every reading of a whole run passes both checks, and the run finds the gate at 53 as before (`mapping_run_test.cpp`). At one position every reading's dial went on 0.5° past the stop rise, and its `fit` line carries both lines and the line check's value (`machine_test.cpp`).
+
+### Defer
+
+**Written.** Decided by Stuart on 28 Nov ([dashboard design document](https://claude.ai/artifact/VrA8VVpLCVSadChkMRLEP4), "When a reading fails"): "Hold stays the default, and Defer is a run setting, off by default." The rule, option C of that section: "Logs the rejected reading, skips to the next position (Opentrons "Skip to next step", ABB TRYNEXT), and retries the deferred positions at the end of mapping, before the low point is found. Escalates to Hold after 3 consecutive rejected positions, or when a deferred retry fails". Defer is OpenPnP's word for a job that logs a failed step and carries on.
+
+**What is coded** (`Procedure::deferPosition`, `afterPosition`). The run setting is `rd_defer`, 0 until the run sets 1.
+
+| Case | With `rd_defer` 1 |
+| --- | --- |
+| A reading of a Mapping or Narrowing position finds no contact point, or is rejected four times in a row | Event `deferred`. The position is left out and the run goes on with the next one |
+| The third position in a row fails | The robot holds with `reading_rejected` at that position. The two before it stay deferred. Unhold takes the reading again |
+| The last position of the phase is done and positions are deferred | Event `redo`. The deferred positions are dialed and read again, lowest first. Only then is the low point or the gate number worked out |
+| A deferred position is read | Its `position` event, then `redone` with `ok` true |
+| A deferred position fails again | `redone` with `ok` false, and the robot holds with `reading_rejected`. Unhold takes the reading again |
+| A reading of the contact region (phase 2) fails | The robot holds at once, as with `rd_defer` 0: "Every later reading needs the contact region, because its travel has to reach the contact point" (same document, "By phase") |
+
+- The count of positions in a row starts again only when a position is read. After the hold at the third position, a reading that fails again holds again.
+- A position that is left out gives no contact points, so the locating readings of the next position start from the middle of the contact region, as after a hold. So do those of a position that is read again.
+- A position that is read again takes the free-running line of its own place in the cycle of variants.
+- A Mapping that is read again after `no_low_point` starts with nothing deferred.
+- Not coded: Defer in Wheel identification (phase 6). The decision has it: "Defers. Retries after the other two, before they are compared" (same document, "By phase"). Until it is coded, a test combination whose reading fails holds at once, with `rd_defer` 1 as with 0.
+- Not coded: the Final turn before a failed reading on the opening side is given up (firmware architecture, "Conditions the procedure handles").
+
+**What it costs** (same document, "How each option plays out over the rest of the run").
+
+- A cause that lasts, such as a gripper that slips, is seen at the third position and not at the first: two positions later.
+- A cause that comes and goes, never three positions in a row, is seen at the end of the phase, when the first deferred position fails again: up to one Mapping later than with Hold.
+- A position that is read again is measured up to one phase later than its neighbours. Its `redone` line marks it.
+
+**Tests.** `procedure_test.cpp`, suite `Defer`, with scripted readings: each row of the table, the gate at a deferred position of the Mapping and of the Narrowing, the start from the middle, and the hold at a test combination of phase 6. No reading fails on the whole simulated robot, so Defer has no test there.
 
 ## Phases
 
@@ -328,7 +362,16 @@ The technician listens for the pickup. The robot measures torque, so it counts t
 - The high level of the graph is the median of the 40 widths.
 - Whether the narrowest position is a low point at all. The lock sources read the graph by eye and give no number: the size difference must be "sufficient to detect unambiguously the gate location" (Blaze p. 27); the contact point "will move noticeably, perhaps by as much as one-half of a digit, but often by considerably less" (US 4,905,490); "a strong indication of a gate location" (Sparrows p. 5). The firmware uses the rule for labelling an outlier in the NIST handbook: "Iglewicz and Hoaglin recommend using the modified Z-score", 0.6745 (x − median) / MAD, "with MAD denoting the median absolute deviation", and "recommend that modified Z-scores with an absolute value of greater than 3.5 be labeled as potential outliers" (NIST outliers). The narrowest width is a low point when its score is above 3.5. The scatter comes from the same 40 widths, so the rule needs no value from a bench test.
 - With none, the robot sends `low_point` with `"n":null` and holds with the cause `no_low_point`. Resume maps the wheel pack again. Holding and asking is the design's response to a measurement that fails (`../firmware-architecture.md`, "Conditions the procedure handles"); the lock sources do not cover a machine that finds nothing. Blaze's other procedure for such locks (section 3.3.4) is outside the design.
-- Where the low point is. The low area is the run of positions next to the narrowest one whose width is at or below the level halfway between the high level and the narrowest width, and the low point is its centre. IEEE 181 measures a pulse this way: its duration is "The difference between the first and second transition occurrence instants", each at the 50% reference level, and "The pulse center instant is the average of two instants used to calculate the pulse duration". The run can pass through 0.
+- Where the low point is. The low area is the run of positions next to the narrowest one whose width is at or below the level halfway between the high level and the narrowest width, and the low point is its centre. The run can pass through 0.
+- Where that rule comes from (checked again on 29 Nov, after Stuart asked where the halfway level of phase 6 came from). No lock source gives a level: Blaze asks for "the center of the gate" (p. 28) and reads it from the graph. The rule is the centre of the full width at half maximum, a method from two other fields of measurement, so it is an analog and not a lock source:
+  - Pulses over time. IEEE 181: a pulse's duration is "The difference between the first and second transition occurrence instants", each at the 50% reference level, and "The pulse center instant is the average of two instants used to calculate the pulse duration".
+  - Peaks in a spectrum. Tosi 2017, section 3.1.2: a threshold is set below the maximum, and the peak "is estimated as the center of the inner bandwidth"; "The value X is often set to 3 dB", half the maximum, and "in this case the X-BW coincides with the evaluation of the center of the FWHM".
+  - Measured against other methods. Tosi 2012 simulated a noisy peak and asked what signal-to-noise ratio each method needs for an error under 10 pm in 96% of trials (section IV.B): taking the highest point, "the minimum required SNR is 34.2 dB in the best case"; the middle of the half-maximum width "lays on a floor (19.4 dB – 24.4 dB)" for weak to medium gratings (κL 0.4 to 3); the centroid is better than the middle of the width only for the strongest gratings (κL above 9); and correlation with a reference shape of the peak is "by far the most efficient technique, since it requires the lowest SNR".
+- What does not fit, and what it leaves open:
+  - Both peak studies sample the peak densely (a 1 pm grid). A Mapping has one or two positions in a gate and a Narrowing about five on the model, so the centre comes in steps of half a position: 1.25 numbers in a Mapping and 0.5 in a Narrowing. Neither study varies the sampling step.
+  - An asymmetric peak shifts the middle of the width: "the estimated wavelength is the center of the X-dB bandwidth and may differ from the Bragg wavelength" (Tosi 2017). A gate whose two edges differ would shift the gate number the same way.
+  - The method that did best, correlation with a reference shape, needs the shape of a gate on this lock, which only a first Mapping and Narrowing of a known combination can give. On-target check 9 records those widths; with them the two methods can be compared on this lock.
+  - The half level itself is those fields' convention. Nothing here derives it for a lock.
 - What the rule does not catch (my arithmetic, for widths that scatter as a normal distribution): a score above 3.5 comes by chance at 1 position in about 4,300, so about 1 Mapping in 110 with no gate shows a low point. The Narrowing then has to show it again (about 1 in 400 by chance), and phase 6 tests it once more.
 
 ### 5. Narrowing
@@ -435,12 +478,12 @@ Whichever you choose, the zone shrinks to the learned stop after the first openi
 These were decided on 28 Nov and are not reopened here ([short back-off review](https://claude.ai/artifact/A9twsrgBMPyrWmCYFax1xD)).
 
 - False-contact checks as run settings: confirmation travel 0.5°, line check (RMS no more than 2.0 × noise), slope check (0.91 to 1.11 × the earlier slope), each with its own rejection reason. **Written**: "False contact points" above.
-- Defer, a run setting, off by default: a failed reading is skipped and redone at the end of the phase; the robot holds after 3 in a row or a failed redo. The contact region reading always holds at once.
+- Defer, a run setting, off by default: a failed reading is skipped and redone at the end of the phase; the robot holds after 3 in a row or a failed redo. The contact region reading always holds at once. **Written**: "Defer" above.
 - Short back-off, a run setting, default 5°, with the long approach kept for test T3. **Written**: "Short back-off" above.
 
 ## What a checkpoint must hold
 
-The Run storage package saves and restores one fixed-size block that this package defines. It holds: phase, position index and wheel under test; the contact region; the wheel count and whether it was measured; each found number with its wheel; the 40 Mapping widths with their high level and scatter, the low point, the 11 Narrowing widths, the Narrowing's narrowest width, the two test numbers and the test widths of the gate being identified; the deferred positions; the learned opening stop position. With the widths saved, a resume goes on from the next position and does not read the phase again from its first. About 545 bytes for any dial. The run's list of trial combinations goes in the block too, because the checkpoint's settings slots hold one value per named setting and the list is not one (agreed with the Run storage thread, 28 Nov): 16 × 4 numbers, 16 lengths and a count, about 273 bytes. Together about 818 bytes by this count. The Run storage thread counts about 1,040 bytes for the same list with every width saved, and raised the block to 1,536 bytes for it (PR #89; `kProcedureBlockMax`, `checkpoint.h`).
+The Run storage package saves and restores one fixed-size block that this package defines. It holds: phase, position index and wheel under test; the contact region; the wheel count and whether it was measured; each found number with its wheel; the 40 Mapping widths with their high level and scatter, the low point, the 11 Narrowing widths, the Narrowing's narrowest width, the two test numbers and the test widths of the gate being identified; the deferred positions (one bit for each position of the phase, whether the phase is reading them again, and the count of positions that failed in a row: 10 bytes); the learned opening stop position. With the widths saved, a resume goes on from the next position and does not read the phase again from its first. About 545 bytes for any dial. The run's list of trial combinations goes in the block too, because the checkpoint's settings slots hold one value per named setting and the list is not one (agreed with the Run storage thread, 28 Nov): 16 × 4 numbers, 16 lengths and a count, about 273 bytes. Together about 818 bytes by this count. The Run storage thread counts about 1,040 bytes for the same list with every width saved, and raised the block to 1,536 bytes for it (PR #89; `kProcedureBlockMax`, `checkpoint.h`).
 
 ## On-target checks
 
@@ -458,10 +501,19 @@ None of these can be done before a board and a lock exist.
 10. Short back-off on the vault: the left and the right contact point of every Mapping position, to see how much either one moves from one position to the next. The locating reading allows 1 number plus its lead. Also the first degree of each repeat's free-running line after the reversal zone: level, or still settling.
 11. False-contact checks on the vault: the `fit` lines of every reading of a Mapping. The line-check values, the slope-check values and the spread of the rising slope from position to position give the cutoffs their first real data. With the combination known, each rejected reading is looked at: real contact or not. Also the highest torque of each reading, against the torque limit.
 12. Wheel identification on the vault with its combination known: the width of each test, how far the owner's test is above the halfway level and the others below it, and whether the wheel found is the wheel that carries the number.
+13. Defer on the vault: a Mapping and a Narrowing with `rd_defer` 1. How many positions were deferred, whether they came singly or in a row, and whether each one was read on its second try. This checks the reasoning Defer rests on, that a rejected fit is more often a one-off than a lasting fault (same document, "Physics and data").
 
 ## Pull requests
 
-One step each: the four moves (merged, PR #62); phases 1 and 8 (merged, PR #74); phase 3 (merged, PR #87); phases 4 and 5 (merged, PR #90); the wheel count named on Unhold (merged, PR #92); the decided items, one step each: the short back-off (merged, PR #94), the false-contact checks with the fit details (merged, PR #99), Defer; phases 6 and 7 (merged, PR #101, from a thread of its own); the Final-turn stop rule (this step, from the same thread).
+One step each: the four moves (merged, PR #62); phases 1 and 8 (merged, PR #74); phase 3 (merged, PR #87); phases 4 and 5 (merged, PR #90); the wheel count named on Unhold (merged, PR #92); the decided items, one step each: the short back-off (merged, PR #94), the false-contact checks with the fit details (merged, PR #99), Defer (merged, PR #109); phases 6 and 7 (merged, PR #101, from a thread of its own); the Final-turn stop rule (this step, from the same thread).
+
+What Defer changed outside the package's own files (the same PR takes the reversal zone of the short back-off from the state machine, asked for by the firmware thread: `DialUnits::reversalMdeg`, and `Machine::reversalMdeg` is its override):
+
+- `settings.h` and `.cpp`: the run setting `rd_defer`.
+- `protocol.h` and `.cpp`: `Reporter::deferred`, `redo` and `redone`, the three new events.
+- `machine.h`: `reversalMdeg()` moves beside `mdegToMnum()` as an override.
+- `../firmware-architecture.md`, "Conditions the procedure handles": the row for a rejected reading.
+- `firmware/README.md`, "Host protocol", and `firmware/protocol/protocol.schema.json`.
 
 What the Final-turn stop rule changed outside the package's own files: `protocol.h` and `.cpp`, the `trial` event's `peak_unm` (`Reporter::trial`); `firmware/protocol/protocol.schema.json` and the `trial` row of `firmware/README.md`, "Host protocol".
 

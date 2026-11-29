@@ -44,6 +44,12 @@ def test_deferred_positions_leave_the_list_when_read_again():
     r._handle({"t": "evt", "code": "redo", "s": 3, "ph": 4, "n": 2})
     r._handle({"t": "evt", "code": "redone", "s": 4, "ph": 4, "pos": 17.5, "ok": True, "n": 1})
     assert [e["pos"] for e in r.deferred_now] == [20.0]
+    # redone ok false holds; Unhold reads it again, and its position line clears it
+    r._handle({"t": "evt", "code": "redone", "s": 5, "ph": 4, "pos": 20.0, "ok": False, "n": 1})
+    assert [e["pos"] for e in r.deferred_now] == [20.0]
+    r._handle({"t": "evt", "code": "position", "s": 6, "ph": 4, "pos": 20.0, "n": [0, 0, 0], "left": 5.5,
+               "right": 12.5})
+    assert r.deferred_now == []
 
 
 def test_the_contact_graph_follows_the_wheel_now_searched():

@@ -226,7 +226,6 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   };
   bool startAllowed(StartRefusal& r) const;
   int32_t stepSign() const;
-  int32_t reversalMdeg() const;
   int32_t angleLatencyUs() const;
   bool speedsAllowed(StartRefusal& r) const;
   uint32_t maxSpeedMHz() const;
@@ -272,6 +271,7 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   int32_t mnumToMdeg(int64_t mnum) const;
   int32_t deltaToNumber(int32_t toMnum, int32_t dir, int32_t turns) const;
   int32_t mdegToMnum(int32_t mdeg) const override;
+  int32_t reversalMdeg() const override;
   // TorqueLevels, for the procedure's Final turn (procedure.h).
   int32_t torqueLimitCounts() const override;
   uint32_t feedMHz(int32_t mnps) const;
