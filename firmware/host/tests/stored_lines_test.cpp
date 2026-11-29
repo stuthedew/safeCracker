@@ -70,9 +70,12 @@ TEST(StoredLines, TheBootRecordIsTheFirstLineAfterEveryStart) {
   EXPECT_EQ(doc["log"], "ram");
   EXPECT_EQ(doc["unsaved"], 0);
   EXPECT_EQ(lines[0].source, safecracker::kLineSent);
-  // Then run storage as this start found it, and the first state.
-  EXPECT_TRUE(has(lines[1].text, "\"code\":\"storage\""));
-  EXPECT_TRUE(has(lines[2].text, "\"code\":\"state\""));
+  // Then what the ring's opening found, run storage as this start found
+  // it, and the first state.
+  ASSERT_GE(lines.size(), 4u);
+  EXPECT_TRUE(has(lines[1].text, "\"code\":\"ring\""));
+  EXPECT_TRUE(has(lines[2].text, "\"code\":\"storage\""));
+  EXPECT_TRUE(has(lines[3].text, "\"code\":\"state\""));
   EXPECT_EQ(r.m().bootCount(), 1u);
 
   int32_t kept = 0;
@@ -90,6 +93,41 @@ TEST(StoredLines, TheBootRecordIsTheFirstLineAfterEveryStart) {
   EXPECT_EQ(doc["n"], 42);
   EXPECT_EQ(doc["reset"], "panic");
   EXPECT_EQ(doc["at"], "machine.cpp:123");
+}
+
+// The line after the boot record says what the ring's opening found
+// (docs/firmware/sample-log.md, "Initialization").
+TEST(StoredLines, TheRingLineSaysWhatTheOpeningFound) {
+  Rig a;
+  a.toIdle();
+  std::vector<Stored> lines = storedLines(a.w());
+  ASSERT_GE(lines.size(), 2u);
+  JsonDocument doc;
+  ASSERT_EQ(deserializeJson(doc, lines[1].text), DeserializationError::Ok);
+  EXPECT_EQ(doc["code"], "ring");
+  EXPECT_EQ(doc["log"], "ram");
+  EXPECT_EQ(doc["slots"], a.w().log.capacity());
+  // A blank store: the ring was formatted and holds nothing.
+  EXPECT_TRUE(doc["formatted"].as<bool>());
+  EXPECT_EQ(doc["records"], 0);
+  EXPECT_FALSE(doc["torn"].as<bool>());
+  EXPECT_FALSE(doc["mark_ahead"].as<bool>());
+  EXPECT_EQ(doc["cleared"], 0);
+  const size_t before = lines.size();
+
+  // The same ring after a restart that kept it (FRAM): not formatted, and
+  // the lines of the first start are still in it.
+  Rig b(a, true);
+  b.m().begin(safecracker::ResetReason::PowerOn);
+  lines = storedLines(b.w());
+  ASSERT_GE(lines.size(), before + 2);
+  EXPECT_TRUE(has(lines[before].text, "\"code\":\"boot\""));
+  ASSERT_EQ(deserializeJson(doc, lines[before + 1].text),
+            DeserializationError::Ok);
+  EXPECT_EQ(doc["code"], "ring");
+  EXPECT_FALSE(doc["formatted"].as<bool>());
+  EXPECT_FALSE(doc["mark_lost"].as<bool>());
+  EXPECT_GT(doc["records"].as<uint32_t>(), 0u);
 }
 
 TEST(StoredLines, ACountThatCannotBeReadStartsAgainAtOne) {

@@ -523,6 +523,12 @@ Status SampleRing::readRecords(uint32_t first, Record* out, size_t max,
 // ---- start-up recovery -----------------------------------------------------
 
 Status SampleRing::open(RecoveryReport& report) {
+  const Status st = recover(report);
+  opened_ = report;
+  return st;
+}
+
+Status SampleRing::recover(RecoveryReport& report) {
   open_ = false;
   report = RecoveryReport{};
   head_.store(1);

@@ -39,6 +39,7 @@
         { "$ref": "#/$defs/evt_restart_needed" },
         { "$ref": "#/$defs/evt_storage" },
         { "$ref": "#/$defs/evt_boot" },
+        { "$ref": "#/$defs/evt_ring" },
         { "$ref": "#/$defs/evt_run" },
         { "$ref": "#/$defs/evt_runs" },
         { "$ref": "#/$defs/evt_run_file" },
@@ -694,6 +695,25 @@
         "unsaved": { "$ref": "#/$defs/uint32" }
       },
       "required": ["t", "code", "s", "n", "reset", "fw", "log", "unsaved"],
+      "additionalProperties": false
+    },
+    "evt_ring": {
+      "description": "What the robot found when it opened its sample ring at this start-up. It is the line after boot in the robot's own log and, like boot, is sent once. log: the sample ring in use. slots: the ring's size, in slots (a sample takes one slot, a line 1 to 12). records: the slots the ring held after the opening, oldest to newest. formatted: the ring had no valid layout and was emptied (a ring in RAM at every start; a new or blank FRAM chip). mark_lost: neither copy of the mark that says how far the ring is saved was valid, so every record held counts as unsaved. torn: an incomplete record at the newest end was cleared (power failed during a write). mark_ahead: the saved mark named records that are not there; the record numbers go on above the mark. cleared: the slots cleared with the torn record",
+      "type": "object",
+      "properties": {
+        "t": { "const": "evt" },
+        "code": { "const": "ring" },
+        "s": { "$ref": "#/$defs/seq" },
+        "log": { "type": "string", "minLength": 1 },
+        "slots": { "$ref": "#/$defs/uint32" },
+        "records": { "$ref": "#/$defs/uint32" },
+        "formatted": { "type": "boolean" },
+        "mark_lost": { "type": "boolean" },
+        "torn": { "type": "boolean" },
+        "mark_ahead": { "type": "boolean" },
+        "cleared": { "$ref": "#/$defs/uint32" }
+      },
+      "required": ["t", "code", "s", "log", "slots", "records", "formatted", "mark_lost", "torn", "mark_ahead", "cleared"],
       "additionalProperties": false
     },
     "evt_run": {

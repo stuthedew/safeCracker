@@ -272,6 +272,10 @@ class Reporter {
   void boot(uint32_t seq, uint32_t count, const char* reset,
             const char* assertPlace, const char* fw, const char* logName,
             uint32_t unsaved);
+  // The line after `boot`: what the sample ring's opening at this start-up
+  // found (RecoveryReport), with the ring's size in slots.
+  void ring(uint32_t seq, const char* logName, uint32_t slots,
+            const RecoveryReport& found);
   // One run file in flash, in the answer to `runs`.
   // A run's file was made in Starting (`ok`), or could not be (`why`).
   // `deleted`: copied runs deleted to make room. `ms`: how long it took.

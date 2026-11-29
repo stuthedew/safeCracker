@@ -64,20 +64,6 @@ constexpr uint32_t kMaxLineSlots = 12;  // 14 + 11 x 23 >= 256
 // The ring needs room for the longest line at least twice over.
 constexpr uint32_t kMinSlots = 2 * kMaxLineSlots;
 
-// What open() found and did. Every flag is information for the boot record;
-// none of them stops the ring from working.
-struct RecoveryReport {
-  bool formatted;         // no valid layout header: the ring was emptied
-  bool otherLayout;       // a valid header of another version or size:
-                          // open() refused and left the store as it was
-  bool markLost;          // neither copy of the saved mark was valid
-  bool tornRecord;        // an incomplete record at the head was cleared
-  bool markAhead;         // the mark named records that are not there
-  uint32_t clearedSlots;  // slots cleared after the newest complete record
-  uint32_t records;       // slots held, oldest to newest
-  uint32_t unsaved;       // slots not yet saved
-};
-
 class SampleRing : public SampleLog {
  public:
   // `writeLock` guards append() and appendLine(), which the Load cell task
@@ -95,6 +81,7 @@ class SampleRing : public SampleLog {
   // valid header of another format version or geometry. Its records may be
   // unsaved, so the ring is not wiped; erase() does that on request.
   Status open(RecoveryReport& report);
+  RecoveryReport recovery() const override { return opened_; }
   // Empties the store and writes this version's layout. Call open() after.
   Status erase();
   bool isOpen() const { return open_; }
@@ -163,6 +150,8 @@ class SampleRing : public SampleLog {
   uint32_t walkOldest(uint32_t end) const;
   void findNewestSample(uint32_t end);
   Status finishOpen(uint32_t end, RecoveryReport& report);
+  Status recover(RecoveryReport& report);
+  RecoveryReport opened_{};  // what the last open() found
 
   bool sampleFrom(uint32_t from, uint32_t to, Sample& out, uint32_t& at) const;
   bool findSample(uint32_t seq, Sample& out, uint32_t& at) const;

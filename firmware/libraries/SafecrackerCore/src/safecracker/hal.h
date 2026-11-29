@@ -276,10 +276,27 @@ struct Record {
 //
 // Tasks: append() and appendLine() may be called from two tasks. The calls
 // that read records and move the saved mark belong to one task.
+// What the sample ring found and did when it was opened at start-up. Every
+// flag is information for the stored event `ring`; none of them stops the
+// ring from working.
+struct RecoveryReport {
+  bool formatted;         // no valid layout header: the ring was emptied
+  bool otherLayout;       // a valid header of another version or size:
+                          // open() refused and left the store as it was
+  bool markLost;          // neither copy of the saved mark was valid
+  bool tornRecord;        // an incomplete record at the head was cleared
+  bool markAhead;         // the mark named records that are not there
+  uint32_t clearedSlots;  // slots cleared after the newest complete record
+  uint32_t records;       // slots held, oldest to newest
+  uint32_t unsaved;       // slots not yet saved
+};
+
 class SampleLog {
  public:
   virtual ~SampleLog() = default;
   virtual const char* name() const = 0;
+  // What the ring's opening at this start-up found.
+  virtual RecoveryReport recovery() const = 0;
   virtual bool survivesPowerLoss() const = 0;
   virtual uint32_t capacity() const = 0;
   // Slots not yet saved to flash.
