@@ -318,7 +318,7 @@ The robot now keeps what it was told and what it did in the sample ring, in orde
 
 ### Saving a run as built (29 Nov)
 
-Every Start now makes a run file in the robot's flash, and the robot saves the sample ring to it at each save point. Resume after a power cut and the laptop's copy commands are not built yet. None of this has run on a board.
+Every Start now makes a run file in the robot's flash, and the robot saves the sample ring to it at each save point. Resume is in Resume as built; the laptop's copy commands are not built yet. None of this has run on a board.
 
 | Detail | Choice | Source |
 | --- | --- | --- |
@@ -337,6 +337,27 @@ Every Start now makes a run file in the robot's flash, and the robot saves the s
 | Storing while Held | The robot goes on sampling in Held, and the 75% rule goes on saving: about 0.7 MB an hour (calculated: 80 samples a second at 2.4 bytes) | Run storage note, "about 11.5 kB of samples a position (4,800 samples" |
 | Until the copy commands exist | Nothing marks a run as copied, so the robot has no run it may delete. Once flash is full, Start is refused with `flash_full` until `storage_format` has run or `run_store` is 0. At 2.0 MB a run the 9.8 MB partition holds about four | Full flash in the run storage note: Stuart, 28 Nov, "Delete copied runs"; "The robot deletes only runs the laptop has copied, oldest first" |
 | Fixed memory | The step adds 6,576 bytes: 228,469 of 270,080 bytes (85%) | Build output of `firmware/tools/build.sh`, 29 Nov; the limit is in Storage task as built |
+
+### Resume as built (29 Nov)
+
+A run that was stopped, met a fault or lost power can now go on from its last save, or be ended. The laptop's copy commands are not built yet. None of this has run on a board.
+
+A run in Production mode stays "in progress" in the checkpoint until it completes, End run ends it, or a new run starts. Stopped then offers Resume and End run, as the Commands table says.
+
+| Detail | Choice | Source |
+| --- | --- | --- |
+| Resume is a command of its own | `run_resume`, accepted in Stopped in Production mode. The robot issues Reset and then Start itself and runs the resume checks between them | Commands: "Resume, after a stop or a fault: Reset, then Start". Marlin: "Connect a host and send M1000 to resume or M1000 C to cancel" ([Power-Loss Recovery](https://marlinfw.org/docs/features/power_loss_recovery.html)). RepRapFirmware: "M916: Resume print after power failure" ([Duet G-code reference](https://docs.duet3d.com/User_manual/Reference/Gcodes)) |
+| End run | The host's `reset` in Production mode. The ring's records go into the run's file, the checkpoint says the run has ended, and the robot goes to Idle. In Manual mode Reset leaves the run in progress | Commands: "End run: Reset" in Stopped or Complete, "Resetting, then Idle" |
+| Power-on with a run in progress | The robot stays in Stopped and issues no Reset. It first saves what the ring still held into the run's file (event `save`) | Initial state: "Stopped, with Resume and End run offered". SQLite recovers its log the same way: "If the last connection to a database crashed, then the first new connection to open the database will start a recovery process" ([SQLite, write-ahead logging](https://www.sqlite.org/wal.html)) |
+| The checks | In Resetting, after the self-test: the 11 checks of the run storage note, as one job of the Storage task. The first one that fails is named in the event `run_resume`, and PackML's Stop takes the robot back to Stopped with the run still in progress | [Run storage note](https://github.com/stuthedew/safeCracker/blob/main/docs/firmware/run-storage.md), "Resume". Checkpoints and resume: "Before it resumes, the firmware repeats the self-test and compares the dial angle with the checkpoint" |
+| What goes back | The run settings and the procedure, as the checkpoint holds them. The run goes on with the first position or trial combination that was not finished, from its first move, into the same file | Checkpoints and resume: "a run resumes at the first unfinished position" |
+| The dial position | Set since this start-up (a Stop with no power cut, or Set zero again): that position is used. Otherwise the checkpoint's position is used, and the resume is refused with `dial_moved` when the angle sensor's reading differs from the one at the last save by more than `resume_tol_mdeg` | Stuart, 28 Nov: "Set zero, then resume". The AS5600 "measures the absolute angle of a diametric magnetized on-axis magnet" ([datasheet](https://look.ams-osram.com/m/7059eac7531a86fd/original/AS5600-DS000365.pdf)); "An absolute encoder maintains position information when power is removed from the encoder" ([Wikipedia, Rotary encoder](https://en.wikipedia.org/wiki/Rotary_encoder)) |
+| Open question on that row | Asked on 29 Nov, not answered yet: should a resume use the angle sensor's reading to correct the dial position by the measured move, in place of the refusal? The code keeps the refusal until Stuart answers | This thread, 29 Nov |
+| Angle from the step count | With `angle_src` 1 the angle starts at 0 at every start-up, so there is nothing to compare. `run_resume` is refused with `dial_position_not_set` until the dial position is set | Dial angle from the step count |
+| Setting the dial position before a resume | A Manual session: mode change, Reset, Start, jog, Set zero, Stop, mode change back. It leaves the run in progress and makes no run file of its own | RepRapFirmware asks for the same before M916: "You should put commands in this file to home the printer as best as you can without disturbing the print on the bed" (Duet G-code reference, M916) |
+| Automatic resume | The run setting `auto_resume`, read from the checkpoint. At 1 the robot resumes by itself after a power-on or a software restart, never after a watchdog reset, a panic or a brownout | Initial state: "the one case where motion starts without a command (F10)". Marlin asks first: "At the next power-up it finds that file and asks whether you want to resume" (Power-Loss Recovery) |
+| A sample ring in RAM | The ring is empty after a power cut. It now gets a new id at each start-up, so its records are never taken for ones the file holds. The records after the last save are lost and `run_resume` reports `gap` true. Before this fix a blank ring had the same id every time, and a resumed run on a robot without the FRAM chip would have dropped records | Found by the test `RunResume.ARingLostInThePowerCutLeavesAGapAndTheRunGoesOn` |
+| Fixed memory | The step adds 344 bytes: 228,813 of 270,080 bytes (85%) | Build output of `firmware/tools/build.sh`, 29 Nov; the limit is in Storage task as built |
 
 ### Reading the load cell amplifier
 
@@ -404,7 +425,7 @@ Klipper's load cell code has the first and third kinds: it warns when a tare is 
 
 - Window: the 80 samples of the 1 s tare, with the driver enabled, so the noise includes the driver's. One second is 60 cycles of 60 Hz mains, a whole number of cycles as in Klipper's tare ("Collect 4 x 60hz power cycles of data to average across power noise", [load\_cell\_probe.py](https://github.com/Klipper3d/klipper/blob/master/klippy/extras/load_cell_probe.py)).
 - Figure: the RMS of the samples about a fitted straight line, so slow creep does not count as noise.
-- Limit: 0.11 mN·m RMS, the noise per sample that the reading calculation assumes (What ends a reading). It is the robot setting `lc_noise_lim`, default 110 µN·m, replaced by the measured noise once phase 1 bench data exist. The name has no unit at its end, as `lc_tare_tol` has none, because a key name has at most 15 characters (Settings storage).
+- Limit: 0.11 mN·m RMS, the noise per sample that the reading calculation assumes (What ends a reading). It is the robot setting `lc_noise_lim`, default 110 µN·m, replaced by the measured noise once phase 1 bench data exist. That figure will need a margin: with the limit equal to the true noise, the rule below refuses about 1.5% of Starts (chi-squared with 78 degrees of freedom above 80 × 1.16²; my arithmetic, found on the simulator on 29 Nov). The size of the margin is an open choice. The name has no unit at its end, as `lc_tare_tol` has none, because a key name has at most 15 characters (Settings storage).
 - Decision rule: guarded rejection. A noise figure from n samples has a relative standard uncertainty of about 1/√(2(n − 1)) (GUM 4.3.2, [JCGM 100:2008](https://www.bipm.org/documents/20126/2071204/JCGM_100_2008_E.pdf)), 8% for 80 samples. Starting refuses only when the figure exceeds the limit by twice that, 1.16 times the limit. JCGM 106 describes the rule: "Such a guarded rejection decision rule is often employed when one wants clear evidence that a limit has been exceeded prior to taking a negative action" ([JCGM 106:2012](https://www.bipm.org/documents/20126/2071204/JCGM_106_2012_E.pdf), 8.3.3), with the guard band "w = U = 2u" as its common choice (8.3.2.3). Its real-world cost: a run can start with noise up to 16% over the limit. The readings' own shape checks still apply to each reading.
 - Fault: `lc_noise`. An `lc_noise` event carries the figure and the limit at every Start, whether the check passes or not, so the host has both beside the fault. Coded on 28 Nov and tested on the laptop.
 
@@ -598,15 +619,15 @@ The first version of this document put jog and Set zero in Idle, which left Idle
 | Jog, Set zero | None. They are the activity of Execute in Manual mode | Execute, Manual mode | The move runs. The hold-to-run timeout and the host heartbeat timeout apply |
 | None. The dashboard sends it around the dial position step | Mode change | Stopped | The unit mode changes |
 | Clear fault | Clear | Aborted | Clearing, then Stopped |
-| Resume, after a stop or a fault | Reset, then Start | Stopped | Resetting, then the run continues from its checkpoint |
-| End run | Reset | Stopped, Complete | Resetting, then Idle |
+| Resume, after a stop or a fault | Reset, then Start | Stopped | Resetting, then the run continues from its checkpoint. The dashboard sends one command, `run_resume`, and the robot issues both (Resume as built) |
+| End run | Reset | Stopped, Complete. In Production mode it ends a run in progress (Resume as built) | Resetting, then Idle |
 
 The firmware issues two commands by itself:
 
 - Abort, on any fault. "The Hold and Stop commands are issued by the operator, while the Abort command is given by the code" (Beckhoff).
 - Hold, when a condition inside the robot needs a pause, such as a save to flash that failed (the FRAM log reaching 75% full was the example here until 29 Nov; that save is now taken without a hold, see Saving a run as built). "The decision to hold may be made automatically by the unit/machine itself or by an operator" (6.3.8). It issues Unhold by itself when the condition clears. The state line of Holding and Held carries the cause as `why`: `command` for the host's hold command, `reading_rejected` for the robot's own hold after a rejected reading (added 28 Nov), `flash_full` and `save_failed` for a save that failed (added 29 Nov). PackML keeps the same fact as the stop reason, "the first event captured during an abort, held, suspended or stop event" ([OPC 30050, 6.3.4](https://reference.opcfoundation.org/specs/OPC-30050/6.3.4)). RepRapFirmware, a motion controller that reports to a host as the robot does, sends its host the cause of each pause: `user`, `gcode`, `filamentChange`, `trigger`, `heaterFault`, `filamentError`, `stall`, `lowVoltage`, `driverError` ([PrintPausedReason.h](https://github.com/Duet3D/RepRapFirmware/blob/3.6-dev/src/Platform/PrintPausedReason.h)). Grbl reports only how far a hold has got, `Hold:0` and `Hold:1`, and gives a cause only for its safety door ([Grbl interface](https://github.com/gnea/grbl/blob/master/doc/markdown/interface.md)). An abort already has its fault record, and only the host stops the robot, so those two states need no cause.
 
-Reset also runs by itself once at power-up, so the robot goes from Stopped through Resetting to Idle without a command (U1).
+Reset also runs by itself once at power-up, so the robot goes from Stopped through Resetting to Idle without a command (U1). With a run in progress it does not: the robot waits in Stopped (Initial state).
 
 A command sent in a state that does not accept it is refused with a reason in the `ack` message. The standard and the analogs agree on this. PackML's own command methods return `Bad_InvalidState`, "The operation cannot be completed because the Object is closed, uninitialized or in some other invalid state" ([OPC 30050, 6.7](https://reference.opcfoundation.org/specs/OPC-30050/6.7), for example Start in Table 43). Grbl's error 8 is "Grbl '$' command cannot be used unless Grbl is IDLE" ([Grbl interface](https://github.com/gnea/grbl/blob/master/doc/markdown/interface.md)). LinuxCNC answers "can't do that (%s) in auto mode with the interpreter idle" ([emctaskmain.cc](https://github.com/LinuxCNC/linuxcnc/blob/master/src/emc/task/emctaskmain.cc)).
 
@@ -738,7 +759,7 @@ At 2 mN·m the result is 1.9 times inside the pass mark, the rise is 18 times th
 
 - The firmware saves a checkpoint after each position, while the motor is stopped: finished positions, settings, dial position offset and the sequence number of the last saved sample ([dashboard document](https://claude.ai/artifact/VrA8VVpLCVSadChkMRLEP4)).
 - "Each reading is independent" (Blaze, quoted in the design document), so a run resumes at the first unfinished position (D8 in the dashboard document).
-- Before it resumes, the firmware repeats the self-test and compares the dial angle with the checkpoint (U16).
+- Before it resumes, the firmware repeats the self-test and compares the dial angle with the checkpoint (U16). As built: Resume as built.
 
 ### Conditions the procedure handles
 

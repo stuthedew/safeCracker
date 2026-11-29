@@ -358,7 +358,14 @@ class SimLog : private SimLogStore, public safecracker::SampleRing {
  public:
   SimLog(uint8_t* buffer, uint32_t size, safecracker::Lockable& writeLock)
       : SimLogStore(buffer, size),
-        safecracker::SampleRing(memory_, writeLock, "ram", false) {}
+        safecracker::SampleRing(memory_, writeLock, "ram", false, newId) {}
+  // A blank ring gets an id that no ring before it had, as the robot's
+  // gets one from the chip's random number generator (target_fram.h). A
+  // count keeps the simulator's runs repeatable.
+  static uint32_t newId() {
+    static uint32_t next = 0x51D00000;
+    return ++next;
+  }
   safecracker::Status append(const safecracker::Sample& sample) override {
     return fail ? safecracker::Status::IoError
                 : safecracker::SampleRing::append(sample);
@@ -502,8 +509,14 @@ class ByteCapture : public safecracker::ByteSink {
 // simulated clock. step() advances 1 ms.
 class World {
  public:
+  // `before`: this world is the same robot after a restart. Flash, the
+  // stored settings, the dial and the lock are as `before` left them, and
+  // the clock starts again at 0. With `ringKept` the sample ring is as it
+  // was too, as FRAM keeps it through a power cut; without it the ring is
+  // blank, as a ring in PSRAM is after one.
   explicit World(const LockParams& p = LockParams(),
-                 safecracker::HostLink* link = nullptr)
+                 safecracker::HostLink* link = nullptr,
+                 const World* before = nullptr, bool ringKept = true)
       : lock(p),
         rng_(p.seed),
         log(logBuf_, sizeof(logBuf_), logLock),
@@ -516,11 +529,21 @@ class World {
                 kStepsPerRev, "sim", true, safecracker::kMotor17Hs19OnTmc2209,
                 safecracker::tmc2209::maxRunCurrentMa(kDriverSenseMilliohm)}) {
     (void)links.add(link != nullptr ? *link : capture);
+    if (before != nullptr) {
+      store.values = before->store.values;
+      fs.files = before->fs.files;
+      angle.dialDeg = before->angle.dialDeg;
+      dialOffsetDeg = before->angle.dialDeg;  // the step count starts at 0
+      if (ringKept) {
+        memcpy(logBuf_, before->logBuf_, sizeof(logBuf_));
+      }
+    }
     safecracker::RecoveryReport report{};
     (void)log.open(report);  // a blank store: the ring is formatted
     storage.attach(runStore, checkpoints);
     storage.setFileSystemState(safecracker::FileSystemState::Ready);
     if (p.wheelPack) wheelPack.emplace(*p.wheelPack);
+    if (before != nullptr && before->wheelPack) wheelPack = before->wheelPack;
   }
 
   // Torque the lock puts on the dial at `deg` while it turns in `dir`.

@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -26,6 +27,12 @@ struct ParsedRun {
   bool formatSeen = false;
   std::string info;
   std::map<uint32_t, Want> records;
+  // Record numbers seen under the ring id of the chunk being read. A ring
+  // that was formatted numbers its records from 1 again under a new id, so
+  // a number counts as stored twice only within one ring id.
+  std::set<uint32_t> inRing;
+  uint32_t ringId = 0;
+  int rings = 0;  // ring ids the file's record chunks carry, one after another
   int dupes = 0;
   int gaps = 0;
   int badChunks = 0;
@@ -55,7 +62,7 @@ inline void parseRecords(const uint8_t* p, size_t len, ParsedRun& out) {
       w.text.assign(reinterpret_cast<const char*>(p + at + 17), n);
       at += 17 + n;
     }
-    if (out.records.count(number)) ++out.dupes;
+    if (!out.inRing.insert(number).second) ++out.dupes;
     out.records[number] = w;
   }
 }
@@ -73,6 +80,12 @@ inline ParsedRun parseRun(const std::vector<uint8_t>& f) {
       break;
     }
     const uint8_t* payload = c + 24;
+    if ((c[4] == 3 || c[4] == 5) &&
+        (out.rings == 0 || le32(c + 8) != out.ringId)) {
+      out.ringId = le32(c + 8);
+      ++out.rings;
+      out.inRing.clear();
+    }
     switch (c[4]) {
       case 1:
         out.formatSeen = true;
@@ -99,7 +112,7 @@ inline ParsedRun parseRun(const std::vector<uint8_t>& f) {
         ++out.sampleChunks;
         for (size_t i = 0; i < count; ++i) {
           const uint32_t number = first + static_cast<uint32_t>(i);
-          if (out.records.count(number)) ++out.dupes;
+          if (!out.inRing.insert(number).second) ++out.dupes;
           out.records[number] = Want{true, block[i].seq, ""};
           out.samples[number] = block[i];
         }

@@ -236,6 +236,7 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   void cmdRestart(const Message& m);
   void cmdRuns(const Message& m);
   void cmdStorageFormat(const Message& m);
+  void cmdRunResume(const Message& m);
   bool storageAtRest() const;
   void reportStorage();
   void storageService();
@@ -245,6 +246,24 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   enum class SaveKind : uint8_t { Progress, Last, End };
   enum class SaveStep : uint8_t { None, Wanted, Asked };
   bool storesRuns() const;
+  bool storesThisStart() const;
+  // Resume and End run (design, "Resume as built").
+  enum class ResumeStep : uint8_t {
+    None,
+    Reset,  // Resetting runs its self-test
+    Plan,   // the Storage task runs the resume checks
+    Start,  // Idle: Start follows on the next pass
+  };
+  const char* resumeRefusal() const;
+  void startResume();
+  void resumeService();
+  void resetStorage(int64_t now);
+  void resumePlanned();
+  ResumeWhy restoreRun(const Checkpoint& cp);
+  void resumeRefused(const char* why);
+  void runEnded(Status status);
+  void tailSaved(Status status);
+  void startFile();
   const char* storageRefusal() const;
   const char* settingRefusal(bool robot) const;
   void startEnable();
@@ -270,6 +289,9 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
     Key key = Key::Count;
   };
   bool startAllowed(StartRefusal& r) const;
+  static constexpr size_t kStartRefusalMax = 40;
+  static const char* startRefusalText(const StartRefusal& r, char* text,
+                                      size_t size);
   int32_t stepSign() const;
   int32_t angleLatencyUs() const;
   bool speedsAllowed(StartRefusal& r) const;
@@ -443,6 +465,16 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   uint32_t savedCrc_ = 0;     // check value of the procedure block in flash
   uint32_t draftCrc_ = 0;     // and of the one being saved
   int64_t saveT0_ = 0;        // when the job in course was asked for
+
+  // Resume and End run.
+  ResumeStep resume_ = ResumeStep::None;
+  bool resumedStart_ = false;   // this Start goes on with the stored run
+  bool endRunWanted_ = false;   // this Reset is End run
+  bool resetAsked_ = false;     // Resetting waits for its storage job
+  bool tailDue_ = false;        // the ring's records of before this start
+                                // go into the run's file
+  bool tailAsked_ = false;      // that job is with the Storage task
+  bool autoResumeDue_ = false;  // the run's auto_resume was 1 at power-up
   char hostTime_[kHostTimeMax + 1] = {};  // the host's clock at Start
 };
 

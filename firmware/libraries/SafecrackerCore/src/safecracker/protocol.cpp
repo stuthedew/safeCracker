@@ -153,6 +153,10 @@ bool parseOtherCmd(const char* op, JsonObjectConst o, Message& m) {
     m.op = Op::StorageFormat;
     return true;
   }
+  if (strcmp(op, "run_resume") == 0) {
+    m.op = Op::RunResume;
+    return true;
+  }
   return parseDriverRegCmd(op, o, m) || parseTrialCmd(op, o, m);
 }
 
@@ -531,6 +535,26 @@ void Reporter::save(uint32_t seq, uint32_t runId, bool ok, const char* why,
   }
   doc["end"] = end;
   doc["ms"] = ms;
+  ReporterAccess::send(*this, doc);
+}
+
+void Reporter::runResume(uint32_t seq, bool ok, const char* why, uint32_t runId,
+                         bool zeroSet, int32_t movedMdeg, bool gap) {
+  SAFECRACKER_ASSERT(ok == (why == nullptr));
+  SAFECRACKER_DOC("evt");
+  doc["code"] = "run_resume";
+  doc["s"] = seq;
+  doc["ok"] = ok;
+  doc["run"] = runId;
+  if (ok) {
+    doc["zero_set"] = zeroSet;
+    if (!zeroSet) {
+      doc["moved_mdeg"] = movedMdeg;
+    }
+    doc["gap"] = gap;
+  } else {
+    doc["why"] = why;
+  }
   ReporterAccess::send(*this, doc);
 }
 

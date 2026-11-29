@@ -30,6 +30,7 @@
 #include "safecracker/checkpoint.h"
 #include "safecracker/hal.h"
 #include "safecracker/run_store.h"
+#include "safecracker/settings.h"
 
 namespace safecracker {
 
@@ -77,6 +78,11 @@ class Storage {
     Save,      // the ring's unsaved records and the checkpoint, to flash
     Stage,     // while the motor turns: the ring's unsaved records into the
                // stage buffer, for a move that lasts longer than the ring
+    Tail,      // after a restart with a run in progress: what the ring
+               // still held goes into the run's file, which stays open
+    Resume,    // the resume checks, which open the run's file again
+    EndRun,    // the run in progress is ended: the ring's records go into
+               // its file, the checkpoint says "ended", the file is finished
   };
 
   struct Deps {
@@ -163,6 +169,25 @@ class Storage {
     saveAtRest_ = atRest;
   }
 
+  // Job::Resume. The asking task fills the robot's present values while
+  // busy() is false, then asks; the job runs planResume() (run_store.h) on
+  // the newest checkpoint and resumePlan() holds the answer. The job checks
+  // the stored run settings on a copy of its own and changes none: the
+  // asking task puts them back itself once the plan says Ok. `check` is
+  // called from the Storage task, so it must not read anything that the
+  // asking task changes meanwhile (Procedure::accepts reads only the block).
+  void setResume(const ResumeNow& now, const ProcedureCheck& check) {
+    resumeNow_ = now;
+    resumeCheck_ = &check;
+  }
+  const ResumePlan& resumePlan() const { return resumePlan_; }
+  // A run is in progress in the newest checkpoint: Resume and End run are
+  // offered (design, "Initial state"). Read only while busy() is false.
+  bool runPending() const {
+    return ready() && report_.found == CheckpointFound::Valid &&
+           checkpoint_.status == RunStatus::InProgress;
+  }
+
   // The number of the run whose file is open; 0 when none is. Read only
   // while busy() is false.
   uint32_t openRunId() const { return openRunId_; }
@@ -189,6 +214,9 @@ class Storage {
   Status openRun();
   Status save();
   Status saveDraft();
+  Status saveTail();
+  Status resume();
+  Status endRun();
   void survey();
 
   Deps d_;
@@ -215,6 +243,13 @@ class Storage {
   Checkpoint draft_{};
   bool saveCloses_ = false;
   bool saveAtRest_ = false;
+  ResumeNow resumeNow_{};
+  const ProcedureCheck* resumeCheck_ = nullptr;
+  ResumePlan resumePlan_{};
+  // Job::Tail found another ring than the checkpoint names: the ring was
+  // formatted since the run's last save (a ring in RAM after a power cut).
+  bool ringLost_ = false;
+  Settings resumeSettings_;  // the stored run settings are checked on these
   uint32_t openRunId_ = 0;
   uint32_t deletedRuns_ = 0;
   // From survey(): the free room, and the bytes of the copied runs that

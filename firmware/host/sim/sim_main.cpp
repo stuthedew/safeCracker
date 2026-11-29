@@ -10,7 +10,7 @@
 //
 //   safecracker_simulator [--port N] [--seed N] [--preset] [--speed N]
 //                [--left DEG] [--right DEG] [--hard-stop DEG] [--wheel-pack]
-//                [--angle-src N]
+//                [--angle-src N] [--noise MNM]
 //
 // --preset loads the simulator's own settings, so that Start is accepted
 // without sending every robot setting first. --speed N runs the simulated
@@ -28,6 +28,16 @@
 // (docs/firmware-architecture.md, "Dial angle from the step count"). The
 // simulator keeps no settings from one start of the program to the next,
 // so this stands for the setting and the restart that applies it.
+//
+// --noise MNM sets the standard deviation of the load cell noise per sample,
+// in mN.m. Without it the wheel-pack model has 0.11 mN.m, the most the
+// design's reading calculation allows and also the default of the noise
+// limit `lc_noise_lim`. A robot with its noise at the limit fails the Start
+// noise check about once in 66 Starts: the check refuses above 1.16 times
+// the limit, which a noise figure from 80 samples exceeds with probability
+// 0.015 (chi-squared, 78 degrees of freedom; my arithmetic). At 0.09 mN.m
+// that is about 1 in 9 million, and the HX711's own noise is about 0.02 mN.m
+// (docs/breadboard-wiring.md, from its datasheet).
 //
 // The `restart` command starts the firmware again inside the program: the
 // connection is closed, and the settings, the Wi-Fi credentials, the host
@@ -120,6 +130,7 @@ struct Options {
   bool preset = false;
   int angleSrc = 0;
   int speed = 1;
+  double noiseMnm = -1.0;  // --noise; below 0: each lock model's own value
   sim::LockParams params;
 };
 
@@ -143,6 +154,12 @@ bool parseArgs(int argc, char** argv, Options& o) {
       o.params.hardStopDeg = number(argv[++i]);
     } else if (a == "--angle-src" && more) {
       o.angleSrc = static_cast<int>(number(argv[++i]));
+    } else if (a == "--noise" && more) {
+      o.noiseMnm = number(argv[++i]);
+      if (o.noiseMnm < 0.0 || o.noiseMnm > 10.0) {
+        (void)fprintf(stderr, "--noise must be 0 to 10 mN.m\n");
+        return false;
+      }
     } else if (a == "--wheel-pack") {
       o.params.wheelPack = sim::LockModelParams();
     } else {
@@ -153,6 +170,11 @@ bool parseArgs(int argc, char** argv, Options& o) {
   if (o.speed < 1 || o.speed > 100) {
     (void)fprintf(stderr, "--speed must be 1 to 100\n");
     return false;
+  }
+  // After the loop, so that --noise counts wherever it stands.
+  if (o.noiseMnm >= 0.0) {
+    o.params.noiseMnm = o.noiseMnm;
+    if (o.params.wheelPack) o.params.wheelPack->noiseMnm = o.noiseMnm;
   }
   return true;
 }

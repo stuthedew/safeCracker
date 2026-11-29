@@ -1286,10 +1286,9 @@ ResumeWhy fromReopen(Status s) {
 
 }  // namespace
 
-namespace {
-
 // The checks of the record itself.
-ResumeWhy checkRecord(const Checkpoint& cp, const CheckpointReport& report) {
+ResumeWhy checkResumeRecord(const Checkpoint& cp,
+                            const CheckpointReport& report) {
   const ResumeWhy why = fromFound(report.found);
   if (why != ResumeWhy::Ok) {
     return why;
@@ -1302,6 +1301,8 @@ ResumeWhy checkRecord(const Checkpoint& cp, const CheckpointReport& report) {
   }
   return ResumeWhy::Ok;
 }
+
+namespace {
 
 // The checkpoint's dial position holds only if the dial stood still while
 // the robot was off. Fills plan.movedMdeg.
@@ -1338,7 +1339,7 @@ ResumePlan planResume(const Checkpoint& cp, const CheckpointReport& report,
                       RunStore& store, Settings& settings) {
   ResumePlan plan;
   plan.rezeroed = now.zeroSet;
-  plan.why = checkRecord(cp, report);
+  plan.why = checkResumeRecord(cp, report);
   if (plan.why == ResumeWhy::Ok && !now.selfTestOk) {
     plan.why = ResumeWhy::SelfTest;
   }
