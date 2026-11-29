@@ -111,6 +111,13 @@ bool Storage::work() {
     case Job::EndRun:
       status_ = endRun();
       break;
+    case Job::ReadRun:
+      SAFECRACKER_ASSERT(runs_ != nullptr);  // request() checked ready()
+      status_ = runs_->readRun(readRun_, readAt_, readGot_, readFileBytes_);
+      break;
+    case Job::MarkCopied:
+      status_ = markCopied();
+      break;
     case Job::None:
       SAFECRACKER_ASSERT(false);  // request() takes no such job
       status_ = Status::Invalid;
@@ -136,6 +143,17 @@ void Storage::survey() {
   d_.flashMutex.unlock();
   surveySpare_ = spare;
   surveyed_ = s == Status::Ok || s == Status::Full;
+}
+
+// The laptop has copied a run. Once the file carries its copied name, the
+// room it takes counts as room a new run may have (survey).
+Status Storage::markCopied() {
+  SAFECRACKER_ASSERT(runs_ != nullptr);  // request() checked ready()
+  const Status s = runs_->markCopied(readRun_, copiedBytes_, copiedCrc_);
+  if (s == Status::Ok && copiedAtRest_) {
+    survey();
+  }
+  return s;
 }
 
 Status Storage::listRuns() {
@@ -307,6 +325,11 @@ Status Storage::resume() {
                            *runs_, resumeSettings_);
   resumePlan_.ringChanged = resumePlan_.ringChanged || ringLost_;
   const bool ok = resumePlan_.why == ResumeWhy::Ok;
+  // The loss is reported by the resume that goes on from it, once. A later
+  // resume of the same run answers for the saves since then.
+  if (ok) {
+    ringLost_ = false;
+  }
   // A refusal after the file was opened leaves it open, as a Stop does.
   openRunId_ = runs_->isOpen() ? checkpoint_.runId : 0;
   return ok ? Status::Ok : Status::Refused;

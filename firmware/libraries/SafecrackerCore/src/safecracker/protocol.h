@@ -45,6 +45,8 @@ enum class Op : uint8_t {
   Runs,           // list the run files in flash
   StorageFormat,  // format the flash file system: every run is lost
   RunResume,      // go on with the run in progress from its checkpoint
+  RunRead,        // send a part of a run's file
+  RunCopied,      // the laptop has the whole run, with this size and CRC
 };
 
 // One parsed line from the host. Numbers arrive as JSON numbers in the units
@@ -72,6 +74,10 @@ struct Message {
   int32_t numberCount;               // trial
   int32_t reg;                       // driver_reg: register address, 0 to 127
   char hostTime[kHostTimeMax + 1];   // start: the host's clock; "": not given
+  uint32_t run;                      // run_read, run_copied: the run's number
+  uint32_t at;                       // run_read: the first byte wanted
+  uint32_t len;  // run_read: how many bytes; run_copied: the copy's size
+  uint32_t crc;  // run_copied: the CRC-32 of the copy
 };
 
 enum class ParseResult : uint8_t {
@@ -103,6 +109,11 @@ struct HelloInfo {
   const char* logName;
   bool logSurvivesPowerLoss;
   const char* resetReason;
+  // How many times the robot has started, as the boot record has it. A
+  // host tells a restart from a reconnect by it: the sample numbers of a
+  // ring in RAM start again at 0, and a count that went up says so even
+  // when the numbers have already passed the old ones.
+  uint32_t bootCount;
 };
 
 // The largest ratio a `fit` line reports, in 0.001: with it the longest line
@@ -279,6 +290,19 @@ class Reporter {
   void save(uint32_t seq, uint32_t runId, bool ok, const char* why, bool end,
             uint32_t ms);
   void run(uint32_t seq, uint32_t runId, uint32_t bytes, bool copied);
+  // A part of a run's file, in answer to `run_read`: `n` bytes, at most
+  // kRunDataBytes (run_store.h), that stand at byte `at` of the file, as
+  // base 64 (base64.h). The line has no sample number: it reports nothing
+  // that happened on the robot.
+  void runData(uint32_t runId, uint32_t at, const uint8_t* data, size_t n);
+  // The end of that answer: `n` bytes were sent from byte `at` on, and the
+  // file has `bytes`. `ok` false: `why` says what stopped the read, and the
+  // bytes sent before it are good.
+  void runRead(uint32_t seq, uint32_t runId, bool ok, const char* why,
+               uint32_t at, uint32_t n, uint32_t bytes);
+  // The answer to `run_copied`: the run is marked as copied (`ok`), or
+  // `why` it is not.
+  void runCopied(uint32_t seq, uint32_t runId, bool ok, const char* why);
   // The end of that answer: how many `run` lines came before it, whether
   // flash holds more runs than the list can, and the free room in flash.
   // `ok` false: the file system could not be read, and no `run` line came.

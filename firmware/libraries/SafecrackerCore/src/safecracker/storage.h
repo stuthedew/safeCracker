@@ -71,18 +71,21 @@ class Storage {
  public:
   enum class Job : uint8_t {
     None,
-    ListRuns,  // the run files in flash and the free room
-    Format,    // a new, empty file system: every run and checkpoint is lost
-    OpenRun,   // a new run: room, the next run number, the file with its
-               // header, and the first save
-    Save,      // the ring's unsaved records and the checkpoint, to flash
-    Stage,     // while the motor turns: the ring's unsaved records into the
-               // stage buffer, for a move that lasts longer than the ring
-    Tail,      // after a restart with a run in progress: what the ring
-               // still held goes into the run's file, which stays open
-    Resume,    // the resume checks, which open the run's file again
-    EndRun,    // the run in progress is ended: the ring's records go into
-               // its file, the checkpoint says "ended", the file is finished
+    ListRuns,    // the run files in flash and the free room
+    Format,      // a new, empty file system: every run and checkpoint is lost
+    OpenRun,     // a new run: room, the next run number, the file with its
+                 // header, and the first save
+    Save,        // the ring's unsaved records and the checkpoint, to flash
+    Stage,       // while the motor turns: the ring's unsaved records into the
+                 // stage buffer, for a move that lasts longer than the ring
+    Tail,        // after a restart with a run in progress: what the ring
+                 // still held goes into the run's file, which stays open
+    Resume,      // the resume checks, which open the run's file again
+    EndRun,      // the run in progress is ended: the ring's records go into
+                 // its file, the checkpoint says "ended", the file is finished
+    ReadRun,     // a part of a run's file, for the laptop's copy
+    MarkCopied,  // the laptop has the whole run: its file may be deleted
+                 // when room is needed
   };
 
   struct Deps {
@@ -188,6 +191,27 @@ class Storage {
            checkpoint_.status == RunStatus::InProgress;
   }
 
+  // Job::ReadRun. Up to kRunReadBytes of the file of `runId` from byte
+  // `at`; readData() then holds readGot() bytes, and readFileBytes() is the
+  // file's size. Status::Refused: the run is open (the robot still writes
+  // it) or the motor turns; Status::NotReady: no such run.
+  void setRead(uint32_t runId, uint32_t at) {
+    readRun_ = runId;
+    readAt_ = at;
+  }
+  const uint8_t* readData() const { return runs_->readData(); }
+  size_t readGot() const { return readGot_; }
+  uint32_t readFileBytes() const { return readFileBytes_; }
+  // Job::MarkCopied. The laptop's size and CRC-32 of its copy of `runId`
+  // (RunStore::markCopied). `atRest`: the driver is disabled, so the job
+  // may also read the directory again for roomForRun().
+  void setCopied(uint32_t runId, uint32_t bytes, uint32_t crc, bool atRest) {
+    readRun_ = runId;
+    copiedBytes_ = bytes;
+    copiedCrc_ = crc;
+    copiedAtRest_ = atRest;
+  }
+
   // The number of the run whose file is open; 0 when none is. Read only
   // while busy() is false.
   uint32_t openRunId() const { return openRunId_; }
@@ -217,6 +241,7 @@ class Storage {
   Status saveTail();
   Status resume();
   Status endRun();
+  Status markCopied();
   void survey();
 
   Deps d_;
@@ -250,6 +275,13 @@ class Storage {
   // formatted since the run's last save (a ring in RAM after a power cut).
   bool ringLost_ = false;
   Settings resumeSettings_;  // the stored run settings are checked on these
+  uint32_t readRun_ = 0;     // Job::ReadRun and Job::MarkCopied
+  uint32_t readAt_ = 0;
+  size_t readGot_ = 0;
+  uint32_t readFileBytes_ = 0;
+  uint32_t copiedBytes_ = 0;
+  uint32_t copiedCrc_ = 0;
+  bool copiedAtRest_ = false;
   uint32_t openRunId_ = 0;
   uint32_t deletedRuns_ = 0;
   // From survey(): the free room, and the bytes of the copied runs that

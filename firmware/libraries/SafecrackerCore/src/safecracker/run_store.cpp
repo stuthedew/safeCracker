@@ -1099,6 +1099,31 @@ Status RunStore::copiedBytes(uint32_t keepRunId, uint64_t& bytes) {
   return s;
 }
 
+Status RunStore::readRun(uint32_t runId, uint32_t at, size_t& got,
+                         uint32_t& fileBytes) {
+  got = 0;
+  fileBytes = 0;
+  if (d_.stepper.isRunning() || (open_ && runId == runId_)) {
+    return Status::Refused;
+  }
+  char path[kRunPathBytes];
+  runPath(runId, path, sizeof path);
+  d_.flashMutex.lock();
+  Status s = d_.fs.size(path, fileBytes);
+  if (s == Status::NotReady) {
+    copiedRunPath(runId, path, sizeof path);
+    s = d_.fs.size(path, fileBytes);
+  }
+  if (s == Status::Ok && at < fileBytes) {
+    s = d_.fs.read(path, at, readBuf_, sizeof readBuf_, got);
+    if (s == Status::Ok && got == 0) {
+      s = Status::IoError;  // the size said there was more
+    }
+  }
+  d_.flashMutex.unlock();
+  return s;
+}
+
 Status RunStore::fileCrc(uint32_t runId, uint32_t& bytes, uint32_t& crc) {
   if (d_.stepper.isRunning()) {
     return Status::Refused;

@@ -87,6 +87,37 @@ TEST(Parser, UnholdCanNameTheWheelCountToGoOnWith) {
   }
 }
 
+TEST(Parser, TheRunCopyCommandsTakeWholeNumbersUpTo32Bits) {
+  safecracker::Message m{};
+  ASSERT_EQ(parse(R"({"t":"cmd","id":1,"op":"run_read","run":4294967295,)"
+                  R"("at":4294967295,"len":4294967295})",
+                  m),
+            safecracker::ParseResult::Ok);
+  EXPECT_EQ(m.op, safecracker::Op::RunRead);
+  EXPECT_EQ(m.run, 4294967295u);
+  EXPECT_EQ(m.at, 4294967295u);
+  EXPECT_EQ(m.len, 4294967295u);
+  ASSERT_EQ(parse(R"({"t":"cmd","id":1,"op":"run_copied","run":7,)"
+                  R"("bytes":1600000,"crc":3421780262})",
+                  m),
+            safecracker::ParseResult::Ok);
+  EXPECT_EQ(m.op, safecracker::Op::RunCopied);
+  EXPECT_EQ(m.run, 7u);
+  EXPECT_EQ(m.len, 1600000u);
+  EXPECT_EQ(m.crc, 3421780262u);
+  for (
+      const char* bad : {
+          R"({"t":"cmd","id":1,"op":"run_read","run":1,"at":0})",
+          R"({"t":"cmd","id":1,"op":"run_read","run":1,"at":-1,"len":4})",
+          R"({"t":"cmd","id":1,"op":"run_read","run":1,"at":0.5,"len":4})",
+          R"({"t":"cmd","id":1,"op":"run_read","run":1,"at":0,"len":4294967296})",
+          R"({"t":"cmd","id":1,"op":"run_copied","run":1,"bytes":4})",
+          R"({"t":"cmd","id":1,"op":"run_copied","run":"1","bytes":4,"crc":1})",
+      }) {
+    EXPECT_EQ(parse(bad, m), safecracker::ParseResult::BadField) << bad;
+  }
+}
+
 TEST(Parser, RefusesBadLines) {
   safecracker::Message m{};
   EXPECT_EQ(parse("", m), safecracker::ParseResult::BadJson);
@@ -115,6 +146,32 @@ TEST(Parser, RefusesBadLines) {
   EXPECT_EQ(parse(longLine, m), safecracker::ParseResult::TooLong);
 }
 
+// The hello line always goes out. Its count of starts is the one part left
+// out where the line would not fit (RFC 2181, section 9, does the same with
+// extra records in a DNS reply).
+TEST(Reporter, HelloLeavesTheStartCountOutWhereItWouldNotFit) {
+  sim::CaptureLink link;
+  safecracker::Reporter r(link);
+  // The longest hello of a robot built from this repository: the version
+  // text of an uncommitted build, both sensor latencies just under 1 s, and the
+  // largest count the settings store holds.
+  safecracker::HelloInfo h{"abcdef1-dirty", false, "AS5600",   4096,
+                           999999,          false, "HX711",    999999,
+                           "fram",          false, "power_on", 2147483647u};
+  r.hello(h);
+  ASSERT_EQ(link.lines.size(), 1u);
+  EXPECT_LE(link.lines[0].size(), safecracker::kMaxLine);
+  EXPECT_NE(link.lines[0].find("\"boot_n\":2147483647}"), std::string::npos);
+  // A version text from a tagged build, in the simulator: too long.
+  h.fw = "v0.1.0-123-gabcdef12-dirty";
+  h.simulated = true;
+  r.hello(h);
+  ASSERT_EQ(link.lines.size(), 2u);
+  EXPECT_LE(link.lines[1].size(), safecracker::kMaxLine);
+  EXPECT_EQ(link.lines[1].find("boot_n"), std::string::npos);
+  EXPECT_EQ(r.dropped(), 0u);
+}
+
 // Every message the firmware writes is one JSON object of at most 256 bytes
 // that starts with its type "t".
 TEST(Reporter, EveryMessageIsValidAndFits) {
@@ -130,8 +187,9 @@ TEST(Reporter, EveryMessageIsValidAndFits) {
                            0,
                            "fram",
                            true,
-                           "brownout"};
-  r.hello(h);
+                           "brownout",
+                           4294967295u};
+  r.hello(h);  // too long with the count, so it goes out without it
   r.ack(4294967295u, false, "not_set:lc_cnt_per_mnm");
   r.done(17, "torque_stop", 1200, 1980);
   r.doneReading(4294967295u, "torque_stop", 4294967295u, 4294967295u,
@@ -206,12 +264,22 @@ TEST(Reporter, EveryMessageIsValidAndFits) {
   r.runResume(4294967295u, true, nullptr, 4294967295u, true, 0, false);
   r.runResume(4294967295u, false, "not_set:resume_tol_mdeg", 4294967295u, false,
               0, false);
+  uint8_t part[safecracker::kRunDataBytes];
+  memset(part, 0xFF, sizeof part);
+  r.runData(4294967295u, 4294967295u, part, sizeof part);  // the longest line
+  r.runData(1, 0, part, 1);
+  r.runRead(4294967295u, 4294967295u, true, nullptr, 4294967295u, 4294967295u,
+            4294967295u);
+  r.runRead(4294967295u, 4294967295u, false, "wrong_state", 4294967295u,
+            4294967295u, 4294967295u);
+  r.runCopied(4294967295u, 4294967295u, true, nullptr);
+  r.runCopied(4294967295u, 4294967295u, false, "copy_mismatch");
   for (size_t i = 0; i < safecracker::kKeyCount; ++i) {
     r.setting(safecracker::Settings::def(static_cast<safecracker::Key>(i)),
               i % 2 == 0, -2147483647);
   }
   EXPECT_EQ(r.dropped(), 0u);
-  ASSERT_EQ(link.lines.size(), 38u + safecracker::kKeyCount);
+  ASSERT_EQ(link.lines.size(), 44u + safecracker::kKeyCount);
   for (const std::string& line : link.lines) {
     EXPECT_LE(line.size(), safecracker::kMaxLine) << line;
     EXPECT_EQ(line.rfind("{\"t\":\"", 0), 0u) << line;
