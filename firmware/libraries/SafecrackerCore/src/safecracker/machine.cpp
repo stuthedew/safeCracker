@@ -283,6 +283,7 @@ int32_t Machine::countsToUnm(int64_t counts) const {
 // -------------------------------------------------------- state machine
 
 void Machine::enter(State s) {
+  healthRunState(s);
   state_ = s;
   step_ = 0;
   stateT0_ = d_.clock.nowUs();
@@ -1261,6 +1262,7 @@ void Machine::tick() {
   storageService();
   resumeService();
   d_.sampler.setStoring(samplesInUse());
+  healthService(now);  // before the save, so that the record is in it
   saveService(now);
   diagService();
   switch (state_) {
@@ -1308,6 +1310,7 @@ void Machine::onSample(const Sample& s) {
     ++recentCount_;
   }
   out_.sample(s);
+  healthSample(s);
   if ((s.flags & kFlagBad) != 0) {
     return;
   }

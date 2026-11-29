@@ -24,6 +24,7 @@
 #include "target_as5600.h"
 #include "target_bringup.h"
 #include "target_fram.h"
+#include "target_health.h"
 #include "target_hx711.h"
 #include "target_net.h"
 #include "target_ota.h"
@@ -115,6 +116,9 @@ target::MachineCalls machineCalls(machine, procedureCalls, outbound);
 safecracker::UpdateGuard updateGuard(espClock, store);
 target::OtaUpdate otaUpdate(machineCalls, updateGuard, flashMutex);
 size_t usbLink = 0;
+// The robot's own measurements for the health record (target_health.h).
+target::HealthMonitor healthMonitor([] { return outbound.dropped(); },
+                                    [] { return tcp.lost(); });
 
 // What the Procedure task tells the Communication task without a call: it
 // has made a full pass, and whether an update may begin now.
@@ -380,6 +384,7 @@ void setup() {
   }
   loadCellPins.begin();
   loadCell.restart();
+  machine.setSystemMonitor(&healthMonitor);
   // In place of the state machine itself, which its constructor put there.
   sampler.setFaultSink(&faultNotifier);
   machine.begin(reason, asserted ? place : nullptr);

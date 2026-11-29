@@ -119,6 +119,17 @@ constexpr size_t kResendSamples = 800;
 // sending blocks of parameters" (GCS_Param.cpp, queued_param_send).
 constexpr int64_t kResendPassUs = 1000;
 
+// Longest time in Execute without a health record. The design asks for one
+// record a position, and a position is 4,800 samples in the run storage
+// note's estimate, 60 s at 80 samples a second. A Manual
+// session and a long position get one at the same rate. No source gives
+// this figure: ArduCopter writes its performance record every 10 s
+// (`update_logging, 0.1` in Copter.cpp), Klipper its statistics every
+// second, Memfault's default heartbeat is an hour. It must stay under 71
+// minutes, where the 32-bit microsecond counter behind the processor load
+// wraps.
+constexpr int64_t kHealthPeriodUs = 60000000;
+
 class Machine : public FaultSink, private DialUnits, private TorqueLevels {
  public:
   struct Deps {
@@ -174,6 +185,10 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   // the firmware was built without a key, and the Target layer then offers
   // no update over Wi-Fi. Call it before onUpdateResult().
   void setUpdateKey(const char* keyId) { updateKeyId_ = keyId; }
+
+  // What measures the robot's own running for the health record. Without
+  // one the record leaves those items out. Call it before begin().
+  void setSystemMonitor(SystemMonitor* monitor) { monitor_ = monitor; }
 
   // Every sample the Sampler finishes, in order.
   void onSample(const Sample& s);
@@ -237,6 +252,15 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   void cmdDiagTest(const Message& m);
   void cmdDiag(const Message& m);
   void diagService();
+
+  // Health record (machine_health.cpp). One record at the end of each
+  // position or trial combination, one a minute in Execute when none came,
+  // and one where the run stops, completes or faults.
+  void healthSample(const Sample& s);
+  void healthService(int64_t now);
+  void healthRunState(State s);
+  void healthRecord(int64_t now);
+  void healthRestart(int64_t now);
   void cmdRestart(const Message& m);
   void cmdRuns(const Message& m);
   void cmdStorageFormat(const Message& m);
@@ -416,6 +440,17 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   uint32_t ignoredLines_ = 0;
   uint32_t linesNotStored_ = 0;
   uint32_t bootCount_ = 0;
+
+  // Health record
+  SystemMonitor* monitor_ = nullptr;
+  bool healthRunning_ = false;     // a run is in course: records are written
+  HealthRecord health_{};          // counted since the last record
+  int64_t healthT0_ = 0;           // when the counting began
+  int64_t healthSampleUs_ = -1;    // time of the sample before, -1 for none
+  uint32_t healthSeq_ = 0;         // its number
+  uint32_t healthBad0_ = 0;        // badLines_ when the counting began
+  uint32_t healthNotStored0_ = 0;  // linesNotStored_ likewise
+  SystemHealth healthSys0_{};      // the monitor's counts likewise
   NetworkInfo net_{false, "", "", 0};
   char netHost_[kHostNameMax + 1] = {};  // the name net_.host points to
 
