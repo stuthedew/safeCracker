@@ -52,71 +52,63 @@ FAULT_STATES = {"Aborting", "Aborted", "Clearing"}
 # Fault codes (faults.cpp) and what each means, from firmware/README.md
 # ("Robot to host", fault row) where it says, else from the code's name.
 # What each fault means to the person at the robot: a plain title, what
-# happened and its likely causes, and what to do. Alarm rationalization
-# (ISA-18.2) records each alarm's cause, consequence and corrective action
-# so the message can tell the operator how to respond; Siemens iX asks for
-# alarm text that says exactly what happened; NN/g asks for plain words and
-# constructive advice. The codes stay in the details for a search or a report.
+# happened and its likely causes, and one short action. The banner shows the
+# title and the action and keeps the rest behind Details: an alarm needs a
+# defined operator response (ISA-18.2 rationalization; EEMUA 191), each
+# sentence carries one idea (Google Technical Writing One; PlainLanguage.gov),
+# and secondary information waits one step away (NN/g, progressive disclosure).
 FAULT_HELP = {
     "none": ("Stopped by the dashboard's Abort",
-             "No fault was found.",
-             "Press Clear fault, then Reset."),
+            "No fault was found.",
+            "Press Clear fault, then Reset."),
     "torque_limit": ("Dial torque over the limit",
-                     "The load cell measured more torque than the torque limit, so the motor stopped. Usually the "
-                     "dial reached a hard stop or something jammed.",
-                     "Free the dial and check the coupling, then press Clear fault."),
+                    "The load cell measured more torque than the torque limit, so the motor stopped. Usually the dial reached a hard stop or something jammed.",
+                    "Free the dial, then press Clear fault."),
     "following_error": ("Dial fell behind the motor",
-                        "The angle sensor saw the dial lag the motor's steps by more than the following-error "
-                        "limit: the motor stalled or the coupling slipped.",
-                        "Check that the dial turns freely and the coupling is tight, then press Clear fault."),
-    "load_cell_data": ("Load cell readings missing or bad",
-                       "The load cell amplifier (HX711) sent bad samples, or none in time.",
-                       "Check the amplifier's wires and power, then press Clear fault."),
-    "encoder": ("Angle sensor not reading",
-                "The dial angle sensor (AS5600) did not answer, or its magnet is missing, too weak or too strong.",
-                "Check the sensor's cable and the magnet over the chip, then press Clear fault."),
-    "driver": ("Motor driver reported a fault",
-               "The motor driver (TMC2209) reported overheating, a short circuit, low supply voltage or its own "
-               "reset.",
-               "Let it cool and check the motor wires, then press Clear fault."),
-    "driver_comm": ("Motor driver not answering",
-                    "The motor driver (TMC2209) does not answer on its serial wire while its supply is on.",
-                    "Check the driver's serial (UART) wire and that the module is seated, then press Clear fault."),
-    "sample_log": ("Sample memory write failed",
-                   "A write to the FRAM sample memory failed its check, so samples may be lost.",
-                   "Check the FRAM chip's wiring, then press Clear fault."),
-    "motion_timeout": ("A move took too long",
-                       "A move ran longer than its expected time plus its margin: the dial may be blocked.",
+                       "The angle sensor saw the dial lag the motor's steps by more than the following-error limit: the motor stalled or the coupling slipped.",
                        "Check that the dial turns freely, then press Clear fault."),
+    "load_cell_data": ("Load cell readings missing or bad",
+                      "The load cell amplifier (HX711) sent bad samples, or none in time.",
+                      "Check the load cell wires, then press Clear fault."),
+    "encoder": ("Angle sensor not reading",
+               "The dial angle sensor (AS5600) did not answer, or its magnet is missing, too weak or too strong.",
+               "Check its cable and magnet, then press Clear fault."),
+    "driver": ("Motor driver reported a fault",
+              "The motor driver (TMC2209) reported overheating, a short circuit, low supply voltage or its own reset.",
+              "Let it cool and check the motor wires, then press Clear fault."),
+    "driver_comm": ("Motor driver not answering",
+                   "The motor driver (TMC2209) does not answer on its serial wire while its supply is on.",
+                   "Check its serial wire, then press Clear fault."),
+    "sample_log": ("Sample memory write failed",
+                  "A write to the FRAM sample memory failed its check, so samples may be lost.",
+                  "Check the FRAM chip's wires, then press Clear fault."),
+    "motion_timeout": ("A move took too long",
+                      "A move ran longer than its expected time plus its margin: the dial may be blocked.",
+                      "Check that the dial turns freely, then press Clear fault."),
     "stop_button": ("Stop button pressed, or 12 V off",
-                    "The motor has no power: the hardware Stop button is pressed, or the 12 V supply is off.",
-                    "Release the Stop button and switch the 12 V supply on, then press Clear fault."),
+                   "The motor has no power: the hardware Stop button is pressed, or the 12 V supply is off.",
+                   "Release Stop and switch on 12 V, then press Clear fault."),
     "reset_reason": ("Robot restarted unexpectedly",
-                     "The robot restarted after a crash, a watchdog timeout or a dip in its supply.",
-                     "Press Clear fault to go on. If it happens again, keep the run folder: it holds the details."),
+                    "The robot restarted after a crash, a watchdog timeout or a dip in its supply.",
+                    "Press Clear fault to go on."),
     "self_test": ("Self-test failed",
-                  "At Reset the robot checks the motor driver, the angle sensor and the load cell, and at least one "
-                  "did not answer.",
-                  "Check that all three are connected and powered, then press Clear fault."),
+                 "At Reset the robot checks the motor driver, the angle sensor and the load cell, and at least one did not answer.",
+                 "Check the motor driver, angle sensor and load cell, then press Clear fault."),
     "tare": ("Load cell zero out of range",
-             "At Start, the load cell's no-load reading was too far from its reference: something touches the dial "
-             "or the load cell, or the reference is out of date.",
-             "Take any load off the dial, then press Clear fault. If it repeats, measure the reference again."),
+            "At Start, the load cell's no-load reading was too far from its reference: something touches the dial or the load cell, or the reference is out of date.",
+            "Take any load off the dial, then press Clear fault."),
     "driver_settings": ("Motor driver refused its settings",
-                        "Two driver settings conflict, so the driver wrote none of them.",
-                        "Change the setting named in Settings, then press Clear fault."),
+                       "Two driver settings conflict, so the driver wrote none of them.",
+                       "Change the setting, then press Clear fault."),
     "step_generator": ("Motor step pulses did not start",
-                       "The firmware could not start the motor's step pulse generator. This is a firmware error, "
-                       "not wiring.",
-                       "Restart the robot. If it happens again, keep the run folder and report it."),
+                      "The firmware could not start the motor's step pulse generator. This is a firmware error, not wiring.",
+                      "Restart the robot."),
     "lc_noise": ("Load cell too noisy",
-                 "At Start, the load cell noise was over its limit: vibration, a loose wire or electrical "
-                 "interference.",
-                 "Keep the rig still and check the load cell wiring, then press Clear fault."),
+                "At Start, the load cell noise was over its limit: vibration, a loose wire or electrical interference.",
+                "Keep the rig still, then press Clear fault."),
     "run_store": ("Run file not made",
-                  "The robot could not make the run's file in its flash, so the run did not start. The motor "
-                  "driver was not enabled.",
-                  "If the flash is full, Format run storage, under Settings, makes room. Then press Clear fault."),
+                 "The robot could not make the run's file in its flash, so the run did not start. The motor driver was not enabled.",
+                 "Make room with Format run storage, then press Clear fault."),
 }
 # The one-line text of a fault, for places with room for one sentence.
 FAULT_TEXT = {code: f"{title}. {what}" for code, (title, what, _) in FAULT_HELP.items()}
