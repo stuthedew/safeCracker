@@ -159,6 +159,7 @@ void Machine::begin(ResetReason reason, const char* assertPlace) {
     // Watchdog reset, panic, brownout or an unexplained restart is a fault.
     fault_ = Fault::ResetReason;
     faultBits_ = faultBit(Fault::ResetReason);
+    faultWhy_ = resetReasonName(reason);
     faultState_ = State::Stopped;
     d_.stepper.faultReaction();
     state_ = State::Aborted;
@@ -319,6 +320,8 @@ void Machine::complete() {
 
 void Machine::abortWith(uint32_t bits) {
   SAFECRACKER_ASSERT(bits != 0);
+  const char* given = nextWhy_;
+  nextWhy_ = nullptr;
   faultBits_ |= bits;
   if (!inCleared(state_)) {
     return;  // already Aborting or Aborted: the first fault stays on record
@@ -333,6 +336,8 @@ void Machine::abortWith(uint32_t bits) {
     }
   }
   faultState_ = state_;
+  // The cause is taken now, while the part's last read still holds it.
+  faultWhy_ = given != nullptr ? given : whyFor(fault_);
   autoReset_ = false;  // after a fault, Reset is the operator's command
   // A resume or an End run in course ends here; the run stays in progress.
   resume_ = ResumeStep::None;
@@ -348,6 +353,60 @@ void Machine::fail(Fault f) {
   d_.stepper.faultReaction();
   abortWith(faultBit(f));
 }
+
+void Machine::fail(Fault f, const char* why) {
+  nextWhy_ = why;
+  fail(f);
+}
+
+// The cause of a fault that came without one: from the task that raised it,
+// or from the part that it names. One cause, so that the host can name it
+// and not a list of possible ones.
+const char* Machine::whyFor(Fault f) const {
+  switch (f) {
+    case Fault::Encoder:
+    case Fault::LoadCellData:
+      return d_.sampler.why(f);
+    case Fault::StopButton:
+      return d_.stepper.stopCause();
+    default:
+      return nullptr;
+  }
+}
+
+// The parts a failed self-test names, as the fault record's `why`: each part
+// that failed, so a robot with three parts missing names all three.
+const char* Machine::selfTestWhy(bool drv, bool enc, bool lc, bool moved) {
+  selfTestWhy_[0] = '\0';
+  const struct {
+    bool failed;
+    const char* name;
+  } parts[] = {{!drv, "driver"},
+               {!enc, "encoder"},
+               {!lc, "load_cell"},
+               {moved, "moved"}};
+  for (const auto& p : parts) {
+    if (p.failed) {
+      const size_t used = strlen(selfTestWhy_);
+      (void)snprintf(selfTestWhy_ + used, sizeof(selfTestWhy_) - used, "%s%s",
+                     used == 0 ? "" : ",", p.name);
+    }
+  }
+  return selfTestWhy_[0] == '\0' ? nullptr : selfTestWhy_;
+}
+
+namespace {
+// The first error flag of the driver's status, as the fault record's `why`.
+const char* driverWhy(const DriverStatus& ds) {
+  if (ds.overtemp) return "overtemp";
+  if (ds.shortToGround) return "short_to_ground";
+  if (ds.lowSideShort) return "low_side_short";
+  if (ds.chargePumpUv) return "charge_pump_undervoltage";
+  if (ds.driverError) return "driver_error";
+  if (ds.reset) return "driver_reset";
+  return nullptr;
+}
+}  // namespace
 
 // A speed of the lock profile above a machine limit refuses Start, as
 // too_fast refuses a manual move (dial speeds document, "Settings").
@@ -495,6 +554,7 @@ void Machine::command(Command c, uint32_t id, bool fromHost) {
   if (c == Command::Abort) {
     d_.stepper.faultReaction();
     fault_ = Fault::None;
+    faultWhy_ = nullptr;
     faultState_ = state_;
   }
   if (c == Command::Stop || c == Command::Abort) {
@@ -620,7 +680,7 @@ bool Machine::moveFinished(int64_t now) {
     move_.slowStart = false;
     const Status s = d_.stepper.setSpeedInMilliHz(move_.speedMHz);
     if (s != Status::Ok && s != Status::Latched) {
-      fail(Fault::StepGenerator);
+      fail(Fault::StepGenerator, "speed_refused");
       return false;
     }
   }
@@ -717,7 +777,11 @@ bool Machine::selfTestNow(bool& drv, bool& enc, bool& lc) {
 // supplied from the motor supply, which the Stop button opens, so a pressed
 // button is named before a communication fault.
 Fault Machine::silentDriverFault() {
-  return d_.stepper.stopButtonPressed() ? Fault::StopButton : Fault::DriverComm;
+  if (d_.stepper.stopButtonPressed()) {
+    return Fault::StopButton;  // whyFor() takes the button's own cause
+  }
+  nextWhy_ = "no_answer";
+  return Fault::DriverComm;
 }
 
 // The fault for a configuration that failed with `s`. Invalid means the
@@ -725,7 +789,14 @@ Fault Machine::silentDriverFault() {
 // pressed button nor a broken wire.
 Fault Machine::configureFault(Status s) {
   SAFECRACKER_ASSERT(s != Status::Ok);
-  return s == Status::Invalid ? Fault::DriverSettings : silentDriverFault();
+  if (s == Status::Invalid) {
+    return Fault::DriverSettings;
+  }
+  const Fault f = silentDriverFault();
+  if (f == Fault::DriverComm) {
+    nextWhy_ = "write_failed";  // a write that IFCNT did not confirm
+  }
+  return f;
 }
 
 bool Machine::checkDriver() {
@@ -735,7 +806,7 @@ bool Machine::checkDriver() {
     return false;
   }
   if (ds.anyError()) {
-    fail(Fault::Driver);
+    fail(Fault::Driver, driverWhy(ds));
     return false;
   }
   if (ds.overtempWarning && !otpwReported_) {
@@ -773,6 +844,7 @@ Fault Machine::enableDriver() {
   dc.hstrt = settings_.get(Key::ScHstrt);
   dc.hend = settings_.get(Key::ScHend);
   if (d_.angle.configure(settings_.get(Key::EncFilter)) != Status::Ok) {
+    nextWhy_ = d_.angle.problem();
     return Fault::Encoder;
   }
   // The registers are written before every enable, as Klipper does
@@ -789,8 +861,11 @@ Fault Machine::enableDriver() {
   // latch means another task raised a fault in between.
   const Status enabled = d_.stepper.enable();
   if (enabled != Status::Ok) {
-    return enabled == Status::Latched ? silentDriverFault()
-                                      : Fault::StepGenerator;
+    if (enabled == Status::Latched) {
+      return silentDriverFault();
+    }
+    nextWhy_ = "not_started";
+    return Fault::StepGenerator;
   }
   d_.sampler.syncFollowing();
   lastDriverPollUs_ = d_.clock.nowUs();
@@ -821,7 +896,7 @@ void Machine::tickResetting(int64_t now) {
     step_ = 2;
     resetStorage(now);
   } else {
-    fail(Fault::SelfTest);
+    fail(Fault::SelfTest, selfTestWhy(drv, enc, lc, false));
   }
 }
 
@@ -1051,7 +1126,7 @@ void Machine::tickProcedure(int64_t now) {
   // The driver check before the move has passed (a failed check has left
   // Execute), so what refused the move is the step pulse generator.
   if (s != Status::Ok && state_ == State::Execute) {
-    fail(Fault::StepGenerator);
+    fail(Fault::StepGenerator, "move_refused");
   }
 }
 
@@ -1060,7 +1135,7 @@ void Machine::tickClearing() {
   // tickSupervision has read the Stop button on this pass: it is released.
   SAFECRACKER_ASSERT(state_ == State::Clearing && !d_.stepper.enabled());
   if (d_.angle.selfTest() != Status::Ok) {
-    fail(Fault::Encoder);
+    fail(Fault::Encoder, d_.angle.problem());
     return;
   }
   d_.stepper.resetLatch();
@@ -1079,11 +1154,12 @@ void Machine::tickClearing() {
   // configuration before it enables the driver.
   ds.reset = false;
   if (ds.anyError()) {
-    fail(Fault::Driver);
+    fail(Fault::Driver, driverWhy(ds));
     return;
   }
   fault_ = Fault::None;
   faultBits_ = 0;
+  faultWhy_ = nullptr;
   complete();
 }
 
@@ -1180,7 +1256,7 @@ void Machine::tickUnholding() {
                           holdMdeg_) > settings_.get(Key::ResumeTolMdeg);
   if (!selfTestNow(drv, enc, lc) || moved) {
     out_.selfTest(drv, enc, lc, 0, lastSeq_);
-    fail(Fault::SelfTest);
+    fail(Fault::SelfTest, selfTestWhy(drv, enc, lc, moved));
   } else {
     proc_.resume();       // the interrupted reading starts again
     saveFailed_ = false;  // Unhold tries a failed save again
@@ -1233,7 +1309,7 @@ void Machine::tickCompleting() {
 void Machine::tickAborting(int64_t now) {
   endMove("fault");
   out_.fault(fault_, faultBits_, faultState_, lastSeq_, now,
-             d_.sampler.angleMdeg(), d_.sampler.lastRaw());
+             d_.sampler.angleMdeg(), d_.sampler.lastRaw(), faultWhy_);
   // The run's records up to the fault, and the fault record itself, go to
   // flash once the motor stands: the ring alone keeps them only until newer
   // samples take their place. Aborted does not wait for it.
@@ -1418,7 +1494,7 @@ void Machine::slowRapidMove() {
   if (!move_.slowStart) {  // still in the reversal zone: applied at its end
     const Status st = d_.stepper.setSpeedInMilliHz(mHz);
     if (st != Status::Ok && st != Status::Latched) {
-      fail(Fault::StepGenerator);
+      fail(Fault::StepGenerator, "speed_refused");
       return;
     }
   }
@@ -1540,7 +1616,7 @@ void Machine::answerHello() {
   out_.dialZero(lastSeq_, zeroSet_, zeroMdeg_);
   if (faultBits_ != 0) {
     out_.fault(fault_, faultBits_, faultState_, lastSeq_, lastHostUs_,
-               d_.sampler.angleMdeg(), d_.sampler.lastRaw());
+               d_.sampler.angleMdeg(), d_.sampler.lastRaw(), faultWhy_);
   }
   reportSettings();
   if (net_.port != 0) {

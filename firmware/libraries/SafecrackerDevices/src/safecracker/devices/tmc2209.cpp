@@ -495,6 +495,8 @@ bool Tmc2209::doStopButtonPressed() {
     supplyLow_ = false;
   }
   const bool enableOpen = enableCommanded_.load() && port_.enableLineHigh();
+  stopCause_.store(supplyLow_ ? "supply_off"
+                              : (enableOpen ? "enable_open" : nullptr));
   return supplyLow_ || enableOpen;
 }
 

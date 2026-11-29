@@ -94,3 +94,28 @@ def test_every_fault_says_what_to_do():
     for code, (title, what, todo) in protocol.FAULT_HELP.items():
         assert title and what and todo, code
         assert not title.endswith("."), code
+
+
+def test_each_cause_the_firmware_gives_has_its_own_text():
+    # Every (fault, why) pair has a title, a text and an action, and each why
+    # word is one the firmware sends (Machine, Sampler and the drivers).
+    import pathlib
+    firmware = pathlib.Path(__file__).resolve().parents[2] / "firmware" / "libraries"
+    sources = "".join(p.read_text() for p in firmware.rglob("*.cpp")) + "".join(
+        p.read_text() for p in firmware.rglob("*.h"))
+    for (code, why), (title, what, todo) in protocol.FAULT_WHY.items():
+        assert code in protocol.FAULT_CODES, code
+        assert title and what and todo, (code, why)
+        if code != "reset_reason":  # those are resetReasonName()'s words
+            assert f'"{why}"' in sources, (code, why)
+
+
+def test_the_cause_replaces_the_general_text():
+    rec = {"fault": "encoder", "bits": 2064, "state": "Clearing", "why": "no_answer"}
+    assert protocol.fault_help(rec)[0] == "Angle sensor not answering"
+    assert protocol.fault_summary(rec) == "Angle sensor not answering (also: Self-test failed)"
+    assert protocol.fault_help({**rec, "why": "a_new_cause"})[0] == "Angle sensor not reading"
+    one = protocol.fault_help({"fault": "self_test", "bits": 2048, "why": "encoder"})
+    assert one[0] == "Self-test: angle sensor not answering"
+    three = protocol.fault_help({"fault": "self_test", "bits": 2048, "why": "driver,encoder,load_cell"})
+    assert three[2] == "Check the motor driver, angle sensor and load cell, then press Clear fault."

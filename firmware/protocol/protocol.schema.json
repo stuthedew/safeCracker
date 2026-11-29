@@ -349,7 +349,9 @@
         "s": { "$ref": "#/$defs/seq" },
         "us": { "$ref": "#/$defs/time_us" },
         "a": { "$ref": "#/$defs/angle_deg" },
-        "raw": { "$ref": "#/$defs/load_counts" }
+        "raw": { "$ref": "#/$defs/load_counts" },
+        "why": { "type": "string", "pattern": "^[a-z_]+(,[a-z_]+)*$", "maxLength": 40,
+                 "description": "The first fault's single cause, when the robot can tell. encoder: no_answer, no_magnet, magnet_weak, magnet_strong or stale. load_cell_data: bad_samples or stale. driver: overtemp, short_to_ground, low_side_short, charge_pump_undervoltage, driver_error or driver_reset. driver_comm: no_answer or write_failed. stop_button: supply_off or enable_open. step_generator: not_started, speed_refused or move_refused. reset_reason: the reset reason. self_test: the parts that failed, comma-separated (driver, encoder, load_cell, moved). Absent otherwise" }
       },
       "required": ["t", "code", "fault", "bits", "state", "s", "us", "a", "raw"],
       "additionalProperties": false

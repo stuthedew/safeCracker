@@ -318,6 +318,9 @@ class SimStepper : public safecracker::StepperDriver {
     return statusResult;
   }
   bool doStopButtonPressed() override { return stopButton_; }
+  const char* doStopCause() const override {
+    return stopButton_ ? "supply_off" : nullptr;
+  }
 
  private:
   enum class Mode : uint8_t { Move, Run, Stop };
@@ -346,7 +349,9 @@ class SimAngle : public safecracker::AngleSensor {
   safecracker::Status selfTest() override {
     return magnetOk ? safecracker::Status::Ok : safecracker::Status::IoError;
   }
+  const char* problem() const override { return problemCode; }
   double dialDeg = 0;
+  const char* problemCode = nullptr;  // what problem() reports
   safecracker::Status readResult = safecracker::Status::Ok;
   bool magnetOk = true;
 };

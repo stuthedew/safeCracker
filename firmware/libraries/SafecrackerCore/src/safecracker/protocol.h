@@ -190,8 +190,9 @@ class Reporter {
   void sample(const Sample& s);
   // `why` is the cause of a hold, sent with Holding and Held, else nullptr.
   void state(State st, UnitMode mode, uint32_t seq, const char* why);
+  // why: the first fault's cause when known (Machine::faultWhy_), or nullptr.
   void fault(Fault f, uint32_t bits, State st, uint32_t seq, int64_t us,
-             int32_t angleMdeg, int32_t raw);
+             int32_t angleMdeg, int32_t raw, const char* why = nullptr);
   void event(const char* code, uint32_t seq);
   void eventValue(const char* code, uint32_t seq, const char* field, int32_t v);
   // Load cell noise in Starting and the limit it is held against.

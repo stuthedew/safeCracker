@@ -49,8 +49,9 @@ void Sampler::setFlashBusy(bool busy) {
 
 // Fault reaction, steps 1 to 4: this task stops the pulses, disables the
 // driver and sets the latch itself, then tells the Procedure task.
-void Sampler::raise(Fault f) {
+void Sampler::raise(Fault f, const char* why) {
   SAFECRACKER_ASSERT(f != Fault::None && f < Fault::Count);
+  why_[static_cast<uint8_t>(f)].store(why);  // before the fault is seen
   stepper_.faultReaction();
   freezeWindow();
   if (sink_ != nullptr) {
@@ -91,7 +92,7 @@ void Sampler::onEncoder(int64_t tUs, Status st, uint16_t counts) {
       stepper_.enabled() && configured_.load() && !flashBusy_.load();
   if (st != Status::Ok) {
     if (active) {
-      raise(Fault::Encoder);
+      raise(Fault::Encoder, angle_.problem());
     }
     return;
   }
@@ -126,7 +127,7 @@ void Sampler::onEncoder(int64_t tUs, Status st, uint16_t counts) {
   if (angle_.fromSteps()) {
     ferrMdeg_.store(0);
     if (haveLc && tUs - lastLcUs > lim_.lcAgeUs) {
-      raise(Fault::LoadCellData);
+      raise(Fault::LoadCellData, "stale");
     }
     return;
   }
@@ -141,7 +142,7 @@ void Sampler::onEncoder(int64_t tUs, Status st, uint16_t counts) {
   }
   // The two sensor tasks check each other's newest sample.
   if (haveLc && tUs - lastLcUs > lim_.lcAgeUs) {
-    raise(Fault::LoadCellData);
+    raise(Fault::LoadCellData, "stale");
   }
 }
 
@@ -154,7 +155,7 @@ void Sampler::onLoadCell(int64_t tUs, Status st, int32_t raw, bool late) {
     flags |= kFlagBad;
     ++badRun_;
     if (active && badRun_ >= lim_.lcBadMax) {
-      raise(Fault::LoadCellData);
+      raise(Fault::LoadCellData, "bad_samples");
     }
   } else {
     badRun_ = 0;
@@ -172,7 +173,7 @@ void Sampler::onLoadCell(int64_t tUs, Status st, int32_t raw, bool late) {
   const int64_t lastEncUs = lastEncUs_;
   lock_.unlock();
   if (active && haveEnc && tUs - lastEncUs > lim_.encAgeUs) {
-    raise(Fault::Encoder);
+    raise(Fault::Encoder, "stale");
   }
   if (gap_.exchange(false)) {
     flags |= kFlagGap;

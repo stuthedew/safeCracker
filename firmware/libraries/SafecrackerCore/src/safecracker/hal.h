@@ -50,6 +50,11 @@ class AngleSensor {
   virtual Status read(uint16_t& counts) = 0;
   // Magnet detected and field strength in range.
   virtual Status selfTest() = 0;
+  // Why the last read or self-test failed, as the short code that the fault
+  // record carries in `why`: "no_answer", "no_magnet", "magnet_weak" or
+  // "magnet_strong". nullptr after one that worked, or for a sensor that
+  // cannot tell.
+  virtual const char* problem() const { return nullptr; }
   // True for a stand-in whose angle is the step count (angle_source.h):
   // the angle then says nothing about a stalled motor.
   virtual bool fromSteps() const { return false; }
@@ -188,6 +193,12 @@ class StepperDriver {
   // behind the button's contact, and while the driver is enabled it also
   // reads the enable line back. A 12 V supply that is off reads as pressed.
   bool stopButtonPressed() { return doStopButtonPressed(); }
+  // Which reading made the last stopButtonPressed() true, as the fault
+  // record's `why`: "supply_off" (no motor supply behind the button, which a
+  // pressed button and a 12 V supply that is off both give) or
+  // "enable_open" (the enable line read back open while driven, which only
+  // the button gives). nullptr when it was false or the driver cannot tell.
+  const char* stopCause() const { return doStopCause(); }
 
   // Fault reaction, steps 1 to 3: stop the pulses, disable the driver, set
   // the latch. Safe to call from any task and more than once.
@@ -214,6 +225,7 @@ class StepperDriver {
   virtual int32_t doPulsePosition() const = 0;
   virtual Status doReadStatus(DriverStatus& out) = 0;
   virtual bool doStopButtonPressed() = 0;
+  virtual const char* doStopCause() const { return nullptr; }
 
  private:
   bool guard() const { return !latch_.load() && enabled_.load(); }

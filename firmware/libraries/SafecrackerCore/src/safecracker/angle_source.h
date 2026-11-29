@@ -56,6 +56,7 @@ class AngleSource : public AngleSensor {
   Status configure(int32_t filter) override { return now().configure(filter); }
   Status read(uint16_t& counts) override { return now().read(counts); }
   Status selfTest() override { return now().selfTest(); }
+  const char* problem() const override { return now().problem(); }
   bool fromSteps() const override { return useSteps_.load(); }
 
  private:

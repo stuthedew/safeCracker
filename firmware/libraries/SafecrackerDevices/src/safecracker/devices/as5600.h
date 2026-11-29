@@ -73,6 +73,9 @@ class As5600 : public AngleSensor {
   Status selfTest() override;
 
   Magnet magnet() const { return magnet_.load(); }
+  // "no_answer" when the chip did not answer the last read or self-test,
+  // else the magnet's state from it; nullptr when it was fine.
+  const char* problem() const override;
   // Automatic gain control value, for setting the magnet's distance: "the
   // gain value should be in the center of its range", 0 to 128 at 3.3 V
   // (p. 20). Not used while the robot runs.
@@ -86,6 +89,7 @@ class As5600 : public AngleSensor {
   As5600Bus& bus_;
   // Written by the Encoder task, read by others.
   std::atomic<Magnet> magnet_{Magnet::Unknown};
+  std::atomic<bool> answered_{true};  // by the last read or self-test
 };
 
 }  // namespace safecracker

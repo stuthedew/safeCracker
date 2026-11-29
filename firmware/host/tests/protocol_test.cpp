@@ -207,7 +207,7 @@ TEST(Reporter, EveryMessageIsValidAndFits) {
           4294967295u, safecracker::kHoldReadingRejected);
   r.fault(safecracker::Fault::FollowingError, 0xFFFFu,
           safecracker::State::Unholding, 4294967295u, 4294967296123LL,
-          -2147483647, -8388608);
+          -2147483647, -8388608, "magnet_strong");
   r.event("reading_rejected", 4294967295u);
   r.eventValue("tare", 4294967295u, "counts", -8388608);
   // The longest place an AssertRecord can give.

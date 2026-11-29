@@ -246,6 +246,8 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   void command(Command c, uint32_t id, bool fromHost);
   void abortWith(uint32_t bits);
   void fail(Fault f);
+  // The same, with the cause the fault record carries in `why`.
+  void fail(Fault f, const char* why);
   void handleCommand(const Message& m);
   bool handleStorageCommand(const Message& m);
   void resendStart(uint32_t from);
@@ -377,6 +379,8 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   Status rewriteDriver();
   Fault silentDriverFault();
   Fault configureFault(Status s);
+  const char* whyFor(Fault f) const;
+  const char* selfTestWhy(bool drv, bool enc, bool lc, bool moved);
   bool checkDriver();
 
   // Moves
@@ -437,6 +441,13 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
 
   std::atomic<uint32_t> pendingFaults_{0};
   uint32_t faultBits_ = 0;
+  // The first fault's cause, when the part that raised it can tell: the
+  // fault record's `why` (AngleSensor::problem). nullptr otherwise.
+  const char* faultWhy_ = nullptr;
+  // A cause chosen with the fault, for the next abortWith().
+  const char* nextWhy_ = nullptr;
+  // The parts a failed self-test names: "driver,encoder,load_cell,moved".
+  char selfTestWhy_[40] = {};
   Fault fault_ = Fault::None;
   State faultState_ = State::Stopped;
 
