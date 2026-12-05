@@ -51,7 +51,7 @@ Run from the repository root.
 | Run every host check | `firmware/tools/check.sh` |
 | Run one group of tests | `firmware/host/build/safecracker_tests --gtest_filter='Faults.*'` |
 | Run the simulator test only | `firmware/tools/check.sh -R sil_protocol` |
-| Build the firmware and install it on the robot | `firmware/tools/update.sh` (over Wi-Fi; `--usb` for the cable and for the first install) |
+| Build the firmware and install it on the robot | `firmware/tools/update.sh` (over Wi-Fi; `--usb` for the cable and for the first install; `--table` once, with the board in download mode, to add the encrypted Wi-Fi partition) |
 | Build the robot firmware only | `firmware/tools/build.sh` |
 | Give the robot its Wi-Fi network over USB | `firmware/tools/wifi_setup.py scan`, then `firmware/tools/wifi_setup.py join <network name>`. It asks for the passphrase |
 | See the key that signs update images | `firmware/tools/update_key.py status`. The first build makes the key |
@@ -336,7 +336,17 @@ Design: "Host communication". The sources of each choice are in the design docum
 
 `tools/wifi_setup.py` sends these commands from a terminal: `info`, `state`, `scan`, `join <network name>`, `network` and `hostname [name]`. It finds the Nano ESP32 on USB by itself, asks for the passphrase without showing it, and never takes it as an argument. `--port socket://127.0.0.1:50505` points it at the simulator. The dashboard will do the same job with a screen.
 
-Wi-Fi settings, scans and a new host name are refused while the motor driver is enabled, because saving a passphrase or a name writes flash ("No flash access while the motor turns"). The passphrase is kept in the robot's non-volatile storage, in plain text as ESPHome keeps it, and never in this repository.
+Wi-Fi settings, scans and a new host name are refused while the motor driver is enabled, because saving a passphrase or a name writes flash ("No flash access while the motor turns"). The passphrase is kept in the robot's non-volatile storage, encrypted, and never in this repository.
+
+**Wi-Fi password storage.** Design: "Wi-Fi password storage as built". The robot keeps the network name and passphrase in an NVS partition of their own, `wifisec`, encrypted with a key the chip derives from a key in one of its eFuses. At its first start with that partition, the robot burns a new random key into a free eFuse key block. That cannot be undone, and the key never leaves the chip. A passphrase that earlier firmware stored unencrypted is moved into the encrypted store at that start, so the robot stays on its network.
+
+The partition is in `safecracker/partitions.csv`, and reaches the board only through an install that writes the partition table. A normal USB install and an update over Wi-Fi write only the firmware. Once per board:
+
+1. Connect a jumper between GND and B1, press the RST button, and remove the jumper. The LED stays purple or yellow: the board is in download mode ([Arduino](https://support.arduino.cc/hc/en-us/articles/9810414060188-Reset-the-Arduino-bootloader-on-the-Nano-ESP32)).
+2. Run `firmware/tools/update.sh --table`. It builds, finds the board in download mode on USB and installs through the Esptool programmer: the bootloader, the partition table, the recovery firmware and the firmware. Robot settings and stored runs are left as they are.
+3. Press RST. The start-up log shows `Wi-Fi password store: new key burned in eFuse block KEYn`, and `the stored network moved to the encrypted store` if a network was stored.
+
+Until then, the robot keeps the passphrase unencrypted as before and logs `no wifisec partition`. The old unencrypted copy is erased after the move, but NVS leaves erased entries in flash until it reuses their page. To remove them too, erase the default NVS partition once, with the board in download mode: `esptool --chip esp32s3 erase-region 0x9000 0x5000` (`pip install esptool`). That also removes every robot setting (load cell calibration, currents, limits, the host name), which then have to be entered again; the passphrase is not affected.
 
 **Firmware update.** Design: "Firmware update" and "How an update is started".
 
@@ -381,6 +391,7 @@ None of the robot's network code has run on a board. On the first Nano ESP32 (no
 8. `wifi_setup.py scan` and `wifi_setup.py join` while the stored network is out of reach. The firmware stops the driver's own connection attempts first, because the driver refuses both while it is connecting.
 9. Host name: `wifi_setup.py hostname vault-robot` prints "Host name: vault-robot (address vault-robot.local)", an `evt` `wifi` line carries the new name, `nc vault-robot.local 50505` connects and `dns-sd -B _safecracker._tcp` lists `vault-robot`. This is the first run of `mdns_hostname_set` on a board. After a power cycle the name is still `vault-robot`. `wifi_setup.py hostname safecracker` sets it back.
 10. Name conflict, with a second board, or with a computer that announces the same name: start both as `safecracker`. Expect the second robot to report `safecracker-2` in a `wifi` event and to keep that name after a power cycle. This is the first run of the component's rename and of its callback (`mdns_register_hostname_changed_callback`).
+11. Encrypted Wi-Fi store, with a network already joined by check 2: follow the three steps under "Wi-Fi password storage". Expect the log lines `new key burned in eFuse block KEYn` and `the stored network moved to the encrypted store`, and the robot back on its network without a new `join`. Restart: neither line comes again and the robot joins. `wifi_setup.py join` with another network then works as in check 2, and after a power cycle the robot joins that one. Last, install over Wi-Fi with `update.sh`: the robot still joins, which shows that an update keeps the partition. This is the first run of the eFuse burn and of `nvs_flash_secure_init_partition` on a board.
 
 The firmware update has not run on a board either. With the same bare Nano ESP32:
 
