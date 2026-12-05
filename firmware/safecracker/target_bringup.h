@@ -92,4 +92,47 @@ inline safecracker::ResetReason resetReason() {
   }
 }
 
+// The chip's own reset reason, finer than ResetReason, as the reset_reason
+// fault's `why`. The names follow esp_reset_reason_t (ESP-IDF v5.5,
+// esp_system.h): ESP_RST_INT_WDT "interrupt watchdog", ESP_RST_TASK_WDT
+// "task watchdog", ESP_RST_WDT "other watchdogs", ESP_RST_EXT "external
+// pin", ESP_RST_USB "USB peripheral", ESP_RST_PWR_GLITCH "power glitch
+// detected", ESP_RST_CPU_LOCKUP "CPU lock up (double exception)".
+inline const char* resetDetail() {
+  switch (esp_reset_reason()) {
+    case ESP_RST_POWERON:
+      return "power_on";
+    case ESP_RST_EXT:
+      return "reset_pin";
+    case ESP_RST_SW:
+      return "software";
+    case ESP_RST_PANIC:
+      return "panic";
+    case ESP_RST_INT_WDT:
+      return "interrupt_watchdog";
+    case ESP_RST_TASK_WDT:
+      return "task_watchdog";
+    case ESP_RST_WDT:
+      return "other_watchdog";
+    case ESP_RST_DEEPSLEEP:
+      return "deep_sleep";
+    case ESP_RST_BROWNOUT:
+      return "brownout";
+    case ESP_RST_SDIO:
+      return "sdio";
+    case ESP_RST_USB:
+      return "usb";
+    case ESP_RST_JTAG:
+      return "jtag";
+    case ESP_RST_EFUSE:
+      return "efuse_error";
+    case ESP_RST_PWR_GLITCH:
+      return "power_glitch";
+    case ESP_RST_CPU_LOCKUP:
+      return "cpu_lockup";
+    default:
+      return "unknown";
+  }
+}
+
 }  // namespace target

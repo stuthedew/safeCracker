@@ -170,7 +170,7 @@ TEST(Hx711Reader, ASampleThatBecameReadyDuringTheReadIsReadAtOnceAndLate) {
   EXPECT_EQ(r.reader.pass(), 2);
   ASSERT_EQ(r.sink.got.size(), 2u);
   EXPECT_EQ(r.sink.got[0].tUs, 60000);
-  EXPECT_EQ(r.sink.got[0].st, Status::Invalid);
+  EXPECT_EQ(r.sink.got[0].st, Status::Timeout);
   EXPECT_EQ(r.sink.got[0].counts, 0x111);
   EXPECT_FALSE(r.sink.got[0].late);
   EXPECT_EQ(r.sink.got[1].tUs, 72600);
@@ -314,7 +314,7 @@ TEST(Hx711Reader, ALongRunLosesNoSampleAndNeverLeavesTheInterruptOff) {
   int late = 0;
   for (int i = 0; i < kSamples; ++i) {
     EXPECT_EQ(r.sink.got[static_cast<size_t>(i)].counts, i + 1);
-    bad += r.sink.got[static_cast<size_t>(i)].st == Status::Invalid ? 1 : 0;
+    bad += r.sink.got[static_cast<size_t>(i)].st == Status::Timeout ? 1 : 0;
     late += r.sink.got[static_cast<size_t>(i)].late ? 1 : 0;
   }
   EXPECT_EQ(r.ready.readsWithInterruptOn, 0);

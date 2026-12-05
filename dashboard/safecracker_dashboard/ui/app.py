@@ -1380,6 +1380,8 @@ class Dashboard:
             if st and not st.get("fs") and st.get("fs_state") in ("damaged", "failed"):
                 self._bar("info", protocol.FS_TEXT[st["fs_state"]] + " The laptop still records every run.",
                           [("Format run storage", self.ask_format)])
+            if r.fram_why:
+                self._bar("warning", protocol.fram_notice(r.fram_why), [], title="FRAM chip not used")
             if r.restart_pending:
                 self._bar("info", f"The robot reads {r.restart_pending} only when it starts, so it goes on with the "
                           "old value until it restarts. Restart is accepted in Ready, Stopped and Fault.",

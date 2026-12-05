@@ -51,9 +51,10 @@ class AngleSensor {
   // Magnet detected and field strength in range.
   virtual Status selfTest() = 0;
   // Why the last read or self-test failed, as the short code that the fault
-  // record carries in `why`: "no_answer", "no_magnet", "magnet_weak" or
-  // "magnet_strong". nullptr after one that worked, or for a sensor that
-  // cannot tell.
+  // record carries in `why`: "no_answer" (no chip acknowledged its
+  // address), "bus_stuck" (the I2C lines did not go high), "no_magnet",
+  // "magnet_weak" or "magnet_strong". nullptr after one that worked, or for
+  // a sensor that cannot tell.
   virtual const char* problem() const { return nullptr; }
   // True for a stand-in whose angle is the step count (angle_source.h):
   // the angle then says nothing about a stalled motor.
@@ -94,14 +95,19 @@ struct ChopperDefaults {
 struct DriverStatus {
   bool overtempWarning;  // otpw: reported as a warning only
   bool overtemp;         // ot
-  bool shortToGround;    // s2ga or s2gb
-  bool lowSideShort;     // s2vsa or s2vsb
-  bool reset;            // GSTAT reset: registers are back at reset values
-  bool driverError;      // GSTAT drv_err
-  bool chargePumpUv;     // GSTAT uv_cp
+  // DRV_STATUS bits 2 to 5 (TMC2209 datasheet rev 1.03, p. 34), one flag
+  // per phase, so the fault record names the coil: phase A is the motor's
+  // coil A (driver outputs OA1, OA2), phase B its coil B (OB1, OB2).
+  bool shortToGroundA;  // s2ga
+  bool shortToGroundB;  // s2gb
+  bool lowSideShortA;   // s2vsa
+  bool lowSideShortB;   // s2vsb
+  bool reset;           // GSTAT reset: registers are back at reset values
+  bool driverError;     // GSTAT drv_err
+  bool chargePumpUv;    // GSTAT uv_cp
   bool anyError() const {
-    return overtemp || shortToGround || lowSideShort || reset || driverError ||
-           chargePumpUv;
+    return overtemp || shortToGroundA || shortToGroundB || lowSideShortA ||
+           lowSideShortB || reset || driverError || chargePumpUv;
   }
 };
 
@@ -199,6 +205,13 @@ class StepperDriver {
   // "enable_open" (the enable line read back open while driven, which only
   // the button gives). nullptr when it was false or the driver cannot tell.
   const char* stopCause() const { return doStopCause(); }
+  // Why the last register access failed, as the driver_comm fault's `why`:
+  // "no_answer" (no reply), "no_echo" (the robot's own request did not come
+  // back on the serial line), "bad_reply" (a reply with a wrong checksum or
+  // length), "wrong_chip" (IOIN VERSION is not the TMC2209's) or
+  // "write_failed" (IFCNT did not count a write). nullptr after an access
+  // that worked, or for a driver that cannot tell.
+  const char* commProblem() const { return doCommProblem(); }
 
   // Fault reaction, steps 1 to 3: stop the pulses, disable the driver, set
   // the latch. Safe to call from any task and more than once.
@@ -226,6 +239,7 @@ class StepperDriver {
   virtual Status doReadStatus(DriverStatus& out) = 0;
   virtual bool doStopButtonPressed() = 0;
   virtual const char* doStopCause() const { return nullptr; }
+  virtual const char* doCommProblem() const { return nullptr; }
 
  private:
   bool guard() const { return !latch_.load() && enabled_.load(); }

@@ -117,9 +117,21 @@ FAULT_HELP = {
 # cannot narrow: the button opens the motor supply, so a pressed button and
 # a 12 V supply that is off read the same.
 FAULT_WHY = {
+    # AS5600 angle sensor. STATUS bits MD, ML, MH: AS5600 datasheet p. 20.
+    # The bus causes come from the address sent alone after a failure
+    # (ESP-IDF i2c_master_probe: NACK or timeout).
     ("encoder", "no_answer"): ("Angle sensor not answering",
-                               "The angle sensor (AS5600) did not answer on its I2C wire.",
+                               "No chip answered at the angle sensor's (AS5600) I2C address.",
                                "Check its cable, then press Clear fault."),
+    ("encoder", "bus_stuck"): ("Angle sensor wires held low",
+                               "The angle sensor's I2C lines (SDA, SCL) did not go high, so no message could start.",
+                               "Check its cable for a short to ground, then press Clear fault."),
+    ("encoder", "read_failed"): ("Angle sensor read failed",
+                                 "The angle sensor answered its address, but a read came back short.",
+                                 "Press Clear fault. If it happens again, check its cable."),
+    ("encoder", "write_failed"): ("Angle sensor kept its old settings",
+                                  "The angle sensor answered but did not take its configuration (CONF register).",
+                                  "Restart the robot. If it happens again, report it."),
     ("encoder", "no_magnet"): ("Angle sensor sees no magnet",
                                "The angle sensor answers but detects no magnet.",
                                "Fit the magnet over the chip, then press Clear fault."),
@@ -132,6 +144,20 @@ FAULT_WHY = {
     ("encoder", "stale"): ("Angle readings stopped",
                            "No new angle reading arrived within the age limit (enc_age_ms).",
                            "Restart the robot. If it happens again, keep the run folder and report it."),
+    # HX711 load cell amplifier: saturation and DOUT after pulse 25,
+    # datasheet p. 4.
+    ("load_cell_data", "saturated"): ("Load cell reading off scale",
+                                      "The load cell amplifier (HX711) read its full-scale value (7FFFFFh or "
+                                      "800000h), sample after sample. A load cell wire that is off gives this.",
+                                      "Check the load cell's four wires at their connector, then press Clear fault."),
+    ("load_cell_data", "dout_low"): ("Load cell amplifier data line stuck low",
+                                     "The amplifier's data line (DOUT) stayed low after each read, where the "
+                                     "25th clock pulse should pull it high.",
+                                     "Check the amplifier's data wire (D6), then press Clear fault."),
+    ("load_cell_data", "overrun"): ("Load cell read too late",
+                                    "The next load cell sample was ready before the robot finished reading the "
+                                    "last one, sample after sample.",
+                                    "Restart the robot. If it happens again, keep the run folder and report it."),
     ("load_cell_data", "bad_samples"): ("Load cell readings bad",
                                         "The load cell amplifier (HX711) sent too many bad samples in a row "
                                         "(lc_bad_max).",
@@ -139,29 +165,50 @@ FAULT_WHY = {
     ("load_cell_data", "stale"): ("Load cell readings stopped",
                                   "No new load cell sample arrived within the age limit (lc_age_ms).",
                                   "Check the load cell amplifier's wires and power, then press Clear fault."),
+    # TMC2209 DRV_STATUS (datasheet p. 34) and GSTAT (p. 21). Coil A is
+    # driver outputs OA1 and OA2, coil B OB1 and OB2 (p. 10).
     ("driver", "overtemp"): ("Motor driver too hot",
                              "The motor driver shut down at its overtemperature limit.",
                              "Let it cool, then press Clear fault."),
-    ("driver", "short_to_ground"): ("Motor wire shorted to ground",
-                                    "The motor driver found a short from a motor wire to ground.",
-                                    "Check the motor wires, then press Clear fault."),
-    ("driver", "low_side_short"): ("Motor wire short in the driver",
-                                   "The motor driver found a short across one of its low-side switches.",
-                                   "Check the motor wires, then press Clear fault."),
+    ("driver", "short_to_ground_a"): ("Motor coil A shorted to ground",
+                                      "The motor driver found a short from a coil A wire to ground and shut down.",
+                                      "Check the coil A motor wires, then press Clear fault."),
+    ("driver", "short_to_ground_b"): ("Motor coil B shorted to ground",
+                                      "The motor driver found a short from a coil B wire to ground and shut down.",
+                                      "Check the coil B motor wires, then press Clear fault."),
+    ("driver", "low_side_short_a"): ("Motor coil A short at the driver",
+                                     "The motor driver found a short across its coil A low-side switch and shut down.",
+                                     "Check the coil A motor wires, then press Clear fault."),
+    ("driver", "low_side_short_b"): ("Motor coil B short at the driver",
+                                     "The motor driver found a short across its coil B low-side switch and shut down.",
+                                     "Check the coil B motor wires, then press Clear fault."),
     ("driver", "charge_pump_undervoltage"): ("Motor driver supply too low",
                                              "The motor driver's charge pump voltage fell too low.",
                                              "Check the 12 V supply, then press Clear fault."),
     ("driver", "driver_error"): ("Motor driver shut itself down",
-                                 "The motor driver shut down (drv_err) without naming a cause.",
-                                 "Check the motor wires, then press Clear fault."),
+                                 "The motor driver shut down (GSTAT drv_err), and its status no longer names why.",
+                                 "Press Clear fault. If it happens again, keep the run folder and report it."),
     ("driver", "driver_reset"): ("Motor driver reset itself",
                                  "The motor driver reset and lost its settings.",
                                  "Check the 12 V supply, then press Clear fault."),
     ("driver_comm", "no_answer"): ("Motor driver not answering",
-                                   "The motor driver (TMC2209) did not answer on its serial (UART) wire.",
+                                   "The motor driver (TMC2209) did not answer on its serial (UART) wire, with motor "
+                                   "power on.",
+                                   "Check the driver is seated in its socket, then press Clear fault."),
+    ("driver_comm", "no_echo"): ("Motor driver serial line broken",
+                                 "The robot's own request did not come back on the driver's one-wire serial line, "
+                                 "so the line on the board is open or shorted.",
+                                 "Check the serial line from D0 and D1 to the driver, then press Clear fault."),
+    ("driver_comm", "bad_reply"): ("Motor driver replies garbled",
+                                   "The motor driver replied, but its replies failed their checksum (CRC).",
                                    "Check its serial wire, then press Clear fault."),
+    ("driver_comm", "wrong_chip"): ("Wrong motor driver chip",
+                                    "The chip in the driver socket reports a version other than the TMC2209's "
+                                    "(IOIN VERSION 21h).",
+                                    "Fit a TMC2209 driver module, then press Clear fault."),
     ("driver_comm", "write_failed"): ("Motor driver ignored a setting",
-                                      "A setting written to the motor driver was not confirmed.",
+                                      "The motor driver answers, but its write counter (IFCNT) did not count a "
+                                      "setting written to it.",
                                       "Check its serial wire, then press Clear fault."),
     ("stop_button", "supply_off"): ("No motor power",
                                     "The motor supply behind the Stop button is off. A pressed button and a 12 V "
@@ -179,18 +226,127 @@ FAULT_WHY = {
     ("step_generator", "move_refused"): ("Step pulses refused a move",
                                          "The step pulse generator refused a move the firmware asked for.",
                                          "Restart the robot. If it happens again, report it."),
+    # The sample ring (FRAM, or RAM when the FRAM chip failed at start-up).
+    ("sample_log", "ring_full"): ("Sample memory full",
+                                  "The sample memory held only samples not yet saved to flash, so a new sample had "
+                                  "no room.",
+                                  "Press Clear fault. If it happens again, keep the run folder and report it."),
+    ("sample_log", "ring_closed"): ("Sample memory not open",
+                                    "The sample memory did not open when the robot started.",
+                                    "Restart the robot. If it happens again, report it."),
+    ("sample_log", "write_check"): ("Sample memory write failed",
+                                    "A record written to the sample memory read back different.",
+                                    "Restart the robot. If it happens again, report it."),
+    ("run_store", "flash_full"): ("Robot's flash full",
+                                  "The robot's flash had no room for the new run's file. The motor driver was not "
+                                  "enabled.",
+                                  "Make room with Format run storage, then press Clear fault."),
+    ("run_store", "save_failed"): ("Run file not written",
+                                   "The robot could not write the new run's file to its flash. The motor driver was "
+                                   "not enabled.",
+                                   "Restart the robot. If it happens again, report it."),
+    ("run_store", "no_storage"): ("Robot's flash not ready",
+                                  "The robot's flash file system was not ready for the new run's file.",
+                                  "Restart the robot. If it happens again, report it."),
+    # The ESP32-S3's own reset reason (esp_reset_reason_t, ESP-IDF v5.5).
+    ("reset_reason", "task_watchdog"): ("Robot restarted: a task stalled",
+                                        "The task watchdog restarted the robot because a task stopped running.",
+                                        "Press Clear fault to go on. If it happens again, keep the run folder and "
+                                        "report it."),
+    ("reset_reason", "interrupt_watchdog"): ("Robot restarted: interrupts blocked",
+                                             "The interrupt watchdog restarted the robot because interrupts were "
+                                             "blocked too long.",
+                                             "Press Clear fault to go on. If it happens again, keep the run folder "
+                                             "and report it."),
+    ("reset_reason", "other_watchdog"): ("Robot restarted: chip watchdog",
+                                         "A hardware watchdog of the chip restarted the robot.",
+                                         "Press Clear fault to go on. If it happens again, keep the run folder and "
+                                         "report it."),
     ("reset_reason", "watchdog"): ("Robot restarted: a task stalled",
-                                   "The task watchdog restarted the robot because a task stopped running.",
-                                   "Press Clear fault to go on. If it happens again, keep the run folder and report it."),
+                                   "A watchdog restarted the robot because a task stopped running.",
+                                   "Press Clear fault to go on. If it happens again, keep the run folder and report "
+                                   "it."),
     ("reset_reason", "panic"): ("Robot restarted after a crash",
                                 "The firmware crashed, and the robot restarted.",
                                 "Press Clear fault to go on. If it happens again, keep the run folder and report it."),
+    ("reset_reason", "assertion"): ("Robot restarted: firmware check failed",
+                                    "A check in the firmware failed, and the robot restarted. Details name its place.",
+                                    "Press Clear fault to go on, and report the place."),
+    ("reset_reason", "cpu_lockup"): ("Robot restarted after a crash",
+                                     "The processor locked up (a double exception), and the robot restarted.",
+                                     "Press Clear fault to go on. If it happens again, keep the run folder and "
+                                     "report it."),
     ("reset_reason", "brownout"): ("Robot restarted: supply dipped",
                                    "The board's supply fell below its brownout limit.",
                                    "Check the board's USB or 5 V supply, then press Clear fault."),
+    ("reset_reason", "power_glitch"): ("Robot restarted: supply glitch",
+                                       "The chip detected a glitch on its supply and restarted.",
+                                       "Check the board's USB or 5 V supply, then press Clear fault."),
+    ("reset_reason", "reset_pin"): ("Robot restarted: reset button",
+                                    "The board's reset pin restarted the robot, as its reset button does.",
+                                    "Press Clear fault to go on."),
+    ("reset_reason", "usb"): ("Robot restarted over USB",
+                              "The board's USB connection restarted the robot.",
+                              "Press Clear fault to go on."),
+    ("reset_reason", "jtag"): ("Robot restarted by a debugger",
+                               "A debugger on the board's JTAG port restarted the robot.",
+                               "Press Clear fault to go on."),
+    ("reset_reason", "efuse_error"): ("Robot restarted: eFuse error",
+                                      "The chip restarted because of an error in its eFuse memory.",
+                                      "Press Clear fault to go on. If it happens again, report it."),
+    ("reset_reason", "deep_sleep"): ("Robot woke from deep sleep",
+                                     "The chip restarted on leaving deep sleep, which this firmware never enters.",
+                                     "Press Clear fault to go on, and report it."),
+    ("reset_reason", "sdio"): ("Robot restarted over SDIO",
+                               "The chip's SDIO interface restarted the robot, which this board does not use.",
+                               "Press Clear fault to go on, and report it."),
+    ("reset_reason", "unknown"): ("Robot restarted, cause unknown",
+                                  "The chip restarted and does not say why.",
+                                  "Press Clear fault to go on. If it happens again, report it."),
 }
-# The parts a failed self-test names in `why`.
+# The parts a failed self-test names in `why`, and the fault whose causes
+# name each part's cause (after the colon: "encoder:no_magnet").
 SELF_TEST_PARTS = {"driver": "motor driver", "encoder": "angle sensor", "load_cell": "load cell"}
+SELF_TEST_CAUSES = {"driver": ("stop_button", "driver_comm"), "encoder": ("encoder",),
+                    "load_cell": ("load_cell_data",)}
+SELF_TEST_NO_SAMPLES = ("Load cell sent no samples",
+                        "The load cell amplifier (HX711) sent no sample in the self-test's 250 ms.",
+                        "Check the load cell amplifier's wires and power, then press Clear fault.")
+
+# Why the robot keeps its samples in RAM: the FRAM chip failed at start-up
+# (`fram` event; firmware safecracker.ino, framProblem). MB85RS2MTA
+# datasheet: device ID p. 9, block protect p. 11.
+FRAM_TEXT = {
+    "no_answer": "the FRAM chip did not answer (its ID read all 00h or FFh)",
+    "wrong_chip": "the chip on the FRAM's pins has another ID than a RAMXEED FRAM of 1 to 4 Mbit",
+    "write_protected": "the FRAM chip stayed write-protected (block protect bits set)",
+    "ring_failed": "the FRAM chip answered, but its sample ring did not open",
+}
+
+
+def fram_notice(why: str) -> str:
+    """The one-line notice for a robot that keeps its samples in RAM."""
+    cause = FRAM_TEXT.get(why, why)
+    return (f"Samples are kept in RAM: {cause}. A power cut loses the samples not yet saved to flash. "
+            "Check the FRAM chip, then restart the robot.")
+
+
+def _lower_first(text: str) -> str:
+    """Text with its first letter in lower case, unless it starts an
+    abbreviation such as "FRAM"."""
+    return text if text[1:2].isupper() else text[:1].lower() + text[1:]
+
+
+def _part_cause(part: str, cause: str | None) -> tuple[str, str, str] | None:
+    """The text of one self-test part's cause, or None."""
+    if not cause:
+        return None
+    if part == "load_cell" and cause == "no_samples":
+        return SELF_TEST_NO_SAMPLES
+    for code in SELF_TEST_CAUSES.get(part, ()):
+        if (code, cause) in FAULT_WHY:
+            return FAULT_WHY[(code, cause)]
+    return None
 
 
 def fault_help(rec: dict) -> tuple[str, str, str]:
@@ -201,18 +357,29 @@ def fault_help(rec: dict) -> tuple[str, str, str]:
         return FAULT_WHY[(code, why)]
     title, what, todo = FAULT_HELP.get(code, (str(code), "", "Press Clear fault once the cause is gone."))
     if code == "self_test" and why:
-        parts = why.split(",")
-        names = [SELF_TEST_PARTS[p] for p in parts if p in SELF_TEST_PARTS]
-        if len(names) == 1:
-            title = f"Self-test: {names[0]} not answering"
-            what = f"At Reset, the {names[0]} did not pass its check."
-            todo = f"Check the {names[0]}, then press Clear fault."
-        elif names:
+        items = [p.partition(":") for p in why.split(",")]
+        parts = [(p, c) for p, _, c in items if p in SELF_TEST_PARTS]
+        if len(parts) == 1:
+            part, cause = parts[0]
+            text = _part_cause(part, cause)
+            if text:
+                title = f"Self-test: {_lower_first(text[0])}"
+                what, todo = f"At Reset, {_lower_first(text[1])}", text[2]
+            else:
+                title = f"Self-test: {SELF_TEST_PARTS[part]} not answering"
+                what = f"At Reset, the {SELF_TEST_PARTS[part]} did not pass its check."
+                todo = f"Check the {SELF_TEST_PARTS[part]}, then press Clear fault."
+        elif parts:
+            names = [SELF_TEST_PARTS[p] for p, _ in parts]
             listed = ", ".join(names[:-1]) + " and " + names[-1]
-            title = "Self-test: parts not answering"
-            what = f"At Reset, the {listed} did not pass their checks."
+            causes = [_part_cause(p, c) for p, c in parts]
+            title = f"Self-test: {len(parts)} parts failed"
+            if all(causes):
+                what = "At Reset: " + "; ".join(_lower_first(c[0]) for c in causes if c) + "."
+            else:
+                what = f"At Reset, the {listed} did not pass their checks."
             todo = f"Check the {listed}, then press Clear fault."
-        elif "moved" in parts:
+        elif any(p == "moved" for p, _, _ in items):
             title = "Dial moved while paused"
             what = "The dial moved further than its tolerance (resume_tol_mdeg) while paused."
             todo = "Press Clear fault, then set the dial position again."

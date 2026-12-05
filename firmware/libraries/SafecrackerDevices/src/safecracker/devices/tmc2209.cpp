@@ -240,29 +240,46 @@ Status Tmc2209::readOnce(uint8_t reg, uint32_t& value) {
   uint8_t request[kReadLength];
   encodeRead(board_.address, reg, request);
   if (!sendChecked(request, kReadLength)) {
+    commProblem_.store("no_echo");
     return Status::IoError;
   }
   uint8_t reply[kReplyLength] = {};
   const size_t n = port_.receive(reply, kReplyLength, kReplyTimeoutUs);
   if (n == 0) {
+    commProblem_.store("no_answer");
     return Status::Timeout;
   }
-  return n == kReplyLength && decodeReply(reply, reg, value) ? Status::Ok
-                                                             : Status::IoError;
+  if (n == kReplyLength && decodeReply(reply, reg, value)) {
+    commProblem_.store(nullptr);
+    return Status::Ok;
+  }
+  // The read access reply datagram is 8 bytes and ends with a CRC (DS
+  // p. 16): a short reply, a wrong CRC or another register's reply is a
+  // garbled one.
+  commProblem_.store("bad_reply");
+  return Status::IoError;
 }
 
-// Tries kAttempts times. Timeout only if the driver never answered.
+// Tries kAttempts times. Timeout only if the driver never answered. The
+// problem named is the last one other than silence, because a reply that
+// came at all says more about the line than a silent attempt.
 Status Tmc2209::readRegister(uint8_t reg, uint32_t& value) {
   Status last = Status::Timeout;
-  bool answered = false;
+  const char* heard = nullptr;
   for (int i = 0; i < kAttempts; ++i) {
     last = readOnce(reg, value);
     if (last == Status::Ok) {
       return Status::Ok;
     }
-    answered = answered || last != Status::Timeout;
+    if (last != Status::Timeout) {
+      heard = commProblem_.load();
+    }
   }
-  return answered ? Status::IoError : Status::Timeout;
+  if (heard == nullptr) {
+    return Status::Timeout;  // commProblem_ is "no_answer"
+  }
+  commProblem_.store(heard);
+  return Status::IoError;
 }
 
 bool Tmc2209::readable(uint8_t reg) {
@@ -311,6 +328,9 @@ Status Tmc2209::writeRegister(uint8_t reg, uint32_t value) {
       return Status::Ok;
     }
   }
+  // The reads of IFCNT worked, so the line carries replies; the writes did
+  // not count.
+  commProblem_.store("write_failed");
   return Status::IoError;
 }
 
@@ -403,6 +423,7 @@ Status Tmc2209::readIdentity() {
     return s;
   }
   if ((ioin >> kIoinVersionShift) != kVersion) {
+    commProblem_.store("wrong_chip");
     return Status::IoError;
   }
   spreadPin_ = (ioin & kIoinSpread) != 0;
@@ -457,8 +478,10 @@ Status Tmc2209::doReadStatus(DriverStatus& out) {
   }
   out.overtempWarning = (drv & (1u << 0)) != 0;
   out.overtemp = (drv & (1u << 1)) != 0;
-  out.shortToGround = (drv & (3u << 2)) != 0;  // s2ga, s2gb
-  out.lowSideShort = (drv & (3u << 4)) != 0;   // s2vsa, s2vsb
+  out.shortToGroundA = (drv & (1u << 2)) != 0;  // s2ga
+  out.shortToGroundB = (drv & (1u << 3)) != 0;  // s2gb
+  out.lowSideShortA = (drv & (1u << 4)) != 0;   // s2vsa
+  out.lowSideShortB = (drv & (1u << 5)) != 0;   // s2vsb
   out.reset = (gstat & kGstatReset) != 0;
   out.driverError = (gstat & kGstatDrvErr) != 0;
   out.chargePumpUv = (gstat & kGstatUvCp) != 0;

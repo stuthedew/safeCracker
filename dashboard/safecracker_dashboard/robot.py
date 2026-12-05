@@ -69,6 +69,7 @@ class Robot:
         self.last_rx = 0.0
         self.hello_n = 0  # hellos since the dashboard started, over every link
         self.storage: dict | None = None  # the newest `storage` event: run storage on the robot
+        self.fram_why: str | None = None  # why the robot keeps its samples in RAM (`fram` event)
         self.storage_n = 0
         # This run's file on the robot (run storage step 2): the `run_file`
         # event of Starting, and the `save` events since. Emptied at Starting.
@@ -402,6 +403,7 @@ class Robot:
         elif t == "hello":
             self.hello = m
             self.hello_n += 1
+            self.fram_why = None  # until the `fram` event that follows a hello
             self._after_hello = True
             self.resend_from = None
             self._hello.set()
@@ -602,6 +604,8 @@ class Robot:
                 self.run_in_progress, self.run_in_progress_id = False, None
         elif code == "dial_zero":
             self.zero_deg = m.get("a")
+        elif code == "fram" or (code == "ring" and m.get("fram")):
+            self.fram_why = m.get("why") or m.get("fram")
 
     def _new_run(self) -> None:
         self.run_started = time.time()

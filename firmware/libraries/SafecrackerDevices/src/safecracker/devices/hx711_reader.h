@@ -33,8 +33,10 @@ class Hx711Ready {
 class Hx711Sink {
  public:
   virtual ~Hx711Sink() = default;
-  // `st` Invalid marks a bad sample, `late` a time that was taken at the
-  // read and not at the edge.
+  // `st` other than Ok marks a bad sample: Invalid from the driver
+  // (saturated, or DOUT not high after pulse 25), Timeout when the next
+  // sample became ready before the read ended. `late` marks a time that
+  // was taken at the read and not at the edge.
   virtual void onLoadCell(int64_t tUs, Status st, int32_t counts,
                           bool late) = 0;
 };

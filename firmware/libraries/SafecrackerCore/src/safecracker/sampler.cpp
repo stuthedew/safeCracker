@@ -146,6 +146,49 @@ void Sampler::onEncoder(int64_t tUs, Status st, uint16_t counts) {
   }
 }
 
+namespace {
+// HX711: "When input differential signal goes out of the 24 bit range, the
+// output data will be saturated at 800000h (MIN) or 7FFFFFh (MAX)"
+// (datasheet p. 4), as signed counts.
+constexpr int32_t kLcSaturatedMax = 0x7FFFFF;
+constexpr int32_t kLcSaturatedMin = -0x800000;
+}  // namespace
+
+// The kind of a bad load cell sample, as the load_cell_data fault's `why`.
+// Timeout: the next sample became ready before the read ended (the Load
+// cell task read it late). Invalid with a saturated value: the input is
+// out of the converter's range, which a load cell wire that is off gives
+// (on-target check 4, docs/firmware/sensors.md). Invalid otherwise: DOUT
+// stayed low after the 25th clock pulse, which "will pull DOUT pin back to
+// high" (datasheet p. 4).
+const char* Sampler::badSampleWhy(Status st, int32_t raw) {
+  if (st == Status::Timeout) {
+    return "overrun";
+  }
+  if (raw == kLcSaturatedMax || raw == kLcSaturatedMin) {
+    return "saturated";
+  }
+  return st == Status::Invalid ? "dout_low" : "bad_samples";
+}
+
+// The sample_log fault's `why`, from the status of the ring's append or
+// mark write (SampleRing): Full when the record would overwrite one not yet
+// saved to flash, NotReady when the ring did not open at start-up, IoError
+// when the record read back differs from what was written
+// (SampleRing::writeChecked).
+const char* Sampler::logWhy(Status st) {
+  switch (st) {
+    case Status::Full:
+      return "ring_full";
+    case Status::NotReady:
+      return "ring_closed";
+    case Status::IoError:
+      return "write_check";
+    default:
+      return nullptr;
+  }
+}
+
 void Sampler::onLoadCell(int64_t tUs, Status st, int32_t raw, bool late) {
   SAFECRACKER_ASSERT(badRun_ >= 0);
   const bool active =
@@ -154,8 +197,9 @@ void Sampler::onLoadCell(int64_t tUs, Status st, int32_t raw, bool late) {
   if (st != Status::Ok) {
     flags |= kFlagBad;
     ++badRun_;
+    lcBadWhy_.store(badSampleWhy(st, raw));
     if (active && badRun_ >= lim_.lcBadMax) {
-      raise(Fault::LoadCellData, "bad_samples");
+      raise(Fault::LoadCellData, lcBadWhy_.load());
     }
   } else {
     badRun_ = 0;
@@ -209,8 +253,9 @@ void Sampler::store(const Sample& s, bool faultOnFailure) {
     }
     return;
   }
-  if (log_.append(s) != Status::Ok && faultOnFailure) {
-    raise(Fault::SampleLog);  // F9 no longer holds
+  const Status st = log_.append(s);
+  if (st != Status::Ok && faultOnFailure) {
+    raise(Fault::SampleLog, logWhy(st));  // F9 no longer holds
   }
 }
 
