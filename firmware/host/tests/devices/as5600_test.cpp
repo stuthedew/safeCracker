@@ -90,6 +90,33 @@ TEST(As5600, ProblemNamesTheCauseOfTheLastFailure) {
   EXPECT_EQ(r.enc.problem(), nullptr);
 }
 
+// After a failed transfer the driver sends the address alone, which tells
+// a chip that does not acknowledge from a bus held low (ESP-IDF
+// i2c_master_probe: ESP_ERR_NOT_FOUND, ESP_ERR_TIMEOUT) and from a chip
+// that answers its address but whose read failed.
+TEST(As5600, AProbeAfterAFailureNamesTheBusProblem) {
+  Rig r;
+  uint16_t counts = 0;
+  EXPECT_EQ(r.enc.read(counts), Status::Ok);
+  EXPECT_EQ(r.chip.probes, 0);  // never after a transfer that worked
+  r.chip.timeout = true;
+  EXPECT_EQ(r.enc.read(counts), Status::Timeout);
+  EXPECT_STREQ(r.enc.problem(), "bus_stuck");
+  EXPECT_EQ(r.chip.probes, 1);
+  r.chip.timeout = false;
+  r.chip.shortBy = 1;
+  EXPECT_EQ(r.enc.read(counts), Status::IoError);
+  EXPECT_STREQ(r.enc.problem(), "read_failed");
+  r.chip.shortBy = 0;
+  r.chip.noAnswer = true;
+  EXPECT_EQ(r.enc.selfTest(), Status::IoError);
+  EXPECT_STREQ(r.enc.problem(), "no_answer");
+  r.chip.noAnswer = false;
+  r.chip.ignoreWrites = true;  // it answers, but keeps its old CONF
+  EXPECT_EQ(r.enc.configure(5), Status::IoError);
+  EXPECT_STREQ(r.enc.problem(), "write_failed");
+}
+
 TEST(As5600, ATimeoutIsPassedOn) {
   Rig r;
   r.chip.timeout = true;

@@ -59,6 +59,15 @@ class SimAs5600 : public safecracker::As5600Bus {
   std::array<uint8_t, 256> regs{};
   uint8_t ptr = 0;
   // Faults.
+  // The chip's address alone (the driver sends it after a failure).
+  safecracker::Status probe() override {
+    ++probes;
+    if (noAnswer) {
+      return safecracker::Status::IoError;
+    }
+    return timeout ? safecracker::Status::Timeout : safecracker::Status::Ok;
+  }
+  int probes = 0;
   bool noAnswer = false;  // no acknowledge
   bool timeout = false;
   size_t shortBy = 0;         // bytes missing from each read

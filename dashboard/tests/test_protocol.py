@@ -100,14 +100,16 @@ def test_each_cause_the_firmware_gives_has_its_own_text():
     # Every (fault, why) pair has a title, a text and an action, and each why
     # word is one the firmware sends (Machine, Sampler and the drivers).
     import pathlib
-    firmware = pathlib.Path(__file__).resolve().parents[2] / "firmware" / "libraries"
-    sources = "".join(p.read_text() for p in firmware.rglob("*.cpp")) + "".join(
-        p.read_text() for p in firmware.rglob("*.h"))
+    firmware = pathlib.Path(__file__).resolve().parents[2] / "firmware"
+    sources = "".join(p.read_text() for pattern in ("libraries/**/*.cpp", "libraries/**/*.h", "safecracker/*.h",
+                                                    "safecracker/*.ino") for p in firmware.glob(pattern))
     for (code, why), (title, what, todo) in protocol.FAULT_WHY.items():
         assert code in protocol.FAULT_CODES, code
         assert title and what and todo, (code, why)
-        if code != "reset_reason":  # those are resetReasonName()'s words
-            assert f'"{why}"' in sources, (code, why)
+        assert not title.endswith("."), (code, why)
+        assert f'"{why}"' in sources, (code, why)
+    for why in protocol.FRAM_TEXT:
+        assert f'"{why}"' in sources, why
 
 
 def test_the_cause_replaces_the_general_text():
@@ -116,6 +118,29 @@ def test_the_cause_replaces_the_general_text():
     assert protocol.fault_summary(rec) == "Angle sensor not answering (also: Self-test failed)"
     assert protocol.fault_help({**rec, "why": "a_new_cause"})[0] == "Angle sensor not reading"
     one = protocol.fault_help({"fault": "self_test", "bits": 2048, "why": "encoder"})
-    assert one[0] == "Self-test: angle sensor not answering"
+    assert one[0] == "Self-test: angle sensor not answering"  # firmware before part causes
+    magnet = protocol.fault_help({"fault": "self_test", "bits": 2048, "why": "encoder:no_magnet"})
+    assert magnet == ("Self-test: angle sensor sees no magnet",
+                      "At Reset, the angle sensor answers but detects no magnet.",
+                      "Fit the magnet over the chip, then press Clear fault.")
+    power = protocol.fault_help({"fault": "self_test", "bits": 2048, "why": "driver:supply_off"})
+    assert power[0] == "Self-test: no motor power"
+    lc = protocol.fault_help({"fault": "self_test", "bits": 2048, "why": "load_cell:no_samples"})
+    assert lc[0] == "Self-test: load cell sent no samples"
+    both = protocol.fault_help({"fault": "self_test", "bits": 2048, "why": "driver:no_echo,load_cell:saturated"})
+    assert both[0] == "Self-test: 2 parts failed"
+    assert both[1] == "At Reset: motor driver serial line broken; load cell reading off scale."
     three = protocol.fault_help({"fault": "self_test", "bits": 2048, "why": "driver,encoder,load_cell"})
     assert three[2] == "Check the motor driver, angle sensor and load cell, then press Clear fault."
+
+
+def test_each_driver_short_names_its_coil():
+    for flag, coil in (("short_to_ground_a", "A"), ("short_to_ground_b", "B"), ("low_side_short_a", "A"),
+                       ("low_side_short_b", "B")):
+        title, _, todo = protocol.fault_help({"fault": "driver", "bits": 32, "why": flag})
+        assert f"coil {coil}" in title and f"coil {coil}" in todo
+
+
+def test_the_fram_notice_names_its_cause():
+    assert "did not answer" in protocol.fram_notice("no_answer")
+    assert protocol.fram_notice("a_new_cause").startswith("Samples are kept in RAM: a_new_cause.")

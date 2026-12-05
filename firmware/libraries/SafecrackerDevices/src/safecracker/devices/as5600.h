@@ -26,6 +26,11 @@ class As5600Bus {
   // chip does not acknowledge, Status::Timeout when the bus times out.
   virtual Status transfer(const uint8_t* w, size_t wlen, uint8_t* r,
                           size_t rlen, size_t& got) = 0;
+  // The chip's address alone, after a transaction that failed, to tell why:
+  // Ok when the chip acknowledges, IoError when no chip does (NACK),
+  // Timeout when the bus lines do not go high. A bus that cannot tell
+  // answers IoError.
+  virtual Status probe() { return Status::IoError; }
 };
 
 namespace as5600 {
@@ -73,8 +78,10 @@ class As5600 : public AngleSensor {
   Status selfTest() override;
 
   Magnet magnet() const { return magnet_.load(); }
-  // "no_answer" when the chip did not answer the last read or self-test,
-  // else the magnet's state from it; nullptr when it was fine.
+  // After a failed transaction, what probe() found: "no_answer" (NACK),
+  // "bus_stuck" (bus timeout) or "read_failed" (the chip answers its
+  // address but the read failed). Else the magnet's state from the last
+  // read or self-test; nullptr when it was fine.
   const char* problem() const override;
   // Automatic gain control value, for setting the magnet's distance: "the
   // gain value should be in the center of its range", 0 to 128 at 3.3 V
@@ -89,7 +96,9 @@ class As5600 : public AngleSensor {
   As5600Bus& bus_;
   // Written by the Encoder task, read by others.
   std::atomic<Magnet> magnet_{Magnet::Unknown};
-  std::atomic<bool> answered_{true};  // by the last read or self-test
+  // The bus problem of the last transaction, nullptr when it worked.
+  std::atomic<const char*> busProblem_{nullptr};
+  void noteBus(Status s);
 };
 
 }  // namespace safecracker

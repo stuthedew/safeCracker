@@ -311,6 +311,24 @@ safecracker::Status openFramRing(safecracker::RecoveryReport& report,
 // fault window, is left as it is, because its records may not be saved yet
 // (docs/firmware/sample-log.md, Decisions). Returns the window, nullptr
 // when there is none: the small ring in internal RAM has none.
+// Why the FRAM chip is not used, from FramChip::begin()'s status: IoError
+// when every ID byte read 00h or FFh (no chip drives the data line),
+// Invalid when the ID is not a RAMXEED chip of 1 to 4 Mbit (RDID, datasheet
+// p. 9), Refused when block protect stayed set (status register BP0 and
+// BP1, p. 11). Ok means the chip answered and its ring did not open.
+const char* framProblem(safecracker::Status chip) {
+  switch (chip) {
+    case safecracker::Status::Ok:
+      return "ring_failed";
+    case safecracker::Status::Invalid:
+      return "wrong_chip";
+    case safecracker::Status::Refused:
+      return "write_protected";
+    default:
+      return "no_answer";
+  }
+}
+
 safecracker::FaultWindow* openSampleLog() {
   safecracker::RecoveryReport report{};
   safecracker::FaultWindow* window = nullptr;
@@ -322,6 +340,7 @@ safecracker::FaultWindow* openSampleLog() {
   if (ring != safecracker::Status::Ok) {
     log_w("no FRAM ring (chip status %d, ring status %d): the ring is in RAM",
           static_cast<int>(chip), static_cast<int>(ring));
+    machine.setFramProblem(framProblem(chip));
     report = safecracker::RecoveryReport{};
     ramStore.begin();
     if (!ramStore.inPsram()) {
@@ -463,7 +482,10 @@ void setup() {
   machine.setSystemMonitor(&healthMonitor);
   // In place of the state machine itself, which its constructor put there.
   sampler.setFaultSink(&faultNotifier);
-  machine.begin(reason, asserted ? place : nullptr);
+  // A panic that a failed assertion caused is named as one; its place is
+  // in the boot record.
+  machine.begin(reason, asserted ? place : nullptr,
+                asserted ? "assertion" : target::resetDetail());
   if (!stepsReady) {
     // No RMT channel or no pulse counter. The driver refuses every enable,
     // and Start would report this fault. It is raised now, so that the

@@ -49,8 +49,13 @@ int Hx711Reader::pass() {
       takeMissed();
     }
     // NotReady: DOUT was high after all, or the chip is still settling.
+    // A read the driver found good but that the next sample overtook is
+    // passed on as Timeout, so the sink can name it apart from the driver's
+    // own Invalid (a saturated value, or DOUT not high after pulse 25,
+    // which also leaves DOUT low).
     if (st != Status::NotReady) {
-      sink_.onLoadCell(tUs, overrun ? Status::Invalid : st, counts, late);
+      const bool overtaken = overrun && st == Status::Ok;
+      sink_.onLoadCell(tUs, overtaken ? Status::Timeout : st, counts, late);
     }
   }
   return reads;

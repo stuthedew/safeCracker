@@ -606,7 +606,7 @@ void Reporter::health(uint32_t seq, const HealthRecord& h,
 }
 
 void Reporter::ring(uint32_t seq, const char* logName, uint32_t slots,
-                    const RecoveryReport& found) {
+                    const RecoveryReport& found, const char* framProblem) {
   SAFECRACKER_ASSERT(logName != nullptr);
   SAFECRACKER_DOC("evt");
   doc["code"] = "ring";
@@ -619,6 +619,18 @@ void Reporter::ring(uint32_t seq, const char* logName, uint32_t slots,
   doc["torn"] = found.tornRecord;
   doc["mark_ahead"] = found.markAhead;
   doc["cleared"] = found.clearedSlots;
+  if (framProblem != nullptr) {
+    doc["fram"] = framProblem;
+  }
+  ReporterAccess::send(*this, doc);
+}
+
+void Reporter::framProblem(uint32_t seq, const char* why) {
+  SAFECRACKER_ASSERT(why != nullptr);
+  SAFECRACKER_DOC("evt");
+  doc["code"] = "fram";
+  doc["s"] = seq;
+  doc["why"] = why;
   ReporterAccess::send(*this, doc);
 }
 

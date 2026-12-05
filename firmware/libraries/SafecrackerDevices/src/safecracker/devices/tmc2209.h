@@ -208,6 +208,7 @@ class Tmc2209 : public StepperDriver {
   Status doReadStatus(DriverStatus& out) override;
   bool doStopButtonPressed() override;
   const char* doStopCause() const override { return stopCause_.load(); }
+  const char* doCommProblem() const override { return commProblem_.load(); }
 
  private:
   Status readOnce(uint8_t reg, uint32_t& value);
@@ -228,6 +229,8 @@ class Tmc2209 : public StepperDriver {
   std::atomic<bool> enableCommanded_{false};
   bool supplyLow_ = true;  // until a reading shows 10.0 V
   std::atomic<const char*> stopCause_{nullptr};
+  // Why the last register access failed (StepperDriver::commProblem).
+  std::atomic<const char*> commProblem_{nullptr};
   std::atomic<int32_t> supplyMv_{-1};
 };
 
