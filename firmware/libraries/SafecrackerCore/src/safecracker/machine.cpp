@@ -112,7 +112,8 @@ bool storedAutoResume(const Checkpoint& cp) {
 
 }  // namespace
 
-void Machine::begin(ResetReason reason, const char* assertPlace) {
+void Machine::begin(ResetReason reason, const char* assertPlace,
+                    const char* detail) {
   settings_.load(d_.store);  // all settings are in memory from here on
   // The source of the dial angle is chosen here, once, before a task reads
   // it. A later change of the setting waits for the next restart, as a
@@ -159,7 +160,7 @@ void Machine::begin(ResetReason reason, const char* assertPlace) {
     // Watchdog reset, panic, brownout or an unexplained restart is a fault.
     fault_ = Fault::ResetReason;
     faultBits_ = faultBit(Fault::ResetReason);
-    faultWhy_ = resetReasonName(reason);
+    faultWhy_ = detail != nullptr ? detail : resetReasonName(reason);
     faultState_ = State::Stopped;
     d_.stepper.faultReaction();
     state_ = State::Aborted;
@@ -202,7 +203,8 @@ void Machine::bootRecord() {
   // crashed without completing its transaction"
   // (https://www.sqlite.org/errlog.html). The boot line has no room for
   // it: with every field at its longest the two together pass kMaxLine.
-  out_.ring(lastSeq_, d_.log.name(), d_.log.capacity(), d_.log.recovery());
+  out_.ring(lastSeq_, d_.log.name(), d_.log.capacity(), d_.log.recovery(),
+            framProblem_);
 }
 
 void Machine::storeLine(const char* line, size_t len, uint8_t source) {
@@ -366,6 +368,7 @@ const char* Machine::whyFor(Fault f) const {
   switch (f) {
     case Fault::Encoder:
     case Fault::LoadCellData:
+    case Fault::SampleLog:
       return d_.sampler.why(f);
     case Fault::StopButton:
       return d_.stepper.stopCause();
@@ -374,33 +377,66 @@ const char* Machine::whyFor(Fault f) const {
   }
 }
 
-// The parts a failed self-test names, as the fault record's `why`: each part
-// that failed, so a robot with three parts missing names all three.
+// The parts a failed self-test names, as the fault record's `why`: each
+// part that failed with its own cause after a colon, so a robot with three
+// parts missing names all three, and each the reason it failed, such as
+// "driver:supply_off,encoder:no_magnet". A part that cannot tell is named
+// alone.
 const char* Machine::selfTestWhy(bool drv, bool enc, bool lc, bool moved) {
   selfTestWhy_[0] = '\0';
   const struct {
     bool failed;
     const char* name;
-  } parts[] = {{!drv, "driver"},
-               {!enc, "encoder"},
-               {!lc, "load_cell"},
-               {moved, "moved"}};
+    const char* cause;
+  } parts[] = {{!drv, "driver", drv ? nullptr : driverPartWhy()},
+               {!enc, "encoder", enc ? nullptr : d_.angle.problem()},
+               {!lc, "load_cell", lc ? nullptr : loadCellPartWhy()},
+               {moved, "moved", nullptr}};
   for (const auto& p : parts) {
     if (p.failed) {
       const size_t used = strlen(selfTestWhy_);
-      (void)snprintf(selfTestWhy_ + used, sizeof(selfTestWhy_) - used, "%s%s",
-                     used == 0 ? "" : ",", p.name);
+      (void)snprintf(selfTestWhy_ + used, sizeof(selfTestWhy_) - used,
+                     "%s%s%s%s", used == 0 ? "" : ",", p.name,
+                     p.cause == nullptr ? "" : ":",
+                     p.cause == nullptr ? "" : p.cause);
     }
   }
   return selfTestWhy_[0] == '\0' ? nullptr : selfTestWhy_;
 }
 
+// Why the driver failed the self-test: no motor supply behind the Stop
+// button first, because the driver's logic is supplied from it.
+const char* Machine::driverPartWhy() {
+  return d_.stepper.stopButtonPressed() ? d_.stepper.stopCause()
+                                        : driverCommWhy();
+}
+
+// The driver_comm cause the driver names, "no_answer" when it names none.
+const char* Machine::driverCommWhy() const {
+  const char* why = d_.stepper.commProblem();
+  return why != nullptr ? why : "no_answer";
+}
+
+// Why the load cell failed the self-test: a bad sample since the last
+// self-test (Invalid), named by the kind of the newest one, or no sample.
+const char* Machine::loadCellPartWhy() const {
+  if (lcTest_ != Status::Invalid) {
+    return "no_samples";
+  }
+  const char* bad = d_.sampler.lcBadWhy();
+  return bad != nullptr ? bad : "bad_samples";
+}
+
 namespace {
 // The first error flag of the driver's status, as the fault record's `why`.
+// The shorts are named per phase (DRV_STATUS s2ga, s2gb, s2vsa, s2vsb,
+// TMC2209 datasheet p. 34), so the text can name the motor coil.
 const char* driverWhy(const DriverStatus& ds) {
   if (ds.overtemp) return "overtemp";
-  if (ds.shortToGround) return "short_to_ground";
-  if (ds.lowSideShort) return "low_side_short";
+  if (ds.shortToGroundA) return "short_to_ground_a";
+  if (ds.shortToGroundB) return "short_to_ground_b";
+  if (ds.lowSideShortA) return "low_side_short_a";
+  if (ds.lowSideShortB) return "low_side_short_b";
   if (ds.chargePumpUv) return "charge_pump_undervoltage";
   if (ds.driverError) return "driver_error";
   if (ds.reset) return "driver_reset";
@@ -769,7 +805,8 @@ bool Machine::selfTestNow(bool& drv, bool& enc, bool& lc) {
   DriverStatus ds{};
   drv = d_.stepper.readStatus(ds) == Status::Ok;  // driver communication
   enc = d_.angle.selfTest() == Status::Ok;        // magnet status
-  lc = d_.loadCell.selfTest() == Status::Ok;
+  lcTest_ = d_.loadCell.selfTest();
+  lc = lcTest_ == Status::Ok;
   return drv && enc && lc;
 }
 
@@ -780,7 +817,7 @@ Fault Machine::silentDriverFault() {
   if (d_.stepper.stopButtonPressed()) {
     return Fault::StopButton;  // whyFor() takes the button's own cause
   }
-  nextWhy_ = "no_answer";
+  nextWhy_ = driverCommWhy();
   return Fault::DriverComm;
 }
 
@@ -792,11 +829,8 @@ Fault Machine::configureFault(Status s) {
   if (s == Status::Invalid) {
     return Fault::DriverSettings;
   }
-  const Fault f = silentDriverFault();
-  if (f == Fault::DriverComm) {
-    nextWhy_ = "write_failed";  // a write that IFCNT did not confirm
-  }
-  return f;
+  // The driver names a write that IFCNT did not confirm "write_failed".
+  return silentDriverFault();
 }
 
 bool Machine::checkDriver() {
@@ -1286,8 +1320,10 @@ void Machine::releaseLog() {
   }
   const uint32_t head = d_.log.headNumber();
   SAFECRACKER_ASSERT(head > 1);  // unsaved records exist
-  if (d_.log.markSavedThrough(head - 1) != Status::Ok && d_.stepper.enabled()) {
-    fail(Fault::SampleLog);  // the mark's write failed its check
+  const Status marked = d_.log.markSavedThrough(head - 1);
+  if (marked != Status::Ok && d_.stepper.enabled()) {
+    // the mark's write failed its check
+    fail(Fault::SampleLog, Sampler::logWhy(marked));
   }
 }
 
@@ -1617,6 +1653,9 @@ void Machine::answerHello() {
   if (faultBits_ != 0) {
     out_.fault(fault_, faultBits_, faultState_, lastSeq_, lastHostUs_,
                d_.sampler.angleMdeg(), d_.sampler.lastRaw(), faultWhy_);
+  }
+  if (framProblem_ != nullptr) {
+    out_.framProblem(lastSeq_, framProblem_);
   }
   reportSettings();
   if (net_.port != 0) {
@@ -2918,7 +2957,8 @@ void Machine::askRunFile() {
   draftCrc_ = blockCrc(cp.procedure);
   saveT0_ = d_.clock.nowUs();
   if (!d_.storage.request(Storage::Job::OpenRun)) {
-    fail(Fault::RunStore);
+    // It was idle (asserted above), so the file system is not ready.
+    fail(Fault::RunStore, "no_storage");
     return;
   }
   openAsked_ = true;
@@ -2956,7 +2996,8 @@ void Machine::runOpened(Status status) {
     if (ok) {
       step_ = kStartEnable;
     } else {
-      fail(Fault::RunStore);  // the driver was never enabled
+      // the driver was never enabled
+      fail(Fault::RunStore, saveWhy(status));
     }
   } else if (ok) {
     // Stop or a fault came while the file was written. The run ends before

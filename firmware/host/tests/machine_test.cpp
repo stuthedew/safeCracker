@@ -804,12 +804,40 @@ std::string faultWhy(Rig& r) {
 
 TEST(Faults, EachRecordNamesItsCause) {
   {
-    Rig r;
+    Rig r;  // DOUT not high after pulse 25, sample after sample
     r.toManualExecute();
     r.w().loadCell.readResult = safecracker::Status::Invalid;
     r.w().runMs(100);
     expectAborted(r, Fault::LoadCellData);
-    EXPECT_EQ(faultWhy(r), "bad_samples");
+    EXPECT_EQ(faultWhy(r), "dout_low");
+  }
+  {
+    Rig r;  // HX711 datasheet p. 4: saturated at 7FFFFFh
+    r.toManualExecute();
+    r.w().loadCell.stuck = true;
+    r.w().loadCell.stuckValue = 0x7FFFFF;
+    r.w().loadCell.readResult = safecracker::Status::Invalid;
+    r.w().runMs(100);
+    expectAborted(r, Fault::LoadCellData);
+    EXPECT_EQ(faultWhy(r), "saturated");
+  }
+  {
+    Rig r;  // and at 800000h
+    r.toManualExecute();
+    r.w().loadCell.stuck = true;
+    r.w().loadCell.stuckValue = -0x800000;
+    r.w().loadCell.readResult = safecracker::Status::Invalid;
+    r.w().runMs(100);
+    expectAborted(r, Fault::LoadCellData);
+    EXPECT_EQ(faultWhy(r), "saturated");
+  }
+  {
+    Rig r;  // the next sample overtook every read (Hx711Reader: Timeout)
+    r.toManualExecute();
+    r.w().loadCell.readResult = safecracker::Status::Timeout;
+    r.w().runMs(100);
+    expectAborted(r, Fault::LoadCellData);
+    EXPECT_EQ(faultWhy(r), "overrun");
   }
   {
     Rig r;
@@ -828,20 +856,49 @@ TEST(Faults, EachRecordNamesItsCause) {
     EXPECT_EQ(faultWhy(r), "stale");
   }
   {
+    Rig r;  // the angle sensor's own cause of a failed read
+    r.toManualExecute();
+    r.w().angle.readResult = safecracker::Status::Timeout;
+    r.w().angle.problemCode = "bus_stuck";
+    r.w().runMs(10);
+    expectAborted(r, Fault::Encoder);
+    EXPECT_EQ(faultWhy(r), "bus_stuck");
+  }
+  // One cause per DRV_STATUS short flag: the coil is named.
+  const struct {
+    bool safecracker::DriverStatus::*flag;
+    const char* why;
+  } shorts[] = {
+      {&safecracker::DriverStatus::shortToGroundA, "short_to_ground_a"},
+      {&safecracker::DriverStatus::shortToGroundB, "short_to_ground_b"},
+      {&safecracker::DriverStatus::lowSideShortA, "low_side_short_a"},
+      {&safecracker::DriverStatus::lowSideShortB, "low_side_short_b"},
+      {&safecracker::DriverStatus::chargePumpUv, "charge_pump_undervoltage"},
+  };
+  for (const auto& c : shorts) {
     Rig r;
     r.toManualExecute();
-    r.w().stepper.status.shortToGround = true;
+    r.w().stepper.status.*c.flag = true;
     r.w().runMs(1100);
     expectAborted(r, Fault::Driver);
-    EXPECT_EQ(faultWhy(r), "short_to_ground");
+    EXPECT_EQ(faultWhy(r), c.why);
   }
   {
-    Rig r;
+    Rig r;  // a silent driver that names nothing
     r.toManualExecute();
     r.w().stepper.statusResult = safecracker::Status::Timeout;
     r.w().runMs(1100);
     expectAborted(r, Fault::DriverComm);
     EXPECT_EQ(faultWhy(r), "no_answer");
+  }
+  for (const char* problem : {"no_echo", "bad_reply", "wrong_chip"}) {
+    Rig r;  // the driver's own cause
+    r.toManualExecute();
+    r.w().stepper.statusResult = safecracker::Status::IoError;
+    r.w().stepper.commProblemCode = problem;
+    r.w().runMs(1100);
+    expectAborted(r, Fault::DriverComm);
+    EXPECT_EQ(faultWhy(r), problem);
   }
   {
     Rig r;
@@ -851,12 +908,38 @@ TEST(Faults, EachRecordNamesItsCause) {
     EXPECT_TRUE(r.cmd("\"op\":\"clear\""));
     ASSERT_TRUE(r.w().runUntil(State::Stopped, 200));
     r.w().angle.magnetOk = false;
-    r.w().loadCell.selfTestResult = safecracker::Status::IoError;
+    r.w().angle.problemCode = "no_magnet";
+    r.w().loadCell.selfTestResult = safecracker::Status::Timeout;
     EXPECT_TRUE(r.cmd("\"op\":\"reset\""));
     ASSERT_TRUE(r.w().runUntil(State::Aborted, 1000));  // after the 250 ms
     expectAborted(r, Fault::SelfTest);
-    EXPECT_EQ(faultWhy(r), "encoder,load_cell");
+    EXPECT_EQ(faultWhy(r), "encoder:no_magnet,load_cell:no_samples");
   }
+  {
+    Rig r;  // each part with its own cause, the driver's first
+    r.toIdle();
+    EXPECT_TRUE(r.cmd("\"op\":\"abort\""));
+    ASSERT_TRUE(r.w().runUntil(State::Aborted, 200));
+    EXPECT_TRUE(r.cmd("\"op\":\"clear\""));
+    ASSERT_TRUE(r.w().runUntil(State::Stopped, 200));
+    r.w().stepper.statusResult = safecracker::Status::IoError;
+    r.w().stepper.commProblemCode = "bad_reply";
+    r.w().loadCell.selfTestResult = safecracker::Status::Invalid;
+    EXPECT_TRUE(r.cmd("\"op\":\"reset\""));
+    ASSERT_TRUE(r.w().runUntil(State::Aborted, 1000));
+    expectAborted(r, Fault::SelfTest);
+    EXPECT_EQ(faultWhy(r), "driver:bad_reply,load_cell:bad_samples");
+  }
+}
+
+// A restart the chip names more finely than ResetReason carries that name.
+TEST(Faults, AResetFaultCarriesTheChipsOwnReason) {
+  Rig r;
+  r.m().begin(safecracker::ResetReason::Watchdog, nullptr, "task_watchdog");
+  r.w().send(R"({"t":"hello","proto":1})");
+  r.w().runMs(5);
+  expectAborted(r, Fault::ResetReason);
+  EXPECT_EQ(faultWhy(r), "task_watchdog");
 }
 
 TEST(Sampling, TheEncodersOwnReadingIsKeptFromTheLastGoodRead) {
@@ -877,7 +960,7 @@ TEST(Faults, DriverFlagsAndCommunication) {
   {
     Rig r;
     r.toManualExecute();
-    r.w().stepper.status.shortToGround = true;
+    r.w().stepper.status.shortToGroundA = true;
     r.w().runMs(1100);  // polled every 1 s
     expectAborted(r, Fault::Driver);
   }
@@ -1120,6 +1203,7 @@ TEST(Faults, SampleLogWriteFailure) {
   r.w().log.fail = true;
   r.keepAlive(100);
   expectAborted(r, Fault::SampleLog);
+  EXPECT_EQ(faultWhy(r), "write_check");  // read back differs
 }
 
 // The ring stops when it is full of unsaved records. Until run storage
@@ -1149,6 +1233,7 @@ TEST(Faults, SavedMarkWriteFailure) {
   // stored, and the release of the ring meets the same failed write.
   r.w().runMs((r.w().log.capacity() * 3 / 4 + 160) * 1000LL / 80);
   expectAborted(r, Fault::SampleLog);
+  EXPECT_EQ(faultWhy(r), "write_check");
 }
 
 TEST(Faults, TareFarFromTheReferenceTareValue) {

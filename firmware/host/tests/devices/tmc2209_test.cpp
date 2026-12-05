@@ -153,6 +153,7 @@ TEST(Tmc2209Identity, WrongVersionRefusedBeforeAnyWrite) {
   Rig r;
   r.chip.version = 0x20;
   EXPECT_EQ(Status::IoError, r.drv.configure(config()));
+  EXPECT_STREQ(r.drv.commProblem(), "wrong_chip");
   EXPECT_EQ(0u, r.chip.reg(t::kIfcnt));
   EXPECT_FALSE(r.chip.hasWritten(t::kGconf));
 }
@@ -247,6 +248,7 @@ TEST(Tmc2209Failure, NoSupplyIsTimeout) {
   EXPECT_EQ(Status::Timeout, r.drv.configure(config()));
   DriverStatus ds{};
   EXPECT_EQ(Status::Timeout, r.drv.readStatus(ds));
+  EXPECT_STREQ(r.drv.commProblem(), "no_answer");
 }
 
 TEST(Tmc2209Failure, WrongChecksumRetried) {
@@ -254,8 +256,10 @@ TEST(Tmc2209Failure, WrongChecksumRetried) {
   r.chip.badCrcReplies = 4;
   uint32_t v = 0;
   EXPECT_EQ(Status::Ok, r.drv.readRegister(t::kOtpRead, v));
+  EXPECT_EQ(r.drv.commProblem(), nullptr);  // the last attempt worked
   r.chip.badCrcReplies = 5;
   EXPECT_EQ(Status::IoError, r.drv.readRegister(t::kOtpRead, v));
+  EXPECT_STREQ(r.drv.commProblem(), "bad_reply");
 }
 
 TEST(Tmc2209Failure, ShortReplyIsIoError) {
@@ -263,6 +267,7 @@ TEST(Tmc2209Failure, ShortReplyIsIoError) {
   r.chip.shortReplies = 5;
   uint32_t v = 0;
   EXPECT_EQ(Status::IoError, r.drv.readRegister(t::kGstat, v));
+  EXPECT_STREQ(r.drv.commProblem(), "bad_reply");
 }
 
 TEST(Tmc2209Failure, LostWriteRetriedThroughIfcnt) {
@@ -272,6 +277,7 @@ TEST(Tmc2209Failure, LostWriteRetriedThroughIfcnt) {
   EXPECT_EQ(0x140u, r.chip.reg(t::kGconf));
   r.chip.lostWrites = 5;
   EXPECT_EQ(Status::IoError, r.drv.writeRegister(t::kGconf, 0x144));
+  EXPECT_STREQ(r.drv.commProblem(), "write_failed");  // IFCNT did not count
 }
 
 // After a datagram it rejects, the chip ignores the line until it has been
@@ -293,6 +299,7 @@ TEST(Tmc2209Failure, MissingEchoIsIoError) {
   r.chip.echo = false;
   uint32_t v = 0;
   EXPECT_EQ(Status::IoError, r.drv.readRegister(t::kGstat, v));
+  EXPECT_STREQ(r.drv.commProblem(), "no_echo");
   EXPECT_EQ(Status::IoError, r.drv.configure(config()));
 }
 
@@ -334,10 +341,10 @@ TEST(Tmc2209Status, EachFlagMapped) {
   const Case cases[] = {
       {1u << 0, 0, &DriverStatus::overtempWarning},
       {1u << 1, 0, &DriverStatus::overtemp},
-      {1u << 2, 0, &DriverStatus::shortToGround},
-      {1u << 3, 0, &DriverStatus::shortToGround},
-      {1u << 4, 0, &DriverStatus::lowSideShort},
-      {1u << 5, 0, &DriverStatus::lowSideShort},
+      {1u << 2, 0, &DriverStatus::shortToGroundA},
+      {1u << 3, 0, &DriverStatus::shortToGroundB},
+      {1u << 4, 0, &DriverStatus::lowSideShortA},
+      {1u << 5, 0, &DriverStatus::lowSideShortB},
       {0, t::kGstatDrvErr, &DriverStatus::driverError},
       {0, t::kGstatUvCp, &DriverStatus::chargePumpUv},
   };

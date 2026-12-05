@@ -41,6 +41,7 @@
         { "$ref": "#/$defs/evt_storage" },
         { "$ref": "#/$defs/evt_boot" },
         { "$ref": "#/$defs/evt_ring" },
+        { "$ref": "#/$defs/evt_fram" },
         { "$ref": "#/$defs/evt_health" },
         { "$ref": "#/$defs/evt_run" },
         { "$ref": "#/$defs/evt_runs" },
@@ -350,8 +351,8 @@
         "us": { "$ref": "#/$defs/time_us" },
         "a": { "$ref": "#/$defs/angle_deg" },
         "raw": { "$ref": "#/$defs/load_counts" },
-        "why": { "type": "string", "pattern": "^[a-z_]+(,[a-z_]+)*$", "maxLength": 40,
-                 "description": "The first fault's single cause, when the robot can tell. encoder: no_answer, no_magnet, magnet_weak, magnet_strong or stale. load_cell_data: bad_samples or stale. driver: overtemp, short_to_ground, low_side_short, charge_pump_undervoltage, driver_error or driver_reset. driver_comm: no_answer or write_failed. stop_button: supply_off or enable_open. step_generator: not_started, speed_refused or move_refused. reset_reason: the reset reason. self_test: the parts that failed, comma-separated (driver, encoder, load_cell, moved). Absent otherwise" }
+        "why": { "type": "string", "pattern": "^[a-z_]+(:[a-z_]+)?(,[a-z_]+(:[a-z_]+)?)*$", "maxLength": 80,
+                 "description": "The first fault's single cause, when the robot can tell. encoder (AS5600): no_answer (no chip acknowledged its address), bus_stuck (the I2C lines did not go high), read_failed (the chip acknowledged its address but the read failed), write_failed (it kept its old CONF), no_magnet (STATUS MD clear), magnet_weak (ML), magnet_strong (MH), or stale. load_cell_data (HX711): saturated (800000h or 7FFFFFh), dout_low (DOUT not high after the 25th clock pulse), overrun (the next sample was ready before the read ended), bad_samples (another bad sample), or stale. driver (TMC2209 DRV_STATUS, GSTAT): overtemp, short_to_ground_a, short_to_ground_b, low_side_short_a, low_side_short_b, charge_pump_undervoltage, driver_error or driver_reset. driver_comm: no_answer, no_echo, bad_reply, wrong_chip or write_failed. stop_button: supply_off or enable_open. step_generator: not_started, speed_refused or move_refused. sample_log: ring_full, ring_closed or write_check. run_store: flash_full, save_failed or no_storage. reset_reason: the chip's reset reason (power_on, reset_pin, software, panic, assertion, interrupt_watchdog, task_watchdog, other_watchdog, deep_sleep, brownout, sdio, usb, jtag, efuse_error, power_glitch, cpu_lockup, unknown). self_test: the parts that failed, comma-separated (driver, encoder, load_cell, moved), each with its cause after a colon when the part names one (driver: a stop_button or driver_comm cause; encoder: an encoder cause; load_cell: no_samples or a load_cell_data cause). Absent otherwise" }
       },
       "required": ["t", "code", "fault", "bits", "state", "s", "us", "a", "raw"],
       "additionalProperties": false
@@ -717,6 +718,18 @@
       "required": ["t", "code", "s", "n", "reset", "fw", "log", "unsaved"],
       "additionalProperties": false
     },
+    "evt_fram": {
+      "description": "After each hello while the robot keeps its sample ring in RAM because the FRAM chip failed at start-up. why: no_answer (every ID byte 00h or FFh: no chip drives the data line), wrong_chip (the RDID device ID is not a RAMXEED FRAM of 1 to 4 Mbit, MB85RS2MTA datasheet p. 9), write_protected (block protect BP0/BP1 stayed set, p. 11) or ring_failed (the chip answered and its ring did not open)",
+      "type": "object",
+      "properties": {
+        "t": { "const": "evt" },
+        "code": { "const": "fram" },
+        "s": { "$ref": "#/$defs/seq" },
+        "why": { "enum": ["no_answer", "wrong_chip", "write_protected", "ring_failed"] }
+      },
+      "required": ["t", "code", "s", "why"],
+      "additionalProperties": false
+    },
     "evt_ring": {
       "description": "What the robot found when it opened its sample ring at this start-up. It is the line after boot in the robot's own log and, like boot, is sent once. log: the sample ring in use. slots: the ring's size, in slots (a sample takes one slot, a line 1 to 12). records: the slots the ring held after the opening, oldest to newest. formatted: the ring had no valid layout and was emptied (a ring in RAM at every start; a new or blank FRAM chip). mark_lost: neither copy of the mark that says how far the ring is saved was valid, so every record held counts as unsaved. torn: an incomplete record at the newest end was cleared (power failed during a write). mark_ahead: the saved mark named records that are not there; the record numbers go on above the mark. cleared: the slots cleared with the torn record",
       "type": "object",
@@ -731,7 +744,9 @@
         "mark_lost": { "type": "boolean" },
         "torn": { "type": "boolean" },
         "mark_ahead": { "type": "boolean" },
-        "cleared": { "$ref": "#/$defs/uint32" }
+        "cleared": { "$ref": "#/$defs/uint32" },
+        "fram": { "enum": ["no_answer", "wrong_chip", "write_protected", "ring_failed"],
+                  "description": "Why the FRAM chip is not used, so the ring is in RAM: no_answer (every ID byte 00h or FFh: no chip drives the data line), wrong_chip (the RDID device ID is not a RAMXEED FRAM of 1 to 4 Mbit, MB85RS2MTA datasheet p. 9), write_protected (block protect BP0/BP1 stayed set, p. 11) or ring_failed (the chip answered and its ring did not open). Absent when the FRAM chip is used" }
       },
       "required": ["t", "code", "s", "log", "slots", "records", "formatted", "mark_lost", "torn", "mark_ahead", "cleared"],
       "additionalProperties": false

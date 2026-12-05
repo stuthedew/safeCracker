@@ -150,7 +150,11 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   // Loads the settings and picks the initial state from the reset reason.
   // `assertPlace` is the "file:line" of the failed assertion that caused
   // this restart, or nullptr. The Machine keeps its own copy.
-  void begin(ResetReason reason, const char* assertPlace = nullptr);
+  // detail: the chip's own, finer reset reason (such as "task_watchdog"),
+  // which a reset_reason fault carries as its `why`; nullptr gives the
+  // name of `reason`.
+  void begin(ResetReason reason, const char* assertPlace = nullptr,
+             const char* detail = nullptr);
   // One line from the host, without its newline. `link` is the number the
   // LinkSwitch gave the link it arrived on. Only the active link is obeyed;
   // a `hello` makes its link the active one.
@@ -189,6 +193,10 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   // What measures the robot's own running for the health record. Without
   // one the record leaves those items out. Call it before begin().
   void setSystemMonitor(SystemMonitor* monitor) { monitor_ = monitor; }
+  // Before begin(): why the FRAM chip is not used at this start-up, so the
+  // sample ring is in RAM: "no_answer", "wrong_chip", "write_protected" or
+  // "ring_failed". The ring event and hello carry it as `fram`.
+  void setFramProblem(const char* why) { framProblem_ = why; }
   // The fault window (hal.h), given to the Sampler too; the run store gets
   // it from RunStore::setFaultWindow(). The sample count goes on above its
   // samples after a restart. Call it before begin() and before the sensor
@@ -381,6 +389,9 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   Fault configureFault(Status s);
   const char* whyFor(Fault f) const;
   const char* selfTestWhy(bool drv, bool enc, bool lc, bool moved);
+  const char* driverPartWhy();
+  const char* driverCommWhy() const;
+  const char* loadCellPartWhy() const;
   bool checkDriver();
 
   // Moves
@@ -446,8 +457,12 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   const char* faultWhy_ = nullptr;
   // A cause chosen with the fault, for the next abortWith().
   const char* nextWhy_ = nullptr;
-  // The parts a failed self-test names: "driver,encoder,load_cell,moved".
-  char selfTestWhy_[40] = {};
+  // The parts a failed self-test names, each with its cause:
+  // "driver:write_failed,encoder:magnet_strong,load_cell:bad_samples,moved"
+  // is the longest, 69 characters.
+  char selfTestWhy_[80] = {};
+  Status lcTest_ = Status::Ok;  // the load cell's last self-test
+  const char* framProblem_ = nullptr;
   Fault fault_ = Fault::None;
   State faultState_ = State::Stopped;
 

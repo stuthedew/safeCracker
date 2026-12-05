@@ -16,6 +16,7 @@ class WireAs5600Bus : public safecracker::As5600Bus {
   bool begin();
   safecracker::Status transfer(const uint8_t* w, size_t wlen, uint8_t* r,
                                size_t rlen, size_t& got) override;
+  safecracker::Status probe() override;
 
  private:
   TwoWire& wire_;

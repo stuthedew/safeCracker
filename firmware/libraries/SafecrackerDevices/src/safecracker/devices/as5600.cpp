@@ -56,7 +56,7 @@ Status As5600::configure(int32_t filter) {
   }
   uint8_t conf[2] = {0, 0};
   Status s = readRegs(as5600::kRegConfHigh, conf, 2);
-  answered_.store(s == Status::Ok);
+  noteBus(s);
   if (s != Status::Ok) {
     return s;
   }
@@ -67,17 +67,21 @@ Status As5600::configure(int32_t filter) {
   }
   const uint8_t low = conf[1] & static_cast<uint8_t>(~as5600::kConfLowPm);
   s = writeConf(high, low);
-  if (s != Status::Ok) {
-    return s;
+  if (s == Status::Ok) {
+    s = readRegs(as5600::kRegConfHigh, conf, 2);
   }
-  s = readRegs(as5600::kRegConfHigh, conf, 2);
+  noteBus(s);
   if (s != Status::Ok) {
     return s;
   }
   constexpr uint8_t kHighMine = as5600::kConfHighFilter | as5600::kConfHighWd;
   const bool took = (conf[0] & kHighMine) == (high & kHighMine) &&
                     (conf[1] & as5600::kConfLowPm) == 0;
-  return took ? Status::Ok : Status::IoError;
+  if (!took) {
+    busProblem_.store("write_failed");  // it answers but kept its old CONF
+    return Status::IoError;
+  }
+  return Status::Ok;
 }
 
 // STATUS (0x0B) is followed by RAW ANGLE (0x0C, 0x0D), so one 3-byte read
@@ -85,7 +89,7 @@ Status As5600::configure(int32_t filter) {
 Status As5600::read(uint16_t& counts) {
   uint8_t b[kMaxRead] = {0, 0, 0};
   const Status s = readRegs(as5600::kRegStatus, b, kMaxRead);
-  answered_.store(s == Status::Ok);
+  noteBus(s);
   if (s != Status::Ok) {
     return s;
   }
@@ -96,16 +100,40 @@ Status As5600::read(uint16_t& counts) {
 Status As5600::selfTest() {
   uint8_t status = 0;
   const Status s = readRegs(as5600::kRegStatus, &status, 1);
-  answered_.store(s == Status::Ok);
+  noteBus(s);
   if (s != Status::Ok) {
     return s;
   }
   return judgeMagnet(status);
 }
 
+// The bus driver reports a failed read only as a short count (target bus),
+// so the chip's address is sent alone to tell a missing chip from a bus
+// that is held low. ESP-IDF's i2c_master_probe() returns ESP_ERR_NOT_FOUND
+// for a NACK and ESP_ERR_TIMEOUT when the bus is busy, "usually caused by
+// pull-up resistors not be connected properly" (i2c_master.h, v5.5).
+void As5600::noteBus(Status s) {
+  if (s == Status::Ok) {
+    busProblem_.store(nullptr);
+    return;
+  }
+  switch (bus_.probe()) {
+    case Status::Ok:
+      busProblem_.store("read_failed");
+      break;
+    case Status::Timeout:
+      busProblem_.store("bus_stuck");
+      break;
+    default:
+      busProblem_.store("no_answer");
+      break;
+  }
+}
+
 const char* As5600::problem() const {
-  if (!answered_.load()) {
-    return "no_answer";
+  const char* bus = busProblem_.load();
+  if (bus != nullptr) {
+    return bus;
   }
   switch (magnet_.load()) {
     case Magnet::Missing:

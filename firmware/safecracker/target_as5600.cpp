@@ -40,4 +40,17 @@ safecracker::Status WireAs5600Bus::transfer(const uint8_t* w, size_t wlen,
   return safecracker::Status::Ok;
 }
 
+// The address alone, with a STOP: Wire sends a write of no bytes as
+// i2c_master_probe() (esp32-hal-i2c-ng.c, i2cWrite, "Probe device"), and
+// endTransmission() returns 2 for ESP_ERR_NOT_FOUND (NACK) and 5 for
+// ESP_ERR_TIMEOUT (Wire.cpp, arduino-esp32 3.3.13).
+safecracker::Status WireAs5600Bus::probe() {
+  wire_.beginTransmission(safecracker::as5600::kAddress);
+  const uint8_t e = wire_.endTransmission(true);
+  if (e == 0) {
+    return safecracker::Status::Ok;
+  }
+  return e == 5 ? safecracker::Status::Timeout : safecracker::Status::IoError;
+}
+
 }  // namespace target

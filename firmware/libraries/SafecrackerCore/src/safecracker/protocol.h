@@ -304,8 +304,12 @@ class Reporter {
   }
   // The line after `boot`: what the sample ring's opening at this start-up
   // found (RecoveryReport), with the ring's size in slots.
+  // `fram`, after each hello while the FRAM chip is not used: why
+  // (Machine::setFramProblem). The hello line has no room for it.
+  void framProblem(uint32_t seq, const char* why);
+  // framProblem: why the FRAM chip is not used, or nullptr.
   void ring(uint32_t seq, const char* logName, uint32_t slots,
-            const RecoveryReport& found);
+            const RecoveryReport& found, const char* framProblem = nullptr);
   // One run file in flash, in the answer to `runs`.
   // A run's file was made in Starting (`ok`), or could not be (`why`).
   // `deleted`: copied runs deleted to make room. `ms`: how long it took.

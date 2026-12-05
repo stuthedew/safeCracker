@@ -233,6 +233,8 @@ class SimStepper : public safecracker::StepperDriver {
   // Test controls
   safecracker::DriverStatus status{};
   safecracker::Status statusResult = safecracker::Status::Ok;
+  // What commProblem() names while statusResult is not Ok.
+  const char* commProblemCode = nullptr;
   safecracker::Status configureResult = safecracker::Status::Ok;
   // The step pulse generator: did it start, does it take a speed, a move.
   safecracker::Status enableResult = safecracker::Status::Ok;
@@ -341,6 +343,9 @@ class SimStepper : public safecracker::StepperDriver {
   const char* doStopCause() const override {
     return stopButton_ ? "supply_off" : nullptr;
   }
+  const char* doCommProblem() const override {
+    return statusResult == safecracker::Status::Ok ? nullptr : commProblemCode;
+  }
 
  private:
   enum class Mode : uint8_t { Move, Run, Stop };
@@ -380,11 +385,15 @@ class SimLoadCell : public safecracker::LoadCellAdc {
  public:
   const char* name() const override { return "SimLoadCell"; }
   safecracker::Status read(int32_t& counts) override {
-    counts = value;
+    counts = stuck ? stuckValue : value;
     return readResult;
   }
   safecracker::Status selfTest() override { return selfTestResult; }
   int32_t value = 0;
+  // A chip whose output stays at one value, such as the saturated 7FFFFFh
+  // of a load cell wire that is off.
+  bool stuck = false;
+  int32_t stuckValue = 0;
   safecracker::Status readResult = safecracker::Status::Ok;
   safecracker::Status selfTestResult = safecracker::Status::Ok;
 };

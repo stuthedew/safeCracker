@@ -100,6 +100,9 @@ class Sampler {
     SAFECRACKER_ASSERT(f < Fault::Count);
     return why_[static_cast<uint8_t>(f)].load();
   }
+  // The kind of the newest bad load cell sample ("overrun", "saturated",
+  // "dout_low"), or nullptr before the first one.
+  const char* lcBadWhy() const { return lcBadWhy_.load(); }
   // The sequence number of the first sample. Call once at initialization,
   // with the log's nextSeq(): after a restart the ring still holds samples,
   // and it refuses a sequence number that goes back.
@@ -113,6 +116,12 @@ class Sampler {
   static constexpr int kRing = 16;
 
   void raise(Fault f, const char* why = nullptr);
+  static const char* badSampleWhy(Status st, int32_t raw);
+
+ public:
+  static const char* logWhy(Status st);
+
+ private:
   void store(const Sample& s, bool faultOnFailure);
   bool interpolate(int64_t tUs, int32_t& mdeg) const;
   int32_t unwrap(uint16_t counts);
@@ -153,6 +162,7 @@ class Sampler {
   std::atomic<int32_t> reversalMdeg_{0};
   std::atomic<int32_t> lastRaw_{0};
   std::atomic<const char*> why_[static_cast<uint8_t>(Fault::Count)] = {};
+  std::atomic<const char*> lcBadWhy_{nullptr};
   std::atomic<uint32_t> seq_{0};
   std::atomic<bool> configured_{false};
   std::atomic<bool> reversal_{false};
