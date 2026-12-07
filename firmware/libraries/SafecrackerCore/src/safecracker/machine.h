@@ -288,11 +288,14 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
     None,
     Asked,    // the Storage task reads a part of the file
     Sending,  // its lines go out as the link has room
+    Waiting,  // the next part waits for a place where flash may be read
     Closing,  // the closing `run_read` line is owed
   };
   bool copyAtStandstill() const;
+  bool readNow() const;
   bool copyBusy() const { return read_ != ReadStep::None || copyAsked_; }
   const char* runCopyRefusal() const;
+  const char* runReadRefusal() const;
   void cmdRunRead(const Message& m);
   void cmdRunCopied(const Message& m);
   void askRead();
@@ -557,6 +560,9 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   size_t readGot_ = 0;             // bytes of the part in hand
   size_t readSent_ = 0;            // of which sent
   const char* readWhy_ = nullptr;  // what ended the read early, or nullptr
+  // A save between two moves of a run has started: the next move waits for
+  // one part of a read in course too (savedForNextMove).
+  bool readAtStop_ = false;
   // A ListRuns, ReadRun or MarkCopied job is in course. `copyFlagged_`: with
   // the driver enabled, so the Sampler was told of the flash access.
   bool copyJob_ = false;

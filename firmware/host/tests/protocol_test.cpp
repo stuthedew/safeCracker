@@ -275,8 +275,9 @@ TEST(Reporter, EveryMessageIsValidAndFits) {
   r.runs(4294967295u, true, 128, true, 4294967295u);
   r.runFile(4294967295u, true, nullptr, 4294967295u, 128, 4294967295u);
   r.runFile(4294967295u, false, "save_failed", 0, 0, 4294967295u);
-  r.save(4294967295u, 4294967295u, true, nullptr, true, 4294967295u);
-  r.save(4294967295u, 4294967295u, false, "flash_full", false, 4294967295u);
+  r.save(4294967295u, 4294967295u, true, nullptr, true, 4294967295u,
+         4294967295u);
+  r.save(4294967295u, 4294967295u, false, "flash_full", false, 4294967295u, 0);
   r.runResume(4294967295u, true, nullptr, 4294967295u, false, -180000, true);
   r.runResume(4294967295u, true, nullptr, 4294967295u, true, 0, false);
   r.runResume(4294967295u, false, "not_set:resume_tol_mdeg", 4294967295u, false,
