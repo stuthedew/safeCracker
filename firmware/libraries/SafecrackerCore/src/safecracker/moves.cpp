@@ -114,6 +114,14 @@ void FinalTurn::begin(int32_t riseCounts, int32_t refTareCounts,
   stopMdeg_ = 0;
 }
 
+int32_t FinalTurn::baseOffsetCounts() const {
+  if (!baseSet_) {
+    return 0;
+  }
+  const int64_t d = iabs(static_cast<int64_t>(base_) - refTare_);
+  return d > INT32_MAX ? INT32_MAX : static_cast<int32_t>(d);
+}
+
 bool FinalTurn::sample(const Sample& s) {
   if (!watching_) {
     return false;

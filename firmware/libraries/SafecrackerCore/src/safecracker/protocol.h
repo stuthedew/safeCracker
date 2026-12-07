@@ -282,9 +282,11 @@ class Reporter {
   // the design's number of the phase that dialed it, and `stopMnum` the dial
   // number at the hard stop, sent when the lock opened.
   // `peakUnm` is the highest rise above the turn's baseline of a turn that
-  // met no stop, in micronewton-metres, or -1 when not sent.
+  // met no stop, in micronewton-metres, or -1 when not sent. `baseUnm` is
+  // how far the turn's baseline lay from the reference tare value, either
+  // way, in micronewton-metres, or -1 when no baseline was known.
   void trial(int phase, const int32_t* mnum, int count, bool opened,
-             int32_t stopMnum, int32_t peakUnm, uint32_t seq);
+             int32_t stopMnum, int32_t peakUnm, int32_t baseUnm, uint32_t seq);
   // The wheel count has ended (phase 3). `used` is the count the run goes
   // on with, and `measured` the count the six turns gave, 0 when they gave
   // none. `levelUnm` holds the mean running torque of each of the `turns`
