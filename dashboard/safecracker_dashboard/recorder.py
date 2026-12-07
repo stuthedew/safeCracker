@@ -5,6 +5,8 @@ time. Files (dashboard design, "Run folder"; laptop storage section):
 
   meta.json        link, the robot's hello, when the folder was made, and
                    the dashboard's version and source commit
+  requirements.txt every Python package installed, with its version
+                   (package_list), and the Python version
   wire.jsonl       every line in both directions, with the laptop's time;
                    the master copy, from which everything else can be rebuilt.
                    Samples the robot did not store (flag 32) are left out
@@ -23,7 +25,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from . import __version__, source_version
+from . import __version__, package_list, source_version
 
 FLUSH_S = 1.0  # a crash loses at most this much of the files
 
@@ -88,6 +90,7 @@ class Recorder:
         self._last_flush = time.monotonic()
         self.meta()
         self._datapackage()
+        (folder / "requirements.txt").write_text(package_list(), encoding="utf-8")
 
     def meta(self, **info) -> None:
         self._meta.update(info)

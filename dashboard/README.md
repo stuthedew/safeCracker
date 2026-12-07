@@ -219,6 +219,7 @@ named by local date and time. Its `datapackage.json` describes each file
 |---|---|
 | `wire.jsonl` | Every line in and out, with the laptop's time and direction, except `run_data` (a stored run's bytes, which go to `robot-runs/`) and samples with flag 32 |
 | `meta.json` | The robot's `hello` (its `fw` names the firmware's commit), the link, the dashboard version, and `dashboard_git`: the commit of the dashboard's own code, with `-dirty` for uncommitted changes, as `firmware/tools/build.sh` names the firmware (`null` outside a git checkout), and `fw_release`: the firmware's release from this copy's tags, such as `v0.1.0 + 4 commits` (`null` before the first release; firmware README, "Firmware version") |
+| `requirements.txt` | Every Python package installed where the dashboard ran, with its exact version, from `python -m pip freeze --all` (`--all` keeps pip itself; [pip freeze](https://pip.pypa.io/en/stable/cli/pip_freeze/)), under two `#` lines naming the command, the Python version and the platform. `python -m pip install -r requirements.txt` in a new virtual environment with the same Python version and platform rebuilds the same set. Where pip is missing, the list comes from `importlib.metadata` and the first line says so |
 | `samples.csv` | Every sample the robot stored (no flag 32): number, robot time, motor steps, angle (degrees), load cell counts, flags, numbering |
 | `events.csv` | Every event |
 | `readings.csv` | Every reading: its first and last sample, the robot's fit, contact point and angle, the sample that reached the stop rise, the line and slope check values, the laptop's fit and contact point, numbering |
@@ -242,7 +243,7 @@ chunk, if any).
 | Automatic run, phases 1 to 8, with its holds (wheel count, no low point, rejected readings, unclear wheel); deferred positions | Result screen |
 | Readings: plot of each reading with the robot's two lines and the laptop fit, the stop-rise sample, the confirmation travel and both false-contact checks against their limits; live trace; labels | Firmware update dialog |
 | Contact point graph by position; Resume and End run; copies of the robot's runs before Start; Runs page that decodes them | |
-| Settings table; Wi-Fi network and host name over USB; dial angle source (angle sensor or motor step count) applied with a restart; run storage on the robot, and Format run storage after a confirmation; TMC2209 registers read as Klipper's [`DUMP_TMC`](https://www.klipper3d.org/G-Codes.html#dump_tmc) lists them | Phone layout |
+| Settings table; the firmware's version (its commit, then its release in brackets, such as `62ab299 (v0.1.0 + 4 commits)`); Wi-Fi network and host name over USB; dial angle source (angle sensor or motor step count) applied with a restart; run storage on the robot, and Format run storage after a confirmation; TMC2209 registers read as Klipper's [`DUMP_TMC`](https://www.klipper3d.org/G-Codes.html#dump_tmc) lists them | Phone layout |
 | Console of every line (pings and samples hidden unless asked) | |
 
 ## Tests

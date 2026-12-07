@@ -174,6 +174,11 @@ let failPage = null;  // for a screenshot when a step fails
   await tab('Settings').click(); await p.waitForTimeout(500);
   await btn('Read registers').click(); await p.waitForTimeout(1500);
   await p.screenshot({path: out('08-settings'), fullPage: true});
+  // The simulator's hello names its firmware "sim", not a commit, so no release follows it
+  const fw = (await p.locator('.sc-panel').filter({has: p.locator('h2:text-is("Firmware")')})
+    .locator('.sc-kv > :nth-child(2)').first().textContent()).trim();
+  console.log('firmware version:', fw);
+  if (fw !== 'sim') throw new Error('Settings shows the firmware version as ' + fw);
   console.log('runs:', (await p.locator('.sc-sub', {hasText: 'copied to the laptop'}).first().textContent()).trim());
   // Esc is Stop, except while typing
   await btn('Reset').click(); await waitState('Ready');

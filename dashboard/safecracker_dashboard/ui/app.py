@@ -15,7 +15,7 @@ from datetime import datetime
 
 from nicegui import app, ui
 
-from .. import improv, protocol, review, tmc2209
+from .. import firmware_text, improv, protocol, review, tmc2209
 from ..copies import HOLD_RETRY_S, CopyError
 from ..links import SimLink
 from ..robot import RESTART_WAIT_S, Reading
@@ -689,6 +689,7 @@ class Dashboard:
                                              "if(r) emit(r.dataset.k)}")
                 self._setting_editor("settings")
             with ui.element("div").style("display:grid; gap:16px; align-content:start"):
+                self._firmware_panel()
                 self._wifi_panel()
                 with ui.element("div").classes("sc-panel"):
                     ui.html("<h2>Dial angle source</h2>", sanitize=False)
@@ -702,6 +703,30 @@ class Dashboard:
                 self._storage_panel()
                 self._registers_panel()
         return root
+
+    # ------------------------------------------------------------ firmware version
+
+    # The robot names its firmware by commit (`hello` `fw`); the release comes
+    # from this computer's copy of the repository (firmware/README.md,
+    # "Firmware version"). Bambu Studio's device panel lists "Version:" with a
+    # note in brackets (UpgradePanel.cpp), so the panel shows one Version row.
+    def _firmware_panel(self) -> None:
+        with ui.element("div").classes("sc-panel"):
+            ui.html("<h2>Firmware</h2>", sanitize=False)
+            ui.label("The commit the robot's firmware was built from, and in brackets the bench-tested release "
+                     "it follows, from this computer's copy of the repository.").classes("sc-sub")
+            with ui.element("div").classes("sc-kv"):
+                ui.label("Version")
+                self.fw_now = ui.label("")
+
+    def _firmware_tick(self) -> None:
+        r = self.r
+        hello = r.hello if r.connected else None
+        key = (None, None) if hello is None else (hello.get("fw"), r.fw_release)
+        if not self.changed("firmware", key):
+            return
+        self.fw_now.set_text("Not known: the dashboard is not connected to the robot" if hello is None
+                             else firmware_text(*key))
 
     # ------------------------------------------------------------ Wi-Fi over USB
 
@@ -1482,6 +1507,7 @@ class Dashboard:
                                          self.edit_key)):
                 self.set_table.set_content(self.settings_table(list(self.r.settings), friendly=False))
                 self.editors["settings"][0].set_text(self.editor_text("settings"))
+            self._firmware_tick()
             self._wifi_tick()
             self._angle_tick()
             self._storage_tick()
