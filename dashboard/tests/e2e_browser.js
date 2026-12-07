@@ -179,6 +179,11 @@ let failPage = null;  // for a screenshot when a step fails
     .locator('.sc-kv > :nth-child(2)').first().textContent()).trim();
   console.log('firmware version:', fw);
   if (fw !== 'sim') throw new Error('Settings shows the firmware version as ' + fw);
+  // The run above sent health records: the panel shows the newest
+  const health = (await p.locator('.sc-panel').filter({has: p.locator('h2:text-is("Robot health")')})
+    .locator('.sc-kv').first().textContent()).trim();
+  console.log('health:', health.slice(0, 160));
+  if (!/Samples missed\d/.test(health)) throw new Error('Settings shows no health record: ' + health);
   console.log('runs:', (await p.locator('.sc-sub', {hasText: 'copied to the laptop'}).first().textContent()).trim());
   // Esc is Stop, except while typing
   await btn('Reset').click(); await waitState('Ready');

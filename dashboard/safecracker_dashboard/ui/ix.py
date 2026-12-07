@@ -83,6 +83,8 @@ body, .nicegui-content { background: var(--theme-color-1); color: var(--theme-co
   padding: 8px; }
 .sc-hidden { display: none !important; }
 .sc-err { margin: 0; color: var(--theme-color-alarm-text, var(--theme-color-alarm)); }
+.sc-warn { color: var(--theme-color-warning-text, var(--theme-color-warning)); font-weight: 600; }
+.sc-alarm { color: var(--theme-color-alarm-text, var(--theme-color-alarm)); font-weight: 600; }
 .sc-center { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 16px 0; text-align: center; }
 .sc-tag { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px;
   border: 1px solid var(--theme-color-soft-bdr); color: var(--theme-color-soft-text); }

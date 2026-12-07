@@ -87,6 +87,13 @@ class Robot:
         self.hello_n = 0  # hellos since the dashboard started, over every link
         self.storage: dict | None = None  # the newest `storage` event: run storage on the robot
         self.fram_why: str | None = None  # why the robot keeps its samples in RAM (`fram` event)
+        # The newest health record (`health` event, with the laptop's time
+        # as host_t), and its loss counts added up over every record since
+        # the dashboard started: each record counts only its own window
+        # (firmware/README.md, "The health record").
+        self.health: dict | None = None
+        self.health_totals: dict[str, int] = dict.fromkeys(protocol.HEALTH_LOSSES, 0)
+        self.ring_slots: int | None = None  # the sample ring's size (`ring` event after `boot`)
         self.storage_n = 0
         # This run's file on the robot (run storage step 2): the `run_file`
         # event of Starting, and the `save` events since. Emptied at Starting.
@@ -629,7 +636,13 @@ class Robot:
                 self.run_in_progress, self.run_in_progress_id = False, None
         elif code == "dial_zero":
             self.zero_deg = m.get("a")
-        elif code == "fram" or (code == "ring" and m.get("fram")):
+        elif code == "health":
+            self.health = {**m, "host_t": time.time()}
+            for k in protocol.HEALTH_LOSSES:
+                self.health_totals[k] += max(0, int(m.get(k) or 0))
+        if code == "ring" and m.get("slots"):
+            self.ring_slots = m["slots"]
+        if code == "fram" or (code == "ring" and m.get("fram")):
             self.fram_why = m.get("why") or m.get("fram")
 
     def _new_run(self) -> None:

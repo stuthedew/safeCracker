@@ -158,3 +158,35 @@ def test_angles_in_whole_millidegrees_become_degrees():
     line = {"t": "d", "s": 1, "us": 0, "st": 0, "am": 7, "raw": 0, "f": 0}
     protocol.in_degrees(line)
     assert "am" in line  # the received line is not changed
+
+
+HEALTH = {"t": "evt", "code": "health", "s": 900, "ms": 41250, "gap_us": 12731, "missed": 0, "ring": 3540,
+          "bad": 0, "lines_ns": 0, "mem": 181204, "load": [12, 31], "tx_drop": 0, "links": 0}
+
+
+def test_a_health_record_shows_each_figure_with_its_unit():
+    rows = {k: (v, lvl) for k, v, lvl in protocol.health_rows({**HEALTH, "host_t": 0}, {}, 5038)}
+    assert rows["Longest gap between samples"] == ("12.7 ms", "")
+    assert rows["Sample ring, most unsaved"] == ("3,540 slots of 5,038 (70%)", "")
+    assert rows["Least free memory since start"] == ("177 kB", "")
+    assert rows["Processor load"] == ("core 0 12%, core 1 31%", "")
+    assert rows["Samples missed"] == ("0 (0 since the dashboard started)", "")
+    assert all(lvl == "" for _, lvl in rows.values())
+
+
+def test_a_loss_or_a_busy_core_is_marked():
+    h = {**HEALTH, "host_t": 0, "missed": 3, "load": [85, -1]}
+    rows = {k: (v, lvl) for k, v, lvl in protocol.health_rows(h, {"missed": 5}, None)}
+    assert rows["Samples missed"] == ("3 (5 since the dashboard started)", "warning")
+    assert rows["Processor load"] == ("core 0 85%, core 1 not known", "warning")
+    assert rows["Sample ring, most unsaved"] == ("3,540 slots", "")  # ring size not reported yet
+    assert rows["Longest gap between samples"][0] == "12.7 ms"
+    h["gap_us"] = 0
+    assert dict((k, v) for k, v, _ in protocol.health_rows(h, {}, None))["Longest gap between samples"] == \
+        "None: fewer than two samples in the record"
+    h["load"] = [96, 10]
+    assert dict((k, lvl) for k, _, lvl in protocol.health_rows(h, {}, None))["Processor load"] == "alarm"
+
+
+def test_no_record_no_rows():
+    assert protocol.health_rows(None, {}, None) == []
