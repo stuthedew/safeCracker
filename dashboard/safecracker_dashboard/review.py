@@ -76,7 +76,7 @@ class RunReview(Robot):
             self.sample_epoch = ln.numbering
             if m.get("code") == "boot":
                 self.boots.append({**m, "numbering": ln.numbering, "pos_index": len(self.positions)})
-            self._handle(m)  # a reading waits for its `fit` line, as live
+            self._handle(protocol.in_degrees(m))  # a reading waits for its `fit` line, as live
         self._flush_pending()
 
     # ------------------------------------------------------------ samples

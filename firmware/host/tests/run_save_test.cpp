@@ -53,7 +53,7 @@ TEST(RunSave, AStartMakesTheRunsFileWithItsHeader) {
   const ParsedRun f = fileOf(r, kRun1);
   expectWhole(f);
   for (const char* line :
-       {"fw=sim\n", "proto=1\n", "boot_n=1\n", "mode=Manual\n",
+       {"fw=sim\n", "proto=2\n", "boot_n=1\n", "mode=Manual\n",
         "host_time=2026-11-29T02:30:00.250-06:00\n",
         "robot_us=", "angle=", "angle_cpr=4096\n", "load=", "log=", "sim=1\n",
         "steps_rev=", "set.grad=100\n", "set.run_store=1\n",

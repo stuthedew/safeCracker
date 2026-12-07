@@ -163,7 +163,7 @@ def test_a_copy_goes_on_from_where_it_stopped(tmp_path, monkeypatch):
             assert e.why == "no_answer" and e.run == 7
         part = tmp_path / "robot-runs" / "run-7.part"
         assert part.stat().st_size == 4000
-        assert {"t": "hello", "proto": 1} in r.sent  # ends the robot's read while run_read_stop is unknown
+        assert {"t": "hello", "proto": 2} in r.sent  # ends the robot's read while run_read_stop is unknown
         r.stall_after = None
         done = await r.copies.copy_uncopied()
         assert done[0]["bytes"] == len(files[7])

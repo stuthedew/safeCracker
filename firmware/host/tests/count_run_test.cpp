@@ -55,10 +55,10 @@ double speedRps(Rig& r, uint32_t from, uint32_t to) {
       continue;
     }
     if (d["s"] == mid) {
-      a0 = d["a"];
+      a0 = d["am"].as<double>() / 1000.0;
       t0 = d["us"];
     } else if (d["s"] == mid + 80) {
-      a1 = d["a"];
+      a1 = d["am"].as<double>() / 1000.0;
       t1 = d["us"];
     }
   }

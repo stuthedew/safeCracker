@@ -160,7 +160,7 @@ def test_dial_zero_follows_dial_and_hello(simulator, tmp_path):
         assert abs(r.number(r.samples[-1][3])) < 0.05 or r.number(r.samples[-1][3]) > 99.95
         zero = r.zero_deg
         r.zero_deg = None
-        await r.send({"t": "hello", "proto": 1})  # as a dashboard that connects later
+        await r.send({"t": "hello", "proto": 2})  # as a dashboard that connects later
         await until(lambda: r.zero_deg is not None, 2, "dial_zero after hello")
         await s.close()
         return zero, r.zero_deg
@@ -228,21 +228,6 @@ def test_a_whole_run_on_the_wheel_pack(simulator, tmp_path):
     assert len(rows) == len(r.positions)
 
 
-def wire_angle(a: float) -> float:
-    """The angle a `d` line carries for a stored angle `a`. ArduinoJson
-    7.4.2 keeps a double that a float holds exactly as a float
-    (VariantData::setFloat: "if (value == valueAsFloat)"), and writes a float
-    with 6 decimal places less one per digit of its whole part after the
-    first (writeFloat "sizeof(T) >= 8 ? 9 : 6", decomposeFloat), rounding
-    half up. So 146514.375° goes out as 146514.4°."""
-    import struct
-    from decimal import ROUND_HALF_UP, Decimal
-    if struct.unpack("<f", struct.pack("<f", a))[0] != a or a == 0:
-        return a
-    places = max(0, 7 - len(str(int(abs(a)))))
-    return float(Decimal(repr(a)).quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP))
-
-
 def _check_the_stored_run(r, path: Path) -> None:
     """The robot's run file, read back on the laptop (review.py), gives the
     run the dashboard saw live: the same samples, readings, positions and
@@ -258,13 +243,14 @@ def _check_the_stored_run(r, path: Path) -> None:
     assert [x.detail for x in rv.readings] == [x.detail for x in run_live]
     assert rv.positions == r.positions and rv.low_points == r.low_points
     # Every sample the robot sent live and stored (the live view keeps the
-    # last 3 minutes) is in the file with the same values. The file keeps the
-    # angle in whole 0.001°; the live line rounds some angles (wire_angle).
+    # last 3 minutes) is in the file with the same values, the angle too:
+    # protocol 2 sends it in whole 0.001°, as the file keeps it. (Protocol 1's
+    # decimal degrees lost up to 0.05° here, on 0.9% of the samples.)
     stored = [x for x in r.samples if not x[5] & protocol.F_NOT_STORED]
     lo, hi = stored[0][0], stored[-1][0]
     filed = rv.samples_between(lo, hi, 0)
-    assert [x[:3] + x[4:] for x in filed] == [x[:3] + x[4:] for x in stored]
-    assert [wire_angle(x[3]) for x in filed] == [x[3] for x in stored]
+    assert filed == stored
+    assert max(abs(x[3]) for x in stored) > 100000  # where protocol 1 lost 0.05°
     # The whole-run views draw from it.
     tl = rv.timeline()
     assert tl["torque"] and tl["numbers"] and len(tl["t"]) == len(rv.rf.samples)

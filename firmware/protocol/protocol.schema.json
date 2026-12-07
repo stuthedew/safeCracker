@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/stuthedew/safecracker/firmware/protocol/protocol.schema.json",
-  "title": "safeCracker host protocol, version 1",
+  "title": "safeCracker host protocol, version 2",
   "description": "One JSON object per line, at most 256 bytes. #/$defs/robot_to_host is every line the firmware writes; #/$defs/host_to_robot is every line the host may send. Lines for the simulator alone (\"t\":\"sim\") are not part of the protocol. Decisions and sources: docs/firmware/protocol-schema.md. Reference text: firmware/README.md, \"Host protocol\".",
   "anyOf": [
     { "$ref": "#/$defs/robot_to_host" },
@@ -100,9 +100,9 @@
       "minimum": 0,
       "description": "Robot time in microseconds since start, 64 bits"
     },
-    "angle_deg": {
-      "type": "number",
-      "description": "Dial angle in degrees, sent with 0.001 degree steps"
+    "angle_mdeg": {
+      "$ref": "#/$defs/int32",
+      "description": "Dial angle in whole 0.001 degrees (protocol 2; protocol 1 sent degrees as a decimal, which ArduinoJson rounded above 10,000 degrees)"
     },
     "load_counts": {
       "$ref": "#/$defs/int32",
@@ -146,7 +146,7 @@
       "type": "object",
       "properties": {
         "t": { "const": "hello" },
-        "proto": { "const": 1 },
+        "proto": { "const": 2 },
         "fw": { "type": "string", "minLength": 1 },
         "sim": { "type": "boolean" },
         "sensors": {
@@ -234,12 +234,12 @@
         "s": { "$ref": "#/$defs/seq" },
         "us": { "$ref": "#/$defs/time_us" },
         "st": { "$ref": "#/$defs/int32", "description": "Step count" },
-        "a": { "$ref": "#/$defs/angle_deg" },
+        "am": { "$ref": "#/$defs/angle_mdeg" },
         "raw": { "$ref": "#/$defs/load_counts" },
         "f": { "type": "integer", "minimum": 0, "maximum": 63,
                "description": "Flags: 1 not for fit, 2 late, 4 bad, 8 gap, 16 unpaired, 32 not stored on the robot (taken in a state that waits for a command)" }
       },
-      "required": ["t", "s", "us", "st", "a", "raw", "f"],
+      "required": ["t", "s", "us", "st", "am", "raw", "f"],
       "additionalProperties": false
     },
     "set": {
@@ -349,12 +349,12 @@
         "state": { "$ref": "#/$defs/state_name" },
         "s": { "$ref": "#/$defs/seq" },
         "us": { "$ref": "#/$defs/time_us" },
-        "a": { "$ref": "#/$defs/angle_deg" },
+        "am": { "$ref": "#/$defs/angle_mdeg" },
         "raw": { "$ref": "#/$defs/load_counts" },
         "why": { "type": "string", "pattern": "^[a-z_]+(:[a-z_]+)?(,[a-z_]+(:[a-z_]+)?)*$", "maxLength": 80,
                  "description": "The first fault's single cause, when the robot can tell. encoder (AS5600): no_answer (no chip acknowledged its address), bus_stuck (the I2C lines did not go high), read_failed (the chip acknowledged its address but the read failed), write_failed (it kept its old CONF), no_magnet (STATUS MD clear), magnet_weak (ML), magnet_strong (MH), or stale. load_cell_data (HX711): saturated (800000h or 7FFFFFh), dout_low (DOUT not high after the 25th clock pulse), overrun (the next sample was ready before the read ended), bad_samples (another bad sample), or stale. driver (TMC2209 DRV_STATUS, GSTAT): overtemp, short_to_ground_a, short_to_ground_b, low_side_short_a, low_side_short_b, charge_pump_undervoltage, driver_error or driver_reset. driver_comm: no_answer, no_echo, bad_reply, wrong_chip or write_failed. stop_button: supply_off or enable_open. step_generator: not_started, speed_refused or move_refused. sample_log: ring_full, ring_closed or write_check. run_store: flash_full, save_failed or no_storage. reset_reason: the chip's reset reason (power_on, reset_pin, software, panic, assertion, interrupt_watchdog, task_watchdog, other_watchdog, deep_sleep, brownout, sdio, usb, jtag, efuse_error, power_glitch, cpu_lockup, unknown). self_test: the parts that failed, comma-separated (driver, encoder, load_cell, moved), each with its cause after a colon when the part names one (driver: a stop_button or driver_comm cause; encoder: an encoder cause; load_cell: no_samples or a load_cell_data cause). Absent otherwise" }
       },
-      "required": ["t", "code", "fault", "bits", "state", "s", "us", "a", "raw"],
+      "required": ["t", "code", "fault", "bits", "state", "s", "us", "am", "raw"],
       "additionalProperties": false
     },
     "evt_self_test": {
@@ -417,7 +417,7 @@
       "additionalProperties": false
     },
     "evt_fit": {
-      "description": "The fit details of the reading whose reading event came just before, with the same s. Sent for every reading of a run whose load rose by the stop rise. trig is the sample that reached the stop rise and base the reading's baseline in load cell counts. With a contact point: x is its dial angle in degrees, as a of the samples; the free-running line is lf + mf (a - x) and the rising line lr + mr (a - x), in counts, with mf and mr in counts per degree; nf and nr are the samples on each line; rs is the RMS distance of the samples from the fit's two lines. lc is the line check: the RMS distance of the confirmation samples from the rising line, over nz, the load cell noise of the run's tare in counts. sc is the slope check: mr over ms, this side's earlier slope",
+      "description": "The fit details of the reading whose reading event came just before, with the same s. Sent for every reading of a run whose load rose by the stop rise. trig is the sample that reached the stop rise and base the reading's baseline in load cell counts. With a contact point: xm is its dial angle in 0.001 degrees, as am of the samples; with a and x the same angles in degrees, the free-running line is lf + mf (a - x) and the rising line lr + mr (a - x), in counts, with mf and mr in counts per degree; nf and nr are the samples on each line; rs is the RMS distance of the samples from the fit's two lines. lc is the line check: the RMS distance of the confirmation samples from the rising line, over nz, the load cell noise of the run's tare in counts. sc is the slope check: mr over ms, this side's earlier slope",
       "type": "object",
       "properties": {
         "t": { "const": "evt" },
@@ -425,7 +425,7 @@
         "s": { "$ref": "#/$defs/seq" },
         "trig": { "$ref": "#/$defs/seq" },
         "base": { "type": "integer" },
-        "x": { "type": "number" },
+        "xm": { "$ref": "#/$defs/angle_mdeg" },
         "lf": { "type": "integer" },
         "lr": { "type": "integer" },
         "mf": { "type": "integer" },
@@ -440,9 +440,9 @@
       },
       "required": ["t", "code", "s", "trig", "base"],
       "dependentRequired": {
-        "x": ["lf", "lr", "mf", "mr", "nf", "nr", "rs"],
-        "lc": ["nz", "x"],
-        "sc": ["ms", "x"]
+        "xm": ["lf", "lr", "mf", "mr", "nf", "nr", "rs"],
+        "lc": ["nz", "xm"],
+        "sc": ["ms", "xm"]
       },
       "additionalProperties": false
     },
@@ -616,15 +616,15 @@
       "additionalProperties": false
     },
     "evt_dial_zero": {
-      "description": "The dial position as the robot holds it: a is the angle (the a of a sample) at which the dial shows number 0, or null while the dial position is not set. Sent after each hello and after each accepted dial command. Dial number = (sample a - this a) x dial_sign x grad / 360, wrapped to 0 up to grad",
+      "description": "The dial position as the robot holds it: am is the angle (the am of a sample) at which the dial shows number 0, or null while the dial position is not set. Sent after each hello and after each accepted dial command. Dial number = (sample am - this am) / 1000 x dial_sign x grad / 360, wrapped to 0 up to grad",
       "type": "object",
       "properties": {
         "t": { "const": "evt" },
         "code": { "const": "dial_zero" },
         "s": { "$ref": "#/$defs/seq" },
-        "a": { "anyOf": [{ "$ref": "#/$defs/angle_deg" }, { "type": "null" }] }
+        "am": { "anyOf": [{ "$ref": "#/$defs/angle_mdeg" }, { "type": "null" }] }
       },
-      "required": ["t", "code", "s", "a"],
+      "required": ["t", "code", "s", "am"],
       "additionalProperties": false
     },
     "evt_driver_reg": {
@@ -975,7 +975,7 @@
       "type": "object",
       "properties": {
         "t": { "const": "hello" },
-        "proto": { "const": 1 }
+        "proto": { "const": 2 }
       },
       "required": ["t", "proto"],
       "additionalProperties": false
