@@ -340,6 +340,7 @@ void Machine::abortWith(uint32_t bits) {
   faultState_ = state_;
   // The cause is taken now, while the part's last read still holds it.
   faultWhy_ = given != nullptr ? given : whyFor(fault_);
+  stallAborted();      // a skipped-step test in course ends with its result
   autoReset_ = false;  // after a fault, Reset is the operator's command
   // A resume or an End run in course ends here; the run stays in progress.
   resume_ = ResumeStep::None;
@@ -372,6 +373,9 @@ const char* Machine::whyFor(Fault f) const {
       return d_.sampler.why(f);
     case Fault::StopButton:
       return d_.stepper.stopCause();
+    case Fault::FollowingError:
+      // In the skipped-step test a stall is what the test looks for.
+      return stall_.active ? "stall_test" : nullptr;
     default:
       return nullptr;
   }
@@ -653,7 +657,7 @@ int64_t Machine::moveDeadline(int64_t now, int32_t steps, uint32_t feed,
 }
 
 Status Machine::beginMove(MoveKind kind, uint32_t id, int32_t deltaMdeg,
-                          uint32_t speedMHz) {
+                          uint32_t speedMHz, uint32_t moveAccel) {
   SAFECRACKER_ASSERT(kind != MoveKind::None);
   // No move starts while a save is wanted or in course: flash is written
   // only at standstill.
@@ -673,7 +677,7 @@ Status Machine::beginMove(MoveKind kind, uint32_t id, int32_t deltaMdeg,
       static_cast<int32_t>((num + (num >= 0 ? 180000 : -180000)) / 360000);
   const int32_t dir = deltaMdeg > 0 ? 1 : (deltaMdeg < 0 ? -1 : 0);
   const uint32_t feed = feedMHz(settings_.get(Key::FeedMnps));
-  const uint32_t accel = accelSps2();
+  const uint32_t accel = moveAccel > 0 ? moveAccel : accelSps2();
 
   move_ = Move{};
   move_.kind = kind;
@@ -1424,6 +1428,7 @@ void Machine::tick() {
     default:
       break;  // Stopped, Idle, Held, Complete, Aborted: waiting for a command
   }
+  stallService(now);
   resendService();
 }
 
@@ -1473,6 +1478,9 @@ void Machine::onSample(const Sample& s) {
       !settings_.isSet(Key::RapidMrps)) {
     runningTorqueSample(s);
   }
+  if (move_.kind == MoveKind::Test && s.seq >= move_.s0) {
+    stallSample(s);
+  }
 }
 
 // One sample of a move at the rapid speed, when the lock profile leaves that
@@ -1495,7 +1503,7 @@ void Machine::runningTorqueSample(const Sample& s) {
   }
   runTorqueUnm_ = unm;
   const SpeedForTorque f =
-      fastestSpeedForTorque(cfg_.motor, settings_.get(Key::RunCurrentMa),
+      fastestSpeedForTorque(runModel(), settings_.get(Key::RunCurrentMa),
                             static_cast<int64_t>(kTorqueSafetyFactor) * unm);
   if (!f.reached && !marginWarned_) {
     // The run current cannot give the safety factor at any speed. The robot
@@ -3190,6 +3198,9 @@ void Machine::handleCommand(const Message& m) {
       break;
     case Op::Diag:
       cmdDiag(m);
+      break;
+    case Op::StallTest:
+      cmdStallTest(m);
       break;
     case Op::Restart:
       cmdRestart(m);

@@ -249,6 +249,12 @@ TEST(Reporter, EveryMessageIsValidAndFits) {
   r.pong(88);
   r.driverReg(4294967295u, 127, 4294967295u);
   r.diag(4294967295u, false, false, false);
+  r.stallStep(4294967295u, 2147483647, 2147483647, 2147483647);
+  const safecracker::StallReport stall{
+      -1,          2147483647, "heartbeat", 2147483647, 2147483647,
+      2147483647,  2147483647, 2147483647,  2147483647, 2147483647,
+      "unchecked", 2147483647, 1000};
+  r.stallTest(4294967295u, stall);
   r.dialZero(4294967295u, true, -2147483647);
   r.dialZero(4294967295u, false, 0);
   // The run is named only with a valid checkpoint (schema, evt_storage).
@@ -298,7 +304,7 @@ TEST(Reporter, EveryMessageIsValidAndFits) {
               i % 2 == 0, -2147483647);
   }
   EXPECT_EQ(r.dropped(), 0u);
-  ASSERT_EQ(link.lines.size(), 50u + safecracker::kKeyCount);
+  ASSERT_EQ(link.lines.size(), 52u + safecracker::kKeyCount);
   for (const std::string& line : link.lines) {
     EXPECT_LE(line.size(), safecracker::kMaxLine) << line;
     EXPECT_EQ(line.rfind("{\"t\":\"", 0), 0u) << line;
@@ -368,6 +374,20 @@ TEST(Protocol, TheDiagWireCheckHasASwitchAndARead) {
   EXPECT_EQ(parse(R"({"t":"cmd","id":3,"op":"diag_test"})", m),
             safecracker::ParseResult::BadField);
   EXPECT_EQ(parse(R"({"t":"cmd","id":3,"op":"diag_test","on":1})", m),
+            safecracker::ParseResult::BadField);
+}
+
+TEST(Protocol, StallTestNamesItsDirection) {
+  safecracker::Message m{};
+  ASSERT_EQ(parse(R"({"t":"cmd","id":3,"op":"stall_test","dir":-1})", m),
+            safecracker::ParseResult::Ok);
+  EXPECT_EQ(m.op, safecracker::Op::StallTest);
+  EXPECT_EQ(m.dir, -1);
+  // The test turns one way, so it needs that way: no default, and 0 is not
+  // a way.
+  EXPECT_EQ(parse(R"({"t":"cmd","id":3,"op":"stall_test"})", m),
+            safecracker::ParseResult::BadField);
+  EXPECT_EQ(parse(R"({"t":"cmd","id":3,"op":"stall_test","dir":0})", m),
             safecracker::ParseResult::BadField);
 }
 

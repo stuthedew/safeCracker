@@ -10,7 +10,7 @@
 //
 //   safecracker_simulator [--port N] [--seed N] [--preset] [--speed N]
 //                [--left DEG] [--right DEG] [--hard-stop DEG] [--wheel-pack]
-//                [--angle-src N] [--noise MNM]
+//                [--angle-src N] [--noise MNM] [--motor-kv PM]
 //
 // --preset loads the simulator's own settings, so that Start is accepted
 // without sending every robot setting first. --speed N runs the simulated
@@ -38,6 +38,13 @@
 // 0.015 (chi-squared, 78 degrees of freedom; my arithmetic). At 0.09 mN.m
 // that is about 1 in 9 million, and the HX711's own noise is about 0.02 mN.m
 // (docs/breadboard-wiring.md, from its datasheet).
+//
+// --motor-kv PM makes the simulated motor skip steps where the motor model
+// says it stops giving the lock's torque, with PM (1 to 1000) as the motor's
+// real usable share of the supply in 0.001. 737 is the compiled fit, so the
+// motor is the model; a smaller share is a motor weaker than the model. This
+// is for the skipped-step test (`stall_test`). Without it the motor never
+// skips below the lock's torque.
 //
 // The `restart` command starts the firmware again inside the program: the
 // connection is closed, and the settings, the Wi-Fi credentials, the host
@@ -136,6 +143,7 @@ struct Options {
   int angleSrc = 0;
   int speed = 1;
   double noiseMnm = -1.0;  // --noise; below 0: each lock model's own value
+  int motorKv = 0;         // --motor-kv; 0: the motor never skips
   sim::LockParams params;
 };
 
@@ -163,6 +171,12 @@ bool parseArgs(int argc, char** argv, Options& o) {
       o.noiseMnm = number(argv[++i]);
       if (o.noiseMnm < 0.0 || o.noiseMnm > 10.0) {
         (void)fprintf(stderr, "--noise must be 0 to 10 mN.m\n");
+        return false;
+      }
+    } else if (a == "--motor-kv" && more) {
+      o.motorKv = static_cast<int>(number(argv[++i]));
+      if (o.motorKv < 1 || o.motorKv > 1000) {
+        (void)fprintf(stderr, "--motor-kv must be 1 to 1000\n");
         return false;
       }
     } else if (a == "--wheel-pack") {
@@ -309,6 +323,11 @@ void runUntilRestart(int server, const Options& o, Kept& kept,
   world->dialOffsetDeg = kept.dialDeg;  // the step count starts at 0
   if (kept.wheelPack) world->wheelPack = kept.wheelPack;
   if (kept.stopButton) world->stepper.pressStopButton();
+  if (o.motorKv > 0) {
+    safecracker::MotorModel m = safecracker::kMotor17Hs19OnTmc2209;
+    m.usableSupplyPermille = o.motorKv;
+    world->motor = m;
+  }
   world->machine.begin(reason);
 
   sim::SimWifi wifi(world->clock);

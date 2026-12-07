@@ -72,6 +72,12 @@ const SettingDef kDefs[kKeyCount] = {
     {"ferr_lim_mdeg", "mdeg", R, false, 0, 1, kMax},
     {"max_speed_mrps", "0.001 rev/s", R, true, 4000, 1, kMax},
     {"max_accel_mrps2", "0.001 rev/s2", R, true, 32000, 1, kMax},
+    // The motor model's usable share of the supply, fitted again by the
+    // skipped-step test when the model overstates the motor (design, "The
+    // skipped-step test as built"). Not set: the fit to the maker's curve
+    // that is compiled in with the board (motor_model.h). A share is at
+    // most the whole supply.
+    {"motor_kv_pm", "0.001", R, false, 0, 1, 1000},
     {"lc_bad_max", "samples", R, false, 0, 1, kMax},
     {"lc_age_ms", "ms", R, false, 0, 1, kMax},
     {"enc_age_ms", "ms", R, false, 0, 1, kMax},

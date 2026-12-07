@@ -58,4 +58,10 @@ struct SpeedForTorque {
 SpeedForTorque fastestSpeedForTorque(const MotorModel& m, int32_t runCurrentMa,
                                      int64_t torqueUnm);
 
+// The other way round: the torque the motor can give at `mrps` with the run
+// current, in uN.m. The simulator's motor uses it; the robot's speeds come
+// from fastestSpeedForTorque.
+int64_t torqueAtSpeedUnm(const MotorModel& m, int32_t runCurrentMa,
+                         int32_t mrps);
+
 }  // namespace safecracker
