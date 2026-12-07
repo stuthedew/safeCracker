@@ -25,6 +25,23 @@ ACK_TIMEOUT_S = 2.0
 KEEP_SAMPLES = 80 * 180  # 3 minutes at the robot's 80 samples a second
 RESEND_KEEP = 800  # samples the robot keeps for `resend` (10 s); a plain reconnect is never further back
 RECONNECT_S = 1.0
+# The robot answers every `ping` with a `pong`, so a line arrives at least
+# every 125 ms while the link works. After 0.5 s without one, four answers in
+# a row are missing, and the link counts as lost: it is closed and opened
+# again, as when it drops. Four or five missed messages is MAVLink's rule
+# ("consider another system to have disconnected if four or five messages are
+# not received", https://mavlink.io/en/services/heartbeat.html); Klipper's
+# host gives up after five unanswered clock queries (clocksync.py is_active,
+# mcu.py check_timeout) and QGroundControl after 3.5 s at one heartbeat a
+# second (VehicleLinkManager.h, _heartbeatMaxElpasedMSecs). The robot uses the
+# same 0.5 s for the laptop (firmware/README.md, `ping`). The link is opened
+# again rather than waited on: a TCP connection over a Wi-Fi link that died
+# sends nothing until its retransmission timer runs out, and that timer
+# doubles at each try, with any cap at 60 s or more (RFC 6298, 5.5 and 2.5),
+# while the robot keeps only 10 s of samples to send again (RESEND_KEEP). Real seconds,
+# also with the simulator: at a faster simulated clock more answers are then
+# missing before it counts, never fewer.
+SILENCE_S = 4 * HEARTBEAT_S
 # How long a restart may take before the dashboard says the robot did not
 # come back: the chip's start, then Wi-Fi joining again; a USB link is back
 # sooner. A wait, not a limit the robot is held to.
@@ -271,7 +288,11 @@ class Robot:
     async def _read_loop(self) -> None:
         assert self.link is not None
         while True:
-            line = await self.link.readline()
+            try:
+                line = await asyncio.wait_for(self.link.readline(), SILENCE_S)
+            except asyncio.TimeoutError:
+                self._note("link_silent", s=SILENCE_S)
+                return
             if line is None:
                 return
             self.last_rx = time.time()

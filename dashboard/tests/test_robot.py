@@ -287,6 +287,33 @@ class _Lines:
         return self.lines.pop(0) if self.lines else None
 
 
+class _Silent(_Lines):
+    """A link that gives its lines, then nothing more and never closes: a TCP
+    connection over a Wi-Fi link that died."""
+
+    async def readline(self):
+        if self.lines:
+            return self.lines.pop(0)
+        await asyncio.Event().wait()
+
+
+def test_a_silent_link_counts_as_lost_after_four_missing_answers():
+    from safecracker_dashboard import robot
+    r, notes = Robot(lambda: None), []
+    r.listeners.append(lambda d, m, raw: notes.append(m))
+    r.link = _Silent(['{"t":"pong","n":1}'])
+
+    async def main():
+        loop = asyncio.get_running_loop()
+        t0 = loop.time()
+        await asyncio.wait_for(r._read_loop(), 2.0)  # returns, so the link is closed and opened again
+        return loop.time() - t0
+
+    took = asyncio.run(main())
+    assert robot.SILENCE_S == 0.5 and 0.5 <= took < 1.0
+    assert r.last_rx > 0 and notes[-1] == {"note": "link_silent", "s": 0.5}
+
+
 def test_samples_the_robot_did_not_store_stay_out_of_the_run_folder(tmp_path):
     """Firmware: a sample taken outside the active states carries flag 32 and
     is not stored (Stuart, 29 Nov). The laptop shows it and records it nowhere."""

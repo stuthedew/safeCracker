@@ -48,6 +48,15 @@ Simulator options: `--sim-speed 20` runs the simulated clock 20 times faster;
 
 Esc sends Stop from any screen except while typing in a field.
 
+**A link that falls silent.** The robot answers every `ping`, so a line comes
+at least every 125 ms. After 0.5 s with no line (four answers missing, the
+same rule the robot applies to the laptop) the dashboard counts the link as
+lost: the header reads "Disconnected, last data" with the time of the last
+line, and the link is closed and opened again every second until the robot
+answers. A Wi-Fi link that dies without closing would otherwise read
+Connected for as long as TCP keeps retrying. `robot.py`, `SILENCE_S`, gives
+the sources (MAVLink heartbeat, Klipper, QGroundControl, RFC 6298).
+
 **Restart.** A setting the robot reads only when it starts (`angle_src`) shows
 a banner with Restart now; Settings, Dial angle source, sets it and restarts in
 one action. The robot's links drop with the restart, so the dashboard waits for
@@ -205,7 +214,7 @@ chunk, if any).
 
 | In this slice | Later |
 |---|---|
-| USB, Wi-Fi and simulator links; reconnects by itself; a line every 125 ms | Lock profiles and the full setup flow |
+| USB, Wi-Fi and simulator links; reconnects by itself, also after 0.5 s with no line from the robot; a line every 125 ms | Lock profiles and the full setup flow |
 | Header: state, faults, Start, Pause, Resume, Reset, Clear fault, Stop; "Stall detection off" while the dial angle is the motor step count | Trial combination editor |
 | Manual mode: dial position and Set zero, hold-to-run jog, Go to, one reading | Runs page, replay and reject-rate drift |
 | Automatic run, phases 1 to 8, with its holds (wheel count, no low point, rejected readings, unclear wheel); deferred positions | Result screen |
