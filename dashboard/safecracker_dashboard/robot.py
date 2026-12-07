@@ -119,6 +119,9 @@ class Robot:
 
     def reset_view(self) -> None:
         self.hello: dict | None = None
+        # The firmware's release from this computer's copy of the repository
+        # (firmware_release), worked out once per hello.
+        self.fw_release: str | None = None
         self.state: str | None = None
         self.sv: int | None = None
         self.mode: str | None = None
@@ -402,13 +405,14 @@ class Robot:
                                           epoch=self.sample_epoch))
         elif t == "hello":
             self.hello = m
+            self.fw_release = firmware_release(m.get("fw"))
             self.hello_n += 1
             self.fram_why = None  # until the `fram` event that follows a hello
             self._after_hello = True
             self.resend_from = None
             self._hello.set()
             if self.recorder:
-                self.recorder.meta(hello=m, link=self.link_name, fw_release=firmware_release(m.get("fw")))
+                self.recorder.meta(hello=m, link=self.link_name, fw_release=self.fw_release)
         elif t == "set":
             self.settings[m["k"]] = m
             k = m["k"]

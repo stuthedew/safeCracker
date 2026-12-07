@@ -89,7 +89,7 @@ def test_manual_session_fit_and_recording(simulator, tmp_path, schema_check):
         schema_check(m)
     folder = s.recorder.folder
     for name in ("meta.json", "wire.jsonl", "samples.csv", "events.csv", "readings.csv", "labels.csv",
-                 "contacts.csv", "datapackage.json"):
+                 "contacts.csv", "datapackage.json", "requirements.txt"):
         assert (folder / name).exists(), name
     wire = [json.loads(line) for line in (folder / "wire.jsonl").read_text().splitlines()]
     assert {w["dir"] for w in wire} >= {"rx", "tx", "host"}
