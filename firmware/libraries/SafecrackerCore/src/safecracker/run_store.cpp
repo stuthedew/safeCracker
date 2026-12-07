@@ -39,7 +39,7 @@ constexpr char kFormatText[] =
     "chunk=uint32 magic;uint8 type;uint8 flags;uint16 len;uint32 ring_id;"
     "uint32 last_record;uint32 last_seq;uint16 version;uint16 zero;"
     "uint8[len] payload;uint32 crc32\n"
-    "types=1 format,2 info,3 records,4 gap,5 samples\n"
+    "types=1 format,2 info,3 records,4 gap,5 samples,6 window\n"
     "record.1=uint32 number;uint32 seq;int64 t_us;int32 steps;"
     "int32 angle_mdeg;int32 raw;uint16 flags\n"
     "record.2=uint32 number;uint8 slots;uint8 source;int64 t_us;uint16 len;"
@@ -53,6 +53,8 @@ constexpr char kFormatText[] =
     "order 0;fixed predictors of RFC 9639 table 20;msb first;"
     "record numbers first_record+i;angle_cpr>0: the angle field is coded "
     "in encoder counts c and angle_mdeg=trunc(c*360000/angle_cpr)\n"
+    "window=as samples, with first_record 0: samples not stored (flag 32) "
+    "from before a fault or a restart; keep one sample per seq\n"
     "byte_order=little\n";
 
 void put16(uint8_t* p, uint16_t v) {

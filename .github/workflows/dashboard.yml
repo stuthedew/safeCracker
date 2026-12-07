@@ -70,10 +70,10 @@ jobs:
           python-version: "3.12"
       - name: Install the dashboard and its test packages
         run: pip install -r dashboard/requirements-test.txt
-      - name: Build the firmware simulator
+      - name: Build the firmware simulator and tests
         run: |
           cmake -S firmware/host -B firmware/host/build > /dev/null
-          cmake --build firmware/host/build --parallel --target safecracker_simulator
+          cmake --build firmware/host/build --parallel --target safecracker_simulator safecracker_tests
       - name: Run the tests; fail if one was skipped
         run: |
           python -m pytest -q -rs dashboard/tests 2>&1 | tee "$RUNNER_TEMP/pytest.log"

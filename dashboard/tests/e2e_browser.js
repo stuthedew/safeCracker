@@ -1,5 +1,6 @@
 // The dashboard in a browser against the firmware simulator: settings, Manual
-// mode, an automatic run on the simulated wheel pack, labels, registers.
+// mode, an automatic run on the simulated wheel pack, labels, registers, and
+// the finished run read back from its copy on Runs.
 //   node dashboard/tests/e2e_browser.js [shots folder] [color scheme] [device scale]
 // Needs Node's playwright package and a built simulator. Starts the dashboard itself.
 // SIM_ARGS adds simulator options, for example SIM_ARGS="--angle-src 1". --noise 0.09 keeps the
@@ -178,6 +179,14 @@ let failPage = null;  // for a screenshot when a step fails
   await btn('Reset').click(); await waitState('Ready');
   await btn('Start').click(); await p.waitForTimeout(2000);
   await p.keyboard.press('Escape'); await waitState('Stopped', 10000);
+  // Runs: the finished run, copied before that Start, read back from its copy
+  await tab('Runs').click(); await p.waitForTimeout(800);
+  await p.locator('tr[data-f^="run-2-"]').first().click();
+  await p.locator('tr[data-n]:visible').first().waitFor({timeout: 30000});
+  await p.locator('tr[data-n]:visible').nth(2).click(); await p.waitForTimeout(800);
+  await p.keyboard.press('2'); await p.waitForTimeout(800);
+  console.log('stored run:', (await p.locator('.sc-sub', {hasText: 'Tables in'}).first().textContent()).trim());
+  await p.screenshot({path: out('09-runs'), fullPage: true});
   if (process.env.E2E_NO_RESTART) await endRun(); else { await resumeSteps(); await restartSteps(); }
   await formatSteps();
   console.log('errors', JSON.stringify(errs));

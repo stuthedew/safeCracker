@@ -15,15 +15,15 @@ from datetime import datetime
 
 from nicegui import app, ui
 
-from .. import improv, protocol, tmc2209
+from .. import improv, protocol, review, tmc2209
 from ..copies import HOLD_RETRY_S, CopyError
 from ..links import SimLink
 from ..robot import RESTART_WAIT_S, Reading
 from ..session import Session
 from . import charts, ix
 
-VIEWS = [("run", "Run"), ("manual", "Manual"), ("readings", "Readings"), ("settings", "Settings"),
-         ("console", "Console")]
+VIEWS = [("run", "Run"), ("manual", "Manual"), ("readings", "Readings"), ("runs", "Runs"),
+         ("settings", "Settings"), ("console", "Console")]
 
 # Run settings with words and units (firmware/README.md, the dialing settings
 # and speeds tables). scale: robot units per shown unit.
@@ -122,6 +122,15 @@ class Dashboard:
         self.sig: dict[str, object] = {}
         self.edit_key: str | None = None
         self.reg_lines: list[str] = []
+        # Runs: a run the robot stored, read back from its copy (review.py).
+        self.rv: review.RunReview | None = None
+        self.rv_file: str | None = None
+        self.rv_busy: str | None = None  # the file being read, while it is read
+        self.rv_error: str | None = None
+        self.rv_sel: Reading | None = None
+        self.rv_tl: dict | None = None
+        self.rv_marks: list[dict] = []
+        self.rv_t = 0.0  # middle of the 30 s shown under the overview
         self._build()
         ui.timer(0.1, self.tick)
         ui.keyboard(self.key, ignore=NO_TYPING)
@@ -173,6 +182,7 @@ class Dashboard:
             self.views["run"] = self._run_view()
             self.views["manual"] = self._manual_view()
             self.views["readings"] = self._readings_view()
+            self.views["runs"] = self._runs_view()
             self.views["settings"] = self._settings_view()
             self.views["console"] = self._console_view()
         self.show("run")
@@ -394,13 +404,14 @@ class Dashboard:
         self.freeze_b.text("Unfreeze" if self.frozen else "Freeze")
         self.frozen_note.classes(remove="sc-hidden") if self.frozen else self.frozen_note.classes(add="sc-hidden")
 
-    def fit_table(self, sel: Reading | None) -> str:
+    def fit_table(self, sel: Reading | None, robot=None) -> str:
         """The robot's fit details and its two false-contact checks, each
         with the limit it was held to (firmware/README.md, `fit` event)."""
         d = (sel.detail if sel else None) or {}
         if "trig" not in d:
             return ""
-        r, per = self.r, self.r.setting("lc_cnt_per_mnm")
+        r = robot or self.r
+        per = r.setting("lc_cnt_per_mnm")
         rows = []
         if "x" in d:
             unm = (lambda c: f" ({c / per * 1000:.0f} µN·m)") if per else (lambda c: "")
@@ -435,10 +446,12 @@ class Dashboard:
         return ('<table class="sc-table">' + "".join(
             f"<tr><td>{html.escape(k)}</td><td>{html.escape(v)}</td></tr>" for k, v in rows) + "</table>")
 
-    def readings_table(self) -> str:
-        f = self.filter.value
+    def readings_table(self, robot=None, selected: Reading | None = None, f: str | None = None) -> str:
+        robot = robot or self.r
+        selected = selected if robot is not self.r else self.selected
+        f = f or self.filter.value
         rows = []
-        for r in reversed(self.r.readings):
+        for r in reversed(robot.readings):
             if f == "rejected" and r.robot_fit == "ok":
                 continue
             if f == "unlabelled" and r.label:
@@ -448,7 +461,7 @@ class Dashboard:
                     else None)
             where = (f"{charts.PHASE_NAMES.get(r.phase, r.phase)} {fmt(r.pos, 2)}" if r.phase is not None
                      else ("Manual" if r.source == "manual" else "…"))
-            on = " on" if self.selected is r else ""
+            on = " on" if selected is r else ""
             rows.append(
                 f'<tr class="sc-pick{on}" data-n="{r.n}"><td>{r.n}</td><td>{html.escape(where)}</td>'
                 f"<td>{(r.side or '') + (' (locating)' if r.loc else '')}</td><td>{r.robot_fit or ''}</td>"
@@ -458,6 +471,206 @@ class Dashboard:
         return ('<table class="sc-table"><tr><th>#</th><th>Where</th><th>Side</th><th>Robot fit</th>'
                 "<th>Robot</th><th>Laptop</th><th>Difference</th><th>Label</th></tr>"
                 + "".join(rows) + "</table>")
+
+    # ------------------------------------------------------------ runs view
+
+    def _runs_view(self):
+        """Runs the robot stored, read back from their copies on the laptop:
+        the contact graph, the readings and the whole run, drawn as the live
+        screens draw them (debug view design, "Replaying stored runs";
+        mock-up v45, Replay from Runs)."""
+        with ui.element("div").style("display:grid; gap:16px") as root:
+            with ui.element("div").classes("sc-grid2"):
+                with ui.element("div").classes("sc-panel"):
+                    ui.html("<h2>Runs copied from the robot</h2>", sanitize=False)
+                    self.runs_where = ui.label("").classes("sc-sub")
+                    self.runs_list = ui.html("", sanitize=False).classes("sc-rows")
+                    self.runs_list.on("click", self.open_run,
+                                      js_handler="(e)=>{const r=e.target.closest('tr[data-f]');"
+                                                 "if(r) emit(r.dataset.f)}")
+                with ui.element("div").classes("sc-panel"):
+                    self.rv_head = ui.html("<h2>Stored run</h2>", sanitize=False)
+                    self.rv_status = ui.label("Pick a run to read it.").classes("sc-sub")
+                    self.rv_kv = ui.html("", sanitize=False).classes("sc-kv")
+            with ui.element("div").classes("sc-panel") as self.rv_contact_panel:
+                ui.html("<h2>Contact points</h2>", sanitize=False)
+                ui.label("Left and right contact points at each position, and the contact region width "
+                         "below, one graph for each Mapping. Markers: ◆ contact region, ● Mapping, ▲ Narrowing. "
+                         "Lines mark the low point and the gate number.").classes("sc-sub")
+                self.rv_contacts = ui.element("div").style("display:grid; gap:8px")
+                self.rv_contact_charts: list = []
+            with ui.element("div").classes("sc-grid2") as self.rv_read_panel:
+                with ui.element("div").classes("sc-panel"):
+                    ui.html("<h2>Readings</h2>", sanitize=False)
+                    with ui.element("div").classes("sc-row"):
+                        self.rv_filter = ix.Select("Show", {"all": "All", "rejected": "Rejected by the robot",
+                                                            "unlabelled": "Not labelled"}, "all",
+                                                   on_change=lambda _v: self.sig.pop("rv_list", None), width="200px")
+                    self.rv_list = ui.html("", sanitize=False).classes("sc-rows")
+                    self.rv_list.on("click", self.rv_pick,
+                                    js_handler="(e)=>{const r=e.target.closest('tr[data-n]');"
+                                               "if(r) emit(Number(r.dataset.n))}")
+                with ui.element("div").classes("sc-panel"):
+                    ui.html("<h2>Reading plot</h2>", sanitize=False)
+                    self.rv_title = ui.label("").classes("sc-sub")
+                    self.rv_chart = self.chart("420px")
+                    self.rv_fit = ui.html("", sanitize=False)
+                    with ui.element("div").classes("sc-row"):
+                        for key, n in (("real", 1), ("false", 2), ("unclear", 3)):
+                            ix.Button(f"{LABEL_WORDS[key]} ({n})", lambda k=key: self.rv_label(k), "secondary")
+                        self.rv_note = ix.Field("Note", "", "220px", on_enter=lambda: self.rv_label(None))
+                        ix.Button("Save note", lambda: self.rv_label(None), "secondary")
+            with ui.element("div").classes("sc-panel") as self.rv_whole_panel:
+                ui.html("<h2>Whole run</h2>", sanitize=False)
+                ui.label("Every sample of the run, thinned to keep its shape. Dotted: the fault window, samples "
+                         "the robot keeps only for the 60 s before a fault or a restart. ⊗ a reading the robot "
+                         "rejected. Click the plot to show those 30 s below, with every sample.").classes("sc-sub")
+                self.rv_overview = ui.echart({"series": []}, on_point_click=self.rv_seek,
+                                             theme=self.theme).style("height:320px; width:100%")
+                self.rv_trace = self.chart("320px")
+        for el in (self.rv_contact_panel, self.rv_read_panel, self.rv_whole_panel):
+            el.classes(add="sc-hidden")
+        return root
+
+    def _copies_folder(self):
+        return self.r.copies.folder
+
+    def runs_table(self) -> str:
+        rows = []
+        for c in review.copies(self._copies_folder()):
+            on = " on" if c["file"] == self.rv_file else ""
+            when = c["copied"] or "–"
+            with contextlib.suppress(TypeError, ValueError):
+                when = datetime.fromisoformat(c["copied"]).astimezone().strftime("%d %b %H:%M")
+            state = ("damaged" if c["bad_at"] is not None else "read" if c["decoded"] else "")
+            rows.append(f'<tr class="sc-pick{on}" data-f="{html.escape(c["file"])}"><td>{c["run"]}</td>'
+                        f"<td>{html.escape(when)}</td><td>{c['bytes'] / 1000:,.0f} kB</td>"
+                        f"<td>{state}</td></tr>")
+        if not rows:
+            return ('<div class="sc-sub">No copies yet. The dashboard copies each run the robot stored before '
+                    "the next Start.</div>")
+        return ('<table class="sc-table"><tr><th>Run</th><th>Copied</th><th>Size</th><th></th></tr>'
+                + "".join(rows) + "</table>")
+
+    async def open_run(self, e) -> None:
+        name = str(e.args)
+        folder = self._copies_folder()
+        if folder is None or self.rv_busy or "/" in name or "\\" in name:
+            return
+        self.rv_busy, self.rv_error, self.rv_file = name, None, name
+        self.sig.pop("runs_list", None)
+        try:
+            rv = await asyncio.to_thread(review.load, folder / name)
+            await asyncio.to_thread(rv.write_tables)
+            tl = await asyncio.to_thread(rv.timeline)
+        except (OSError, ValueError) as err:
+            self.rv_busy, self.rv_error = None, f"Could not read {name}: {err}"
+            return
+        self.rv, self.rv_tl, self.rv_sel = rv, tl, None
+        self.rv_marks = rv.marks(tl)
+        self.rv_t = min(review.TRACE_HALF_S, float(tl["t"][-1])) if len(tl["t"]) else 0.0
+        self.rv_busy = None
+        for el in (self.rv_contact_panel, self.rv_read_panel, self.rv_whole_panel):
+            el.classes(remove="sc-hidden")
+        for k in ("rv_contact", "rv_list", "rv_plot", "rv_over", "rv_trace", "rv_kv"):
+            self.sig.pop(k, None)
+        await rv.fit_all()
+        await asyncio.to_thread(rv.write_tables)  # readings.csv with the laptop's fits
+
+    def rv_pick(self, e) -> None:
+        if self.rv is None:
+            return
+        n = int(e.args)
+        self.rv_sel = next((x for x in self.rv.readings if x.n == n), None)
+        if self.rv_sel is not None:
+            self.rv_note.set(self.rv_sel.note)
+            t = self.rv.t_of(self.rv_tl, self.rv_sel.epoch, self.rv_sel.s1)
+            if t is not None:
+                self.rv_t = t
+        for k in ("rv_list", "rv_plot"):
+            self.sig.pop(k, None)
+
+    def rv_seek(self, e) -> None:
+        v = e.value if isinstance(e.value, list) else e.data
+        if isinstance(v, dict):
+            v = v.get("value")
+        if isinstance(v, list) and v and isinstance(v[0], (int, float)):
+            self.rv_t = float(v[0])
+            if isinstance(e.data, dict) and "reading" in e.data and self.rv:
+                self.rv_sel = next((x for x in self.rv.readings if x.n == e.data["reading"]), self.rv_sel)
+                self.sig.pop("rv_list", None)
+
+    def rv_label(self, key: str | None) -> None:
+        r = self.rv_sel
+        if self.rv is None or r is None:
+            ui.notify("Pick a reading first.")
+            return
+        self.rv.label(r, key if key else r.label, self.rv_note.value)
+        ui.notify(f"Reading {r.n}: {LABEL_WORDS.get(r.label, 'no label')}. Saved to labels.csv in "
+                  f"{self.rv.folder.name if self.rv.folder else 'the run folder'}")
+        self.sig.pop("rv_list", None)
+
+    def _runs_tick(self) -> None:
+        folder = self._copies_folder()
+        listing = tuple((c["file"], c["decoded"]) for c in review.copies(folder))
+        if self.changed("runs_list", (listing, self.rv_file)):
+            self.runs_list.set_content(self.runs_table())
+            self.runs_where.set_text(f"Copies in {folder}" if folder else "No run folder")
+        rv = self.rv
+        status = (f"Reading {self.rv_busy}…" if self.rv_busy else self.rv_error or
+                  ("Pick a run to read it." if rv is None else
+                   f"Laptop fits: {rv.fit_done} of {len(rv.readings)} readings" if rv.fit_done < len(rv.readings)
+                   else f"Tables in {rv.folder}"))
+        if self.changed("rv_status", status):
+            self.rv_status.set_text(status)
+        if rv is None or self.rv_busy:
+            return
+        if self.changed("rv_kv", self.rv_file):
+            self.rv_head.set_content(f"<h2>Run {html.escape(str(rv.rf.run_id))}</h2>")
+            self.rv_kv.set_content("".join(f"<div>{html.escape(a)}</div><div>{html.escape(b)}</div>"
+                                           for a, b in rv.facts()))
+        if self.changed("rv_contact", (self.rv_file, len(rv.positions))):
+            rounds = rv.rounds() or [None]
+            self.rv_contacts.clear()
+            self.rv_contact_charts = []
+            with self.rv_contacts:
+                if not rv.positions:
+                    ui.label("No position was read in this run.").classes("sc-sub")
+                    rounds = []
+                for i, rnd in enumerate(rounds):
+                    if rnd is not None and len(rounds) > 1:
+                        gate = f", gate {rnd['gate']}" if rnd["gate"] is not None else ", no gate found"
+                        ui.label(f"Mapping {i + 1} of {len(rounds)}{gate}").classes("sc-sub")
+                    chart = self.chart("440px")
+                    rv.show_round(rnd)
+                    self.set_chart(chart, charts.contact_options(rv, self.theme["color"]))
+                    self.rv_contact_charts.append(chart)
+            rv.show_round(None)
+        sig = (self.rv_file, rv.fit_done, tuple(x.label for x in rv.readings), self.rv_sel and self.rv_sel.n,
+               self.rv_filter.value)
+        if self.changed("rv_list", sig):
+            self.rv_list.set_content(self.readings_table(rv, self.rv_sel, self.rv_filter.value))
+        sel = self.rv_sel
+        if self.changed("rv_plot", (self.rv_file, sel.n if sel else None, bool(sel and sel.laptop))):
+            if sel:
+                where = (f"{charts.PHASE_NAMES.get(sel.phase, '')} position {fmt(sel.pos, 2)}, "
+                         if sel.phase is not None else "")
+                fit = protocol.FIT_TEXT.get(sel.robot_fit, sel.robot_fit)
+                self.rv_title.set_text(
+                    f"Reading {sel.n}: {where}{sel.side or sel.source} side{' (locating)' if sel.loc else ''}, "
+                    f"robot: {fit}, robot {fmt(sel.robot_cp)}, laptop {fmt((sel.laptop or {}).get('cp'))}")
+            else:
+                self.rv_title.set_text("Pick a reading in the list, or a ⊗ on the whole run.")
+            self.rv_fit.set_content(self.fit_table(sel, rv))
+            self.set_chart(self.rv_chart, charts.reading_options(rv, sel))
+        tl = self.rv_tl
+        end = float(tl["t"][-1]) if len(tl["t"]) else 0.0
+        t0 = max(0.0, min(self.rv_t - review.TRACE_HALF_S, end - 2 * review.TRACE_HALF_S))
+        t1 = min(end, t0 + 2 * review.TRACE_HALF_S)
+        if self.changed("rv_over", (self.rv_file, round(t0, 1))):
+            self.set_chart(self.rv_overview, charts.overview_options(rv, tl, self.rv_marks, (t0, t1)))
+        if self.changed("rv_trace", (self.rv_file, round(t0, 1))):
+            self.set_chart(self.rv_trace, charts.window_trace_options(tl, self.rv_marks, t0, t1))
 
     # ------------------------------------------------------------ settings view
 
@@ -1234,6 +1447,8 @@ class Dashboard:
             asyncio.get_running_loop().create_task(self.stop())
         elif self.view == "readings" and k in ("1", "2", "3"):
             self.label({"1": "real", "2": "false", "3": "unclear"}[k])
+        elif self.view == "runs" and k in ("1", "2", "3"):
+            self.rv_label({"1": "real", "2": "false", "3": "unclear"}[k])
 
     # ------------------------------------------------------------ redraw
 
@@ -1260,6 +1475,8 @@ class Dashboard:
             self._manual_tick()
         elif v == "readings":
             self._readings_tick()
+        elif v == "runs":
+            self._runs_tick()
         elif v == "settings":
             if self.changed("settings", (tuple((k, e.get("v")) for k, e in self.r.settings.items()),
                                          self.edit_key)):

@@ -137,9 +137,41 @@ before Start stands in. A hold whose saves fail waits as long as it takes:
 the robot stores no samples in Held (Stuart, 29 Nov). The run fact "Stored on the robot" adds "copied to the
 laptop", and Settings shows the robot's last list and free room. How fast a
 copy is over USB and Wi-Fi is not measured yet (firmware on-target check 14);
-the simulator sends a file at once. The run file format (chunks, compressed
-samples) is not decoded on the laptop yet; its chunks are checked
-(`copies.jsonl`, `bad_at`).
+the simulator sends a file at once. The copy checks each chunk's CRC-32
+(`copies.jsonl`, `bad_at`); the Runs page decodes the file.
+
+**Runs page.** Runs lists the copies in `robot-runs/` (newest first) and opens
+one for review after a trial, with no robot needed. The page follows the
+debug view document's "Replaying stored runs" and mock-up v45: the stored run's
+facts, one contact point graph for each mapping round (mock-up v39), the
+Readings table and plot with the same labels as the live Readings screen
+(keys 1 to 3), and a whole-run overview of the load cell and dial angle with a
+crossed circle at each rejected reading and a mark at each fault and restart.
+Clicking the overview, a mark or a reading shows every sample of the 30 s
+around it below. The overview is thinned to 2,000 points per line with
+Largest-Triangle-Three-Buckets ([Steinarsson 2013](https://hdl.handle.net/1946/15343)),
+and the line breaks where samples were not stored (holds, flag 32). Samples
+from a Fault window chunk (the 60 s before a fault or restart that the robot
+did not store live) are drawn dotted in grey; where they overlap stored
+samples, one sample per sequence number is kept. The laptop's own fits are
+run on every reading, as on the live screen.
+
+Opening a run writes its tables to `robot-runs/run-<n>-<crc32>/`, with a
+`datapackage.json`: `samples.csv` (every sample, `window` 1 for a Fault window
+sample), `lines.csv` (every stored event and command), `info.json` (the run's
+facts, settings, gaps and any damaged chunk), `readings.csv`, `contacts.csv`
+and `labels.csv`. Labels given on the Runs page go to that `labels.csv` and
+are read back the next time the run is opened. Without the dashboard:
+
+```sh
+cd dashboard && python -m safecracker_dashboard.runfile ROBOT_RUN.scr OUT_DIR
+```
+
+The decoder (`runfile.py`) follows `docs/firmware/run-storage.md`: it stops at
+the first damaged chunk and says where and why. Live angles on the wire can
+differ from the stored ones by up to 0.05° above about 100,000° of travel,
+because ArduinoJson sends a float with fewer decimals as the number grows; the
+run file holds the exact 0.001° value.
 
 **Wi-Fi setup over USB.** Settings, Wi-Fi and host name, gives the robot
 its network and its host name with Improv Wi-Fi over serial
@@ -206,10 +238,10 @@ chunk, if any).
 |---|---|
 | USB, Wi-Fi and simulator links; reconnects by itself; a line every 125 ms | Lock profiles and the full setup flow |
 | Header: state, faults, Start, Pause, Resume, Reset, Clear fault, Stop; "Stall detection off" while the dial angle is the motor step count | Trial combination editor |
-| Manual mode: dial position and Set zero, hold-to-run jog, Go to, one reading | Runs page, replay and reject-rate drift |
+| Manual mode: dial position and Set zero, hold-to-run jog, Go to, one reading | Playback of a stored run, re-running the checks with other limits ("what if"), and reject-rate drift |
 | Automatic run, phases 1 to 8, with its holds (wheel count, no low point, rejected readings, unclear wheel); deferred positions | Result screen |
 | Readings: plot of each reading with the robot's two lines and the laptop fit, the stop-rise sample, the confirmation travel and both false-contact checks against their limits; live trace; labels | Firmware update dialog |
-| Contact point graph by position; Resume and End run; copies of the robot's runs before Start | Decoding the robot's run files on the laptop |
+| Contact point graph by position; Resume and End run; copies of the robot's runs before Start; Runs page that decodes them | |
 | Settings table; Wi-Fi network and host name over USB; dial angle source (angle sensor or motor step count) applied with a restart; run storage on the robot, and Format run storage after a confirmation; TMC2209 registers read as Klipper's [`DUMP_TMC`](https://www.klipper3d.org/G-Codes.html#dump_tmc) lists them | Phone layout |
 | Console of every line (pings and samples hidden unless asked) | |
 
@@ -237,8 +269,17 @@ against `firmware/tools/wifi_setup.py`, and that Improv never goes over the
 robot's Wi-Fi link. `test_copies.py` checks the copy against a stand-in robot: every
 uncopied run, a copy that goes on from where it stopped, a mismatch, a run in
 progress, Stop, and a `flash_full` hold, where the stand-in saves after each
-copy and refuses commands `busy` meanwhile, as the firmware does. The tests skip themselves when the simulator is not built;
-the GitHub check builds it first and fails on a skip.
+copy and refuses commands `busy` meanwhile, as the firmware does.
+`test_runfile.py` checks the decoder against chunks it builds itself (every
+predictor order, the escape code, angles in counts, every chunk type, damaged
+chunks) and against the firmware's own reader: it runs the firmware test
+`LaptopDecoder.*`, which writes a run ended by a fault after a hold (with
+Fault window chunks) and that reader's result, and compares every sample and
+line. The whole-run test in `test_simulator.py` also copies the run, decodes
+it, and checks that the Runs page finds the same readings, details, contact
+points and samples as the live screen. The tests skip themselves when the
+simulator or the firmware tests are not built; the GitHub check builds both
+first and fails on a skip.
 
 The browser test starts the dashboard with the simulator and clicks through
 every screen in Chromium, failing on any page error. It needs Node.js and
