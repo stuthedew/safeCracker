@@ -213,8 +213,12 @@ class SimStepper : public safecracker::StepperDriver {
     pos_ = next;
   }
   double position() const { return pos_; }
+  double velocitySps() const { return v_; }         // steps/s, signed
   void setPosition(double steps) { pos_ = steps; }  // for a test
-  double speedSps() const { return speed_; }        // commanded, steps/s
+  // The motor supply behind the Stop button, as the driver module reads it.
+  int32_t supplyMvValue = 11500;
+  int32_t supplyMv() const override { return supplyMvValue; }
+  double speedSps() const { return speed_; }  // commanded, steps/s
   double accelSps2() const { return accel_; }
 
   // The hardware Stop button: a latching button that opens the enable line
@@ -670,7 +674,8 @@ class World {
           want > angle.dialDeg ? 1 : (want < angle.dialDeg ? -1 : lastDir_);
       const double torque =
           wheelPack ? wheelPack->peekTorque(want) : torqueMnm(want, dir);
-      if (fabs(torque) <= lock.stallMnm) {
+      const double stallMnm = stallLimitMnm();
+      if (fabs(torque) <= stallMnm) {
         angle.dialDeg = want;
         if (wheelPack) (void)wheelPack->turnTo(want);
         torque_ = torque;
@@ -678,7 +683,7 @@ class World {
       } else {
         // The motor keeps stepping against the stop and the dial stays.
         dialOffsetDeg = angle.dialDeg - motorDeg;
-        torque_ = copysign(lock.stallMnm, torque);
+        torque_ = copysign(stallMnm, torque);
       }
       if (physicsUs_ % kLoadCellPeriodUs == 0 && loadCellRuns) {
         const double noise = gaussian(
@@ -708,6 +713,17 @@ class World {
     if (storageRuns) {
       (void)storage.work();
     }
+  }
+
+  // The torque above which the motor cannot turn the dial now, mN.m.
+  double stallLimitMnm() const {
+    if (!motor) return lock.stallMnm;
+    const double rps = fabs(stepper.velocitySps()) / kStepsPerRev;
+    const double mnm = static_cast<double>(safecracker::torqueAtSpeedUnm(
+                           *motor, stepper.lastConfig.runCurrentMa,
+                           static_cast<int32_t>(rps * 1000.0))) /
+                       1000.0;
+    return mnm < lock.stallMnm ? mnm : lock.stallMnm;
   }
 
   void runMs(int64_t ms) {
@@ -741,8 +757,13 @@ class World {
   safecracker::AngleSource angleSource{angle, stepAngle};
   SimLoadCell loadCell;
   std::optional<LockModel> wheelPack;  // set from LockParams::wheelPack
-  bool encoderRuns = true;             // false: the Encoder task is stuck
-  bool loadCellRuns = true;            // false: the load cell gives no data
+  // The simulated motor's torque against speed (motor_model.h), at the run
+  // current the driver was given. Set: the dial stays back whenever the
+  // lock's torque is above what the motor gives at its speed, so the motor
+  // skips steps at speed as a real one does. Unset: only lock.stallMnm.
+  std::optional<safecracker::MotorModel> motor;
+  bool encoderRuns = true;   // false: the Encoder task is stuck
+  bool loadCellRuns = true;  // false: the load cell gives no data
   double dialOffsetDeg = 0;
 
  private:

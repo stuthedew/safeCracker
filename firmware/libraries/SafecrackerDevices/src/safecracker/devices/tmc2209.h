@@ -186,7 +186,7 @@ class Tmc2209 : public StepperDriver {
   Status setStallOutputTest(bool on) override;
   bool diagHigh() override { return port_.diagHigh(); }
   // The motor supply from the last stopButtonPressed(), in millivolts.
-  int32_t supplyMv() const { return supplyMv_.load(); }
+  int32_t supplyMv() const override { return supplyMv_.load(); }
   Status chopperDefaults(ChopperDefaults& out) override;
   // The SPREAD pin's level from the last configure() that read IOIN. A high
   // level inverts en_SpreadCycle (DS p. 23); configure() allows for it.

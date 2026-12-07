@@ -163,6 +163,16 @@ bool parseDiagCmd(const char* op, JsonObjectConst o, Message& m) {
   return true;
 }
 
+// The skipped-step test turns the dial one way: toward rising (1) or
+// falling (-1) numbers, as a jog does.
+bool parseStallCmd(const char* op, JsonObjectConst o, Message& m) {
+  if (strcmp(op, "stall_test") != 0) {
+    return false;
+  }
+  m.op = Op::StallTest;
+  return readInt(o, "dir", m.dir, true) && (m.dir == 1 || m.dir == -1);
+}
+
 // The laptop's copy of a run (docs/firmware/run-storage.md, item 9).
 // `run_read` asks as MAVLink's LOG_REQUEST_DATA does, with the log's id,
 // "Offset into the log" and "Number of bytes" (common.xml, message 119).
@@ -209,7 +219,8 @@ bool parseOtherCmd(const char* op, JsonObjectConst o, Message& m) {
     return true;
   }
   return parseDriverRegCmd(op, o, m) || parseTrialCmd(op, o, m) ||
-         parseRunCopyCmd(op, o, m) || parseDiagCmd(op, o, m);
+         parseRunCopyCmd(op, o, m) || parseDiagCmd(op, o, m) ||
+         parseStallCmd(op, o, m);
 }
 
 // The host's clock in a Start command, as RFC 3339 writes a date and time:
@@ -527,6 +538,48 @@ void Reporter::diag(uint32_t seq, bool test, bool high, bool seen) {
   doc["test"] = test;
   doc["high"] = high;
   doc["seen"] = seen;
+  ReporterAccess::send(*this, doc);
+}
+
+namespace {
+int32_t capped(int32_t v, int32_t top) { return v > top ? top : v; }
+}  // namespace
+
+void Reporter::stallStep(uint32_t seq, int32_t mrps, int32_t lostMdeg,
+                         int32_t unm) {
+  SAFECRACKER_ASSERT(mrps > 0 && lostMdeg >= 0 && unm >= 0);
+  SAFECRACKER_DOC("evt");
+  doc["code"] = "stall_step";
+  doc["s"] = seq;
+  doc["mrps"] = mrps;
+  doc["lost_mdeg"] = lostMdeg;
+  doc["unm"] = unm;
+  ReporterAccess::send(*this, doc);
+}
+
+void Reporter::stallTest(uint32_t seq, const StallReport& r) {
+  SAFECRACKER_ASSERT(r.end != nullptr && r.model != nullptr);
+  SAFECRACKER_ASSERT(r.dir == 1 || r.dir == -1);
+  SAFECRACKER_DOC("evt");
+  doc["code"] = "stall_test";
+  doc["s"] = seq;
+  doc["dir"] = r.dir;
+  doc["ma"] = capped(r.runCurrentMa, kStallReportTop);
+  doc["end"] = r.end;
+  doc["skip_mrps"] = capped(r.skipMrps, kStallReportTop);
+  doc["clean_mrps"] = capped(r.cleanMrps, kStallReportTop);
+  doc["top_mrps"] = capped(r.topMrps, kStallReportTop);
+  doc["unm"] = capped(r.torqueUnm, kStallReportTopUnm);
+  doc["vm_mv"] = capped(r.supplyMv, kStallReportTop);
+  doc["pred_mrps"] = capped(r.predMrps, kStallReportTop);
+  doc["pred_vm_mrps"] = capped(r.predVmMrps, kStallReportTop);
+  doc["model"] = r.model;
+  if (r.maxMrps > 0) {
+    doc["max_mrps"] = capped(r.maxMrps, kStallReportTop);
+  }
+  if (r.kvPermille > 0) {
+    doc["kv_pm"] = r.kvPermille;
+  }
   ReporterAccess::send(*this, doc);
 }
 
