@@ -15,6 +15,7 @@
 
 using safecracker::State;
 using test::kRun1;
+using test::kRun2;
 using test::quietSamples;
 using test::Rig;
 using test::stored;
@@ -122,11 +123,14 @@ std::string markCopied(Rig& r, uint32_t run, uint32_t bytes, uint32_t crc) {
   return d["ok"].as<bool>() ? "" : (d["why"] | "?");
 }
 
-// A Manual session of a minute, stopped: run 1, whose file is finished.
-void manualSession(Rig& r) {
+// A Manual session, a minute long unless `ms` says otherwise, stopped:
+// run 1, whose file is finished. At a stand the first minute gives about
+// 16 kB and five give 51 kB, so a file of more than one part
+// (kRunReadBytes) takes ten.
+void manualSession(Rig& r, int ms = 60000) {
   quietSamples(r);
   r.toManualExecute();
-  r.keepAlive(60000);
+  r.keepAlive(ms);
   ASSERT_TRUE(r.cmd("\"op\":\"stop\""));
   ASSERT_TRUE(r.w().runUntil(State::Stopped, 1000));
   r.w().runMs(200);
@@ -146,7 +150,7 @@ const std::vector<uint8_t>& file(Rig& r, const char* path) {
 
 TEST(RunCopy, AWholeRunComesBackByteForByte) {
   Rig r;
-  manualSession(r);
+  manualSession(r, 600000);
   const std::vector<uint8_t> want = file(r, kRun1);
   ASSERT_GT(want.size(), safecracker::kRunReadBytes + 1000);  // two parts
   const Read got = readRun(r, 1, 0, UINT32_MAX);
@@ -240,21 +244,23 @@ TEST(RunCopy, IsRefusedWhereFlashMayNotBeRead) {
   EXPECT_FALSE(r.cmd("\"op\":\"start\""));
   EXPECT_EQ(r.lastWhy, "busy");
   ASSERT_TRUE(r.runUntilEvent("run_read", 20000));
-  // In Execute the motor may turn: refused.
+  // In Execute the motor may turn: the list and the mark are refused. A
+  // read is taken and waits for a stop (CopyingDuringARun below).
   ASSERT_TRUE(r.cmd("\"op\":\"start\"")) << r.lastWhy;
   ASSERT_TRUE(r.w().runUntil(State::Execute, 3000));
-  EXPECT_FALSE(r.cmd("\"op\":\"run_read\",\"run\":1,\"at\":0,\"len\":10"));
+  EXPECT_FALSE(r.cmd("\"op\":\"runs\""));
   EXPECT_EQ(r.lastWhy, "wrong_state");
   EXPECT_FALSE(r.cmd("\"op\":\"run_copied\",\"run\":1,\"bytes\":1,\"crc\":1"));
   EXPECT_EQ(r.lastWhy, "wrong_state");
   // Stopped with the run in progress: its file is still open for a resume.
+  // It is read as far as its last save, and is not marked.
   ASSERT_TRUE(r.cmd("\"op\":\"stop\""));
   ASSERT_TRUE(r.w().runUntil(State::Stopped, 3000));
   r.w().runMs(200);
-  got = readRun(r, 2, 0, 100);
+  got = readRun(r, 2, 0, UINT32_MAX);
   ASSERT_TRUE(got.closed);
-  EXPECT_FALSE(got.ok);
-  EXPECT_EQ(got.why, "run_open");
+  EXPECT_TRUE(got.ok) << got.why;
+  EXPECT_EQ(got.bytes, file(r, kRun2));
   EXPECT_EQ(markCopied(r, 2, 1, 1), "run_open");
   // Without a file system nothing is read.
   Rig bare;
@@ -288,8 +294,9 @@ TEST(RunCopy, AStopEndsAReadAndTheNextGoesOnFromThere) {
   for (const int stopAtMs : {0, 1, 2}) {
     SCOPED_TRACE(stopAtMs);
     Rig r;
-    manualSession(r);
+    manualSession(r, 600000);
     const std::vector<uint8_t> want = file(r, kRun1);
+    ASSERT_GT(want.size(), safecracker::kRunReadBytes);  // two parts
     const Read first = readRun(r, 1, 0, UINT32_MAX, 20000, stopAtMs);
     ASSERT_TRUE(first.accepted) << r.lastWhy;
     ASSERT_TRUE(first.closed);
@@ -480,4 +487,148 @@ TEST(RunCopy, AFullFlashHoldEndsOnceARunIsCopied) {
   ASSERT_TRUE(r.w().runUntil(State::Execute, 3000));
   EXPECT_EQ(r.count("evt", "fault"), 0);
   ASSERT_TRUE(r.w().runUntil(State::Complete, 400000));
+}
+
+// Copying during a run (design, "Copying during a run as built"). A read
+// of the run in progress waits while the dial turns, takes one part of the
+// file at each stop for a save, and sends that part's lines during the
+// moves that follow. It ends at the file's last save.
+namespace {
+
+// The run in progress, Production mode, after `saves` saves.
+void runWithSaves(Rig& r, int saves) {
+  quietSamples(r);
+  toRunIdle(r);
+  ASSERT_TRUE(r.cmd("\"op\":\"start\"")) << r.lastWhy;
+  ASSERT_TRUE(r.w().runUntil(State::Execute, 3000));
+  for (int i = 0; i < saves; ++i) {
+    ASSERT_TRUE(r.runUntilEvent("save", 400000)) << i;
+  }
+}
+
+// What a read during a run brought, and when: the number of `save` events
+// before each `run_data` line.
+struct RunRead {
+  Read read;
+  std::vector<int> savesBefore;
+};
+
+RunRead readDuringRun(Rig& r, uint32_t at, int maxMs) {
+  RunRead out;
+  const size_t first = r.w().capture.lines.size();
+  out.read.accepted =
+      r.cmd("\"op\":\"run_read\",\"run\":2,\"at\":" + std::to_string(at) +
+            ",\"len\":4294967295");
+  if (!out.read.accepted) return out;
+  size_t seen = first;
+  int saves = 0;
+  uint32_t next = at;
+  JsonDocument d;
+  for (int ms = 0; ms < maxMs && !out.read.closed; ++ms) {
+    r.w().step();
+    for (; seen < r.w().capture.lines.size(); ++seen) {
+      if (deserializeJson(d, r.w().capture.lines[seen]) !=
+          DeserializationError::Ok) {
+        continue;
+      }
+      if (d["t"] == "evt" && d["code"] == "save") {
+        ++saves;
+      } else if (d["t"] == "run_data") {
+        EXPECT_EQ(d["at"].as<uint32_t>(), next);
+        const size_t before = out.read.bytes.size();
+        EXPECT_TRUE(decoded(d["b64"].as<std::string>(), out.read.bytes));
+        next += static_cast<uint32_t>(out.read.bytes.size() - before);
+        out.savesBefore.push_back(saves);
+      } else if (d["t"] == "evt" && d["code"] == "run_read") {
+        out.read.closed = true;
+        out.read.ok = d["ok"].as<bool>();
+        out.read.why = d["why"] | "";
+        out.read.n = d["n"].as<uint32_t>();
+        out.read.fileBytes = d["bytes"].as<uint32_t>();
+      }
+    }
+  }
+  return out;
+}
+
+}  // namespace
+
+TEST(RunCopy, ARunInProgressIsReadAtTheNextStopForASave) {
+  Rig r(wheelPack());
+  ASSERT_NO_FATAL_FAILURE(runWithSaves(r, 3));
+  r.w().runMs(2000);  // into the next position's moves
+  const RunRead got = readDuringRun(r, 0, 400000);
+  ASSERT_TRUE(got.read.accepted) << r.lastWhy;
+  ASSERT_TRUE(got.read.closed);
+  // A part read while the motor turned would close the read with `ok`
+  // false (RunStore::readRun refuses it).
+  EXPECT_TRUE(got.read.ok) << got.read.why;
+  ASSERT_FALSE(got.savesBefore.empty());
+  EXPECT_EQ(got.savesBefore.front(), 1);  // nothing before the next stop
+  EXPECT_EQ(got.read.n, got.read.bytes.size());
+  EXPECT_EQ(got.read.n, got.read.fileBytes);  // up to that save
+  // The file has grown since only by appended saves.
+  const std::vector<uint8_t>& now = file(r, kRun2);
+  ASSERT_GE(now.size(), got.read.bytes.size());
+  EXPECT_TRUE(
+      std::equal(got.read.bytes.begin(), got.read.bytes.end(), now.begin()));
+  EXPECT_EQ(r.m().state(), State::Execute);
+  EXPECT_EQ(r.m().fault(), safecracker::Fault::None);
+  // The next read goes on from there and brings what the next save added.
+  const RunRead more = readDuringRun(r, got.read.n, 400000);
+  ASSERT_TRUE(more.read.closed);
+  EXPECT_TRUE(more.read.ok) << more.read.why;
+  EXPECT_GT(more.read.n, 0u);
+  const std::vector<uint8_t>& later = file(r, kRun2);
+  EXPECT_TRUE(std::equal(more.read.bytes.begin(), more.read.bytes.end(),
+                         later.begin() + got.read.n));
+}
+
+// A copy that has fallen behind catches up a part a stop: a part is larger
+// than what a position adds to the file.
+TEST(RunCopy, ACopyBehindTheRunCatchesUpAPartAStop) {
+  Rig r(wheelPack());
+  // Past one part of file: about 8 to 11 kB a save on the simulator.
+  ASSERT_NO_FATAL_FAILURE(runWithSaves(r, 9));
+  ASSERT_GT(file(r, kRun2).size(), safecracker::kRunReadBytes);
+  r.w().runMs(2000);
+  const RunRead got = readDuringRun(r, 0, 600000);
+  ASSERT_TRUE(got.read.closed);
+  EXPECT_TRUE(got.read.ok) << got.read.why;
+  ASSERT_GT(got.read.n, safecracker::kRunReadBytes);
+  // The first part at the next stop, the rest at the one after it.
+  EXPECT_EQ(got.savesBefore.front(), 1);
+  EXPECT_EQ(
+      got.savesBefore[safecracker::kRunReadBytes / safecracker::kRunDataBytes],
+      2);
+  EXPECT_EQ(got.read.n, got.read.fileBytes);
+  const std::vector<uint8_t>& now = file(r, kRun2);
+  EXPECT_TRUE(
+      std::equal(got.read.bytes.begin(), got.read.bytes.end(), now.begin()));
+  EXPECT_EQ(r.m().fault(), safecracker::Fault::None);
+}
+
+// While a read waits for a stop, Start, the list and a second read are
+// refused `busy`, and `run_read_stop` ends it with nothing sent.
+TEST(RunCopy, AReadThatWaitsForAStopCanBeStopped) {
+  Rig r(wheelPack());
+  ASSERT_NO_FATAL_FAILURE(runWithSaves(r, 2));
+  r.w().runMs(2000);
+  ASSERT_TRUE(r.cmd("\"op\":\"run_read\",\"run\":2,\"at\":0,\"len\":100"));
+  EXPECT_FALSE(r.cmd("\"op\":\"run_read\",\"run\":2,\"at\":0,\"len\":10"));
+  EXPECT_EQ(r.lastWhy, "busy");
+  r.w().runMs(500);
+  EXPECT_EQ(r.count("run_data", nullptr), 0);
+  ASSERT_TRUE(r.cmd("\"op\":\"run_read_stop\"")) << r.lastWhy;
+  ASSERT_TRUE(r.runUntilEvent("run_read", 100));
+  JsonDocument d;
+  ASSERT_TRUE(r.last("evt", "run_read", d));
+  EXPECT_FALSE(d["ok"].as<bool>());
+  EXPECT_EQ(d["why"], "stopped");
+  EXPECT_EQ(d["n"], 0);
+  // The next stop reads nothing, and the run goes on.
+  ASSERT_TRUE(r.runUntilEvent("save", 400000));
+  r.w().runMs(500);
+  EXPECT_EQ(r.count("run_data", nullptr), 0);
+  EXPECT_EQ(r.m().state(), State::Execute);
 }

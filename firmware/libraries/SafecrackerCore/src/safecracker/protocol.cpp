@@ -713,7 +713,7 @@ void Reporter::runFile(uint32_t seq, bool ok, const char* why, uint32_t runId,
 }
 
 void Reporter::save(uint32_t seq, uint32_t runId, bool ok, const char* why,
-                    bool end, uint32_t ms) {
+                    bool end, uint32_t ms, uint32_t bytes) {
   SAFECRACKER_ASSERT(ok == (why == nullptr));
   SAFECRACKER_DOC("evt");
   doc["code"] = "save";
@@ -725,6 +725,9 @@ void Reporter::save(uint32_t seq, uint32_t runId, bool ok, const char* why,
   }
   doc["end"] = end;
   doc["ms"] = ms;
+  if (ok) {
+    doc["bytes"] = bytes;
+  }
   ReporterAccess::send(*this, doc);
 }
 

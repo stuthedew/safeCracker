@@ -363,8 +363,9 @@ class Reporter {
                  bool zeroSet, int32_t movedMdeg, bool gap);
   // A save to flash has ended. `end`: it was the run's last, and its file is
   // finished.
+  // `bytes`: the size of the run's file after a save that went through.
   void save(uint32_t seq, uint32_t runId, bool ok, const char* why, bool end,
-            uint32_t ms);
+            uint32_t ms, uint32_t bytes);
   void run(uint32_t seq, uint32_t runId, uint32_t bytes, bool copied);
   // A part of a run's file, in answer to `run_read`: `n` bytes, at most
   // kRunDataBytes (run_store.h), that stand at byte `at` of the file, as
