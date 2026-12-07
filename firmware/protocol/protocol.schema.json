@@ -561,7 +561,7 @@
       "additionalProperties": false
     },
     "evt_trial": {
-      "description": "A trial combination was dialed and its Final turn has ended. ph is the phase that dialed it: 1 Trial combinations, 8 Last number. stop is the dial number at the hard stop and is there exactly when the lock opened. peak_unm is the highest rise above the turn's own baseline, in uN.m, of a turn that met no stop; it is absent when the lock opened",
+      "description": "A trial combination was dialed and its Final turn has ended. ph is the phase that dialed it: 1 Trial combinations, 8 Last number. stop is the dial number at the hard stop and is there exactly when the lock opened. peak_unm is the highest rise above the turn's own baseline, in uN.m, of a turn that met no stop; it is absent when the lock opened. base_unm is how far the turn's baseline lay from the reference tare value; the laptop checks with it that fin_stop_unm leaves room below the torque limit",
       "type": "object",
       "properties": {
         "t": { "const": "evt" },
@@ -571,7 +571,8 @@
         "n": { "$ref": "#/$defs/combination" },
         "opened": { "type": "boolean" },
         "stop": { "$ref": "#/$defs/dial_number" },
-        "peak_unm": { "type": "integer", "minimum": 0, "maximum": 2147483647, "description": "Highest rise above the turn's baseline, in uN.m" }
+        "peak_unm": { "type": "integer", "minimum": 0, "maximum": 2147483647, "description": "Highest rise above the turn's baseline, in uN.m" },
+        "base_unm": { "type": "integer", "minimum": 0, "maximum": 2147483647, "description": "How far the turn's baseline lay from the reference tare value, either way, in uN.m; the largest of its watched parts. Absent when no baseline was known" }
       },
       "required": ["t", "code", "s", "ph", "n", "opened"],
       "if": { "properties": { "opened": { "const": true } } },

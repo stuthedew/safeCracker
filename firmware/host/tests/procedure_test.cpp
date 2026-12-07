@@ -352,7 +352,7 @@ TEST(Procedure, AFinalTurnWithoutAHardStopGoesOnToTheNextCombination) {
   for (int i = 0; i < 4; ++i) (void)r.move();
   r.watch(-1);
   EXPECT_TRUE(r.sent(
-      R"("code":"trial","s":1,"ph":1,"n":[45,23,78],"opened":false,"peak_unm":134000})"));
+      R"("code":"trial","s":1,"ph":1,"n":[45,23,78],"opened":false,"peak_unm":134000,"base_unm":30000})"));
   EXPECT_EQ(r.move().mnum, 10000);  // the Reset of the second combination
   for (int i = 0; i < 3; ++i) (void)r.move();
   r.watch(-1);
@@ -372,7 +372,8 @@ TEST(Procedure, AHardStopOnAFinalTurnMeansOpenedAndEndsTheRun) {
   r.watch(331200);  // dial number 92
   EXPECT_TRUE(r.proc.opened());
   EXPECT_EQ(r.proc.step().kind, ProcStep::Kind::Complete);
-  EXPECT_TRUE(r.sent(R"("n":[45,23,78],"opened":true,"stop":92})"));
+  EXPECT_TRUE(
+      r.sent(R"("n":[45,23,78],"opened":true,"stop":92,"base_unm":30000})"));
 }
 
 TEST(Procedure, ALastNumberInsideTheContactRegionIsWatchedFromThere) {
@@ -384,7 +385,8 @@ TEST(Procedure, ALastNumberInsideTheContactRegionIsWatchedFromThere) {
   ASSERT_EQ(st.kind, ProcStep::Kind::Watch);  // no fast part
   EXPECT_EQ(st.travelMnum, -31000);           // from 10 down to 79
   r.watch(-1);
-  EXPECT_TRUE(r.sent(R"("n":[45,23,10],"opened":false,"peak_unm":134000})"));
+  EXPECT_TRUE(r.sent(
+      R"("n":[45,23,10],"opened":false,"peak_unm":134000,"base_unm":30000})"));
 }
 
 TEST(Procedure, ALastNumberPastTheContactRegionGoesRoundToTheRegion) {
@@ -404,7 +406,8 @@ TEST(Procedure, ALastNumberPastTheContactRegionGoesRoundToTheRegion) {
   ASSERT_EQ(st.kind, ProcStep::Kind::Watch);
   EXPECT_EQ(st.travelMnum, -34000);
   r.watch(342000);
-  EXPECT_TRUE(r.sent(R"("n":[45,23,90],"opened":true,"stop":95})"));
+  EXPECT_TRUE(
+      r.sent(R"("n":[45,23,90],"opened":true,"stop":95,"base_unm":30000})"));
 }
 
 TEST(Procedure, AKnownOpeningStopPositionShortensTheWatchZone) {
@@ -437,7 +440,8 @@ TEST(Procedure, WithNoWatchZoneSettingTheTurnIsWatchedRoundToTheLastNumber) {
   ASSERT_EQ(st.kind, ProcStep::Kind::Watch);
   EXPECT_EQ(st.travelMnum, -46000);
   r.watch(-1);
-  EXPECT_TRUE(r.sent(R"("n":[45,23,78],"opened":false,"peak_unm":134000})"));
+  EXPECT_TRUE(r.sent(
+      R"("n":[45,23,78],"opened":false,"peak_unm":134000,"base_unm":30000})"));
 }
 
 TEST(Procedure, AFinalTurnIsAlwaysShorterThanOneTurn) {
@@ -473,7 +477,8 @@ TEST(Procedure, ASetStopRiseEndsTheFinalTurn) {
   s.raw = kTare - 50 * kCountsPerMnm;
   EXPECT_TRUE(r.proc.watchSample(s));
   r.proc.watchDone(++r.seq);
-  EXPECT_TRUE(r.sent(R"("n":[45,23,78],"opened":true,"stop":10})"));
+  EXPECT_TRUE(
+      r.sent(R"("n":[45,23,78],"opened":true,"stop":10,"base_unm":30000})"));
 }
 
 TEST(Procedure, ALockThatOpensTowardHigherNumbersMirrorsTheSequence) {

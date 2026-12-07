@@ -368,6 +368,9 @@ class Procedure : public ProcedureCheck {
   // The highest rise above its baseline of the watched parts of this
   // trial's Final turn, in load cell counts; -1 while no baseline is known.
   int32_t trialPeak_ = -1;
+  // The largest distance of those parts' baselines from the reference tare
+  // value, in load cell counts; -1 while no baseline is known.
+  int32_t trialBase_ = -1;
 
   // The position being read (phases 2, 4, 5 and 6). Its moves are in moves_,
   // and stage_ counts those carried out.

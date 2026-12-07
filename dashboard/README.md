@@ -183,6 +183,28 @@ the same to 0.001°: protocol 2 sends them as whole 0.001° (`am`,
 into degrees as each line arrives (`protocol.in_degrees`). Lines of protocol 1,
 in older run files too, carry degrees and are read as they are.
 
+**Final-turn stop rise from the logged turns.** Every Final turn that meets
+no stop reports `peak_unm`, its highest rise above its own baseline. Once 20
+or more are logged on one lock, `fin_stop_unm` is their one-sided upper
+tolerance limit (`docs/firmware/dialing-procedure.md`, "How large the rise
+is: the rule once turns are logged"). Give the command the runs of that lock:
+
+```sh
+cd dashboard && python -m safecracker_dashboard.stop_rise ~/safecracker-runs --out OUT_DIR
+```
+
+It reads the run folders (`wire.jsonl`) and the robot's copies (`.scr`) at
+any depth, counts a turn seen in both once, and works out one limit for each
+watch speed, graduations and run current. It prints the limit and the value
+to set, or why there is none: fewer than 20 turns, or rises that are not
+normal (Shapiro-Wilk at 0.05) even after a Box-Cox transformation. It checks
+that the baseline, the limit and the stop's overshoot stay below the torque
+limit, from `base_unm` of the `trial` events, and names the watch speed that
+fits when they do not. `--out` writes `turns.csv` and the normal probability
+plot of each group, to look at before setting the value. `stop_rise.py` gives
+the sources; `test_stop_rise.py` checks the factor k1 against NIST's
+examples and its coverage by simulation.
+
 **Wi-Fi setup over USB.** Settings, Wi-Fi and host name, gives the robot
 its network and its host name with Improv Wi-Fi over serial
 ([Improv via Serial](https://www.improv-wifi.com/serial/)), the protocol the
@@ -281,6 +303,8 @@ robot's Wi-Fi link. `test_copies.py` checks the copy against a stand-in robot: e
 uncopied run, a copy that goes on from where it stopped, a mismatch, a run in
 progress, Stop, and a `flash_full` hold, where the stand-in saves after each
 copy and refuses commands `busy` meanwhile, as the firmware does.
+A simulator test logs 22 Final turns that meet no stop, in two runs, and
+works out the stop rise from the run folder and the robot's copies.
 `test_runfile.py` checks the decoder against chunks it builds itself (every
 predictor order, the escape code, angles in counts, every chunk type, damaged
 chunks) and against the firmware's own reader: it runs the firmware test
