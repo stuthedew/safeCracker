@@ -9,7 +9,7 @@ import time
 import zlib
 from pathlib import Path
 
-from safecracker_dashboard import GIT_DESCRIBE, improv, protocol
+from safecracker_dashboard import GIT_DESCRIBE, improv, protocol, review, runfile
 from safecracker_dashboard.copies import CopyError
 from safecracker_dashboard.links import SimLink, Simulator
 from safecracker_dashboard.session import Session
@@ -183,10 +183,13 @@ def test_a_whole_run_on_the_wheel_pack(simulator, tmp_path):
         await ok(r, "start")
         await to_state(r, "Complete", 240)
         await until(lambda: all(x.laptop for x in r.readings), 10, "the laptop fits")
+        await until(lambda: r.last_save and r.last_save.get("end"), 10, "the run file finished")
+        copies = await r.copies.copy_uncopied()
         await s.close()
-        return s, r
+        return s, r, copies
 
-    s, r = asyncio.run(main())
+    s, r, copies = asyncio.run(main())
+    _check_the_stored_run(r, tmp_path / "robot-runs" / copies[-1]["file"])
     # Two Mappings: the second with wheel 3 on its gate (phase 7).
     assert [p["ph"] for p in r.positions].count(4) == 80
     first_gate = next(i for i, p in enumerate(r.positions) if p["ph"] == 5)
@@ -223,6 +226,54 @@ def test_a_whole_run_on_the_wheel_pack(simulator, tmp_path):
     assert diffs[-1] < 0.06, diffs[-1]
     rows = list(csv.DictReader((s.recorder.folder / "contacts.csv").open()))
     assert len(rows) == len(r.positions)
+
+
+def wire_angle(a: float) -> float:
+    """The angle a `d` line carries for a stored angle `a`. ArduinoJson
+    7.4.2 keeps a double that a float holds exactly as a float
+    (VariantData::setFloat: "if (value == valueAsFloat)"), and writes a float
+    with 6 decimal places less one per digit of its whole part after the
+    first (writeFloat "sizeof(T) >= 8 ? 9 : 6", decomposeFloat), rounding
+    half up. So 146514.375° goes out as 146514.4°."""
+    import struct
+    from decimal import ROUND_HALF_UP, Decimal
+    if struct.unpack("<f", struct.pack("<f", a))[0] != a or a == 0:
+        return a
+    places = max(0, 7 - len(str(int(abs(a)))))
+    return float(Decimal(repr(a)).quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP))
+
+
+def _check_the_stored_run(r, path: Path) -> None:
+    """The robot's run file, read back on the laptop (review.py), gives the
+    run the dashboard saw live: the same samples, readings, positions and
+    low points."""
+    t0 = time.monotonic()
+    rv = review.load(path)
+    took = time.monotonic() - t0
+    assert rv.rf.bad_at is None, rv.rf.bad_why
+    assert rv.rf.info.get("mode") == "Production" and rv.rf.run_id is not None
+    run_live = [x for x in r.readings if x.source == "run"]
+    key = lambda x: (x.side, x.s0, x.s1, x.robot_fit, x.robot_cp, x.i, x.phase, x.pos, x.loc)  # noqa: E731
+    assert [key(x) for x in rv.readings] == [key(x) for x in run_live]
+    assert [x.detail for x in rv.readings] == [x.detail for x in run_live]
+    assert rv.positions == r.positions and rv.low_points == r.low_points
+    # Every sample the robot sent live and stored (the live view keeps the
+    # last 3 minutes) is in the file with the same values. The file keeps the
+    # angle in whole 0.001°; the live line rounds some angles (wire_angle).
+    stored = [x for x in r.samples if not x[5] & protocol.F_NOT_STORED]
+    lo, hi = stored[0][0], stored[-1][0]
+    filed = rv.samples_between(lo, hi, 0)
+    assert [x[:3] + x[4:] for x in filed] == [x[:3] + x[4:] for x in stored]
+    assert [wire_angle(x[3]) for x in filed] == [x[3] for x in stored]
+    # The whole-run views draw from it.
+    tl = rv.timeline()
+    assert tl["torque"] and tl["numbers"] and len(tl["t"]) == len(rv.rf.samples)
+    assert len(rv.readings) > 400
+    print(f"read {path.stat().st_size} bytes, {len(rv.rf.samples)} samples in {took:.1f} s")
+    rv.write_tables()
+    rows = list(csv.DictReader((rv.folder / "contacts.csv").open()))
+    assert len(rows) == len(r.positions)
+    assert len((rv.folder / "samples.csv").read_text().splitlines()) == len(rv.rf.samples) + 1
 
 
 def test_wheel_count_hold_goes_on_with_the_measured_count(simulator, tmp_path):

@@ -84,7 +84,7 @@ A Records chunk holds whole ring records, each with its ring record number. Prot
 | Record | Bytes |
 | --- | --- |
 | Sample | Tag 1 (1), record number (4), sequence number (4), time in µs (8), motor steps (4), dial angle in 0.001° (4), raw load cell reading (4), flags (2): 31 bytes |
-| Protocol line | Tag 2 (1), record number (4), slots it took in the ring (2), source (2), time in µs (8), length (2), the text: 19 bytes plus the text |
+| Protocol line | Tag 2 (1), record number (4), slots it took in the ring (1), source (1: 0 for a line the robot sent, else the host link it came on plus 1), time in µs (8), length (2), the text: 17 bytes plus the text |
 
 A Samples chunk (type 5) holds up to 256 consecutive samples, one per ring record number. A protocol line, a gap or a break in the numbers ends the block. It begins with the first record number (4 bytes), the count (2) and the encoder's counts per turn (2; 0 when the angle is kept in 0.001°). Then the six fields follow one after another as bit streams, most significant bit first. Each field is coded as FLAC codes one audio channel ([RFC 9639](https://www.rfc-editor.org/rfc/rfc9639.txt)):
 
@@ -110,6 +110,8 @@ The angle is coded in encoder counts when the run store knows the encoder's coun
 The signals are those of the dashboard's `lossless_storage_sim.py`: 80 samples a second, the dial at 1 number/s, a 4,096-count encoder, 59 counts rms of load cell noise and 3 µs of timing jitter. That is about 11.5 kB of samples a position (4,800 samples, the design's figure of 8.4 kB ÷ 1.75 bytes), 13.5 kB with the design's 2 kB of events. A 150-position run takes about 2.0 MB, so the 9.8 MB partition holds about 4.8 such runs (my arithmetic). The design estimated 1.75 bytes a sample for time, angle and load alone (firmware architecture, "Storage phases"). This codec spends 2.29 on those three fields, because it has only FLAC's fixed predictors: the simulation also had a straight-line predictor and started a block at each reversal. The other 0.5 bytes go to the three fields the simulation left out. The real figure comes from the first bench logs. Without compression a position took about 149 kB and no whole run fitted the partition.
 
 A Fault window chunk (type 6) holds samples of the fault window (firmware architecture, "The fault window as built"): samples that were not stored, from the 60 s before a fault or a restart. It is coded as a Samples chunk with the first record number 0, because these samples have no ring record. Their own sequence numbers and flag 32 are in the fields. They may overlap samples a reader already has from the laptop, and after a power cut during the save the same samples can come twice; a reader keeps one of each sequence number.
+
+The laptop reads run files with `dashboard/safecracker_dashboard/runfile.py`, which a dashboard test checks against the firmware tests' own reader (`parseRun` in `firmware/host/tests/run_file.h`) on a file the firmware writes (`LaptopDecoder` in `firmware/host/tests/laptop_decoder_test.cpp`).
 
 A Gap chunk names records the file lacks: the first and last record number and why (1: the ring could not read them twice in a row, 2: the ring no longer held them). It does not happen in a run that stays within the 75% rule (step 4).
 
