@@ -167,7 +167,7 @@ TEST(Links, WifiStatusIsReportedOnAChangeAndAfterHello) {
 TEST(Links, TheLongestAnswerFitsTheQueueToTheSendingTask) {
   test::Rig rig;
   rig.toProductionIdle();
-  for (const char* line : {R"({"t":"hello","proto":1})",
+  for (const char* line : {R"({"t":"hello","proto":2})",
                            R"({"t":"cmd","id":900,"op":"settings"})"}) {
     rig.w().capture.lines.clear();
     rig.w().send(line);

@@ -74,9 +74,9 @@ def test_the_robot_keeps_the_release_of_each_hello(repo: Path, monkeypatch: pyte
     git(repo, "tag", "-a", "v0.1.0", "-m", "passed bench test", "HEAD~1")
     monkeypatch.setattr("safecracker_dashboard.robot.firmware_release", lambda fw: firmware_release(fw, repo))
     r = Robot(lambda: None)
-    r._handle({"t": "hello", "proto": 1, "fw": commit(repo, 0)})
+    r._handle({"t": "hello", "proto": 2, "fw": commit(repo, 0)})
     assert r.fw_release == "v0.1.0 + 1 commit"
-    r._handle({"t": "hello", "proto": 1, "fw": "unversioned"})
+    r._handle({"t": "hello", "proto": 2, "fw": "unversioned"})
     assert r.fw_release is None
 
 

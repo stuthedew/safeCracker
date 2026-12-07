@@ -14,7 +14,9 @@
 
 namespace safecracker {
 
-constexpr int kProtocolVersion = 1;
+// 2 since 7 Dec 2026: dial angles go as whole 0.001 degrees (am, xm)
+// in place of degrees (a, x).
+constexpr int kProtocolVersion = 2;
 constexpr size_t kMaxLine = 256;
 // ArduinoJson takes one 4096-byte pool plus its strings for a 256-byte line
 // (measured on the host build; the tests fail if a message does not fit).

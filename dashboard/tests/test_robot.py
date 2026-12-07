@@ -95,11 +95,11 @@ def test_the_contact_graph_follows_the_wheel_now_searched():
 
 def test_a_restart_is_pending_until_hello_names_the_new_angle_source():
     r = Robot(lambda: None)
-    r._handle({"t": "hello", "proto": 1, "ferr_check": True, "sensors": {"angle": {"name": "AS5600"}}})
+    r._handle({"t": "hello", "proto": 2, "ferr_check": True, "sensors": {"angle": {"name": "AS5600"}}})
     r._handle({"t": "set", "k": "angle_src", "v": 1, "u": "", "layer": "robot"})
     r._handle({"t": "evt", "code": "restart_needed", "s": 1, "key": "angle_src"})
     assert r.restart_pending == "angle_src" and r.stall_check is True
-    r._handle({"t": "hello", "proto": 1, "ferr_check": False, "sensors": {"angle": {"name": "steps"}}})
+    r._handle({"t": "hello", "proto": 2, "ferr_check": False, "sensors": {"angle": {"name": "steps"}}})
     assert r.restart_pending is None and r.stall_check is False and r.angle_from_steps
 
 
@@ -170,7 +170,7 @@ def test_samples_numbered_again_after_a_restart_start_a_new_numbering():
     for s in range(5000, 5010):
         r._handle(_d(s, s * 12500))
     r._handle({"t": "evt", "code": "reading", "s": 5008, "s0": 5001, "side": "left", "i": 0, "fit": "ok", "cp": 9.9})
-    r._handle({"t": "hello", "proto": 1, "reset": "power_on"})
+    r._handle({"t": "hello", "proto": 2, "reset": "power_on"})
     r._handle(_d(0, 12500))  # no FRAM: the ring starts empty, and so do the numbers
     assert r.sample_epoch == 1 and [x[0] for x in r.samples] == [0]
     assert len(r.restarts) == 1 and r.restarts[0]["renumbered"] is True
@@ -182,7 +182,7 @@ def test_a_reconnect_without_a_restart_keeps_the_samples():
     r = Robot(lambda: None)
     for s in range(100, 110):
         r._handle(_d(s, s * 12500))
-    r._handle({"t": "hello", "proto": 1, "reset": "power_on"})  # the same reset reason as before
+    r._handle({"t": "hello", "proto": 2, "reset": "power_on"})  # the same reset reason as before
     r._handle(_d(110, 110 * 12500))
     assert r.sample_epoch == 0 and r.restarts == [] and len(r.samples) == 11
 
@@ -191,7 +191,7 @@ def test_a_restart_with_fram_keeps_the_numbers_and_is_seen_by_the_time():
     r = Robot(lambda: None)
     for s in range(100, 110):
         r._handle(_d(s, 60_000_000 + s))
-    r._handle({"t": "hello", "proto": 1, "reset": "software", "log": "fram"})
+    r._handle({"t": "hello", "proto": 2, "reset": "software", "log": "fram"})
     r._handle(_d(110, 2_000_000))  # the ring went on; the robot's clock started again
     assert r.sample_epoch == 0 and len(r.restarts) == 1 and r.restarts[0]["renumbered"] is False
 
@@ -200,7 +200,7 @@ def test_a_restart_without_fram_renumbers_even_when_the_new_count_is_ahead():
     r = Robot(lambda: None)
     for s in range(100, 110):
         r._handle(_d(s, 1_400_000 + s))  # a short session before the restart
-    r._handle({"t": "hello", "proto": 1, "reset": "power_on", "log": "ram"})
+    r._handle({"t": "hello", "proto": 2, "reset": "power_on", "log": "ram"})
     r._handle(_d(150, 1_200_000))  # counted again from 0, past the old newest, before the reconnect
     assert r.sample_epoch == 1 and [x[0] for x in r.samples] == [150]
     assert r.restarts[0]["renumbered"] is True
@@ -261,17 +261,17 @@ def test_a_manual_session_during_a_run_keeps_the_run_file():
 
 def test_the_boot_count_in_hello_settles_a_restart():
     r = Robot(lambda: None)
-    r._handle({"t": "hello", "proto": 1, "reset": "power_on", "log": "ram", "boot_n": 17})
+    r._handle({"t": "hello", "proto": 2, "reset": "power_on", "log": "ram", "boot_n": 17})
     for s in range(100, 110):
         r._handle(_d(s, 1_400_000 + s))
-    r._handle({"t": "hello", "proto": 1, "reset": "power_on", "log": "ram", "boot_n": 17})
+    r._handle({"t": "hello", "proto": 2, "reset": "power_on", "log": "ram", "boot_n": 17})
     r._handle(_d(110, 1_400_110))
     assert r.restarts == []
     r._restart_sent = True  # a restart the robot did not carry out: the count says so
-    r._handle({"t": "hello", "proto": 1, "reset": "power_on", "log": "ram", "boot_n": 17})
+    r._handle({"t": "hello", "proto": 2, "reset": "power_on", "log": "ram", "boot_n": 17})
     r._handle(_d(111, 1_400_111))
     assert r.restarts == [] and r._restart_sent is False
-    r._handle({"t": "hello", "proto": 1, "reset": "power_on", "log": "ram", "boot_n": 18})
+    r._handle({"t": "hello", "proto": 2, "reset": "power_on", "log": "ram", "boot_n": 18})
     r._handle(_d(150, 1_500_000))  # numbers and time both ahead, yet a new start
     assert len(r.restarts) == 1 and r.restarts[0]["renumbered"] is True and r.sample_epoch == 1
 
@@ -336,23 +336,23 @@ def test_a_fram_restart_repeats_only_numbers_the_robot_did_not_store():
     """A ring in FRAM goes on from its last stored record, so the numbers of
     samples sent but not stored (flag 32) come again after a restart."""
     r = Robot(lambda: None)
-    r._handle({"t": "hello", "proto": 1, "reset": "power_on", "log": "fram", "boot_n": 4})
+    r._handle({"t": "hello", "proto": 2, "reset": "power_on", "log": "fram", "boot_n": 4})
     for s in range(100, 110):
         r._handle({**_d(s, 1_000_000 + s), "f": 0 if s < 105 else 32})  # Execute, then Idle
-    r._handle({"t": "hello", "proto": 1, "reset": "software", "log": "fram", "boot_n": 5})
+    r._handle({"t": "hello", "proto": 2, "reset": "software", "log": "fram", "boot_n": 5})
     r._handle(_d(105, 2_000))
     assert len(r.restarts) == 1 and r.restarts[0]["renumbered"] is False and r.sample_epoch == 0
     assert [x[0] for x in r.samples] == [100, 101, 102, 103, 104, 105] and r.samples[-1][5] == 0
     assert r.resend_from is None and r.newest_s == 105
     # A stored number that comes again is a new numbering.
-    r._handle({"t": "hello", "proto": 1, "reset": "software", "log": "fram", "boot_n": 6})
+    r._handle({"t": "hello", "proto": 2, "reset": "software", "log": "fram", "boot_n": 6})
     r._handle(_d(103, 3_000))
     assert r.restarts[-1]["renumbered"] is True and r.sample_epoch == 1 and [x[0] for x in r.samples] == [103]
 
 
 def test_each_fault_record_is_kept_once_in_order():
     r = Robot(lambda: None)
-    r._handle({"t": "hello", "proto": 1, "boot_n": 6})
+    r._handle({"t": "hello", "proto": 2, "boot_n": 6})
     first = {"t": "evt", "code": "fault", "fault": "self_test", "bits": 2048, "state": "Resetting",
              "s": 0, "us": 8528157, "a": 0, "raw": 0}
     second = {**first, "fault": "encoder", "bits": 2064, "state": "Clearing", "us": 11562307}

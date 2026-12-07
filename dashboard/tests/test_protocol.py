@@ -32,7 +32,7 @@ def test_refusal_words():
 
 
 @pytest.mark.parametrize("msg", [
-    {"t": "hello", "proto": 1},
+    {"t": "hello", "proto": 2},
     {"t": "ping", "n": 3},
     {"t": "resend", "from": 800},
     {"t": "cmd", "id": 1, "op": "stop"},
@@ -144,3 +144,17 @@ def test_each_driver_short_names_its_coil():
 def test_the_fram_notice_names_its_cause():
     assert "did not answer" in protocol.fram_notice("no_answer")
     assert protocol.fram_notice("a_new_cause").startswith("Samples are kept in RAM: a_new_cause.")
+
+
+def test_angles_in_whole_millidegrees_become_degrees():
+    # Protocol 2 (7 Dec 2026): 146514.375 degrees as 146514375, which protocol 1's
+    # decimal could not carry (ArduinoJson sent 146514.4).
+    d = protocol.in_degrees({"t": "d", "s": 1, "us": 0, "st": 0, "am": 146514375, "raw": 0, "f": 0})
+    assert d["a"] == 146514.375 and "am" not in d
+    assert protocol.in_degrees({"t": "evt", "code": "dial_zero", "s": 1, "am": None})["a"] is None
+    assert protocol.in_degrees({"t": "evt", "code": "fit", "s": 1, "xm": -1475953})["x"] == -1475.953
+    old = {"t": "d", "s": 1, "us": 0, "st": 0, "a": 12.5, "raw": 0, "f": 0}
+    assert protocol.in_degrees(old) is old  # a line of protocol 1 is kept as it is
+    line = {"t": "d", "s": 1, "us": 0, "st": 0, "am": 7, "raw": 0, "f": 0}
+    protocol.in_degrees(line)
+    assert "am" in line  # the received line is not changed

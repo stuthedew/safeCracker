@@ -177,10 +177,11 @@ cd dashboard && python -m safecracker_dashboard.runfile ROBOT_RUN.scr OUT_DIR
 ```
 
 The decoder (`runfile.py`) follows `docs/firmware/run-storage.md`: it stops at
-the first damaged chunk and says where and why. Live angles on the wire can
-differ from the stored ones by up to 0.05° above about 100,000° of travel,
-because ArduinoJson sends a float with fewer decimals as the number grows; the
-run file holds the exact 0.001° value.
+the first damaged chunk and says where and why. Live and stored angles are
+the same to 0.001°: protocol 2 sends them as whole 0.001° (`am`,
+`xm`; firmware/README.md, "Host protocol"), and the dashboard turns them
+into degrees as each line arrives (`protocol.in_degrees`). Lines of protocol 1,
+in older run files too, carry degrees and are read as they are.
 
 **Wi-Fi setup over USB.** Settings, Wi-Fi and host name, gives the robot
 its network and its host name with Improv Wi-Fi over serial
@@ -230,7 +231,7 @@ named by local date and time. Its `datapackage.json` describes each file
 | `meta.json` | The robot's `hello` (its `fw` names the firmware's commit), the link, the dashboard version, and `dashboard_git`: the commit of the dashboard's own code, with `-dirty` for uncommitted changes, as `firmware/tools/build.sh` names the firmware (`null` outside a git checkout), and `fw_release`: the firmware's release from this copy's tags, such as `v0.1.0 + 4 commits` (`null` before the first release; firmware README, "Firmware version") |
 | `requirements.txt` | Every Python package installed where the dashboard ran, with its exact version, from `python -m pip freeze --all` (`--all` keeps pip itself; [pip freeze](https://pip.pypa.io/en/stable/cli/pip_freeze/)), under two `#` lines naming the command, the Python version and the platform. `python -m pip install -r requirements.txt` in a new virtual environment with the same Python version and platform rebuilds the same set. Where pip is missing, the list comes from `importlib.metadata` and the first line says so |
 | `samples.csv` | Every sample the robot stored (no flag 32): number, robot time, motor steps, angle (degrees), load cell counts, flags, numbering |
-| `events.csv` | Every event |
+| `events.csv` | Every event, with its angles in degrees (`a`, `x`) as the dashboard keeps them |
 | `readings.csv` | Every reading: its first and last sample, the robot's fit, contact point and angle, the sample that reached the stop rise, the line and slope check values, the laptop's fit and contact point, numbering |
 | `contacts.csv` | Left and right contact points and width at each position of a run |
 | `labels.csv` | Labels given on the Readings screen (real contact, false contact, unclear) and notes |

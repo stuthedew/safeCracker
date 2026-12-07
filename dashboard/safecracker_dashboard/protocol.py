@@ -9,7 +9,8 @@ from __future__ import annotations
 import json
 from datetime import datetime
 
-PROTO = 1
+# 2 since 7 Dec 2026: dial angles as whole 0.001 degrees (am, xm).
+PROTO = 2
 MAX_LINE = 256  # bytes, without the newline
 
 # Sample flags (`f` of a `d` line).
@@ -586,6 +587,27 @@ def encode(msg: dict) -> bytes:
     if len(line) > MAX_LINE:
         raise LineTooLong(f"{len(line)} bytes: {line[:60]}…")
     return line.encode("ascii") + b"\n"
+
+
+# Protocol 2's whole 0.001 degrees and the names the dashboard keeps them
+# under, in degrees (firmware/README.md, "Host protocol": protocol 1 sent
+# degrees, which ArduinoJson rounded above 10,000 degrees).
+MDEG_FIELDS = {"am": "a", "xm": "x"}
+
+
+def in_degrees(msg: dict) -> dict:
+    """The message with its angles in degrees, as the dashboard keeps them: a
+    new dict when the line has am or xm, the same one otherwise (a
+    line of protocol 1, or one with no angle). n / 1000 is the double nearest
+    the exact value, as the robot's own n / 1000.0 was."""
+    if not any(k in msg for k in MDEG_FIELDS):
+        return msg
+    out = dict(msg)
+    for k, name in MDEG_FIELDS.items():
+        if k in out:
+            v = out.pop(k)
+            out[name] = None if v is None else v / 1000
+    return out
 
 
 def decode(line: bytes) -> dict | None:

@@ -178,7 +178,7 @@ def host_fit(samples):
         import piecewise_regression
     except ImportError:
         return None
-    x = np.array([s["a"] for s in samples])
+    x = np.array([s["am"] / 1000 for s in samples])
     y = np.array([s["raw"] for s in samples], dtype=float)
     np.random.seed(1)
     fit = piecewise_regression.Fit(x, y, n_breakpoints=1)
@@ -279,7 +279,7 @@ def restart(r, port):
         assert time.time() < deadline, "the link stayed open after restart"
     r.sock.close()
     r.connect(port)
-    r.send({"t": "hello", "proto": 1})
+    r.send({"t": "hello", "proto": 2})
     hello = r.wait(lambda m: m["t"] == "hello", 2, "hello after the restart")
     assert hello["reset"] == "software", hello
     assert hello["sensors"]["angle"]["name"] == "steps", hello
@@ -312,9 +312,9 @@ def main():
                             stdout=subprocess.DEVNULL)
     try:
         r = Robot(port)
-        r.send({"t": "hello", "proto": 1})
+        r.send({"t": "hello", "proto": 2})
         hello = r.wait(lambda m: m["t"] == "hello", 2, "hello")
-        assert hello["proto"] == 1 and hello["sim"] is True, hello
+        assert hello["proto"] == 2 and hello["sim"] is True, hello
         assert {"angle", "load"} <= set(hello["sensors"]), hello
         r.wait_state("Idle", 3)
         run_list(r)

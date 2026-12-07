@@ -1470,11 +1470,11 @@ TEST(Checks, EveryReadingWithAContactSendsItsFitDetails) {
   // No earlier slope yet: the slope check has nothing to report.
   EXPECT_EQ(
       r.link.lines[1],
-      R"({"t":"evt","code":"fit","s":1,"trig":4294967285,"base":5000,"x":36,"lf":5010,"lr":5020,"mf":7,"mr":9000,"nf":110,"nr":80,"rs":990,"lc":1,"nz":1000})");
+      R"({"t":"evt","code":"fit","s":1,"trig":4294967285,"base":5000,"xm":36000,"lf":5010,"lr":5020,"mf":7,"mr":9000,"nf":110,"nr":80,"rs":990,"lc":1,"nz":1000})");
   r.read(10000, 9450, 1500);
   EXPECT_EQ(
       r.last(R"("code":"fit")"),
-      R"({"t":"evt","code":"fit","s":2,"trig":4294967286,"base":5000,"x":36,"lf":5010,"lr":5020,"mf":7,"mr":9450,"nf":110,"nr":80,"rs":990,"lc":1.5,"nz":1000,"sc":1.05,"ms":9000})");
+      R"({"t":"evt","code":"fit","s":2,"trig":4294967286,"base":5000,"xm":36000,"lf":5010,"lr":5020,"mf":7,"mr":9450,"nf":110,"nr":80,"rs":990,"lc":1.5,"nz":1000,"sc":1.05,"ms":9000})");
 }
 
 TEST(Checks, AReadingThatLeavesTheRisingLineIsRejectedAndRepeated) {

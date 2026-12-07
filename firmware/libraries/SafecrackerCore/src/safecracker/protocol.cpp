@@ -377,6 +377,14 @@ struct ReporterAccess {
 };
 
 namespace {
+// A value in 0.001 steps, sent as a decimal. ArduinoJson 7.4.2 keeps a
+// double that a float holds exactly as a float (VariantImpl.hpp, setFloat)
+// and writes a float with 6 decimal places less one per integral digit after
+// the first (TextFormatter.hpp, FloatParts.hpp), so 12345.125 goes out as
+// 12345.13. Values below 10,000 come out whole; this is for dial numbers and
+// ratios only. Dial angles, which pass 10,000 degrees after 28 turns, go as
+// whole 0.001 degrees (am, xm), as MAVLink sends a position as
+// integers "since the resolution of float is not sufficient".
 double milli(int32_t v) { return static_cast<double>(v) / 1000.0; }
 }  // namespace
 
@@ -467,7 +475,7 @@ void Reporter::sample(const Sample& s) {
   doc["s"] = s.seq;
   doc["us"] = s.tUs;
   doc["st"] = s.steps;
-  doc["a"] = milli(s.angleMdeg);
+  doc["am"] = s.angleMdeg;
   doc["raw"] = s.raw;
   doc["f"] = s.flags;
   ReporterAccess::send(*this, doc);
@@ -496,7 +504,7 @@ void Reporter::fault(Fault f, uint32_t bits, State st, uint32_t seq, int64_t us,
   doc["state"] = stateName(st);
   doc["s"] = seq;
   doc["us"] = us;
-  doc["a"] = milli(angleMdeg);
+  doc["am"] = angleMdeg;
   doc["raw"] = raw;
   if (why != nullptr) {
     doc["why"] = why;
@@ -540,9 +548,9 @@ void Reporter::dialZero(uint32_t seq, bool set, int32_t zeroMdeg) {
   doc["code"] = "dial_zero";
   doc["s"] = seq;
   if (set) {
-    doc["a"] = milli(zeroMdeg);
+    doc["am"] = zeroMdeg;
   } else {
-    doc["a"] = nullptr;
+    doc["am"] = nullptr;
   }
   ReporterAccess::send(*this, doc);
 }
@@ -878,7 +886,7 @@ void Reporter::fitDetail(const FitReport& f, uint32_t seq) {
   doc["trig"] = f.triggerSeq;
   doc["base"] = f.baseCounts;
   if (f.fitted) {
-    doc["x"] = milli(f.cpMdeg);
+    doc["xm"] = f.cpMdeg;
     doc["lf"] = f.levelCounts;
     doc["lr"] = f.riseCounts;
     doc["mf"] = f.slopeFree;

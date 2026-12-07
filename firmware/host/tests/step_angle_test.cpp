@@ -25,7 +25,7 @@ struct StepRig : Rig {
 
 void hello(Rig& r, JsonDocument& d) {
   r.w().capture.lines.clear();
-  r.w().send(R"({"t":"hello","proto":1})");
+  r.w().send(R"({"t":"hello","proto":2})");
   ASSERT_EQ(deserializeJson(d, r.w().capture.lines[0]),
             DeserializationError::Ok);
   ASSERT_EQ(d["t"], "hello");
@@ -120,7 +120,7 @@ TEST(StepAngle, AMoveGoesToTheDialNumberAndTheAngleIsTheStepCount) {
   EXPECT_NEAR(r.w().angle.dialDeg, 18.0, 0.12);
   JsonDocument d;
   ASSERT_TRUE(r.last("d", nullptr, d));
-  EXPECT_NEAR(d["a"].as<double>(), 18.0, 0.001);
+  EXPECT_NEAR((d["am"].as<double>() / 1000.0), 18.0, 0.001);
 }
 
 TEST(StepAngle, AStallDoesNotShowAndTheAngleThenDiffersFromTheDial) {
@@ -138,7 +138,8 @@ TEST(StepAngle, AStallDoesNotShowAndTheAngleThenDiffersFromTheDial) {
   EXPECT_LT(r.w().angle.dialDeg, 100.5);  // the dial stands at the stop
   JsonDocument d;
   ASSERT_TRUE(r.last("d", nullptr, d));
-  EXPECT_NEAR(d["a"].as<double>(), 144.0, 0.001);  // the robot reports 40
+  EXPECT_NEAR((d["am"].as<double>() / 1000.0), 144.0,
+              0.001);  // the robot reports 40
 }
 
 TEST(StepAngle, TheTorqueLimitStillStopsTheMotor) {
@@ -165,9 +166,9 @@ TEST(StepAngle, SamplesAfterAReversalAreMarkedForTheDegreeAndThePlay) {
   for (const std::string& line : r.w().capture.lines) {
     if (deserializeJson(d, line) != DeserializationError::Ok || d["t"] != "d")
       continue;
-    if (std::isnan(first)) first = d["a"].as<double>();
+    if (std::isnan(first)) first = (d["am"].as<double>() / 1000.0);
     if ((d["f"].as<int>() & safecracker::kFlagNotForFit) != 0)
-      lastMarked = d["a"].as<double>();
+      lastMarked = (d["am"].as<double>() / 1000.0);
   }
   // 1 degree, and the setting rev_play_mdeg at its default of 1.2 degrees.
   EXPECT_NEAR(first - lastMarked, 2.2, 0.2);

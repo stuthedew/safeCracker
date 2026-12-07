@@ -58,7 +58,7 @@ TEST(Parser, MovesAndSettings) {
   ASSERT_EQ(parse(R"({"t":"cmd","id":5,"op":"mode","mode":"manual"})", m),
             safecracker::ParseResult::Ok);
   EXPECT_EQ(m.mode, safecracker::UnitMode::Manual);
-  ASSERT_EQ(parse(R"({"t":"hello","proto":1})", m),
+  ASSERT_EQ(parse(R"({"t":"hello","proto":2})", m),
             safecracker::ParseResult::Ok);
   ASSERT_EQ(parse(R"({"t":"ping","n":88})", m), safecracker::ParseResult::Ok);
   EXPECT_EQ(m.n, 88u);
@@ -312,7 +312,7 @@ TEST(Reporter, EveryMessageIsValidAndFits) {
   EXPECT_EQ(d["s"], 4294967295u);
   EXPECT_EQ(d["us"], 4294967296123LL);
   EXPECT_EQ(d["raw"], -8388608);
-  EXPECT_DOUBLE_EQ(d["a"].as<double>(), -2147483.647);
+  EXPECT_EQ(d["am"], -2147483647);  // whole 0.001 degrees, exact
 }
 
 TEST(Reporter, UnsetSettingReportsNull) {
@@ -324,6 +324,25 @@ TEST(Reporter, UnsetSettingReportsNull) {
   ASSERT_EQ(deserializeJson(d, link.lines[0]), DeserializationError::Ok);
   EXPECT_TRUE(d["v"].isNull());
   EXPECT_EQ(d["k"], "torque_lim_unm");
+}
+
+// Found 7 Dec 2026: while the angle went as degrees, ArduinoJson sent
+// 146514.375 as 146514.4, because a float holds it exactly. Whole 0.001
+// degrees go out as they are.
+TEST(Reporter, DialAnglesGoAsWhole0001Degrees) {
+  sim::CaptureLink link;
+  safecracker::Reporter r(link);
+  r.sample({1, 2, 3, 146514375, 4, 0});
+  r.dialZero(5, true, 12345125);
+  r.fault(safecracker::Fault::FollowingError, 1, safecracker::State::Execute, 6,
+          7, 146514375, 8, nullptr);
+  ASSERT_EQ(link.lines.size(), 3u);
+  EXPECT_NE(link.lines[0].find(R"("am":146514375,)"), std::string::npos)
+      << link.lines[0];
+  EXPECT_NE(link.lines[1].find(R"("am":12345125)"), std::string::npos)
+      << link.lines[1];
+  EXPECT_NE(link.lines[2].find(R"("am":146514375,)"), std::string::npos)
+      << link.lines[2];
 }
 
 TEST(Protocol, JogStopParses) {

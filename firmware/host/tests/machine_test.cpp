@@ -73,12 +73,12 @@ TEST(Hello, ReportsVersionSensorsStateAndEverySetting) {
   Rig r(sim::LockParams(), false);
   r.toIdle();
   r.w().capture.lines.clear();
-  r.w().send(R"({"t":"hello","proto":1})");
+  r.w().send(R"({"t":"hello","proto":2})");
   JsonDocument d;
   ASSERT_EQ(deserializeJson(d, r.w().capture.lines[0]),
             DeserializationError::Ok);
   EXPECT_EQ(d["t"], "hello");
-  EXPECT_EQ(d["proto"], 1);
+  EXPECT_EQ(d["proto"], 2);
   EXPECT_EQ(d["fw"], "sim");
   EXPECT_TRUE(
       d["sim"].as<bool>());  // lets the dashboard show "Simulated robot"
@@ -552,11 +552,11 @@ TEST(Manual, JogStopIsRefusedOutsideManualExecute) {
 TEST(Manual, DialZeroIsReportedAfterHelloAndAfterEachDialCommand) {
   Rig r;
   r.toIdle();
-  r.w().send(R"({"t":"hello","proto":1})");
+  r.w().send(R"({"t":"hello","proto":2})");
   r.w().runMs(5);
   JsonDocument d;
   ASSERT_TRUE(r.last("evt", "dial_zero", d));
-  EXPECT_TRUE(d["a"].isNull());
+  EXPECT_TRUE(d["am"].isNull());
   r.runSettings();
   ASSERT_TRUE(r.cmd("\"op\":\"stop\""));
   ASSERT_TRUE(r.w().runUntil(safecracker::State::Stopped, 1000));
@@ -574,16 +574,16 @@ TEST(Manual, DialZeroIsReportedAfterHelloAndAfterEachDialCommand) {
   EXPECT_EQ(r.count("evt", "dial_zero"), before + 1);
   ASSERT_TRUE(r.last("evt", "dial_zero", d));
   // The dial shows 10 of 100 at the present angle: zero is 36 degrees back.
-  const double zero = d["a"].as<double>();
+  const double zero = (d["am"].as<double>() / 1000.0);
   JsonDocument sample;
   ASSERT_TRUE(r.last("d", nullptr, sample));
-  EXPECT_NEAR(sample["a"].as<double>() - zero, 36.0, 0.1);
+  EXPECT_NEAR((sample["am"].as<double>() / 1000.0) - zero, 36.0, 0.1);
   EXPECT_FALSE(r.cmd("\"op\":\"dial\",\"n\":100"));  // refused: no event
   EXPECT_EQ(r.count("evt", "dial_zero"), before + 1);
-  r.w().send(R"({"t":"hello","proto":1})");
+  r.w().send(R"({"t":"hello","proto":2})");
   r.w().runMs(5);
   ASSERT_TRUE(r.last("evt", "dial_zero", d));
-  EXPECT_NEAR(d["a"].as<double>(), zero, 0.0005);
+  EXPECT_NEAR((d["am"].as<double>() / 1000.0), zero, 0.0005);
 }
 
 TEST(Manual, HostHeartbeatTimeoutStopsHostCommandedMotion) {
@@ -780,7 +780,7 @@ TEST(Faults, EncoderFaultRecordCarriesTheSensorsCause) {
   ASSERT_TRUE(r.last("evt", "fault", d));
   EXPECT_STREQ(d["why"] | "", "no_answer");
   r.w().angle.problemCode = "no_magnet";  // a later read says something else
-  r.w().send(R"({"t":"hello","proto":1})");
+  r.w().send(R"({"t":"hello","proto":2})");
   r.w().runMs(2);
   ASSERT_TRUE(r.last("evt", "fault", d));
   EXPECT_STREQ(d["why"] | "", "no_answer");
@@ -936,7 +936,7 @@ TEST(Faults, EachRecordNamesItsCause) {
 TEST(Faults, AResetFaultCarriesTheChipsOwnReason) {
   Rig r;
   r.m().begin(safecracker::ResetReason::Watchdog, nullptr, "task_watchdog");
-  r.w().send(R"({"t":"hello","proto":1})");
+  r.w().send(R"({"t":"hello","proto":2})");
   r.w().runMs(5);
   expectAborted(r, Fault::ResetReason);
   EXPECT_EQ(faultWhy(r), "task_watchdog");
@@ -1540,9 +1540,9 @@ TEST(Sampling, SamplesAfterAReversalAreMarkedNotForFitting) {
   for (const std::string& line : r.w().capture.lines) {
     if (deserializeJson(d, line) != DeserializationError::Ok || d["t"] != "d")
       continue;
-    if (isnan(first)) first = d["a"].as<double>();
+    if (isnan(first)) first = (d["am"].as<double>() / 1000.0);
     if ((d["f"].as<int>() & safecracker::kFlagNotForFit) != 0)
-      lastMarked = d["a"].as<double>();
+      lastMarked = (d["am"].as<double>() / 1000.0);
   }
   // Marked until the encoder has moved 1 degree, and not much longer.
   EXPECT_NEAR(first - lastMarked, 1.0, 0.2);
@@ -1564,7 +1564,7 @@ TEST(Production, OnePositionGivesBothContactPoints) {
   std::map<uint32_t, double> angle;  // dial angle by sample number
   for (const std::string& line : r.w().capture.lines) {
     if (deserializeJson(d, line) == DeserializationError::Ok && d["t"] == "d") {
-      angle[d["s"].as<uint32_t>()] = d["a"].as<double>();
+      angle[d["s"].as<uint32_t>()] = (d["am"].as<double>() / 1000.0);
     }
   }
   int readings = 0, locating = 0;
@@ -1605,7 +1605,7 @@ TEST(Production, OnePositionGivesBothContactPoints) {
         << line;
     EXPECT_NEAR(fabs(d["mr"].as<double>()), 0.55 * 17000, 0.55 * 17000 * 0.1)
         << line;
-    EXPECT_NEAR(d["x"].as<double>(), angle[trig], 4.0) << line;
+    EXPECT_NEAR(d["xm"].as<double>() / 1000.0, angle[trig], 4.0) << line;
     EXPECT_LE(d["lc"].as<double>(), 2.0) << line;
     EXPECT_GT(d["nz"].as<int>(), 0) << line;
     ++fits;

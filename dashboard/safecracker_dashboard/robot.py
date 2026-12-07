@@ -306,7 +306,7 @@ class Robot:
                                       and msg.get("f", 0) & protocol.F_NOT_STORED):
                 self.recorder.wire("rx", msg, line)
             if msg is not None:
-                self._handle(msg)
+                self._handle(protocol.in_degrees(msg))
             for fn in list(self.listeners):
                 fn("rx", msg, line)
 
