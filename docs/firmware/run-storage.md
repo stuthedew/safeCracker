@@ -249,7 +249,7 @@ Item 3 as built differs from the text below in two ways. `Job::Resume` runs `pla
 9. Protocol for the laptop's copy, as built (`firmware/README.md` has each line):
    - `runs` replies with each run's id, size and whether it is copied (`listRuns()`); it is taken where a run's file is read, Held at a standstill included;
    - `run_read` with `run`, `at` and `len` sends that part of the file as `run_data` lines of up to 144 bytes in base 64, then a closing `run_read` event (`readRun()`, 8,064 bytes a read); `run_read_stop` ends a read in course, and the closing event then has `why` `stopped`;
-   - `run_copied` with `run`, `bytes` and `crc` calls `markCopied()`, and the `run_copied` event carries the result. Its refusals: `copy_mismatch` (Invalid), `run_open` (Refused), `not_found` (NotReady).
+   - `run_copied` with `run`, `bytes` and `crc` calls `markCopied()`, and the `run_copied` event carries the result. Its refusals: `copy_mismatch` (Invalid), `run_open` (Refused), `not_found` (NotReady). Since 7 Dec `readRun()` reads the open run too, as far as its last save; only the mark is refused for it (design, "Copying during a run as built").
    All of these run only at standstill, and they take the flash mutex themselves, so the caller must not hold it.
 
 The run store takes the ring id from `SampleLog::ringId()`. The Sampler does not yet expose the encoder's own reading; the lines it needs went to Integration.

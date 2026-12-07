@@ -205,6 +205,11 @@ class StepperDriver {
   // "enable_open" (the enable line read back open while driven, which only
   // the button gives). nullptr when it was false or the driver cannot tell.
   const char* stopCause() const { return doStopCause(); }
+  // The motor supply at the driver behind the Stop button, in mV, as the
+  // last stopButtonPressed() read it. -1: this driver cannot measure it.
+  // The skipped-step test reports it beside the supply the motor model
+  // assumes.
+  virtual int32_t supplyMv() const { return -1; }
   // Why the last register access failed, as the driver_comm fault's `why`:
   // "no_answer" (no reply), "no_echo" (the robot's own request did not come
   // back on the serial line), "bad_reply" (a reply with a wrong checksum or

@@ -181,9 +181,20 @@ def test_a_whole_run_on_the_wheel_pack(simulator, tmp_path):
         await ok(r, "reset")
         await to_state(r, "Idle")
         await ok(r, "start")
+        run = r.run_in_progress_id
+        # During the run the laptop kept its copy of the run up to the
+        # robot's saves (copies.py, `_follow`): at most the last position's
+        # bytes are missing from it before the run ends.
+        part = tmp_path / "robot-runs" / f"run-{run}.part"
+        await until(lambda: len(r.positions) >= 10, 120, "ten positions")
+        await until(lambda: part.exists() and part.stat().st_size > 0, 60, "the copy during the run")
+        assert r.state == "Execute"
         await to_state(r, "Complete", 240)
         await until(lambda: all(x.laptop for x in r.readings), 10, "the laptop fits")
         await until(lambda: r.last_save and r.last_save.get("end"), 10, "the run file finished")
+        # After the last save the copy reads the run's last bytes at once.
+        await until(lambda: r.copies.following is None and part.exists()
+                    and part.stat().st_size == r.last_save["bytes"], 20, "the copy up to the last save")
         copies = await r.copies.copy_uncopied()
         await s.close()
         return s, r, copies

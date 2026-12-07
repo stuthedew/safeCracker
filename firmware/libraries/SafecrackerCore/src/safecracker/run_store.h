@@ -169,8 +169,15 @@ constexpr size_t kMaxRuns = 128;
 // groups of three. MAVLink's log download carries 90 bytes a message
 // (common.xml, LOG_DATA, "uint8_t[90]").
 constexpr size_t kRunDataBytes = 144;
-// The bytes readRun() reads at once: 56 lines' worth.
-constexpr size_t kRunReadBytes = 56 * kRunDataBytes;
+// The bytes readRun() reads at once: 448 lines' worth, 64,512 bytes. In a
+// run one part is read at each stop for a save, so a part must be larger
+// than what a run adds to its file between two saves, or a copy that has
+// fallen behind never catches up: 7.5 to 11.4 kB a position on the
+// simulator (7 Dec). At the 75 kB/s that esp_littlefs reports for reading
+// on an ESP32 ("Reading 5 88KB files", 5,874,931 us with the default
+// cache) a part adds about 0.86 s to that stop (design, "Copying during a
+// run as built"). In PSRAM on the robot, with the rest of the run store.
+constexpr size_t kRunReadBytes = 448 * kRunDataBytes;
 
 struct RunEntry {
   uint32_t runId;
@@ -229,11 +236,13 @@ class RunStore {
   // A part of a run's file, for the laptop's copy: up to kRunReadBytes
   // from byte `at`, into readData(). `got` is 0 at or past the end of the
   // file, and `fileBytes` is the file's size. A copied run is read as an
-  // uncopied one is. Status::Refused while the motor turns and for the open
-  // run, which the robot still writes; Status::NotReady when flash holds
-  // no file of that run.
+  // uncopied one is, and the open run as far as its last save.
+  // Status::Refused while the motor turns; Status::NotReady when flash
+  // holds no file of that run.
   Status readRun(uint32_t runId, uint32_t at, size_t& got, uint32_t& fileBytes);
   const uint8_t* readData() const { return readBuf_; }
+  // The size of the open run's file. Status::NotReady when no run is open.
+  Status openFileBytes(uint32_t& bytes);
   // The size and CRC-32 of a run's file, read at standstill.
   Status fileCrc(uint32_t runId, uint32_t& bytes, uint32_t& crc);
   // The laptop has copied the run whole: renames the file to its copied

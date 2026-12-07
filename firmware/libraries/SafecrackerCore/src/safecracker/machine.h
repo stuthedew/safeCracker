@@ -23,6 +23,7 @@
 #include "safecracker/reading.h"
 #include "safecracker/sampler.h"
 #include "safecracker/settings.h"
+#include "safecracker/stall_test.h"
 #include "safecracker/storage.h"
 #include "safecracker/update_guard.h"
 
@@ -230,7 +231,7 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   uint32_t bootCount() const { return bootCount_; }
 
  private:
-  enum class MoveKind : uint8_t { None, Jog, Goto, Read, Watch };
+  enum class MoveKind : uint8_t { None, Jog, Goto, Read, Watch, Test };
   struct Move {
     MoveKind kind = MoveKind::None;
     uint32_t id = 0;          // host command id, 0 when the procedure moves
@@ -271,6 +272,36 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   void cmdDiag(const Message& m);
   void diagService();
 
+  // The skipped-step test (machine_stall.cpp; stall_test.h). It runs in
+  // Execute in Manual mode: a lead-in that picks up every wheel, then one
+  // move of two turns at each test speed, each judged at standstill.
+  struct StallRun {
+    bool active = false;
+    bool lead = false;         // the move under way is the lead-in
+    bool moving = false;       // a test move is under way
+    int64_t restSinceUs = -1;  // at standstill since; -1: not yet
+    StallEnd endWanted = StallEnd::Stopped;  // why a stop was asked for
+    bool stopWanted = false;  // the test stops after the move under way
+    int32_t dir = 0;          // +1 rising dial numbers, -1 falling
+    int32_t mrps = 0;         // speed of the move under way or next
+    int32_t topMrps = 0;
+    int32_t cleanMrps = 0;     // the fastest speed that ran clean
+    int32_t ferr0Mdeg = 0;     // following error at rest after the lead-in
+    int32_t peakUnm = 0;       // highest torque of the test's moves
+    int32_t stepUnm = 0;       // and of the move under way
+    int32_t minSupplyMv = -1;  // lowest motor supply during the moves
+  };
+  const char* stallRefusal(int32_t& top) const;
+  void cmdStallTest(const Message& m);
+  void stallService(int64_t now);
+  void stallMoved(int64_t now);
+  void stallAtRest();
+  void stallNextMove();
+  void stallSample(const Sample& s);
+  void stallAborted();
+  void stallFinish(StallEnd end, int32_t skipMrps);
+  MotorModel runModel() const;
+
   // Health record (machine_health.cpp). One record at the end of each
   // position or trial combination, one a minute in Execute when none came,
   // and one where the run stops, completes or faults.
@@ -288,11 +319,14 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
     None,
     Asked,    // the Storage task reads a part of the file
     Sending,  // its lines go out as the link has room
+    Waiting,  // the next part waits for a place where flash may be read
     Closing,  // the closing `run_read` line is owed
   };
   bool copyAtStandstill() const;
+  bool readNow() const;
   bool copyBusy() const { return read_ != ReadStep::None || copyAsked_; }
   const char* runCopyRefusal() const;
+  const char* runReadRefusal() const;
   void cmdRunRead(const Message& m);
   void cmdRunCopied(const Message& m);
   void askRead();
@@ -395,8 +429,9 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   bool checkDriver();
 
   // Moves
+  // `moveAccel` in steps/s2; 0: the lock profile's (accelSps2()).
   Status beginMove(MoveKind kind, uint32_t id, int32_t deltaMdeg,
-                   uint32_t speedMHz);
+                   uint32_t speedMHz, uint32_t moveAccel = 0);
   Status commandMotion(int32_t steps, uint32_t feed, uint32_t accel);
   int64_t moveDeadline(int64_t now, int32_t steps, uint32_t feed,
                        uint32_t accel) const;
@@ -528,6 +563,9 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   // What the run does next
   Procedure proc_;
 
+  // The skipped-step test in course, if any.
+  StallRun stall_;
+
   // Newest samples, for `resend`
   Sample recent_[kResendSamples];
   size_t recentCount_ = 0;
@@ -557,6 +595,9 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   size_t readGot_ = 0;             // bytes of the part in hand
   size_t readSent_ = 0;            // of which sent
   const char* readWhy_ = nullptr;  // what ended the read early, or nullptr
+  // A save between two moves of a run has started: the next move waits for
+  // one part of a read in course too (savedForNextMove).
+  bool readAtStop_ = false;
   // A ListRuns, ReadRun or MarkCopied job is in course. `copyFlagged_`: with
   // the driver enabled, so the Sampler was told of the flash access.
   bool copyJob_ = false;

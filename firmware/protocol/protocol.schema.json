@@ -56,7 +56,9 @@
         { "$ref": "#/$defs/evt_wifi" },
         { "$ref": "#/$defs/evt_rapid_limit" },
         { "$ref": "#/$defs/evt_rapid_slowed" },
-        { "$ref": "#/$defs/evt_torque_margin" }
+        { "$ref": "#/$defs/evt_torque_margin" },
+        { "$ref": "#/$defs/evt_stall_step" },
+        { "$ref": "#/$defs/evt_stall_test" }
       ]
     },
     "host_to_robot": {
@@ -79,6 +81,7 @@
         { "$ref": "#/$defs/cmd_driver_reg" },
         { "$ref": "#/$defs/cmd_diag_test" },
         { "$ref": "#/$defs/cmd_diag" },
+        { "$ref": "#/$defs/cmd_stall_test" },
         { "$ref": "#/$defs/cmd_restart" },
         { "$ref": "#/$defs/cmd_runs" },
         { "$ref": "#/$defs/cmd_storage_format" },
@@ -129,7 +132,7 @@
                "step_sign", "dial_sign",
                "run_cur_ma", "hold_cur_ma", "chopper", "sc_toff", "sc_tbl",
                "sc_hstrt", "sc_hend", "torque_lim_unm", "ferr_lim_mdeg",
-               "max_speed_mrps", "max_accel_mrps2", "lc_bad_max", "lc_age_ms",
+               "max_speed_mrps", "max_accel_mrps2", "motor_kv_pm", "lc_bad_max", "lc_age_ms",
                "enc_age_ms", "move_margin_ms", "resume_tol_mdeg", "run_store",
                "auto_resume",
                "grad", "n_read", "cr_mid_mnum", "cr_span_mnum", "rd_stop_unm",
@@ -194,7 +197,8 @@
                        "wheels_not_offered", "not_readable", "no_answer", "spreadcycle",
                        "restarting", "no_storage", "flash_full",
                        "log_unsaved", "no_checkpoint", "checkpoint_damaged",
-                       "checkpoint_version", "run_ended", "zero_not_set"] },
+                       "checkpoint_version", "run_ended", "zero_not_set",
+                       "no_angle_sensor", "ferr_lim_low"] },
             { "type": "string", "pattern": "^(not_set|over_limit)(:[a-z0-9_]+)?$",
               "description": "Start refused: a setting it needs has no value, or is above its machine limit" },
             { "type": "string", "pattern": "^conflict:[a-z0-9_]+=-?[0-9]+$",
@@ -271,7 +275,7 @@
       "additionalProperties": false
     },
     "evt_run_read": {
-      "description": "The end of the answer to the command run_read. n bytes were sent in run_data lines from byte at on, and the file has bytes bytes (0 when it could not be read). ok false: why says what ended the read early, and the bytes sent before it are good: not_found (flash holds no file of that run), run_open (the robot still writes the file: the run is in progress), wrong_state (the robot went on; ask again later), stopped (the command run_read_stop ended the read), read_failed, no_storage",
+      "description": "The end of the answer to the command run_read. n bytes were sent in run_data lines from byte at on, and the file has bytes bytes (0 when it could not be read). ok false: why says what ended the read early, and the bytes sent before it are good: not_found (flash holds no file of that run), stopped (the command run_read_stop ended the read), read_failed, no_storage. Firmware before 7 Dec 2026 also sent run_open (the run in progress) and wrong_state (the robot went on)",
       "type": "object",
       "properties": {
         "t": { "const": "evt" },
@@ -352,7 +356,7 @@
         "am": { "$ref": "#/$defs/angle_mdeg" },
         "raw": { "$ref": "#/$defs/load_counts" },
         "why": { "type": "string", "pattern": "^[a-z_]+(:[a-z_]+)?(,[a-z_]+(:[a-z_]+)?)*$", "maxLength": 80,
-                 "description": "The first fault's single cause, when the robot can tell. encoder (AS5600): no_answer (no chip acknowledged its address), bus_stuck (the I2C lines did not go high), read_failed (the chip acknowledged its address but the read failed), write_failed (it kept its old CONF), no_magnet (STATUS MD clear), magnet_weak (ML), magnet_strong (MH), or stale. load_cell_data (HX711): saturated (800000h or 7FFFFFh), dout_low (DOUT not high after the 25th clock pulse), overrun (the next sample was ready before the read ended), bad_samples (another bad sample), or stale. driver (TMC2209 DRV_STATUS, GSTAT): overtemp, short_to_ground_a, short_to_ground_b, low_side_short_a, low_side_short_b, charge_pump_undervoltage, driver_error or driver_reset. driver_comm: no_answer, no_echo, bad_reply, wrong_chip or write_failed. stop_button: supply_off or enable_open. step_generator: not_started, speed_refused or move_refused. sample_log: ring_full, ring_closed or write_check. run_store: flash_full, save_failed or no_storage. reset_reason: the chip's reset reason (power_on, reset_pin, software, panic, assertion, interrupt_watchdog, task_watchdog, other_watchdog, deep_sleep, brownout, sdio, usb, jtag, efuse_error, power_glitch, cpu_lockup, unknown). self_test: the parts that failed, comma-separated (driver, encoder, load_cell, moved), each with its cause after a colon when the part names one (driver: a stop_button or driver_comm cause; encoder: an encoder cause; load_cell: no_samples or a load_cell_data cause). Absent otherwise" }
+                 "description": "The first fault's single cause, when the robot can tell. encoder (AS5600): no_answer (no chip acknowledged its address), bus_stuck (the I2C lines did not go high), read_failed (the chip acknowledged its address but the read failed), write_failed (it kept its old CONF), no_magnet (STATUS MD clear), magnet_weak (ML), magnet_strong (MH), or stale. load_cell_data (HX711): saturated (800000h or 7FFFFFh), dout_low (DOUT not high after the 25th clock pulse), overrun (the next sample was ready before the read ended), bad_samples (another bad sample), or stale. driver (TMC2209 DRV_STATUS, GSTAT): overtemp, short_to_ground_a, short_to_ground_b, low_side_short_a, low_side_short_b, charge_pump_undervoltage, driver_error or driver_reset. driver_comm: no_answer, no_echo, bad_reply, wrong_chip or write_failed. following_error: stall_test (the motor skipped steps in the skipped-step test). stop_button: supply_off or enable_open. step_generator: not_started, speed_refused or move_refused. sample_log: ring_full, ring_closed or write_check. run_store: flash_full, save_failed or no_storage. reset_reason: the chip's reset reason (power_on, reset_pin, software, panic, assertion, interrupt_watchdog, task_watchdog, other_watchdog, deep_sleep, brownout, sdio, usb, jtag, efuse_error, power_glitch, cpu_lockup, unknown). self_test: the parts that failed, comma-separated (driver, encoder, load_cell, moved), each with its cause after a colon when the part names one (driver: a stop_button or driver_comm cause; encoder: an encoder cause; load_cell: no_samples or a load_cell_data cause). Absent otherwise" }
       },
       "required": ["t", "code", "fault", "bits", "state", "s", "us", "am", "raw"],
       "additionalProperties": false
@@ -833,7 +837,7 @@
       "additionalProperties": false
     },
     "evt_save": {
-      "description": "A save to flash has ended: the ring's unsaved records went into the file of run, and the checkpoint was saved (ok true), or flash could not be written and the ring keeps the records (ok false, with why flash_full or save_failed). A save comes after each finished position or trial combination, when the ring is three quarters unsaved, in Holding, in Stopping, in Completing and after a fault. end true: the file is finished, because the run is complete, End run ended it, or a Manual session stopped; the laptop may then copy it. ms: how long the save took. After a failed save in Execute the robot holds with the same why; in Manual mode the session goes on and is no longer stored",
+      "description": "A save to flash has ended: the ring's unsaved records went into the file of run, and the checkpoint was saved (ok true), or flash could not be written and the ring keeps the records (ok false, with why flash_full or save_failed). A save comes after each finished position or trial combination, when the ring is three quarters unsaved, in Holding, in Stopping, in Completing and after a fault. end true: the file is finished, because the run is complete, End run ended it, or a Manual session stopped; the laptop may then copy it. ms: how long the save took. bytes: the size of the run's file after the save (ok true only); the laptop asks for the bytes past its copy's end with run_read. After a failed save in Execute the robot holds with the same why; in Manual mode the session goes on and is no longer stored",
       "type": "object",
       "properties": {
         "t": { "const": "evt" },
@@ -843,12 +847,13 @@
         "ok": { "type": "boolean" },
         "why": { "enum": ["flash_full", "save_failed"] },
         "end": { "type": "boolean" },
-        "ms": { "$ref": "#/$defs/uint32" }
+        "ms": { "$ref": "#/$defs/uint32" },
+        "bytes": { "$ref": "#/$defs/uint32" }
       },
       "required": ["t", "code", "s", "run", "ok", "end", "ms"],
       "if": { "properties": { "ok": { "const": true } } },
-      "then": { "not": { "required": ["why"] } },
-      "else": { "required": ["why"] },
+      "then": { "required": ["bytes"], "not": { "required": ["why"] } },
+      "else": { "required": ["why"], "not": { "required": ["bytes"] } },
       "additionalProperties": false
     },
     "evt_run_resume": {
@@ -934,6 +939,45 @@
       "additionalProperties": false
     },
 
+    "evt_stall_step": {
+      "description": "Skipped-step test: one test speed ran, and the dial at rest was this far behind the steps since the lead-in. unm: the highest load cell torque of the move, in both directions from the run's tare",
+      "type": "object",
+      "properties": {
+        "t": { "const": "evt" },
+        "code": { "const": "stall_step" },
+        "s": { "$ref": "#/$defs/seq" },
+        "mrps": { "type": "integer", "minimum": 1, "maximum": 2147483647, "description": "0.001 rev/s" },
+        "lost_mdeg": { "type": "integer", "minimum": 0, "maximum": 2147483647, "description": "0.001 degrees" },
+        "unm": { "type": "integer", "minimum": 0, "maximum": 2147483647, "description": "0.000001 N.m" }
+      },
+      "required": ["t", "code", "s", "mrps", "lost_mdeg", "unm"],
+      "additionalProperties": false
+    },
+    "evt_stall_test": {
+      "description": "Skipped-step test: its result. end: ferr (the following error check stopped a move, the fault following_error), lost (the dial at rest was behind by the loss limit), top (no skip up to top_mrps), or stopped, heartbeat, fault, refused (no result). skip_mrps: the speed that skipped, 0 if none. clean_mrps: the fastest speed that ran clean. unm: the highest torque of the clean moves. vm_mv: the lowest motor supply measured, -1 if not measured. pred_mrps: where the motor model says the motor stops giving unm, at the supply it assumes; pred_vm_mrps: the same at vm_mv, -1 if not measured. model: ok, over (the motor skipped a step or more below pred_mrps) or unchecked. max_mrps: the maximum dial speed proposed, 15% below clean_mrps, with a result only. kv_pm: the motor model's usable share of the supply fitted again, with over only; the value for the setting motor_kv_pm. Values above 99,999 (unm: 9,999,999) are sent as that",
+      "type": "object",
+      "properties": {
+        "t": { "const": "evt" },
+        "code": { "const": "stall_test" },
+        "s": { "$ref": "#/$defs/seq" },
+        "dir": { "enum": [-1, 1] },
+        "ma": { "type": "integer", "minimum": 0, "maximum": 99999, "description": "Run current, mA" },
+        "end": { "enum": ["ferr", "lost", "top", "stopped", "heartbeat", "fault", "refused"] },
+        "skip_mrps": { "type": "integer", "minimum": 0, "maximum": 99999 },
+        "clean_mrps": { "type": "integer", "minimum": 0, "maximum": 99999 },
+        "top_mrps": { "type": "integer", "minimum": 0, "maximum": 99999 },
+        "unm": { "type": "integer", "minimum": 0, "maximum": 9999999 },
+        "vm_mv": { "type": "integer", "minimum": -1, "maximum": 99999 },
+        "pred_mrps": { "type": "integer", "minimum": 0, "maximum": 99999 },
+        "pred_vm_mrps": { "type": "integer", "minimum": -1, "maximum": 99999 },
+        "model": { "enum": ["ok", "over", "unchecked"] },
+        "max_mrps": { "type": "integer", "minimum": 1, "maximum": 99999 },
+        "kv_pm": { "type": "integer", "minimum": 1, "maximum": 1000 }
+      },
+      "required": ["t", "code", "s", "dir", "ma", "end", "skip_mrps", "clean_mrps", "top_mrps",
+                   "unm", "vm_mv", "pred_mrps", "pred_vm_mrps", "model"],
+      "additionalProperties": false
+    },
     "evt_rapid_limit": {
       "description": "Rapid speed at Max: the speed the logged running torque now allows",
       "type": "object",
@@ -1191,6 +1235,18 @@
       "required": ["t", "id", "op", "on"],
       "additionalProperties": false
     },
+    "cmd_stall_test": {
+      "description": "Starts the skipped-step test: the dial turns one way (dir) at rising speeds, from 1 rev/s in steps of 0.1 rev/s, until the motor skips steps, and the result is compared with the motor model. Accepted in Execute in Manual mode with no move under way; refused with wrong_state elsewhere, busy during a move or a save, no_angle_sensor when the angle comes from the step count (angle_src 1), and ferr_lim_low when the following error limit leaves no room for the first test speed. The host keeps the heartbeat; Stop, Hold, Abort or a quiet host end it. Answered with the events stall_step and stall_test",
+      "type": "object",
+      "properties": {
+        "t": { "const": "cmd" },
+        "id": { "$ref": "#/$defs/uint32" },
+        "op": { "const": "stall_test" },
+        "dir": { "enum": [-1, 1] }
+      },
+      "required": ["t", "id", "op", "dir"],
+      "additionalProperties": false
+    },
     "cmd_diag": {
       "description": "Reports the level of the motor driver's DIAG wire with the event diag. Accepted in every state",
       "type": "object",
@@ -1247,7 +1303,7 @@
       "additionalProperties": false
     },
     "cmd_run_read": {
-      "description": "Sends a part of a run's file: len bytes from byte at of the file of run, or as many as the file has from there. After the ack come run_data lines and a closing run_read event. Accepted in Idle, Stopped, Aborted and Complete with the driver disabled, and in Held with the motor at a stand; refused with wrong_state otherwise, with no_storage, and with busy while a storage job, a list, another read or a run_copied is in course. A hello ends a read without a closing event, and run_read_stop ends it with one. Start, runs, storage_format and run_resume are refused with busy while a read is in course",
+      "description": "Sends a part of a run's file: len bytes from byte at of the file of run, or as many as the file has from there. After the ack come run_data lines and a closing run_read event. Accepted in every state. Flash is read in Idle, Stopped, Aborted and Complete with the driver disabled, in Held with the motor at a stand, and during a run at each stop for a save between two moves (the end of each position), one part of up to 64,512 bytes a stop; elsewhere the read waits for such a place. The run in progress is read as far as its last save, and the read then ends; ask again from there after the next save event. Refused with no_storage, and with busy while a list, another read or a run_copied is in course. A hello ends a read without a closing event, and run_read_stop ends it with one. Start, runs, storage_format and run_resume are refused with busy while a read is in course",
       "type": "object",
       "properties": {
         "t": { "const": "cmd" },
@@ -1261,7 +1317,7 @@
       "additionalProperties": false
     },
     "cmd_run_copied": {
-      "description": "The laptop has copied the whole file of run: bytes is the size of its copy and crc the CRC-32 of its bytes (CRC-32/ISO-HDLC, zlib.crc32 in Python). The robot computes both from its file and marks the run as copied only when they match; the run_copied event says which. Accepted and refused where run_read is",
+      "description": "The laptop has copied the whole file of run: bytes is the size of its copy and crc the CRC-32 of its bytes (CRC-32/ISO-HDLC, zlib.crc32 in Python). The robot computes both from its file and marks the run as copied only when they match; the run_copied event says which. Accepted in Idle, Stopped, Aborted and Complete with the driver disabled, and in Held with the motor at a stand; refused with wrong_state otherwise, with no_storage, and with busy while a storage job, a list, a read or another run_copied is in course",
       "type": "object",
       "properties": {
         "t": { "const": "cmd" },

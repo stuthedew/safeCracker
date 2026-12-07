@@ -264,7 +264,11 @@ Status Storage::openRun() {
 Status Storage::saveDraft() {
   draft_.ringLost = ringLost_;
   const Status s = runs_->commit(draft_);
+  savedBytes_ = 0;
   if (s == Status::Ok) {
+    // The file's size after the save, for the `save` event: the laptop's
+    // copy of the run in progress knows from it how far behind it is.
+    (void)runs_->openFileBytes(savedBytes_);
     checkpoint_ = draft_;
     report_.found = CheckpointFound::Valid;
     report_.otherVersion = 0;

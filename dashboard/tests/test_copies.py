@@ -41,6 +41,7 @@ class Robot:
         self.hello = {"boot_n": 3, "fw": "test"}
         self.connected, self.storage = True, {"fs": True}
         self.state, self.why, self.run_in_progress_id = "Idle", None, None
+        self.last_save: dict | None = None
         self.copies = RunCopies(self, folder)
 
     def setting(self, key):
@@ -296,3 +297,52 @@ def test_in_a_hold_the_last_list_stands_in_for_runs(tmp_path):
             assert e.why == "not_listed"
 
     asyncio.run(main())
+
+
+def test_each_save_of_the_run_in_progress_brings_the_copy_up_to_it(tmp_path):
+    """Firmware of 7 Dec: the robot reads the run in progress at each stop
+    for a save. After each `save` event of that run the laptop asks for the
+    bytes past its part file's end; a save of another run asks for nothing.
+    A copy more than one part (64,512 bytes) behind shows its progress."""
+    data = run_file(700, 7)  # about 228 kB: more than three parts
+
+    async def main():
+        r = Robot({7: data}, tmp_path / "robot-runs")
+        r.state, r.run_in_progress_id = "Execute", 7
+        folder = tmp_path / "robot-runs"
+        folder.mkdir(parents=True)
+        (folder / "run-7.part").write_bytes(data[:10_000])
+        seen = []
+        on_data = r.copies.on_data
+
+        def watch(m):
+            on_data(m)
+            p = r.copies.progress
+            seen.append(None if p is None else (p["purpose"], p["done"], p["total"]))
+        r.copies.on_data = watch
+
+        def save(run, size):
+            r.last_save = {"code": "save", "run": run, "ok": True, "end": False, "ms": 1, "bytes": size}
+            r.copies.on_event(r.last_save)
+
+        save(3, 5_000)  # a Manual session's file: not the run in progress
+        await asyncio.sleep(0.05)
+        assert not [x for x in r.sent if x.get("op") == "run_read"]
+        save(7, len(data))
+        await until_true(lambda: r.copies.following is None and (folder / "run-7.part").stat().st_size == len(data))
+        reads = [x for x in r.sent if x.get("op") == "run_read"]
+        assert reads == [{"op": "run_read", "run": 7, "at": 10_000, "len": 0xFFFFFFFF}]
+        assert (folder / "run-7.part").read_bytes() == data
+        # Shown while more than one part was left, with the robot's size as the total.
+        shown = [x for x in seen if x is not None]
+        assert shown and shown[0][0] == "run" and shown[0][2] == len(data) - 10_000
+        assert r.copies.progress is None  # and gone once the copy is up to the save
+
+    asyncio.run(main())
+
+
+async def until_true(cond, seconds: float = 5.0) -> None:
+    deadline = asyncio.get_running_loop().time() + seconds
+    while not cond():
+        assert asyncio.get_running_loop().time() < deadline
+        await asyncio.sleep(0.01)

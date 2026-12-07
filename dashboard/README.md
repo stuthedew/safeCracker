@@ -149,6 +149,22 @@ copy is over USB and Wi-Fi is not measured yet (firmware on-target check 14);
 the simulator sends a file at once. The copy checks each chunk's CRC-32
 (`copies.jsonl`, `bad_at`); the Runs page decodes the file.
 
+**The run in progress.** During a run the laptop keeps its copy of the run's
+file up to the robot's last save (firmware of 7 Dec; firmware design,
+"Copying during a run as built"). After each `save` event of the run it sends
+`run_read` from the end of `run-<n>.part`. The robot reads that part from
+flash at its next stop for a save, the end of the next position, and sends it
+during the moves that follow; a save that came while the read waited is asked
+for at once after it. A laptop that was away, or that connects during a run,
+catches up one part (64,512 bytes) a position. While the copy is more than one
+part behind, the progress bar shows "Copying the run in progress to the laptop
+at the end of each position", against the size the last `save` event gave
+(`bytes`). After the run's last save the copy reads the last bytes at once, so
+the copy before the next Start only confirms it. While the robot waits for a
+stop, a quiet link does not count against the read's 10 s answer time. With
+firmware from before 7 Dec, which refuses `run_read` in Execute, the laptop
+stops asking until the next connection.
+
 **Runs page.** Runs lists the copies in `robot-runs/` (newest first) and opens
 one for review after a trial, with no robot needed. The page follows the
 debug view document's "Replaying stored runs" and mock-up v45: the stored run's
