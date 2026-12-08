@@ -367,7 +367,10 @@ def test_manual_cycles_try_a_combination_read_contact_points_and_count_wheels(si
     of the run's positions, trials and wheel count."""
     async def main():
         profile = WHEEL_PACK + [("fin_past_mnum", 8000)]
-        s, r = await start_session(simulator, tmp_path, speed=10, args=WHEEL_PACK_ARGS, profile=profile)
+        # Speed 4: the robot stops a cycle after 0.5 simulated seconds with no
+        # line, 125 ms of real time here. At speed 10 (50 ms) a busy test
+        # machine missed it in 4 of 6 tries.
+        s, r = await start_session(simulator, tmp_path, speed=4, args=WHEEL_PACK_ARGS, profile=profile)
         sent = []
         r.listeners.append(lambda d, m, raw: sent.append(m) if d == "tx" else None)
         await manual_execute(r)

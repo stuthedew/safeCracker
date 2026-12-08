@@ -381,8 +381,9 @@ class Dashboard:
         with ui.element("div").classes("sc-panel"):
             ui.html("<h2>Contact points</h2>", sanitize=False)
             ui.label("Parks the wheels on these numbers, turns into the contact region and reads the left and "
-                     "right contact points, as a Mapping position does. An empty wheel takes wheel 1's "
-                     "number.").classes("sc-sub")
+                     "right contact points, as a Mapping position does. The lock has one pair of contact points. "
+                     "The wheel numbers set how far the fence drops, which moves them (Blaze 2004, p. 24). "
+                     "An empty wheel takes wheel 1's number.").classes("sc-sub")
             self._wheel_fields("position")
             with ui.element("div").classes("sc-row"):
                 self.cycle_buttons.append(ix.Button("Read contact points", lambda: self.run_cycle("position"),
