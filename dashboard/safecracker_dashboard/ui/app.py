@@ -63,6 +63,12 @@ RUN_SETTINGS = [
 ]
 RUN_INFO = {k: (label, unit, scale) for k, label, unit, scale in RUN_SETTINGS}
 
+# Names are the standard terms where one exists: "Following error window" is CiA 402
+# object 6065h, "the maximum allowed following error ... symmetrically to the demand
+# position" (Nanotec, https://en.nanotec.com/products/manual/c5-usb-en/object_dictionary%2Fod_motion_0x6065.html);
+# the window at rest and at maximum speed are LinuxCNC's MIN_FERROR and FERROR
+# (https://linuxcnc.org/docs/html/config/ini-config.html); run and hold
+# current are the driver's run and hold current (Trinamic AN001, 2.4; design doc).
 # Robot settings with words and units, for the Settings screen (firmware/README.md,
 # "Settings"; firmware settings.h). A person reads the plain name and a value in a
 # normal unit; the firmware key stays in its own column for looking it up. Nielsen
@@ -81,18 +87,18 @@ ROBOT_SETTINGS = [
     ("rev_play_mdeg", "Windup and play taken up after a reversal (step-count angle only)", "°", 1000),
     ("step_sign", "Angle sensor direction for a forward motor step (+1 or −1)", "", 1),
     ("dial_sign", "Angle sensor direction for rising dial numbers (+1 or −1)", "", 1),
-    ("run_cur_ma", "Motor current while turning", "A", 1000),
-    ("hold_cur_ma", "Motor current while standing", "A", 1000),
+    ("run_cur_ma", "Motor run current", "A", 1000),
+    ("hold_cur_ma", "Motor hold current", "A", 1000),
     ("chopper", "Motor driver mode (0 StealthChop, 1 SpreadCycle)", "", 1),
     ("sc_toff", "SpreadCycle off time, TOFF (−1: the chip's own)", "", 1),
     ("sc_tbl", "SpreadCycle blank time, TBL (−1: the chip's own)", "", 1),
     ("sc_hstrt", "SpreadCycle hysteresis start, HSTRT (−1: the chip's own)", "", 1),
     ("sc_hend", "SpreadCycle hysteresis end, HEND (−1: the chip's own)", "", 1),
     ("torque_lim_unm", "Torque limit: the motor stops above this dial torque", "mN·m", 1000),
-    ("ferr_lim_mdeg", "Following-error limit (at top speed when the at-rest limit is set)", "°", 1000),
-    ("ferr_min_mdeg", "Following-error limit at rest (not set: the limit above at every speed)", "°", 1000),
-    ("max_speed_mrps", "Top dial speed", "rev/s", 1000),
-    ("max_accel_mrps2", "Top acceleration", "rev/s²", 1000),
+    ("ferr_lim_mdeg", "Following error window at maximum speed (every speed when the window at rest is not set)", "°", 1000),
+    ("ferr_min_mdeg", "Following error window at rest", "°", 1000),
+    ("max_speed_mrps", "Maximum dial speed", "rev/s", 1000),
+    ("max_accel_mrps2", "Maximum acceleration", "rev/s²", 1000),
     ("motor_kv_pm", "Motor model: usable share of the supply (not set: 0.737)", "", 1000),
     ("lc_bad_max", "Load cell: bad samples in a row that make a fault", "samples", 1),
     ("lc_age_ms", "Load cell: fault when its newest sample is older than", "ms", 1),
