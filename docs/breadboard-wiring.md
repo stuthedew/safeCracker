@@ -25,7 +25,7 @@ Stuart builds on an Elenco 9438 breadboard with an Adafruit 184 breadboard power
 | --- | --- | --- |
 | Nano ESP32 | Laptop USB | The USB link is needed anyway, and the Nano stays on when the 12 V is pulled, which is how the robot is stopped until the Stop button arrives ("Stopping the motor"). The Nano's VIN pin stays empty: its datasheet gives no behaviour for USB and VIN connected together ([Nano ESP32 datasheet](https://docs.arduino.cc/resources/datasheets/ABX00083-datasheet.pdf), section 11) |
 | HX711, AS5600, driver logic (VCC_IO), FRAM | Nano 3V3 pin: rail C, and one wire to the HX711 | The HX711 datasheet: "Digital power supply (DVDD) should be the same power supply as the MCU power supply" ([HX711 datasheet](https://cdn.sparkfun.com/datasheets/Sensors/ForceFlex/hx711_english.pdf), p. 4). The XFW-HX711 has one VCC pin for both. A second 3.3 V source would also go dead whenever the 12 V is pulled while the Nano still drives the sensor lines. 5 V is ruled out: the Nano's pins take 3.3 V only (datasheet 11.2). The Nano's 3.3 V regulator (MP2322) gives 1 A ([MPS](https://www.monolithicpower.com/en/mp2322.html)); stage 1 adds about 11 mA (HX711 under 1.5 mA, datasheet p. 1, plus at most 9.4 mA for a 350 Ω bridge at 3.3 V) |
-| Driver motor supply (VM) | 12 V adapter through the module's input side: rail B, then rail D by wire 6 | Stage 2 |
+| Driver motor supply (VM) | 12 V adapter through the module's input side: rail B, then rail D by wire 6 | Stage 2. The module's input diode, a 1N5818, is rated 1.0 A ([onsemi 1N5817-D datasheet](https://www.onsemi.com/pdf/datasheet/1n5817-d.pdf)). At standstill the motor draws its coil loss from 12 V: 2 × I² × R with R = 2.8 V / 1.68 A = 1.67 Ω ([STEPPERONLINE 17HS19-1684D](https://www.omc-stepperonline.com/dual-shaft-nema-17-bipolar-1-8deg-44ncm-62-3oz-in-1-68a-2-8v-42x48mm-4-wires-17hs19-1684d)), so 2.7 W or 0.23 A at the driver's shipped 0.9 A, and 9.4 W or 0.78 A at the full 1.68 A (my arithmetic, driver losses left out). Moving adds the mechanical power on top, so near full run current the supply current comes close to the diode's 1.0 A |
 | Nothing | The module's regulated output, rail A + | Set its switch to 3.3 V, the one value no part here is harmed by, and tape over rail A + so nothing goes in it |
 
 **Tape.** Two rails carry a supply that nothing should plug into: rail A + (the module's output) along its whole length, and rail B + (12 V, beside the Nano's digital pins) from row 10 down. Wire 6 takes the 12 V from rail B + above the tape.
@@ -34,7 +34,9 @@ Stuart builds on an Elenco 9438 breadboard with an Adafruit 184 breadboard power
 
 ![Stage 1 wiring](breadboard/stage1.png)
 
-Place the module first and run check 1 before anything else goes on the board, because the Nano's ground goes on rail B −.
+The module's polarity and switch come from Adafruit's own files, so they need no test. Its silkscreen marks each header "Vo + −" and "Vi + −" from left to right ([Adafruit build guide photo](https://learn.adafruit.com/adjustable-breadboard-power-supply-kit.md?view=all)), and on this board the red (+) line is the left one of every rail pair, so + lands on the red line when Vo is on the left. The schematic ([Adafruit downloads, bbsupplyschem.png](https://learn.adafruit.com/adjustable-breadboard-power-supply-kit/downloads.md)) puts the input diode D1 (1N5818) and then the on/off switch S1 between the DC jack and the Vi header pins, so the switch cuts rail B, and rail B sits one diode drop below the adapter: 0.33 V at 0.1 A and 0.55 V at 1.0 A ([onsemi 1N5817-D datasheet](https://www.onsemi.com/pdf/datasheet/1n5817-d.pdf), 1N5818 column).
+
+Each check below answers one question that only a measurement on this board can answer. The question is in the check.
 
 | Part | Where |
 | --- | --- |
@@ -53,17 +55,15 @@ Place the module first and run check 1 before anything else goes on the board, b
 
 Checks, in order:
 
-1. **Module, no load.** Only the module on the board. Plug the 12 V adapter into the module and switch it on. With a meter: rail B + to rail B − reads about +12 V, and rail A + to rail A − about +3.3 V. A negative reading means that header is reversed relative to the rail colours: switch off and report it before going on, because the Nano's ground goes on rail B −. Then switch the module off and check whether rail B reads 0 V: this shows whether the module's switch can serve as the motor's off switch in stage 2. Unplug the adapter; stage 1 does not use it.
-2. **No short.** Parts and wires 1 to 5 in place, USB unplugged: HX711 VCC (S1-58j) to rail B − must not beep on the meter's continuity setting.
-3. **Nano supply.** Plug in the USB cable. HX711 VCC (S1-58j) to rail B − reads about 3.3 V.
-4. **Load cell samples.** First switch the dial angle to the step count: in the dashboard, Settings > Dial angle source > Motor step count, or follow "Without the AS5600" under "Dial angle sensor" (`angle_src` 1, then `restart`). Without it no `d` lines arrive at all, because the robot sends a load cell sample only once it has a dial angle to pair it with (`Sampler::service` in `firmware/libraries/SafecrackerCore/src/safecracker/sampler.cpp`), and with no AS5600 it has none. Then run the firmware README's sensor on-target check 4 (section "On-target checks", build with the task report): `d` lines arrive at about 80 a second and their `raw` value follows a push on the load cell. Count them for 10 s: about 800 is the HX711's on-target check 1 (`docs/firmware/sensors.md`), which also confirms the 80 Hz jumper. The robot stays in Aborted with the fault `stop_button`, `"why":"supply_off"`: A0 has nothing on it until stage 2 and reads low, which the firmware takes as no motor supply. With no AS5600 a build with the core's log on also logs `i2cWriteReadNonStop returned Error 259` ten times a second. Both are expected at this stage. Measured on 8 Dec 2026 with main at db5a745: 85.6 samples a second, none missing, about 90 counts RMS at rest.
-5. **Load direction.** HX711 on-target check 3 (`docs/firmware/sensors.md`): push the load cell arm one way, then the other. `raw` moves in opposite directions from its resting value.
-6. **Load cell wire off.** HX711 on-target check 4: loosen the HX711's A+ screw terminal and pull the load cell's green wire out. `raw` pins at one end of the HX711's range (800000h or 7FFFFFh) and the `d` lines carry the bad flag, 4 in `f`. Put the wire back and tighten: `raw` returns to its resting value.
-7. **Data wire off.** Firmware README, sensor on-target check 9: pull wire 4 out of Nano D6 (S2-56a). The `d` lines stop and nothing else changes. Push it back: they resume.
+1. **No short.** Question: did a wire land in a wrong hole and join 3.3 V to ground? USB unplugged, meter on continuity: HX711 VCC (S1-58j) to rail B − gives no steady beep. Only a measurement shows a misplaced wire, and "every power rail should be checked for shorts to ground before power is applied" ([Applied EE bring-up checklist](https://applied-ee.github.io/ee-notebook/docs/design-development/prototyping-and-bring-up/bring-up-checklists)).
+2. **Load cell samples.** Question: does the HX711 send samples to the Nano, and at what rate now that its jumper is on the 80 Hz pads? The datasheet gives only a typical 80 samples a second (HX711 datasheet p. 4), so the rate of this board's oscillator is known only by counting. First set the dial angle source to the motor step count: in the dashboard, Settings > Dial angle source > Motor step count, or follow "Without the AS5600" under "Dial angle sensor" (`angle_src` 1, then `restart`). Without it no `d` lines arrive, because the robot sends a load cell sample only with a dial angle to pair it with (`Sampler::service` in `firmware/libraries/SafecrackerCore/src/safecracker/sampler.cpp`). Count the `d` lines for 10 s and push the load cell once: `raw` follows the push. The robot stays in Aborted with `stop_button`, `"why":"supply_off"`, because A0 has no divider until stage 2 ("Motor-supply sense"). **Done 8 Dec 2026** (main at db5a745): 85.6 samples a second, none missing, about 90 counts RMS at rest.
+3. **Load cell wire off.** Question: does a broken load cell wire give samples the firmware rejects? The datasheet says only that an input "out of the 24 bit range" saturates at 800000h or 7FFFFFh (HX711 datasheet p. 4); it does not say what an open input does, and the firmware's broken-wire fault relies on it. Loosen the HX711's A+ screw terminal and pull the load cell's green wire out. Expected: `raw` at 800000h or 7FFFFFh and the bad flag, 4 in `f`. If `raw` stays in range instead, the firmware needs another way to see a broken wire: report it. Put the wire back and tighten.
+
+Left out, because other evidence answers them: the module's polarity and switch (Adafruit's files, above); the 3.3 V at the HX711 (samples arriving in check 2 prove it is powered); the direction of `raw` for a push (it depends on how the load cell is mounted on the rig, so the breadboard cannot answer it); and pulling the data wire (the bare board on 8 Dec already showed that with nothing on D6 no `d` lines arrive and nothing else changes, firmware README "Bare board, sensor tasks").
 
 ### Stage 2: motor driver, 12 V, motor-supply sense
 
-Build this after the stage 1 checks pass. Check 1 of stage 1 must have shown rail B + positive.
+Build this after the stage 1 checks pass.
 
 ![Stage 2 wiring](breadboard/stage2.png)
 
@@ -113,13 +113,12 @@ Place everything with the USB cable and the 12 V adapter unplugged, and connect 
 
 Checks, in order:
 
-1. **No short.** Both supplies unplugged, motor connected. On the meter's continuity setting, rail C + to rail C − is silent. Driver VM (S3-46j) to rail D − may click once while the 100 µF charges, but must not beep steadily.
-2. **Power up.** Plug in the USB cable first, then the 12 V adapter, then switch the module on. The Nano then holds the driver disabled before the motor supply arrives, as in use.
-3. **Voltages.** With the meter to rail D −: Driver VM (S3-46j) reads what rail B read in stage 1 check 1, about 12 V. Nano A0 (S2-59i) reads one eleventh of VM, about 1.09 V at 12 V (100 kΩ over 10 kΩ, "Motor-supply sense"). Driver VCC_IO (S3-52h) reads about 3.3 V.
-4. **Dial angle from the step count.** Stage 1 check 4 set `angle_src` to 1. `hello` still names the angle sensor `steps`; if not, set it again as there.
-5. **Driver answers.** Firmware README, motor driver on-target check 2: the task report's `motor supply` is close to the VM reading of check 3 (the README expects 11,500 to 12,000 mV). Clear, then Reset: `evt` `self_test` shows `"driver":true`, and the state goes to Idle.
-6. **Motor turns.** README motor driver checks 3 and 9: Manual mode, Start, then a jog. `st` changes by 3,200 for one turn of the motor, and `am` by 360,000 with the same sign. If Start is refused with `not_set:<key>`, set that key first ("Host protocol" in the README).
-7. **Stop.** During a jog, pull the 12 V plug out of the module, or switch the module off if stage 1 check 1 showed that the switch cuts rail B. Expect the motor to drop out at once, `evt` `fault` with `"fault":"stop_button"`, and state Aborted (README, Stop button checks 1 and 5). Plug back in, then Clear and Reset.
+1. **No short.** Question: did a wire land in a wrong hole and join 12 V to the 3.3 V side, or either supply to ground? Both supplies unplugged, motor connected, meter on continuity. Rail D + to rail C + and rail C + to rail C − are silent. Driver VM (S3-46j) to rail D − may click once while the 100 µF charges, but must not beep steadily. Only a measurement shows a misplaced wire ([Applied EE bring-up checklist](https://applied-ee.github.io/ee-notebook/docs/design-development/prototyping-and-bring-up/bring-up-checklists)), and 12 V on rail C would reach the Nano's 3V3 pin.
+2. **Power up** (a step, not a check). Plug in the USB cable first, then the 12 V adapter, then switch the module on. The EN pull-up and the driver's VCC_IO run from the Nano's 3.3 V, so with the Nano on first the driver is held disabled before the motor supply arrives: "The power stage becomes switched off (all motor outputs floating) when this pin becomes driven to a high level" ([TMC2209 datasheet rev 1.09](https://www.analog.com/media/en/technical-documentation/data-sheets/TMC2209_datasheet_rev1.09.pdf), p. 10, pin ENN).
+3. **Driver answers and the supply is seen.** Questions: does the single-wire UART on D0 and D1 reach the driver at address 3, and does the A0 divider read the motor supply? Clear, then Reset: `evt` `self_test` shows `"driver":true` and the state goes to Idle (firmware README, motor driver on-target check 2). The task report's `motor supply` reads about 11.5 V from a 12.0 V adapter, the adapter less the module's diode drop (above); anything well above the 9.5 V stop level is right. A wrong divider or a dead UART shows here as `stop_button` or `driver_comm`.
+4. **Motor turns.** Question: are the motor's coil pairs on the right driver pins, and do STEP and DIR reach the driver? Manual mode, Start, then a jog each way: the shaft turns smoothly in both directions. Wire it as in the "Motor driver" table if it does not. If Start is refused with `not_set:<key>`, set that key first ("Host protocol" in the README).
+
+Left out, because other evidence answers them: meter readings of VM, A0 and VCC_IO (check 3's `motor supply` and `"driver":true` cover all three); the dial angle source (set in stage 1); and pulling the 12 V plug during a jog (the motor loses its supply whatever the firmware does, and stage 1 already showed the firmware raising `stop_button` when A0 reads low).
 
 ### Stage 3: AS5600 dial angle sensor
 
@@ -142,10 +141,10 @@ The AS5600 board sits on the motor's rear shaft, so its cable comes in from the 
 
 Checks, in order:
 
-1. **No short.** USB unplugged: rail C + to rail C − is silent on the continuity setting.
-2. **Angle sensor back on.** Plug in USB. Set `angle_src` to 0 and send `restart`. `hello` no longer names `steps`, and shows `"ferr_check":true`.
-3. **Angle follows the dial.** Firmware README, sensor on-target check 5: with the motor unpowered, turn the dial by hand. `am` in the `d` lines follows it, changes by 360,000 for one turn, and does not jump at the sensor's zero.
-4. **Step sign.** Start refuses until `step_sign` is set; it is the sign that makes the step count agree with the AS5600 angle. Switch the 12 V on, Clear, Reset, set `step_sign` to 1, Start in Manual mode and jog slowly. If `am` moves opposite to `st`, or the jog ends at once in `following_error`, Stop, set `step_sign` to −1 and jog again. Then `am` changes by 360,000 for each 3,200 of `st`.
+1. **No short.** Question: did a wire land in a wrong hole and join 3.3 V to ground? USB unplugged: rail C + to rail C − is silent on the continuity setting ([Applied EE bring-up checklist](https://applied-ee.github.io/ee-notebook/docs/design-development/prototyping-and-bring-up/bring-up-checklists)).
+2. **Angle sensor on** (a step, not a check). Plug in USB. Set `angle_src` to 0 and send `restart`. `hello` no longer names `steps`.
+3. **Angle follows the dial.** Question: are SDA and SCL on the right pins, and does the sensor see the magnet at this gap? Turn the dial by hand with the motor unpowered: `am` in the `d` lines follows it both ways, and Reset passes the self-test with no `encoder` fault (firmware README, sensor on-target check 5).
+4. **Step sign.** Question: does a forward step turn the dial the way the AS5600 counts up? It depends on the motor wiring and on which face of the magnet the sensor sees, so only the rig answers it, and Start refuses until `step_sign` is set. Switch the 12 V on, Clear, Reset, set `step_sign` to 1, Start in Manual mode and jog slowly. If `am` moves opposite to `st`, or the jog ends at once in `following_error`, Stop, set `step_sign` to −1 and jog again.
 
 ## Power
 
@@ -190,7 +189,7 @@ Without this divider A0 reads under 9.5 V. The firmware then reads the motor sup
 
 ## Stopping the motor
 
-Until the Stop button arrives, **pulling the 12 V plug is the stop.** The motor loses power at once, A0 falls below 9.5 V within about 30 ms, and the firmware raises `stop_button` and disables the driver, exactly as for a press of the button. Keep the plug within reach during the trial. The Nano stays on because it runs from USB.
+Until the Stop button arrives, **pulling the 12 V plug, or switching the module off, is the stop** (the module's switch cuts rail B, above). The motor loses power at once, A0 falls below 9.5 V within about 30 ms, and the firmware raises `stop_button` and disables the driver, exactly as for a press of the button. Keep the plug within reach during the trial. The Nano stays on because it runs from USB.
 
 When the button arrives, wire it as on the board: one normally closed contact in the 12 V line to VM, ahead of the 100 kΩ, and the other in the EN line between D4 and the driver, with the 1 kΩ pull-up and D8 on the driver side. On the breadboard these contacts replace wire 6 (rail B + to rail D +) and wire 25 (D4 to the D8 row).
 
