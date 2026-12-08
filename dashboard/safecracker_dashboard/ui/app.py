@@ -414,11 +414,18 @@ class Dashboard:
     # trade's: trial combination, hard stop, contact points, wheel count
     # (Blaze 2004; Sparrows manual; S&G guide).
 
+    # Box names in the trade's words. A trial combination is numbers in dialing order:
+    # "three-number locks", "the last number" (Blaze 2004, p. 6). A position parks
+    # wheels: "park the known wheel at its low point", "wheel two parked at 25"
+    # (Blaze 2004, p. 29).
+    ORDINALS = ["First", "Second", "Third", "Fourth"]
+
     def _wheel_fields(self, key: str) -> list:
         fields = []
         with ui.element("div").classes("sc-row"):
             for k in range(1, MAX_WHEELS + 1):
-                fields.append(ix.Field(f"Wheel {k}", "", "90px"))
+                label = f"{self.ORDINALS[k - 1]} number" if key == "try" else f"Park wheel {k} at"
+                fields.append(ix.Field(label, "", "120px"))
         self.wheel_fields[key] = fields
         return fields
 
@@ -437,8 +444,8 @@ class Dashboard:
             ui.html("<h2>Contact points</h2>", sanitize=False)
             ui.label("Parks the wheels on these numbers, turns into the contact region and reads the left and "
                      "right contact points, as a Mapping position does. The lock has one pair of contact points. "
-                     "The wheel numbers set how far the fence drops, which moves them (Blaze 2004, p. 24). "
-                     "An empty wheel takes wheel 1's number.").classes("sc-sub")
+                     "The numbers the wheels are parked at set how far the fence drops, which moves them "
+                     "(Blaze 2004, p. 24). An empty box takes wheel 1's number.").classes("sc-sub")
             self._wheel_fields("position")
             with ui.element("div").classes("sc-row"):
                 self.cycle_buttons.append(ix.Button("Read contact points", lambda: self.run_cycle("position"),
