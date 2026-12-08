@@ -382,7 +382,7 @@ class Dashboard:
             ui.html("<h2>Contact points</h2>", sanitize=False)
             ui.label("Parks the wheels on these numbers, turns into the contact region and reads the left and "
                      "right contact points, as a Mapping position does. The lock has one pair of contact points. "
-                     "The wheel numbers set how far the fence drops, which moves them (Blaze 2004, pp. 27-29). "
+                     "The wheel numbers set how far the fence drops, which moves them (Blaze 2004, p. 24). "
                      "An empty wheel takes wheel 1's number.").classes("sc-sub")
             self._wheel_fields("position")
             with ui.element("div").classes("sc-row"):
