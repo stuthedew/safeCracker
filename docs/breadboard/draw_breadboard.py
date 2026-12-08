@@ -276,6 +276,12 @@ def load_cell_wires(s, x_end):
     x = hx(1, "f") - 13.6
     for k, col in enumerate([RED, "#222", "#c8c8c8", C_SCK]):
         s.line(x, HX_ROW1 - 1.2 + 1.9 * k, x_end, HX_ROW1 - 1.2 + 1.9 * k, col, 4)
+    # Open-wire pull resistors, 10 MOhm each, in the screw terminals beside
+    # the load cell wires: A+ to E+ and A- to E-.
+    y = [HX_ROW1 - 1.2 + 1.9 * k for k in range(4)]  # E+, E-, A-, A+
+    part(s, (x - 0.9, y[1]), (x - 0.9, y[2]), "R")
+    part(s, (x - 2.3, y[0]), (x - 2.3, y[3]), "R")
+    s.text(x - 1.6, y[3] + 1.0, "2 × 10 MΩ", 10, "#111", halo="#fff")
 
 
 DRV_J1 = ["EN", "MS1", "MS2", "PDN", "PDN", "CLK", "STEP", "DIR"]
