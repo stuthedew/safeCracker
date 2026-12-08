@@ -390,16 +390,27 @@ class MachineCalls {
     run([&] { allowed = machine_.updateAllowed(); });
     return allowed;
   }
+  // updateBegin(), updateProgress() and updateEnd() are called by the update
+  // library's callbacks on the Communication task, inside ArduinoOTA's
+  // receive loop, which does not return until the image is in. The lines
+  // they queue are sent here, as after a host line. Otherwise they would
+  // wait until the transfer ends, and after `written` the chip restarts with
+  // them still queued. ArduinoOTA waits 100 ms after onEnd "to let
+  // serial/network finish tasks that might be given in _end_callback"
+  // (ArduinoOTA.cpp).
   bool updateBegin() {
     bool begun = false;
     run([&] { begun = machine_.updateBegin(); });
+    out_.drain();
     return begun;
   }
   void updateProgress(uint32_t done, uint32_t total) {
     run([&] { machine_.updateProgress(done, total); });
+    out_.drain();
   }
   void updateEnd(bool ok, const char* why) {
     run([&] { machine_.updateEnd(ok, why); });
+    out_.drain();
   }
   void onUpdateResult(safecracker::UpdateResult r) {
     run([&] { machine_.onUpdateResult(r); });
