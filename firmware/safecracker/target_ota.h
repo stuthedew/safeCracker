@@ -143,7 +143,9 @@ class OtaUpdate {
   }
 
   // On every pass of the Communication task. While an image is received
-  // this call does not return; the Procedure task carries on.
+  // this call does not return and no host line is read; the Procedure task
+  // carries on, and the `update` lines are sent from the callbacks
+  // (MachineCalls).
   // `updateAllowed` is the Machine's updateAllowed() as the Procedure task
   // last saw it, and `tasksRan` says that the Procedure, Encoder and Load
   // cell tasks have each made a full pass.

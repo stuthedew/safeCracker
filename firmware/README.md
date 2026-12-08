@@ -383,6 +383,19 @@ On 29 Nov 2026 the firmware (commit 62ab299) ran on a bare Nano ESP32, with no c
 | Task report, after the fix | Over 70 s: no restart, `stack free` procedure 6,088, communication 6,408, encoder 6,232, load cell 7,108, storage 7,492 bytes of 8,192; queue at most 4,712 of 16,384 bytes, 0 lines dropped; data-ready interrupt on core -1 |
 | Dashboard over USB | Connects, ping 15 to 32 ms, shows state, fault, settings and run storage, and records a run folder |
 
+On 8 Dec 2026 commit 78105e2 ran on the same bare board, which had a Wi-Fi network stored from an earlier session:
+
+| Check | Result |
+| --- | --- |
+| `update.sh --usb` | Installed; `hello` `"proto":2`, `"reset":"software"` |
+| Fault at start, then Clear | `self_test` with `"why":"driver:no_echo,encoder:no_answer,load_cell:no_samples"`; after Clear `encoder` with `"why":"no_answer"`; `fram` `"why":"no_answer"` |
+| `restart` in Aborted | `ack`, the port drops, `boot_n` 25 to 26, back on Wi-Fi within 4 s |
+| Bare board, sensor tasks | No `d` lines |
+| Discovery (on-target check 5) | `dns-sd` lists `safecracker`; TXT `txtvers=1 fw=78105e2 proto=2 key=6ce281d0a0171db0 update=none`; `safecracker.local` resolves to the robot |
+| TCP (on-target check 6) | `hello` over TCP is answered there and no longer on USB; 20 pings over Wi-Fi, 7 to 48 ms, median 10 ms. A `hello` on USB takes the link back. Python's name lookup of `safecracker.local` took 5.0 s against 0.01 s for a connection to the address |
+| Update checks 2 to 5 | `update=none` before any update; a clean checkout prints "The robot already runs 78105e2."; `--force` installs over Wi-Fi in about 40 s with `pending`, then `confirmed`; the unsigned image sent with `espota.py` is refused with `"why":"signature"` and the robot keeps its firmware |
+| `update` lines during the transfer | Before the fix: none during the transfer of about 20 s. A refused image sent all of them at once at the end, and a good one lost them to the restart. After the fix (the update callbacks send the queue): `start`, then `receiving` every 2 s, then `written` 0.4 s after 100 and 0.5 s before the restart |
+
 The restart of the task report build had one cause, found in the core dump the panic stored in flash (read with `esp_core_dump_get_summary()` and decoded with `xtensa-esp-elf-addr2line`): the task watchdog fired because the Procedure task on core 1 had not run, while the Encoder task was inside `log_printfv()`. With no AS5600 each read failed and the Wire library logged it (`Wire.cpp`, line 532 or 539). The core sent that log to UART0 and waited until each line had left at 115,200 baud, about 6 ms for a line of 70 characters, against a read every 1 ms, so the Encoder task, at priority 21, never let the Procedure task run. Two changes fix it: a build with the core's log on sends it to the USB port (`Serial.setDebugOutput(true)` in `setup()`), which never waits, and the Encoder task waits 100 ms after a failed read.
 
 ### On-target checks
