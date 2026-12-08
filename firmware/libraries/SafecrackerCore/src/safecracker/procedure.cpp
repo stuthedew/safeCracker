@@ -226,7 +226,11 @@ void Procedure::beginTrial() {
     } else if (isKnown_[i]) {
       combo_[i] = known_[i];
     } else {
-      combo_[i] = static_cast<int32_t>(static_cast<int64_t>(trialIndex_) *
+      // Eightieths of a turn: the even ones in the first pass, the odd ones
+      // in the second.
+      const int pass = trialIndex_ / kLastNumberPass;
+      const int at = 2 * (trialIndex_ % kLastNumberPass) + pass;
+      combo_[i] = static_cast<int32_t>(static_cast<int64_t>(at) *
                                        seq.fullMnum() / kLastNumberTrials);
     }
   }

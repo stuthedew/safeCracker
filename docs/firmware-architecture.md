@@ -769,7 +769,7 @@ The procedure is the contact-point graphing method in the [design document](http
 | 5. Narrowing | Finds the low point, the position where the contact region is narrowest. Takes readings at the 11 whole numbers within ±5 of it | 11 positions are done |
 | 6. Wheel identification | Dials three test combinations, each with the low point on two wheels and a distant number on the third | The wheel that owns the gate is known |
 | 7. Remaining wheels | Holds the found wheel at its gate and repeats phases 4 to 6 for the others | All numbers but one are known |
-| 8. Last number | Dials trial combinations with the last number at every 2.5 | The final turn ends at a hard stop, or every number is tried |
+| 8. Last number | Dials trial combinations with the last number at every 2.5, then, if none opens, at the 40 numbers halfway between ([procedures](firmware/procedures.md), "Searching the last number") | The final turn ends at a hard stop, or every number is tried |
 
 The phase names Mapping, Narrowing and Wheel identification, and the words reading, position, contact region and low point, are the lock-trade terms listed in the [control-screen review](https://claude.ai/artifact/6HyeS3oPJsQHrruJ18SEAC). Earlier documents call a reading a sweep and a position a start position.
 

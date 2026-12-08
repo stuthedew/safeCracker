@@ -26,9 +26,9 @@ rule once turns are logged" (PR #112, decided by Stuart on 29 Nov 2026):
    give more accurate results for small values of N". Its own example
    (N 43, p 0.90, gamma 0.99) gives 1.8740 and N 6 gives 4.4111; the tests
    check both. For this rule's p the approximation is slightly low
-   (4.328 against 4.353 at N 20), on the side that lets more turns end early.
-4. The coverage. A run makes at most 56 Final turns; one false "opened" in
-   20 runs gives p = 0.95^(1/56) per turn, at confidence gamma 0.95.
+   (4.537 against 4.563 at N 20), on the side that lets more turns end early.
+4. The coverage. A run makes at most 96 Final turns; one false "opened" in
+   20 runs gives p = 0.95^(1/96) per turn, at confidence gamma 0.95.
 5. The ceiling. The stop overshoots by the load the motor adds while the
    stop is seen: its stiffness, (pi/2)(h/S) at small angles (Jones,
    Stepping Motor Physics, https://homepage.cs.uiowa.edu/~dwjones/step/physics.html),
@@ -62,9 +62,9 @@ from scipy import special, stats
 
 from . import runfile
 
-FINAL_TURNS_PER_RUN = 56  # 16 trial combinations of the run's list + 40 in phase 8
+FINAL_TURNS_PER_RUN = 96  # 16 trial combinations of the run's list + 80 in phase 8 (two passes of 40)
 RUN_RISK = 0.05  # one run in 20 may end with a false "opened" (Currie's 5%, as the wheel count)
-COVERAGE = (1 - RUN_RISK) ** (1 / FINAL_TURNS_PER_RUN)  # p, per turn: 0.99908
+COVERAGE = (1 - RUN_RISK) ** (1 / FINAL_TURNS_PER_RUN)  # p, per turn: 0.99947
 CONFIDENCE = 0.95  # gamma
 MIN_TURNS = 20  # the rule's first limit (on-target check 4); ISO 5479 1.6 needs at least 8 for any test
 NORMAL_ALPHA = 0.05  # level of the normality test, fixed before the data (ISO 5479 4.8)
