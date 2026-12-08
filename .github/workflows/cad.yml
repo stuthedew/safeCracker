@@ -1,0 +1,76 @@
+# Printed-part checks: the tests of the printability check (cad/README.md).
+#
+# Same pattern as dashboard.yml: every pull request starts the workflow, and
+# the test job runs only when the pull request changes cad/ or this file. A
+# skipped job reports success, so a required check never waits on it
+# (docs.github.com, "Troubleshooting required status checks").
+#
+# No secret is used.
+name: Printed-part checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    paths:
+      - "cad/**"
+      - ".github/workflows/cad.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cad-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  changes:
+    name: Find printed-part changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      cad: ${{ steps.diff.outputs.cad }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: diff
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ "$EVENT" != pull_request ]; then
+            cad=true  # push to main and manual runs: paths filtered above
+          elif git diff --name-only "origin/$BASE_REF...HEAD" |
+              grep -qE '^(cad/|\.github/workflows/cad\.yml$)'; then
+            cad=true
+          else
+            cad=false
+          fi
+          echo "cad=$cad" | tee -a "$GITHUB_OUTPUT"
+
+  tests:
+    name: Printed-part tests (pytest)
+    needs: changes
+    if: needs.changes.outputs.cad == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install the check's packages
+        run: pip install -r cad/requirements.txt
+      - name: Run the tests; fail if one was skipped
+        run: |
+          python -m pytest -q -rs cad/tests 2>&1 | tee "$RUNNER_TEMP/pytest.log"
+          if grep -q "SKIPPED" "$RUNNER_TEMP/pytest.log"; then
+            echo "A test was skipped here; every test must run on GitHub." >&2
+            exit 1
+          fi
