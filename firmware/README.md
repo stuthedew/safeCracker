@@ -145,6 +145,8 @@ Speeds are set in two layers (design, "Speeds and accelerations"):
 | --- | --- | --- |
 | `max_speed_mrps` | Robot | Maximum dial speed, in 0.001 rev/s. 4000 until you change it |
 | `max_accel_mrps2` | Robot | Maximum acceleration, in 0.001 rev/s². 32000 until you change it |
+| `ferr_lim_mdeg` | Robot | Following error limit, in 0.001°: the commanded angle minus the angle sensor's, checked every 1 ms. With `ferr_min_mdeg` set, it is the limit at the maximum dial speed and above. No default; Start is refused without it unless the angle is the step count |
+| `ferr_min_mdeg` | Robot | Following error limit at rest, in 0.001°. Set, the limit rises in a straight line from it at rest to `ferr_lim_mdeg` at `max_speed_mrps`, from the step rate over the last 8 ms (LinuxCNC's `MIN_FERROR`). Not set: `ferr_lim_mdeg` at every speed. Start is refused with `over_limit:ferr_min_mdeg` when it is above `ferr_lim_mdeg`. Values: `docs/firmware/procedures.md`, "Requirements outside the procedure" |
 | `motor_kv_pm` | Robot | The motor model's usable share of the supply, in 0.001, as the skipped-step test fitted it (`kv_pm` in `stall_test`). The torque-limited rapid speed uses it. Not set means the compiled fit, 737 |
 | `feed_mnps` | Run | Measurement feed rate, in 0.001 number/s. Start is refused with `not_set:feed_mnps` without it, in both modes |
 | `rapid_mrps` | Run | Rapid speed, in 0.001 rev/s. `goto` and the fast moves of a run use it. Not set means Max: the torque-limited speed described below |
@@ -451,7 +453,7 @@ The torque-limited rapid speed needs the motor, the driver, the load cell and a 
 2. Send the same `goto` back. Expect the new speed, no following error fault, and the dial on the number.
 3. Set the run current so low that twice the running torque is out of reach. Expect `torque_margin` once, and `rapid_slowed` if the first move was faster than the new speed. This also checks that the driver module changes the speed of a move that is under way.
 
-The skipped-step test needs the motor, the driver, the AS5600, the load cell and the vault (design, "The skipped-step test as built"). Set `ferr_lim_mdeg` to 7200 first, so that the top speed is 4.3 rev/s:
+The skipped-step test needs the motor, the driver, the AS5600, the load cell and the vault (design, "The skipped-step test as built"). Set `ferr_lim_mdeg` to 7200 first, so that the top speed is 4.3 rev/s. With the speed ramp (`ferr_min_mdeg` 3600, `ferr_lim_mdeg` 8200) the top is 5.2 rev/s:
 
 1. Start in Manual mode and send `stall_test` with `dir` 1, then with `dir` −1. Expect `stall_step` lines with `lost_mdeg` below 1,000 up to the skip, and `end` `ferr` or `lost`. Compare `skip_mrps` in the two directions: the lock's drag may differ.
 2. Read `lost_mdeg` on the clean speeds. Values well above the AS5600's ±1° mean that the drive winds up or slips at rest, and the 3.6° loss limit needs a second look.

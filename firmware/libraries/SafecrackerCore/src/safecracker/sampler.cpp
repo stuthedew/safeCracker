@@ -22,6 +22,34 @@ void Sampler::configure(const SamplerLimits& limits) {
   configured_.store(true);
 }
 
+int32_t ferrLimitAt(const SamplerLimits& lim, int64_t speedMHz) {
+  if (lim.ferrMinMdeg <= 0 || lim.maxSpeedMHz <= 0) {
+    return lim.ferrLimitMdeg;
+  }
+  const int64_t v = speedMHz < 0 ? -speedMHz : speedMHz;
+  if (v >= lim.maxSpeedMHz) {
+    return lim.ferrLimitMdeg;
+  }
+  const int64_t span =
+      static_cast<int64_t>(lim.ferrLimitMdeg) - lim.ferrMinMdeg;
+  return static_cast<int32_t>(lim.ferrMinMdeg + span * v / lim.maxSpeedMHz);
+}
+
+// The step rate over the last kRateSpan encoder samples, in 0.001 Hz.
+int64_t Sampler::stepRateMHz(int64_t tUs, int32_t pulses) {
+  const int oldest = rateCount_ < kRateSpan ? 0 : rateHead_;
+  const PulseSample then = rate_[oldest];
+  const bool have = rateCount_ > 0;
+  rate_[rateHead_] = {tUs, pulses};
+  rateHead_ = (rateHead_ + 1) % kRateSpan;
+  rateCount_ = rateCount_ < kRateSpan ? rateCount_ + 1 : kRateSpan;
+  const int64_t dt = tUs - then.tUs;
+  if (!have || dt <= 0) {
+    return 0;
+  }
+  return (static_cast<int64_t>(pulses) - then.pulses) * 1000000000 / dt;
+}
+
 void Sampler::syncFollowing() {
   lock_.lock();
   syncPulse_ = stepper_.pulsePosition();
@@ -131,12 +159,13 @@ void Sampler::onEncoder(int64_t tUs, Status st, uint16_t counts) {
     }
     return;
   }
-  const int64_t pulses =
-      static_cast<int64_t>(stepper_.pulsePosition()) - syncPulse;
+  const int32_t pulseNow = stepper_.pulsePosition();
+  const int64_t rateMHz = stepRateMHz(tUs, pulseNow);
+  const int64_t pulses = static_cast<int64_t>(pulseNow) - syncPulse;
   const int64_t commanded = pulses * lim_.stepSign * 360000 / lim_.stepsPerRev;
   const int64_t err = commanded - (static_cast<int64_t>(mdeg) - syncMdeg);
   ferrMdeg_.store(static_cast<int32_t>(err));
-  if (absDiff(err, 0) > lim_.ferrLimitMdeg) {
+  if (absDiff(err, 0) > ferrLimitAt(lim_, rateMHz)) {
     raise(Fault::FollowingError);
     return;
   }

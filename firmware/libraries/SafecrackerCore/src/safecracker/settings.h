@@ -35,7 +35,9 @@ enum class Key : uint8_t {
   ScHstrt,
   ScHend,
   TorqueLimitUnm,
-  FerrLimitMdeg,  // following error limit
+  FerrLimitMdeg,  // following error limit; at the maximum dial speed when
+                  // FerrMinMdeg is set
+  FerrMinMdeg,    // following error limit at rest; not set: no speed ramp
   MaxSpeedMrps,   // machine limit: maximum dial speed
   MaxAccelMrps2,  // machine limit: maximum acceleration
   MotorKvPm,      // the motor model's usable share of the supply, 0.001;

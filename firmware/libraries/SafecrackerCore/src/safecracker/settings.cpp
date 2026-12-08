@@ -70,6 +70,11 @@ const SettingDef kDefs[kKeyCount] = {
     {"sc_hend", "", R, true, -1, -1, 15},
     {"torque_lim_unm", "uN.m", R, false, 0, 1, kMax},
     {"ferr_lim_mdeg", "mdeg", R, false, 0, 1, kMax},
+    // The following error limit at rest. Set, the limit grows in a straight
+    // line from it at rest to ferr_lim_mdeg at the maximum dial speed, as
+    // LinuxCNC's MIN_FERROR and FERROR give "a ramp of error trip points"
+    // (docs/firmware-architecture.md, "Following error").
+    {"ferr_min_mdeg", "mdeg", R, false, 0, 1, kMax},
     {"max_speed_mrps", "0.001 rev/s", R, true, 4000, 1, kMax},
     {"max_accel_mrps2", "0.001 rev/s2", R, true, 32000, 1, kMax},
     // The motor model's usable share of the supply, fitted again by the
