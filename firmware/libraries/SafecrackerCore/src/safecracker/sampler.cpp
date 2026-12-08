@@ -194,6 +194,9 @@ const char* Sampler::badSampleWhy(Status st, int32_t raw) {
   if (st == Status::Timeout) {
     return "overrun";
   }
+  if (st == Status::IoError) {
+    return "no_excitation";
+  }
   if (raw == kLcSaturatedMax || raw == kLcSaturatedMin) {
     return "saturated";
   }

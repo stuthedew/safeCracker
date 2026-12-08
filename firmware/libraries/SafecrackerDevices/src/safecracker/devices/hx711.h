@@ -27,6 +27,12 @@ class Hx711Pins {
   // Microseconds since start (esp_timer_get_time() on the robot), for the
   // settling time.
   virtual int64_t nowUs() = 0;
+  // True when the board measures the load cell's excitation current and
+  // finds it stopped, as a broken E+ or E- wire leaves it. A broken signal
+  // wire is found by saturation instead, through the board's pull
+  // resistors. False on a board that does not measure it
+  // (docs/breadboard-wiring.md, "Load cell amplifier").
+  virtual bool excitationLost() { return false; }
 };
 
 namespace hx711 {
@@ -62,7 +68,8 @@ class Hx711 : public LoadCellAdc {
   // NotReady: DOUT was not low, so nothing was read, or the sample came less
   // than 50 ms after restart() and is discarded. Invalid: a bad sample
   // (DOUT not high after pulse 25, or a value at either end of the range);
-  // `counts` still holds it.
+  // `counts` still holds it. IoError: a bad sample taken while the board
+  // found no excitation current (Hx711Pins::excitationLost()).
   Status read(int32_t& counts) override;
   // Ok when at least one good sample and no bad one arrived since the last
   // self-test. Timeout: no sample. Invalid: a bad sample.

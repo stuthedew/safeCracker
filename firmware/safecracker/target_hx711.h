@@ -18,6 +18,7 @@ class GpioHx711Pins : public safecracker::Hx711Pins {
   bool doutHigh() override;
   bool pulse() override;
   int64_t nowUs() override;
+  bool excitationLost() override;
 
  private:
   portMUX_TYPE mux_ = portMUX_INITIALIZER_UNLOCKED;

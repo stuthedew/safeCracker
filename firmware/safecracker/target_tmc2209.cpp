@@ -34,7 +34,8 @@ void Tmc2209Uart::begin() {
   // configured as analog channel" otherwise), and analogReadMilliVolts
   // converts with the attenuation set for all pins whatever the pin's own
   // is (esp32-hal-adc.c, __analogChannelConfig and __analogReadMilliVolts).
-  // The motor supply is the firmware's only analog input.
+  // The load cell's excitation sense (target_hx711.cpp) is read with the
+  // same setting, so this must run before GpioHx711Pins::begin().
   analogSetAttenuation(ADC_6db);
   // The first read creates the converter and its calibration, which
   // allocate. It is taken here, at initialization (Power of Ten, rule 3).

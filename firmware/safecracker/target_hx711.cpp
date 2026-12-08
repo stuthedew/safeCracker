@@ -29,6 +29,11 @@ void GpioHx711Pins::begin() {
   digitalWrite(board::kPinHxSck, HIGH);
   delay(1);
   digitalWrite(board::kPinHxSck, LOW);
+  // The excitation sense is read with the attenuation the motor driver
+  // module set for all pins before this runs (6 dB, ATTEN2, total error
+  // 10 mV: target_tmc2209.cpp). The first read configures the pin as an
+  // analog channel and allocates, so it is taken here, at initialization.
+  (void)analogReadMilliVolts(board::kPinLcExcitationSense);
 }
 
 bool GpioHx711Pins::doutHigh() {
@@ -53,5 +58,13 @@ bool GpioHx711Pins::pulse() {
 }
 
 int64_t GpioHx711Pins::nowUs() { return esp_timer_get_time(); }
+
+// analogReadMilliVolts applies the chip's calibration
+// (esp32-hal-adc.c, __analogReadMilliVolts). Read once per sample, in the
+// Load cell task, after the sample's 25 pulses.
+bool GpioHx711Pins::excitationLost() {
+  return static_cast<int>(analogReadMilliVolts(board::kPinLcExcitationSense)) <
+         board::kLcExcitationMinMv;
+}
 
 }  // namespace target

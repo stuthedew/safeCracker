@@ -43,6 +43,7 @@ class SimHx711 : public safecracker::Hx711Pins {
   }
 
   int64_t nowUs() override { return now; }
+  bool excitationLost() override { return noExcitation; }
 
   int64_t now = 0;  // microseconds, moved on by the test
   uint32_t raw = 0;
@@ -51,10 +52,11 @@ class SimHx711 : public safecracker::Hx711Pins {
   int pulses = 0;  // pulses the driver has sent, all conversions
   bool level = false;
   // Faults.
-  bool stuckHigh = false;  // no chip, or DOUT held high: never ready
-  bool stuckLow = false;   // DOUT held low
-  int missPulse = 0;       // number (1-based, of `pulses`) the chip misses
-  int extraPulse = 0;      // number the chip sees twice
+  bool stuckHigh = false;     // no chip, or DOUT held high: never ready
+  bool stuckLow = false;      // DOUT held low
+  int missPulse = 0;          // number (1-based, of `pulses`) the chip misses
+  int extraPulse = 0;         // number the chip sees twice
+  bool noExcitation = false;  // a broken E+ or E- wire, seen by the board
 
  private:
   void chipPulse() {

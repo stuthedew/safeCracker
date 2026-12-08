@@ -149,8 +149,14 @@ FAULT_WHY = {
     # datasheet p. 4.
     ("load_cell_data", "saturated"): ("Load cell reading off scale",
                                       "The load cell amplifier (HX711) read its full-scale value (7FFFFFh or "
-                                      "800000h), sample after sample. A load cell wire that is off gives this.",
+                                      "800000h), sample after sample. A green (A+) or white (A-) load cell wire that is off gives this.",
                                       "Check the load cell's four wires at their connector, then press Clear fault."),
+    # The excitation sense on A1 (docs/breadboard-wiring.md, wires 5a, 5b).
+    ("load_cell_data", "no_excitation"): ("Load cell has no power",
+                                          "No current flows through the load cell: its red (E+) or black (E-) "
+                                          "wire is off or broken.",
+                                          "Check the load cell's red and black wires and the 22 ohm resistor "
+                                          "at E-, then press Clear fault."),
     ("load_cell_data", "dout_low"): ("Load cell amplifier data line stuck low",
                                      "The amplifier's data line (DOUT) stayed low after each read, where the "
                                      "25th clock pulse should pull it high.",

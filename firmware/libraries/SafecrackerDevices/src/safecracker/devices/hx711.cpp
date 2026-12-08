@@ -29,6 +29,12 @@ Status Hx711::read(int32_t& counts) {
   // The checks of the design's step 6 that the driver can see. The third,
   // a new sample ready before this read ended, needs the data-ready
   // timestamp and the interrupt, so the Load cell task makes it.
+  // With no excitation the bridge gives no signal at all, so this is the
+  // sample's single cause, whatever its value.
+  if (pins_.excitationLost()) {
+    bad_.fetch_add(1);
+    return Status::IoError;
+  }
   const bool slipped = !endHigh;
   const bool saturated = raw == hx711::kRawMin || raw == hx711::kRawMax;
   if (slipped || saturated) {

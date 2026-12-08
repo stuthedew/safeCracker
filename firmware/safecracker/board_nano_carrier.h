@@ -50,6 +50,19 @@ constexpr uint32_t kI2cClockHz = 400000;
 constexpr uint8_t kPinHxDout = D6;
 constexpr uint8_t kPinHxSck = D7;
 constexpr uint8_t kPinHxRate = D9;
+// Load cell excitation sense (breadboard, docs/breadboard-wiring.md, wires
+// 5a and 5b): a 22 Ohm resistor carries the bridge current from the load
+// cell's E- wire to the HX711's E-, and A1 reads the drop across it, 58 to
+// 69 mV for AVDD 2.7 to 3.2 V with the TAL221's 1,000 Ohm bridge. A broken
+// E+ or E- wire stops the current and A1 reads 0 V. A1 is GPIO2 on ADC1,
+// which Wi-Fi does not use (Nano ESP32 full pinout). The carrier board needs
+// the same circuit before it runs this firmware: without it A1 floats.
+constexpr uint8_t kPinLcExcitationSense = A1;
+// Below this the excitation counts as lost: half the lowest healthy drop,
+// 58 mV. The 29 mV margin each side is about three times the converter's
+// 10 mV total error at the attenuation the firmware uses (ESP32-S3
+// datasheet v2.2, Table 5-6, ATTEN2; target_tmc2209.cpp).
+constexpr int kLcExcitationMinMv = 29;
 
 // Sample log: MB85RS2MTA FRAM on the Nano's default SPI bus, D11 data out
 // (COPI), D12 data in (CIPO), D13 clock (circuit board document, pin

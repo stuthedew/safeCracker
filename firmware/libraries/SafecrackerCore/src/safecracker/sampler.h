@@ -118,7 +118,7 @@ class Sampler {
     return why_[static_cast<uint8_t>(f)].load();
   }
   // The kind of the newest bad load cell sample ("overrun", "saturated",
-  // "dout_low"), or nullptr before the first one.
+  // "dout_low", "no_excitation"), or nullptr before the first one.
   const char* lcBadWhy() const { return lcBadWhy_.load(); }
   // The sequence number of the first sample. Call once at initialization,
   // with the log's nextSeq(): after a restart the ring still holds samples,

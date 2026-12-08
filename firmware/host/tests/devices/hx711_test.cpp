@@ -117,6 +117,21 @@ TEST(Hx711, SaturationIsABadSample) {
   EXPECT_EQ(counts, -8388608);
 }
 
+// A broken E+ or E- wire leaves the bridge with no signal, and the board's
+// excitation sense finds it (docs/breadboard-wiring.md, wires 5a and 5b).
+TEST(Hx711, NoExcitationIsABadSampleWithItsOwnStatus) {
+  Rig r;
+  r.settle();
+  r.chip.noExcitation = true;
+  int32_t counts = 0;
+  EXPECT_EQ(r.readRaw(0x000123, counts), Status::IoError);
+  EXPECT_EQ(r.readRaw(0x7FFFFF, counts), Status::IoError);  // not "saturated"
+  EXPECT_EQ(r.lc.selfTest(), Status::Invalid);
+  r.chip.noExcitation = false;
+  EXPECT_EQ(r.readRaw(0x000123, counts), Status::Ok);
+  EXPECT_EQ(r.lc.selfTest(), Status::Ok);
+}
+
 TEST(Hx711, AMissedClockEdgeLeavesDoutLowAndIsABadSample) {
   Rig r;
   r.settle();

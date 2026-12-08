@@ -875,6 +875,14 @@ TEST(Faults, EachRecordNamesItsCause) {
     EXPECT_EQ(faultWhy(r), "dout_low");
   }
   {
+    Rig r;  // the board found no excitation current: a broken E+ or E- wire
+    r.toManualExecute();
+    r.w().loadCell.readResult = safecracker::Status::IoError;
+    r.w().runMs(100);
+    expectAborted(r, Fault::LoadCellData);
+    EXPECT_EQ(faultWhy(r), "no_excitation");
+  }
+  {
     Rig r;  // HX711 datasheet p. 4: saturated at 7FFFFFh
     r.toManualExecute();
     r.w().loadCell.stuck = true;
