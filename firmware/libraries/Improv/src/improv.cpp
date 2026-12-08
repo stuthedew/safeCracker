@@ -21,7 +21,9 @@ ImprovCommand parse_improv_data(const uint8_t *data, size_t length, bool check_c
     uint8_t checksum = data[length - 1];
 
     uint32_t calculated_checksum = 0;
-    for (uint8_t i = 0; i < length - 1; i++) {
+    // Changed by the safeCracker project, 8 Dec 2026: the counter was uint8_t,
+    // which wraps at 255 and never ends a frame of 257 or 258 bytes.
+    for (size_t i = 0; i < length - 1; i++) {
       calculated_checksum += data[i];
     }
 
