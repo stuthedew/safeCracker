@@ -72,7 +72,7 @@ The firmware inherits these from the earlier design documents and from your mess
 | --- | --- | --- | --- |
 | F1 | Step rate | Up to 3,200 steps/s (1 rev/s). 16 to 32 steps/s at the measurement feed rate, which is 0.5 to 1 dial number per second: the fastest speed that meets the contact-point target at the contact slope test T4 measures (R4, revised 28 Nov) | [Controller document](https://claude.ai/artifact/XL92GzR8sSubD2mMXdHnvf); R4 in the [design document](https://claude.ai/artifact/9Q9X86SykJi6WSMuqWM3oy) |
 | F2 | Step timing jitter | Under 25 µs | At the maximum dial speed of 4 rev/s, 25 µs is 0.036° of dial (4 × 360° × 25 µs). That is under half a count of the encoder (360° ÷ 4,096 = 0.088°), so step timing cannot move a sample by a whole count (my arithmetic, with the [analog audit](https://claude.ai/artifact/NrZULgK8qwNxkXkipfkZbF)). Klipper, a published stepper controller, reaches the same figure: "Each stepper event is scheduled with a precision of 25 micro-seconds or better" ([Klipper features](https://www.klipper3d.org/Features.html)). Revised 28 Nov, was 31 µs in the [controller document](https://claude.ai/artifact/XL92GzR8sSubD2mMXdHnvf) |
-| F3 | Load cell sample rate | 80 samples/s, the HX711's top rate. Every sample taken where something uses the samples is kept (Storing samples where they are used). Why 80 and not the encoder's 1,000: Why stored samples come 80 times a second | [Controller document](https://claude.ai/artifact/XL92GzR8sSubD2mMXdHnvf) |
+| F3 | Load cell sample rate | 80 samples/s, the HX711's top rate. Every sample taken where something uses the samples is kept (Storing samples where they are used). The rate each question needs: How many samples a second the robot needs | [Controller document](https://claude.ai/artifact/XL92GzR8sSubD2mMXdHnvf) |
 | F4 | Dial angle sample rate | About 1,000 samples/s | [Controller document](https://claude.ai/artifact/XL92GzR8sSubD2mMXdHnvf) |
 | F5 | Timestamp accuracy | Dial angle and load on the same clock, error under 1 ms. The timestamp is taken when the load cell amplifier signals data ready | [Controller document](https://claude.ai/artifact/XL92GzR8sSubD2mMXdHnvf) |
 | F6 | Torque limit | Motion stops within one load cell sample period, 12.5 ms, once the measured torque passes the limit | [Controller document](https://claude.ai/artifact/XL92GzR8sSubD2mMXdHnvf); R11 in the [design document](https://claude.ai/artifact/9Q9X86SykJi6WSMuqWM3oy) |
@@ -418,45 +418,63 @@ Stuart, 29 Nov: "In general it shouldn't be storing samples when not actively ma
 | What is not kept | The samples at a stand in the five waiting states, unless a fault or a restart comes within 60 s of them: the fault window keeps the newest 60 s and the next save files them (The fault window as built) | Put to Stuart, 29 Nov |
 | Tests | `Sampling.EverySampleIsNumberedSentAndResendable`, `Sampling.SamplesAreStoredWhereSomethingUsesThem`, `Sampling.ASampleWithoutAnAngleIsNotStoredWhileWaitingEither`, `RunCopy.AFullFlashHoldWaitsWithoutStoringSamples` | `firmware/host/tests` |
 
-### Why stored samples come 80 times a second (8 Dec)
+### How many samples a second the robot needs (8 Dec)
 
-Stuart asked why the robot stores 80 samples a second when the encoder is read 1,000 times a second. The answer: a stored sample is one load cell reading, and the HX711 makes 80 a second at most. Each stored sample already carries a dial angle built from the 1 ms encoder reads and the step count. Storing the 1 ms reads themselves would answer no question the robot asks today. Nothing in the code changes.
+Stuart asked for the sample rate worked out from what the questions need, without starting from the HX711's 80 a second. Result: contact point readings need at least about 11 load samples per degree of dial travel, 40 a second at 1 dial number per second. Above that floor, a faster rate does not make contact points more precise; lower noise per second of reading does. One standard's rule of thumb (50 points on every fitted line) asks for up to 120 a second on steep contacts. 80 a second sits in this band, so nothing changes. The dial angle is read every 1 ms for the following error check and stored once per load sample.
+
+**What sets the rate, signal by signal.**
+
+| Signal and question | What sets the rate | Rate needed | Source |
+| --- | --- | --- | --- |
+| Load, contact point fits and false-contact checks | Points on each fitted line, and noise | 40/s at 1 number/s, about 30/s at 0.5 number/s | Simulation below |
+| Load, same, by a test standard's rule | "a minimum of 50 measured values ... in the relevant range" of a least-squares line | Up to 120/s at 1 number/s (steep contact, 1.5° rising line) | ISO 6892-1:2019, G.5.3.2 |
+| Load, stop of a reading | Overshoot past the stop rise: speed × (sample period + filter delay) | Any rate above the floor: at 80/s, 0.135° and at most 0.27 mN·m past a 2 mN·m stop (my arithmetic, 25 ms filter delay assumed) | What ends a reading |
+| Load, wheel count | 4 samples within S&G's 2-number pickup tolerance | 2 × speed in numbers per second: 80/s at 0.4 rev/s; 480/s would allow 2.4 rev/s and save about 13 s of a 2 h run | `docs/firmware/dialing-procedure.md`, 3. Wheel count |
+| Load, impact at a hard stop during a fast move | An impact lasts 0.1 to 0.5 ms | Over 2,000/s; no load cell converter here protects such a move, the speed limit does | Torque limit |
+| Dial angle, following error check | How soon a skip is caught | 1,000/s. LinuxCNC's example servo period, where its following error is checked, is "SERVO_PERIOD = 1000000", in nanoseconds | [LinuxCNC INI configuration](https://linuxcnc.org/docs/html/config/ini-config.html) |
+| Dial angle, stored | Pairing with each load sample | One per load sample, interpolated from the 1 ms reads | Pairing each load cell sample with a dial angle |
+
+**Simulation.** `firmware/tools/sample_rate_check.py` models a sigma-delta converter with a sinc4 filter at each output rate, the design of the ADS1232 bridge converter (the HX711 datasheet does not name its design), and the firmware's stop rule and two-line fit. Inputs: 3° of free-running line, a 2 mN·m stop rise, 0.5° confirmation travel, and 0.11 mN·m RMS noise per sample at 80/s, the noise figure the readings are designed for. Two noise models bracket real converters:
+
+- White noise at a fixed density: a faster rate gives more samples, each noisier. This is how sigma-delta converters behave: "the input-referred noise drops when reducing the output data rate because more samples of the internal modulator are averaged" ([ADS1220 datasheet](https://www.ti.com/lit/gpn/ads1220), 7.1).
+- The same noise per sample at every rate: the best case for a faster rate.
+
+Standard deviation of the contact point, degrees, 400 readings each (pass mark R6: 0.13°):
+
+| Model | Speed, slope | 20/s | 32/s | 40/s | 64/s | 80/s | 128/s | 160/s |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| White noise | 1 number/s, 0.6 mN·m/° | 0.110 | 0.108 | 0.102 | 0.110 | 0.100 | 0.108 | 0.106 |
+| White noise | 0.5 number/s, 0.45 mN·m/° | 0.090 | 0.096 | 0.096 | 0.091 | 0.099 | 0.099 | 0.103 |
+| Same noise per sample | 1 number/s, 0.6 mN·m/° | 0.192 | 0.133 | 0.120 | 0.083 | 0.072 | 0.058 | 0.052 |
+| Same noise per sample | 0.5 number/s, 0.45 mN·m/° | 0.150 | 0.114 | 0.098 | 0.071 | 0.062 | 0.052 | 0.044 |
+
+The mean error stays under 0.03° at every rate from 20/s, with the filter delay corrected by the latency setting (T9). At 10/s, 1 number/s and 0.55 mN·m/° the error was 0.09° and the scatter 0.18° in an earlier run of 200 readings: the converter's filter then spans 1.4° of dial and bends the corner. The floor, 40/s at 1 number/s, is where the second model first passes R6. With white noise the rate does not matter above 20/s (differences within the simulation's ±4%).
+
+**Which model fits real converters.** Datasheets show noise per sample rising about as the square root of the rate, the white model:
+
+- HX717, same family as the HX711, 80 to 320/s: noise-free bits fall from 16.7 to 15.8 ([HX717 datasheet](https://atta.szlcsc.com/upload/public/pdf/source/20210715/C575394_3F35F481ABCC74526D49FDD1DF959803.pdf), p. 3), so peak-to-peak noise grows 2^0.9 = 1.87 times for 4 times the rate; the square root of 4 is 2 (my arithmetic).
+- ADS1220 at gain 128: 0.09 µV RMS at 20/s, 0.18 at 90/s, 0.34 at 330/s, 0.70 at 1,000/s (Table 7-1).
+- HX711: 50 nV at 10/s, 90 nV at 80/s ([HX711 datasheet](https://cdn.sparkfun.com/datasheets/Sensors/ForceFlex/hx711_english.pdf), p. 3).
+
+The HX711's 90 nV is about 0.016 to 0.020 mN·m on this load cell (Breadboard wiring), a sixth of the 0.11 mN·m the readings allow. The rest of that allowance is for the lock's own drag ripple, which is tied to dial angle, not time, so no sample rate averages it away. The bench logs of storage phase 1 and test T5 measure it.
+
+**Where the sources disagree.**
+
+- ISO 6892-1 asks for 50 points on a fitted line. At 80/s and 1 number/s a steep contact (2 mN·m/°) gives its rising line 33 points; 120/s would give 50. The rule fits the second noise model, where more points always help. The simulation gives that contact 0.036° at 80/s, 3.6 times inside R6, so the rule's extra points are not needed here.
+- Instron's note on test data gives "a data rate of 20 × 31 = 620 points per second" for a 1 s test and "a 10 Hz bandwidth" for tests over 1 to 2 s, from ASTM STP 1208 ([Instron, Data Acquisition: Bandwidth, Accuracy, and R&R](https://instron.com/-/media/literature-library/whitepapers/2012/11/bandwidth-whitepaper.pdf?la=en-in)). The note does not derive the 31. Reading a value between two stored points by a straight line errs by about (π ÷ 31)² ÷ 2 = 0.5% on a sine at the bandwidth (my arithmetic), which matches a 0.5% accuracy aim. The contact point comes from a fit over many points, not from reading one value between two, so that rule does not apply. Its bandwidth advice does: a reading's rising line lasts 0.4 to 2 s, and 10 to 20 Hz covers it. A converter like the ADS1232 at 80/s has a "–3-dB cutoff frequency ... 19 Hz" ([ADS1232 datasheet](https://www.ti.com/document-viewer/lit/html/SBAS350G/GUID-3831B368-D235-4B0E-A9EA-E944C1836089)); the HX711 datasheet gives no filter figures.
+- Klipper prefers faster converters, 350 to 2,000/s, for probe contact, and limits the HX711 to "less than 2mm/s" ([Klipper, load cells](https://www.klipper3d.org/Load_Cell.html)). Its reason is force: slow rates "increase the force on the toolhead due to longer delays between measurements". At the measurement feed rate that overshoot is the 0.27 mN·m above.
+
+**What a faster rate would take.** A different converter: the HX717 (10, 20, 80 or 320/s, rate set on two pins) or the ADS1220 (up to 2,000/s, SPI), both supported by Klipper ([configuration reference](https://www.klipper3d.org/Config_Reference.html#load_cell)). By their datasheets neither lowers noise per second of reading, so contact points would not improve. Storing every sample at 320/s would shorten the FRAM ring from 63 s to about 16 s (my arithmetic, 32-byte slots); averaging four samples before storing would give back 80/s.
 
 **How a stored sample is built (checked in the code, 8 Dec).**
 
 - The Encoder task reads the AS5600 every 1 ms (`EncoderTask::run` in `target_sensors.h`). Each read goes to `Sampler::onEncoder`, which keeps the newest 16 reads with their times.
-- The Load cell task takes each HX711 reading with the time of its data-ready edge (`Sampler::onLoadCell`). It reads the step pulse counter as it does so.
-- `Sampler::service` gives the reading its dial angle by linear interpolation between the two 1 ms encoder reads on either side of its time, after subtracting the two latency settings (`Sampler::interpolate`). The stored angle is therefore not one raw encoder read.
+- The Load cell task takes each HX711 reading with the time of its data-ready edge (`Sampler::onLoadCell`) and reads the step pulse counter.
+- `Sampler::service` gives the reading its dial angle by linear interpolation between the two 1 ms encoder reads on either side of its time, after subtracting the two latency settings (`Sampler::interpolate`).
 - The stored record (`struct Sample` in `hal.h`) holds the sequence number, the time, the step count, the interpolated dial angle, the raw load and the flags. Comparing the step count with the angle across stored samples shows a skipped step.
-- The 1 ms reads are used live and then dropped. They feed the following error check (F7), the check that load cell samples still arrive, the end of the reversal zone after a turn-around, and the current dial angle that moves, holds, zeroing, checkpoints and the fault record use (`Sampler::angleMdeg`, called in `machine.cpp`). The following error value is kept only at rest in the skipped-step test (`machine_stall.cpp`).
+- The 1 ms reads are used live and then dropped: the following error check (F7), the check that load samples still arrive, the end of the reversal zone, and the current dial angle used by moves, holds, zeroing, checkpoints and the fault record. At the measurement feed rate 959 to 980 of each 1,000 reads repeat the count before them, because the dial crosses one 0.088° count every 24 to 49 ms (my arithmetic).
 
-**Why the load cell sets the rate.**
-
-- The HX711 runs at 10 or 80 samples a second, chosen by its RATE pin ([HX711 datasheet](https://cdn.sparkfun.com/datasheets/Sensors/ForceFlex/hx711_english.pdf), p. 1). A torque value between two readings does not exist, so 80 a second is every torque value there is.
-- The HX711 datasheet does not describe its digital filter. The TI ADS1232, a bridge converter with the same two rates and the same settling times (51 ms and 401 ms against the HX711's 50 ms and 400 ms), uses "a sinc4 digital filter" with a "–3-dB cutoff frequency ... 19 Hz with the SPEED pin tied high (80-SPS data rate)" ([ADS1232 datasheet](https://www.ti.com/document-viewer/lit/html/SBAS350G/GUID-3831B368-D235-4B0E-A9EA-E944C1836089)). If the HX711's filter is alike, its output holds little above 19 Hz, under the 40 Hz limit of 80 samples a second: "the Nyquist criterion requires that the sampling frequency be at least twice the highest frequency contained in the signal" ([Analog Devices MT-002](https://www.analog.com/media/en/training-seminars/tutorials/MT-002.pdf), p. 4). That the HX711 behaves like the ADS1232 is an inference from the matching settling times, not a datasheet statement.
-- Klipper, which senses contact through a load cell, accepts the HX711 at 80 samples a second for slow moves: "Probing speed on the HX711 should be limited to less than 2mm/s", and the faster HX717 is preferred "because of its higher sample rate (320 vs 80)" ([Klipper, load cells](https://www.klipper3d.org/Load_Cell.html)). Its reason for faster converters is the force before the stop: slow rates "increase the force on the toolhead due to longer delays between measurements" (same page). Here the matching limit is covered: the torque limit stops the motor within one sample, 0.045° at the measurement feed rate (Torque limit).
-
-**Why the 1 ms encoder reads are not stored.** At the measurement feed rate, 1.8 to 3.6°/s, the dial crosses one encoder count of 0.088° every 24 to 49 ms (my arithmetic). Of 1,000 reads a second, 959 to 980 repeat the count before them, apart from sensor noise. The interpolated angle stored with each load cell sample already uses the two reads around it.
-
-**What each question needs, at its speed.** Speeds from Numbers above and the [dial speeds document](https://claude.ai/artifact/PdmwYNfszf2C1TBCoD49bp); dial travel per stored sample is speed ÷ 80 (my arithmetic).
-
-| Question | Speed | Travel per stored sample | What it needs | Met by 80 a second? |
-| --- | --- | --- | --- | --- |
-| Contact point fits and false-contact checks | 0.5 to 1 number/s | 0.0225° to 0.045° | Scatter under 0.13° (R6) | Yes: simulated scatter 0.026° to 0.036° (A position longer than 47 s) |
-| Stop rise of the final turn | Measurement feed rate | Same | The same samples | Yes |
-| Wheel count: turn means and pickup places | 0.4 rev/s | 1.8°, half a number | Samples a quarter of S&G's 2-number pickup tolerance apart, the 4:1 test uncertainty ratio (`docs/firmware/dialing-procedure.md`, 3. Wheel count) | Yes: the count speed was set from this |
-| Skipped step | Any | Up to 10.8° at 2.4 rev/s | A lasting gap of 7.2° between steps and dial (Following error) | Yes: the gap stays, so every later stored sample shows it. Its time is known to within 12.5 ms |
-| Fault data | Any | Any | The 60 s before a fault | Yes: ring plus fault window |
-| Stepper resonance shape | 1 to 1.5 rev/s, where the motor maker's curve dips (firmware README, skipped-step test check 5) | 4.5° to 6.75° | An angle record faster than twice the oscillation | No. Today's question is only whether steps are lost, which the row above answers |
-
-**What other recorders do.** They agree: measure as fast as control needs, store at the rate each question needs, and keep high-rate raw data as an opt-in capture for tuning.
-
-- Campbell Scientific separates the "execution, or scan, interval", which "determines how often the datalogger carries out the instructions", from the table's storage interval, which holds "the output processing (i.e., sample, average, min, max, etc.)" ([LoggerNet manual, program intervals](https://help.campbellsci.com/loggernet-manual/ln_manual/datalogger_program_intervals.htm)).
-- PX4 gives each logged topic its own rate: "the minimum interval in ms between two logged messages of this topic", with 0 for "full rate" ([PX4, Logging](https://docs.px4.io/main/en/dev_log/logging)).
-- ArduPilot's batch sampler records raw IMU data at 1 kHz or more for vibration analysis. It is switched on for an analysis and off after: "be sure to reset the INS_LOG_BAT_MASK to "0" when finished with analysis flights". Its page warns that larger batches can "choke up the dataflash log for other messages" ([ArduPilot, IMU batch sampler](https://ardupilot.org/copter/docs/common-imu-batchsampling.html)).
-- Rockwell's motion axis fault log records the fault code, sub code, stop action and time stamp, and no measured value ([Studio 5000, fault log attributes](https://www.rockwellautomation.com/en-gb/docs/studio-5000-logix-designer/38-02/contents-ditamap/instruction-set/cip-axis-attributes/fault-log-attributes.html)). Keeping only the fault and not the 1 ms following error that tripped it matches that.
-
-**If a question ever needs the 1 ms reads.** The established form is an opt-in capture, as ArduPilot's. Its cost: angle and step count at 8 bytes a read is 8,000 bytes a second, against 2,560 for the 80 stored samples at 32 bytes. With both, the 161,296-byte ring would last about 15 s instead of 63 s (my arithmetic). No current question needs it, so it is not built.
+**What other recorders do.** Measure as fast as control needs and store at the rate each question needs. Campbell Scientific separates the "execution, or scan, interval" from the table's storage interval, which holds "the output processing (i.e., sample, average, min, max, etc.)" ([LoggerNet manual](https://help.campbellsci.com/loggernet-manual/ln_manual/datalogger_program_intervals.htm)). PX4 sets "the minimum interval in ms between two logged messages" per topic ([PX4, Logging](https://docs.px4.io/main/en/dev_log/logging)). ArduPilot records raw 1 kHz sensor data only when switched on for an analysis: "be sure to reset the INS_LOG_BAT_MASK to "0" when finished with analysis flights" ([ArduPilot, IMU batch sampler](https://ardupilot.org/copter/docs/common-imu-batchsampling.html)).
 
 ### The health record as built (29 Nov)
 
