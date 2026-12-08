@@ -53,6 +53,9 @@ enum class Op : uint8_t {
   DiagTest,       // switch the test of the driver's DIAG wire on or off
   Diag,           // report the DIAG wire's level
   StallTest,      // the skipped-step test (stall_test.h)
+  Try,            // Manual cycle: dial one trial combination, Final turn
+  Position,       // Manual cycle: both contact points with the wheels parked
+  WheelCount,     // Manual cycle: the wheel count
 };
 
 // One parsed line from the host. Numbers arrive as JSON numbers in the units
@@ -77,8 +80,8 @@ struct Message {
   int32_t stopUnm;  // read: torque rise that ends it; 0 = use the setting
   char key[16];     // set, unset
   int32_t value;    // set
-  int32_t numbers[kMaxCombination];  // trial: the combination
-  int32_t numberCount;               // trial
+  int32_t numbers[kMaxCombination];  // trial, try, position: one per wheel
+  int32_t numberCount;               // trial, try, position
   int32_t reg;                       // driver_reg: register address, 0 to 127
   char hostTime[kHostTimeMax + 1];   // start: the host's clock; "": not given
   uint32_t run;                      // run_read, run_copied: the run's number
@@ -311,6 +314,8 @@ class Reporter {
   void stallStep(uint32_t seq, int32_t mrps, int32_t lostMdeg, int32_t unm);
   // The skipped-step test's result (StallReport).
   void stallTest(uint32_t seq, const StallReport& r);
+  // A Manual cycle has ended: `op` is its command, `end` how it ended.
+  void cycle(uint32_t seq, const char* op, const char* end);
   // The DIAG wire check: whether the stall output test is on, the wire's
   // level now, and whether it was high on any pass since the test was
   // switched on.

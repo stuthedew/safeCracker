@@ -35,7 +35,15 @@ let failPage = null;  // for a screenshot when a step fails
   const btn = (t) => p.locator('ix-button:visible').filter({has: p.locator(`:scope > div:text-is("${t}")`)}).first();
   const tab = (t) => p.locator('.sc-tab', {hasText: t}).first();
   const slug = (t) => 'f-' + t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-  const typeIn = async (label, text) => { const f = p.locator(`ix-input.${slug(label)}:visible`).first().locator('input'); await f.click(); await f.press('Control+a'); await f.type(String(text)); await f.press('Tab'); };
+  // Typed again when the field lost keys: a redraw of the field while typing can drop some.
+  const typeIn = async (label, text) => {
+    const f = p.locator(`ix-input.${slug(label)}:visible`).first().locator('input');
+    for (let i = 0; i < 3; i++) {
+      await f.click(); await f.press('Control+a'); await f.type(String(text));
+      if (await f.inputValue() === String(text)) break;
+    }
+    await f.press('Tab');
+  };
   const stallTag = () => p.locator('text=Stall detection off').first().isVisible();
   const waitTag = async (on, ms = 20000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await stallTag() === on) return; await p.waitForTimeout(100); } throw new Error('stall tag not ' + (on ? 'shown' : 'hidden')); };
   // The angle source through the restart banner, then back through Settings (firmware PR #107)
@@ -135,13 +143,11 @@ let failPage = null;  // for a screenshot when a step fails
   for (const [k,v] of lines) { await typeIn('Line', `{"t":"cmd","op":"set","k":"${k}","v":${v}}`); await p.locator('ix-input.f-line input').press('Enter'); await p.waitForTimeout(200); }
   await p.waitForTimeout(500);
   await p.screenshot({path: out('02-console')});
-  // Manual mode
-  await btn('Stop').click(); await waitState('Stopped');
-  await p.locator('ix-select.f-mode').click(); await p.waitForTimeout(300);
-  await p.locator('ix-select-item:visible', {hasText: 'Manual'}).first().click(); await p.waitForTimeout(600);
-  await btn('Reset').click(); await waitState('Ready');
-  await btn('Start').click(); await waitState('Running');
+  // Manual mode in one action: Stop, the mode change, Reset and Start
   await tab('Manual').click(); await p.waitForTimeout(300);
+  await p.screenshot({path: out('03a-manual-start')});
+  await btn('Start Manual mode').click(); await waitState('Running', 20000);
+  if (await btn('Start Manual mode').isVisible()) throw new Error('Start Manual mode still shown in Manual mode');
   await btn('Set zero').click(); await p.waitForTimeout(500);
   await typeIn('Number', '15'); await btn('Go').click(); await p.waitForTimeout(2500);
   await typeIn('Toward number', '22'); await btn('Read').click(); await p.waitForTimeout(4000);
@@ -150,6 +156,20 @@ let failPage = null;  // for a screenshot when a step fails
   await p.mouse.move(bb.x + 10, bb.y + 10); await p.mouse.down(); await p.waitForTimeout(600); await p.mouse.up(); await p.waitForTimeout(800);
   console.log('readout', await p.locator('.sc-readout').textContent());
   await p.screenshot({path: out('03-manual')});
+  // The Manual cycles (firmware PR #168): the wheel pack opens on 35-80-53, reads 5.5 and 12.5 with
+  // every wheel on 50, and counts 3 wheels.
+  const cyclePanel = (h) => p.locator('.sc-panel:visible').filter({has: p.locator(`h2:text-is("${h}")`)}).last();
+  const wheelIn = async (panel, k, v) => { const f = cyclePanel(panel).locator(`ix-input.f-wheel-${k}`).first().locator('input'); await f.click(); await f.press('Control+a'); await f.type(String(v)); await f.press('Tab'); await p.waitForTimeout(200); };
+  const cycleDone = async (panel, re, ms = 120000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { const t = await cyclePanel(panel).locator('.sc-sub').last().textContent(); if (re.test(t)) return t; await p.waitForTimeout(250); } throw new Error(panel + ' cycle did not end'); };
+  for (const [k, v] of [[1, 35], [2, 80], [3, 53]]) await wheelIn('Trial combination', k, v);
+  await btn('Try combination').click();
+  console.log('try:', await cycleDone('Trial combination', /opened|Stopped|ended/));
+  await wheelIn('Contact points', 1, 50);
+  await btn('Read contact points').click();
+  console.log('position:', await cycleDone('Contact points', /width|Stopped|ended|rejected/));
+  await btn('Count wheels').click();
+  console.log('count:', await cycleDone('Wheel count', /wheels\.|count|Stopped|ended/));
+  await p.screenshot({path: out('03b-manual-cycles'), fullPage: true});
   await tab('Readings').click(); await p.waitForTimeout(1500);
   await p.screenshot({path: out('04-readings-manual')});
   // Auto run

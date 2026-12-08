@@ -60,19 +60,34 @@ bool Procedure::addTrial(const int32_t* mnum, int count) {
 // another setting. The reasons follow the state machine's: `over_limit:` and
 // the setting's name for a speed above the maximum dial speed.
 const char* Procedure::startRefusal() const {
-  const int32_t grad = settings_.get(Key::Graduations);
-  const int64_t full = static_cast<int64_t>(grad) * 1000;
   for (int t = 0; t < trialCount_; ++t) {
-    // One number for each wheel (Blaze 2004 p. 15).
-    if (trialLen_[t] != settings_.get(Key::Wheels)) {
-      return "trial_wheels";
-    }
-    for (int i = 0; i < trialLen_[t]; ++i) {
-      if (trials_[t][i] < 0 || trials_[t][i] >= full) {
-        return "trial_out_of_range";
-      }
+    const char* why = combinationRefusal(trials_[t], trialLen_[t]);
+    if (why != nullptr) {
+      return why;
     }
   }
+  return settingsRefusal();
+}
+
+// One number for each wheel (Blaze 2004 p. 15), each on the dial.
+const char* Procedure::combinationRefusal(const int32_t* mnum,
+                                          int count) const {
+  SAFECRACKER_ASSERT(mnum != nullptr);
+  const int64_t full =
+      static_cast<int64_t>(settings_.get(Key::Graduations)) * 1000;
+  if (count != settings_.get(Key::Wheels)) {
+    return "trial_wheels";
+  }
+  for (int i = 0; i < count; ++i) {
+    if (mnum[i] < 0 || mnum[i] >= full) {
+      return "trial_out_of_range";
+    }
+  }
+  return nullptr;
+}
+
+const char* Procedure::settingsRefusal() const {
+  const int32_t grad = settings_.get(Key::Graduations);
   // 0.001 number/s over the graduations is 0.001 rev/s.
   if (settings_.isSet(Key::FinalMnps) &&
       settings_.get(Key::FinalMnps) >
@@ -94,6 +109,22 @@ const char* Procedure::startRefusal() const {
     return "over_limit:rd_slope_min";
   }
   return nullptr;
+}
+
+// A trial combination and a position take one number for each wheel; the
+// wheel count takes none.
+const char* Procedure::cycleRefusal(Cycle c, const int32_t* mnum,
+                                    int count) const {
+  SAFECRACKER_ASSERT(c != Cycle::None);
+  if (c == Cycle::WheelCount) {
+    SAFECRACKER_ASSERT(count == 0);
+  } else {
+    const char* why = combinationRefusal(mnum, count);
+    if (why != nullptr) {
+      return why;
+    }
+  }
+  return settingsRefusal();
 }
 
 // The hold being asked for, as the checkpoint stores it. The causes are
@@ -140,6 +171,13 @@ int32_t Procedure::middle(const DialSequence& seq) const {
 }
 
 void Procedure::start() {
+  resetRun();
+  enter(trialCount_ > 0 ? Phase::Trials : Phase::ContactRegion);
+}
+
+// What a run or a Manual cycle starts from: nothing found yet.
+void Procedure::resetRun() {
+  cycle_ = Cycle::None;
   wheels_ = settings_.get(Key::Wheels);
   opened_ = false;
   hold_ = nullptr;
@@ -152,7 +190,32 @@ void Procedure::start() {
   for (int i = 0; i < kMaxCombination; ++i) {
     isKnown_[i] = false;
   }
-  enter(trialCount_ > 0 ? Phase::Trials : Phase::ContactRegion);
+}
+
+// A trial combination is phase 1 with a list of one, a position is the
+// position of phase 2 with the wheels on the cycle's numbers, and the wheel
+// count is phase 3. Each ends where its phase would go on to the next.
+void Procedure::startCycle(Cycle c, const int32_t* mnum, int count) {
+  SAFECRACKER_ASSERT(c != Cycle::None);
+  SAFECRACKER_ASSERT(cycleRefusal(c, mnum, count) == nullptr);
+  resetRun();
+  cycle_ = c;
+  for (int i = 0; i < count; ++i) {
+    cycleMnum_[i] = mnum[i];
+  }
+  if (c == Cycle::Trial) {
+    enter(Phase::Trials);
+  } else if (c == Cycle::Position) {
+    enter(Phase::ContactRegion);
+  } else {
+    enter(Phase::WheelCount);
+  }
+}
+
+void Procedure::endCycle() {
+  cycle_ = Cycle::None;
+  phase_ = Phase::Done;
+  hold_ = nullptr;
 }
 
 void Procedure::resume() {
@@ -211,6 +274,9 @@ void Procedure::enter(Phase p) {
 }
 
 int Procedure::trialsInPhase() const {
+  if (cycle_ == Cycle::Trial) {
+    return 1;
+  }
   return phase_ == Phase::Trials ? trialCount_ : kLastNumberTrials;
 }
 
@@ -221,7 +287,9 @@ void Procedure::beginTrial() {
   const DialSequence seq = sequence();
   const int n = seq.wheels();
   for (int i = 0; i < n; ++i) {
-    if (phase_ == Phase::Trials) {
+    if (cycle_ == Cycle::Trial) {
+      combo_[i] = cycleMnum_[i];
+    } else if (phase_ == Phase::Trials) {
       combo_[i] = trials_[trialIndex_][i];
     } else if (isKnown_[i]) {
       combo_[i] = known_[i];
@@ -361,6 +429,9 @@ void Procedure::beginPosition() {
   for (int i = 0; i < n; ++i) {
     combo_[i] =
         isKnown_[i] && phase_ != Phase::ContactRegion ? known_[i] : test;
+    if (cycle_ == Cycle::Position) {
+      combo_[i] = cycleMnum_[i];
+    }
   }
   if (phase_ == Phase::WheelId) {
     const int w = idWheel_[posIndex_];
@@ -370,7 +441,8 @@ void Procedure::beginPosition() {
       combo_[w] = otherMnum_;
     }
   }
-  if (phase_ != Phase::ContactRegion &&
+  // A Manual position is read as a Mapping position is.
+  if ((phase_ != Phase::ContactRegion || cycle_ == Cycle::Position) &&
       seq.readingDisturbs(combo_[n - 1], mid, settings_.get(Key::CrSpanMnum))) {
     combo_[n - 1] = seq.outOfTheWay(mid);
   }
@@ -600,11 +672,15 @@ void Procedure::endTrial(bool opened, uint32_t seq) {
       !opened && trialPeak_ >= 0 ? torque_.countsToUnm(trialPeak_) : -1;
   const int32_t baseUnm =
       trialBase_ >= 0 ? torque_.countsToUnm(trialBase_) : -1;
-  out_.trial(phase_ == Phase::Trials ? kPhaseTrials : kPhaseLastNumber, combo_,
-             wheels_, opened, opened ? units_.mdegToMnum(final_.stopMdeg()) : 0,
-             peakUnm, baseUnm, seq);
+  int ph = phase_ == Phase::Trials ? kPhaseTrials : kPhaseLastNumber;
+  ph = cycle_ == Cycle::Trial ? kPhaseManual : ph;
+  out_.trial(ph, combo_, wheels_, opened,
+             opened ? units_.mdegToMnum(final_.stopMdeg()) : 0, peakUnm,
+             baseUnm, seq);
   if (opened) {
     opened_ = true;
+    enter(Phase::Done);
+  } else if (cycle_ == Cycle::Trial) {
     enter(Phase::Done);
   } else if (++trialIndex_ < trialsInPhase()) {
     beginTrial();
@@ -784,6 +860,13 @@ void Procedure::positionDone(int32_t leftMnum, int32_t rightMnum,
   expectKnown_[1] = true;
   expectMnum_[0] = leftMnum;
   expectMnum_[1] = rightMnum;
+  if (cycle_ == Cycle::Position) {
+    // `pos` is the first number asked for: wheel 1's.
+    out_.position(kPhaseManual, cycleMnum_[0], combo_, dial.wheels(), leftMnum,
+                  rightMnum, seq);
+    enter(Phase::Done);
+    return;
+  }
   if (phase_ == Phase::ContactRegion) {
     leftMnum_ = leftMnum;
     rightMnum_ = rightMnum;
@@ -1115,6 +1198,11 @@ void Procedure::endCount(uint32_t seq) {
   }
   out_.wheelCount(wheels_, measuredWheels_, countParkMnum_, countUnm_,
                   kCountTurns, countPickMnum_, countPickFound_, seq);
+  if (cycle_ == Cycle::WheelCount) {
+    // Outside a run nothing goes on with the count, so nothing holds.
+    enter(Phase::Done);
+    return;
+  }
   nextGate();
   if (r.clear && !measure && r.wheels != profile) {
     hold_ = kHoldWheelCount;

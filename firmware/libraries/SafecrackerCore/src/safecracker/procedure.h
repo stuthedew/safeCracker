@@ -116,6 +116,16 @@ constexpr int kPhaseMapping = 4;
 constexpr int kPhaseNarrowing = 5;
 constexpr int kPhaseWheelId = 6;
 constexpr int kPhaseLastNumber = 8;
+// The phase number sent with the `trial` and `position` events of a Manual
+// cycle: a step of the procedure that a Manual-mode command runs on its own,
+// outside a run, whose phases the design numbers from 1.
+constexpr int kPhaseManual = 0;
+
+// The steps of the procedure that a Manual-mode command runs on its own
+// (docs/firmware-architecture.md, "Manual cycles"): one trial combination
+// with its Final turn, one position, or the wheel count. A CNC control runs
+// a stored probing cycle the same way from its manual data input.
+enum class Cycle : uint8_t { None, Trial, Position, WheelCount };
 static_assert(kMaxCombination == kMaxWheels, "one number for each wheel");
 
 // Dial numbers for dial angles. The state machine knows the dial position.
@@ -235,6 +245,20 @@ class Procedure : public ProcedureCheck {
   // reason of the refused Start, or nullptr.
   const char* startRefusal() const;
 
+  // Why the Manual cycle `c` cannot start with the numbers `mnum` (one per
+  // wheel, in thousandths of a number; none for the wheel count) and the
+  // present settings, as the reason of the refused command, or nullptr. The
+  // reasons are those of a refused Start.
+  const char* cycleRefusal(Cycle c, const int32_t* mnum, int count) const;
+  // A Manual cycle starts. step() then gives its moves, and Complete at its
+  // end, or Hold with the cause where a run would hold. Its `trial`,
+  // `position` and `wheel_count` events are those of a run, with phase
+  // kPhaseManual. The run's list of trial combinations is left as it is.
+  void startCycle(Cycle c, const int32_t* mnum, int count);
+  // The Manual cycle has ended, completed or not.
+  void endCycle();
+  Cycle cycle() const { return cycle_; }
+
   // A run starts.
   void start();
   // The run goes on after a hold: the interrupted side of a position starts
@@ -303,6 +327,9 @@ class Procedure : public ProcedureCheck {
   };
 
   DialSequence sequence() const;
+  const char* combinationRefusal(const int32_t* mnum, int count) const;
+  const char* settingsRefusal() const;
+  void resetRun();
   int32_t middle(const DialSequence& seq) const;
   void capture(ProcedureSaved& v) const;
   void apply(const ProcedureSaved& v);
@@ -357,6 +384,9 @@ class Procedure : public ProcedureCheck {
   int trialCount_ = 0;
 
   Phase phase_ = Phase::Done;
+  // The Manual cycle in course, and the numbers it was given.
+  Cycle cycle_ = Cycle::None;
+  int32_t cycleMnum_[kMaxCombination] = {};
   int wheels_ = kMinWheels;
   bool opened_ = false;
   const char* hold_ = nullptr;  // cause of the hold asked for, or nullptr

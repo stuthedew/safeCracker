@@ -453,6 +453,20 @@ FIT_TEXT = {
     "slope_check": "rejected by the slope check",
 }
 
+# The phase of the `trial` and `position` events of a Manual cycle
+# (firmware/README.md, `try` and `position`).
+PHASE_MANUAL = 0
+
+# How a Manual cycle ended (`cycle` event, `end`), other than complete: the
+# condition, then what to do next (NUREG-0700 via the HMI review).
+CYCLE_END_TEXT = {
+    "stopped": "Stopped before the end.",
+    "heartbeat": "Stopped: the link to the robot went quiet for 0.5 s. Try again when it is back.",
+    "fault": "Ended by a fault. Clear the fault, then start Manual mode again.",
+    "reading_rejected": "A reading found no contact point, or was rejected four times in a row. Look at it under "
+                        "Readings, then try again.",
+}
+
 # Refusal reasons of `ack` (firmware/README.md and the schema).
 WHY_TEXT = {
     "wrong_state": "not accepted in this state",
@@ -474,7 +488,7 @@ WHY_TEXT = {
     "stop_too_small": "the stop rise is below one load cell count",
     "out_of_range": "value out of range",
     "dial_position_not_set": "set the dial position first",
-    "trial_wheels": "a trial combination needs one number for each wheel",
+    "trial_wheels": "the numbers need one for each wheel, as the lock profile's wheel count (wheels) says",
     "trial_out_of_range": "a trial number is not on the dial",
     "trials_full": "the list holds 16 trial combinations",
     "wheels_not_offered": "that wheel count is not one this hold offers",

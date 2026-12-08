@@ -341,6 +341,7 @@ void Machine::abortWith(uint32_t bits) {
   // The cause is taken now, while the part's last read still holds it.
   faultWhy_ = given != nullptr ? given : whyFor(fault_);
   stallAborted();      // a skipped-step test in course ends with its result
+  cycleAborted();      // and a Manual cycle
   autoReset_ = false;  // after a fault, Reset is the operator's command
   // A resume or an End run in course ends here; the run stays in progress.
   resume_ = ResumeStep::None;
@@ -1068,6 +1069,9 @@ void Machine::tickStarting() {
 }
 
 void Machine::tickManual(int64_t now) {
+  if (cycle_.active) {
+    return;  // cycleService carries out the cycle's moves
+  }
   if (move_.kind != MoveKind::None && moveFinished(now) &&
       state_ == State::Execute) {
     endMove(move_.why);
@@ -1121,6 +1125,9 @@ void Machine::procFinishReading() {
 
 // A step that is not a move: hold and ask on the dashboard, or complete.
 void Machine::procEnd(const ProcStep& st) {
+  if (cycle_.active) {
+    return;  // a Manual cycle ends where a run would hold (cycleStep)
+  }
   if (st.kind == ProcStep::Kind::Hold) {
     SAFECRACKER_ASSERT(st.why != nullptr);
     holdWhy_ = st.why;
@@ -1429,6 +1436,7 @@ void Machine::tick() {
       break;  // Stopped, Idle, Held, Complete, Aborted: waiting for a command
   }
   stallService(now);
+  cycleService(now);
   resendService();
 }
 
@@ -2075,8 +2083,28 @@ const char* Machine::cmdGotoOrRead(const Message& m, Status& s) {
   return nullptr;
 }
 
-// Jog, dial position, go to number and reading are the activity of Execute
-// in Manual mode.
+// Starts what a manual command asks for, with no move under way. Why it is
+// refused, or nullptr; `s` is the step generator's answer to a move.
+const char* Machine::manualAction(const Message& m, int64_t now, Status& s) {
+  switch (m.op) {
+    case Op::Dial:
+      return cmdDial(m);
+    case Op::Jog:
+      return cmdJog(m, now, s);
+    case Op::Goto:
+    case Op::Read:
+      return cmdGotoOrRead(m, s);
+    case Op::Try:
+    case Op::Position:
+    case Op::WheelCount:
+      return cmdCycle(m);
+    default:
+      return "unknown_op";
+  }
+}
+
+// Jog, dial position, go to number, reading and the Manual cycles are the
+// activity of Execute in Manual mode.
 void Machine::cmdManual(const Message& m) {
   const int64_t now = d_.clock.nowUs();
   if (state_ != State::Execute || mode_ != UnitMode::Manual) {
@@ -2099,27 +2127,14 @@ void Machine::cmdManual(const Message& m) {
     out_.ack(m.id, true, nullptr);
     return;
   }
-  if (move_.kind != MoveKind::None || save_ != SaveStep::None) {
-    out_.ack(m.id, false, kBusy);  // a move, or a save between two moves
+  if (move_.kind != MoveKind::None || save_ != SaveStep::None ||
+      cycle_.active || stall_.active) {
+    // A move, a save between two moves, or a cycle or test that makes them.
+    out_.ack(m.id, false, kBusy);
     return;
   }
   Status s = Status::Ok;
-  const char* why = nullptr;
-  switch (m.op) {
-    case Op::Dial:
-      why = cmdDial(m);
-      break;
-    case Op::Jog:
-      why = cmdJog(m, now, s);
-      break;
-    case Op::Goto:
-    case Op::Read:
-      why = cmdGotoOrRead(m, s);
-      break;
-    default:
-      why = "unknown_op";
-      break;
-  }
+  const char* why = manualAction(m, now, s);
   if (why != nullptr) {
     out_.ack(m.id, false, why);
   } else if (state_ != State::Execute) {

@@ -173,6 +173,11 @@ class Robot:
         self.deferred: list[dict] = []  # deferred, redo and redone events of this run
         self.driver_regs: dict[int, dict] = {}  # address: newest `driver_reg` event
         self.run_started: float | None = None
+        # Manual cycles (firmware/README.md, `try`, `position`, `wheel_count`):
+        # the one in course, and the results of those that ended, newest last.
+        # Their events stay out of the run's positions, trials and wheel count.
+        self.cycle: dict | None = None
+        self.cycle_results: list[dict] = []
 
     # ------------------------------------------------------------ running
 
@@ -584,23 +589,32 @@ class Robot:
                 self._pending.detail = m
                 self._flush_pending()
         elif code == "position":
-            self.positions.append(m)
+            if m.get("ph") == protocol.PHASE_MANUAL:
+                self._cycle_result(m)
+            else:
+                self.positions.append(m)
             if self.recorder:
                 self.recorder.position(m)
-            placed = []
-            for r in reversed(self.readings):
-                if r.source != "run" or r.phase is not None:
-                    break
-                r.phase, r.pos = m["ph"], m["pos"]
-                placed.append(r)
-            for fn in list(self.on_position):
-                fn(m, placed)
+            self._place_readings(m, m["ph"], m["pos"])
         elif code == "low_point":
             self.low_points.append(m)
         elif code == "wheel_count":
-            self.wheel_count = m
+            if self.mode == "Manual":  # no run goes on with a Manual count
+                self._cycle_result(m)
+            else:
+                self.wheel_count = m
         elif code == "trial":
-            self.trials.append(m)
+            if m.get("ph") == protocol.PHASE_MANUAL:
+                self._cycle_result(m)
+            else:
+                self.trials.append(m)
+        elif code == "cycle":
+            # A cycle that ended before its position: its readings are still
+            # the Manual cycle's (rejected, or stopped part way).
+            self._place_readings(m, protocol.PHASE_MANUAL, (self.cycle or {}).get("pos"))
+            self.cycle_results.append({**m, "host_t": time.time()})
+            del self.cycle_results[:-50]
+            self.cycle = None
         elif code == "wheel_id":
             self.wheel_ids.append({**m, "pos_index": len(self.positions), "lp_index": len(self.low_points),
                                    "def_index": len(self.deferred)})
@@ -644,6 +658,32 @@ class Robot:
             self.ring_slots = m["slots"]
         if code == "fram" or (code == "ring" and m.get("fram")):
             self.fram_why = m.get("why") or m.get("fram")
+
+    def _place_readings(self, m: dict, ph: int, pos) -> None:
+        """Names the phase of the run's readings that wait for it, newest
+        first back to the last one that has one."""
+        placed = []
+        for r in reversed(self.readings):
+            if r.source != "run" or r.phase is not None:
+                break
+            r.phase, r.pos = ph, pos
+            placed.append(r)
+        for fn in list(self.on_position):
+            fn(m, placed)
+
+    def _cycle_result(self, m: dict) -> None:
+        self.cycle_results.append({**m, "host_t": time.time()})
+        del self.cycle_results[:-50]
+
+    async def run_cycle(self, op: str, numbers: list[float] | None = None) -> dict:
+        """Starts a Manual cycle and returns its `ack`. Its result and the
+        `cycle` event that ends it come later (firmware/README.md)."""
+        args = {"n": numbers} if numbers is not None else {}
+        ack, _ = await self.cmd(op, **args)
+        if ack.get("ok"):
+            self.cycle = {"op": op, "n": numbers, "pos": numbers[0] if numbers else None,
+                          "from": len(self.cycle_results), "host_t": time.time()}
+        return ack
 
     def _new_run(self) -> None:
         self.run_started = time.time()
