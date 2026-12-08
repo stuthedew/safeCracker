@@ -61,7 +61,84 @@ Checks, in order:
 3. **Nano supply.** Plug in the USB cable. Rail B + to rail B − reads about 3.3 V.
 4. **Load cell samples.** Run the firmware README's sensor on-target check 4 (section "On-target checks", build with the task report): `d` lines arrive at about 80 a second and their `raw` value follows a push on the load cell. Count them for 10 s: about 800 is the HX711's on-target check 1 (`docs/firmware/sensors.md`), which also confirms the 80 Hz jumper. The robot stays in Aborted with `stop_button` (no 12 V on A0) and, with no AS5600, logs `i2cWriteReadNonStop returned Error 259` ten times a second; both are expected at this stage.
 
-Stage 2 (driver, 12 V, motor-supply sense) and stage 3 (AS5600) follow after these checks.
+### Stage 2: motor driver, 12 V, motor-supply sense
+
+Build this after the stage 1 checks pass. Check 1 of stage 1 must have shown rail D + positive.
+
+![Stage 2 wiring](breadboard/stage2.png)
+
+Place everything with the USB cable and the 12 V adapter unplugged, and connect the motor last. Never plug or unplug the motor while the 12 V is on ("Power").
+
+| Part | Where |
+| --- | --- |
+| Driver (BTT TMC2209) | Strip 3, potentiometer end at the top: J1 (EN to DIR) in column d, J2 (VM to GND) in column g, rows 12 to 19. Row 12 holds EN and VM |
+| 100 µF electrolytic, 25 V or more | Long lead (+) in S3-12h (VM row), short lead in S3-13h (GND row) |
+| 1 kΩ, EN pull-up | S3-10b to S3-12b |
+| 1 kΩ, UART | S2-21i (D0 row) to S2-22i (D1 row) |
+| 100 kΩ, upper half of the motor-supply divider | S3-12i (VM row) to S3-11i |
+| Motor cable | S3-14j black, 15j green, 16j red, 17j blue ("Motor driver" table). Tie it down so it cannot pull out |
+
+| # | From | To | What |
+| --- | --- | --- | --- |
+| 9 | Rail D + | S3-12j (VM) | 12 V to the driver |
+| 10 | S3-13j (GND) | Rail D − | Driver power ground |
+| 11 | S3-19j (GND) | Rail D − | Driver logic ground |
+| 12 | Rail C − | Rail D − | Joins the two module ground rails, whether or not the module joins them inside |
+| 13 | S2-19j (Nano GND) | Rail C − | Nano ground to the 12 V ground |
+| 14 | 100 µF | See placement | "A minimum capacity of 100µF near the driver is recommended" (TMC2209 datasheet p. 11) |
+| 15 | S2-9b (Nano 3V3) | S3-10a | 3.3 V to the driver's side, over the Nano |
+| 16 | S3-10e | S3-10f | 3.3 V across the centre channel |
+| 17 | S3-10j | S3-18j (VCC_IO) | Driver logic supply. Bow it just right of column j |
+| 18 | S3-10c | S3-13c (MS1) | UART address 3 |
+| 19 | S3-13b | S3-14b (MS2) | UART address 3 (short jumper) |
+| 20 | 1 kΩ | See placement | EN pull-up: driver disabled while the Nano starts |
+| 21 | S3-17a (CLK) | Rail C − | Internal clock |
+| 22 | S2-12j (D8) | S3-12a (EN) | Enable line and its read-back |
+| 23 | S2-16i (D4) | S2-12i (D8 row) | D4 drives the enable line. The Stop button's EN contact replaces this wire later |
+| 24 | S2-18j (D2) | S3-18a (STEP) | Step pulses |
+| 25 | S2-17j (D3) | S3-19a (DIR) | Direction |
+| 26 | S2-21j (D0/RX) | S3-15a (PDN_UART) | Single-wire UART |
+| 27 | 1 kΩ | See placement | D1 (TX) into the UART line |
+| 28 | 100 kΩ | See placement | VM to the sense row |
+| 29 | S3-11f | S2-11c (Nano A0) | Sense wire, over the Nano. S2-11c sits at the Nano's edge: use a stiff pre-cut jumper |
+| 30 | Motor | S3-14j to 17j | Coils A and B |
+
+The Stop button's other contact replaces wire 9 later ("Stopping the motor").
+
+Checks, in order:
+
+1. **No short.** Both supplies unplugged, motor connected. On the meter's continuity setting, rail B + to rail B − is silent. S3-12j (VM) to rail D − may click once while the 100 µF charges, but must not beep steadily.
+2. **Power up.** Plug in the USB cable first, then the 12 V adapter, then switch the module on. The Nano then holds the driver disabled before the motor supply arrives, as in use.
+3. **Voltages.** With the meter to rail D −: S3-12j (VM) reads what rail D read in stage 1 check 1, about 12 V. S2-11a (A0) reads one eleventh of VM, about 1.09 V at 12 V (100 kΩ over 10 kΩ, "Motor-supply sense"). S3-18j (VCC_IO) reads about 3.3 V.
+4. **Dial angle from the step count.** There is no AS5600 yet, so follow "Without the AS5600" under "Dial angle sensor": `angle_src` 1, then `restart`. `hello` names the angle sensor `steps`.
+5. **Driver answers.** Firmware README, motor driver on-target check 2: the task report's `motor supply` is close to the VM reading of check 3 (the README expects 11,500 to 12,000 mV). Clear, then Reset: `evt` `self_test` shows `"driver":true`, and the state goes to Idle.
+6. **Motor turns.** README motor driver checks 3 and 9: Manual mode, Start, then a jog. `st` changes by 3,200 for one turn of the motor, and `am` by 360,000 with the same sign. If Start is refused with `not_set:<key>`, set that key first ("Host protocol" in the README).
+7. **Stop.** During a jog, pull the 12 V plug out of the module, or switch the module off if stage 1 check 1 showed that the switch cuts rail D. Expect the motor to drop out at once, `evt` `fault` with `"fault":"stop_button"`, and state Aborted (README, Stop button checks 1 and 5). Plug back in, then Clear and Reset.
+
+### Stage 3: AS5600 dial angle sensor
+
+![Stage 3 wiring](breadboard/stage3.png)
+
+The AS5600 board sits on the motor's rear shaft, so its five wires come in as a cable from the left edge, the side away from the motor cable. Unplug the USB cable and the 12 V before wiring.
+
+| # | From | To | What |
+| --- | --- | --- | --- |
+| 31 | AS5600 VCC | Rail B + | 3.3 V. The board must tie VDD5V to VDD3V3 ("Dial angle sensor" table) |
+| 32 | AS5600 GND | Rail B − | Ground |
+| 33 | AS5600 DIR | Rail B − | DIR must not float |
+| 34 | AS5600 SDA | S1-28f | Data |
+| 35 | AS5600 SCL | S1-30f | Clock |
+| 36 | Pull-up | S1-28h to rail B + | 2.2 kΩ if the AS5600 board has none; otherwise the value from the pull-up table |
+| 37 | Pull-up | S1-30h to rail B + | Same value as 36 |
+| 38 | S1-28j | S2-15a (Nano A4) | SDA |
+| 39 | S1-30j | S2-16a (Nano A5) | SCL |
+
+Checks, in order:
+
+1. **No short.** USB unplugged: rail B + to rail B − is silent on the continuity setting.
+2. **Angle sensor back on.** Plug in USB. Set `angle_src` to 0 and send `restart`. `hello` no longer names `steps`, and shows `"ferr_check":true`.
+3. **Angle follows the dial.** Firmware README, sensor on-target check 5: with the motor unpowered, turn the dial by hand. `am` in the `d` lines follows it, changes by 360,000 for one turn, and does not jump at the sensor's zero.
+4. **Step sign.** Start refuses until `step_sign` is set; it is the sign that makes the step count agree with the AS5600 angle. Switch the 12 V on, Clear, Reset, set `step_sign` to 1, Start in Manual mode and jog slowly. If `am` moves opposite to `st`, or the jog ends at once in `following_error`, Stop, set `step_sign` to −1 and jog again. Then `am` changes by 360,000 for each 3,200 of `st`.
 
 ## Power
 
@@ -142,7 +219,7 @@ When the button arrives, wire it as on the board: one normally closed contact in
 | 4.7 kΩ (marked 472) | 4.7 kΩ | 2.35 kΩ |
 | 10 kΩ (marked 103) | 2.7 kΩ | 2.1 kΩ |
 
-The AS5600 is the only I²C device. Mount the magnet so it turns with the gripper or the dial, not the motor's rear shaft: then a slip of the press-fit gripper shows up as following error.
+The AS5600 is the only I²C device. Its magnet sits on the motor's rear shaft (Stuart's decision, 8 Dec 2026), where SparkFun's safe-cracking robot also reads its angle: its encoder is on the motor ([SparkFun, "Dial and Coupler"](https://learn.sparkfun.com/tutorials/building-a-safe-cracking-robot/dial-and-coupler)). A sensor on the motor cannot see the gripper slip on the dial, so the final Dial Mount takes a clamping hub in place of the press fit. SparkFun: "hubs with set screws would loosen quickly and wreak havoc with our control algorithms. Use a clamping hub!"
 
 **Without the AS5600**, the dial angle can come from the step count (PR #102; firmware README, "Dial angle from the step count"). A robot without the sensor starts in Aborted; robot settings are accepted there.
 

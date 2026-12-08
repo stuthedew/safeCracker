@@ -6,7 +6,7 @@ const fs = require('fs');
 (async () => {
   const dir = __dirname;
   const browser = await chromium.launch();
-  for (const name of ['layout', 'stage1']) {
+  for (const name of ['layout', 'stage1', 'stage2', 'stage3']) {
     const svg = fs.readFileSync(path.join(dir, name + '.svg'), 'utf8');
     const w = parseInt(svg.match(/width="(\d+)"/)[1]);
     const h = parseInt(svg.match(/height="(\d+)"/)[1]);

@@ -1494,7 +1494,7 @@
 <text x="390.0" y="766.5" font-size="13" fill="#333" text-anchor="middle" font-weight="bold" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central">Rail B</text>
 <text x="660.0" y="766.5" font-size="13" fill="#333" text-anchor="middle" font-weight="bold" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central">Rail C</text>
 <text x="930.0" y="766.5" font-size="13" fill="#333" text-anchor="middle" font-weight="bold" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central">Rail D</text>
-<text x="525.0" y="790.5" font-size="11" fill="#666" text-anchor="middle" font-weight="normal" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central">Rows 39 to 63 not shown: nothing goes there.</text>
+<text x="517.5" y="787.5" font-size="11" fill="#666" text-anchor="middle" font-weight="normal" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central">Rows 39 to 63 not shown: nothing goes there.</text>
 <rect x="627.0" y="127.5" width="336.0" height="144.0" rx="4.5" fill="#1b2a6b" stroke="#0d1640" stroke-width="1.5" opacity="0.95"/>
 <rect x="903.0" y="91.5" width="48.0" height="63.0" rx="4.5" fill="#111" stroke="none" stroke-width="1" opacity="1"/>
 <text x="927.0" y="123.0" font-size="11" fill="#fff" text-anchor="middle" font-weight="bold" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central">12 V</text>
@@ -1596,47 +1596,43 @@
 <text x="795.0" y="390.0" font-size="12" fill="#9ec5ff" text-anchor="middle" font-weight="bold" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" transform="rotate(-90 795.0 390.0)">TMC2209</text>
 <circle cx="757.5" cy="337.5" r="3.0" fill="#d4af37" stroke="#fff" stroke-width="1.5"/>
 <circle cx="832.5" cy="337.5" r="3.0" fill="#d4af37" stroke="#fff" stroke-width="1.5"/>
-<text x="750.0" y="337.5" font-size="9.5" fill="#111" text-anchor="end" font-weight="normal" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" paint-order="stroke" stroke="#f4f1ea" stroke-width="3.5" stroke-linejoin="round">EN</text>
-<text x="840.0" y="337.5" font-size="9.5" fill="#111" text-anchor="start" font-weight="normal" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" paint-order="stroke" stroke="#f4f1ea" stroke-width="3.5" stroke-linejoin="round">VM</text>
 <circle cx="757.5" cy="352.5" r="3.0" fill="#d4af37" stroke="#fff" stroke-width="1.5"/>
 <circle cx="832.5" cy="352.5" r="3.0" fill="#d4af37" stroke="#fff" stroke-width="1.5"/>
-<text x="750.0" y="352.5" font-size="9.5" fill="#111" text-anchor="end" font-weight="normal" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" paint-order="stroke" stroke="#f4f1ea" stroke-width="3.5" stroke-linejoin="round">MS1</text>
-<text x="840.0" y="352.5" font-size="9.5" fill="#111" text-anchor="start" font-weight="normal" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" paint-order="stroke" stroke="#f4f1ea" stroke-width="3.5" stroke-linejoin="round">GND</text>
 <circle cx="757.5" cy="367.5" r="3.0" fill="#d4af37" stroke="#fff" stroke-width="1.5"/>
 <circle cx="832.5" cy="367.5" r="3.0" fill="#d4af37" stroke="#fff" stroke-width="1.5"/>
-<text x="750.0" y="367.5" font-size="9.5" fill="#111" text-anchor="end" font-weight="normal" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" paint-order="stroke" stroke="#f4f1ea" stroke-width="3.5" stroke-linejoin="round">MS2</text>
-<text x="840.0" y="367.5" font-size="9.5" fill="#111" text-anchor="start" font-weight="normal" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" paint-order="stroke" stroke="#f4f1ea" stroke-width="3.5" stroke-linejoin="round">A2</text>
 <circle cx="757.5" cy="382.5" r="3.0" fill="#d4af37" stroke="#fff" stroke-width="1.5"/>
 <circle cx="832.5" cy="382.5" r="3.0" fill="#d4af37" stroke="#fff" stroke-width="1.5"/>
-<text x="750.0" y="382.5" font-size="9.5" fill="#111" text-anchor="end" font-weight="normal" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" paint-order="stroke" stroke="#f4f1ea" stroke-width="3.5" stroke-linejoin="round">PDN</text>
-<text x="840.0" y="382.5" font-size="9.5" fill="#111" text-anchor="start" font-weight="normal" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" paint-order="stroke" stroke="#f4f1ea" stroke-width="3.5" stroke-linejoin="round">A1</text>
 <circle cx="757.5" cy="397.5" r="3.0" fill="#d4af37" stroke="#fff" stroke-width="1.5"/>
 <circle cx="832.5" cy="397.5" r="3.0" fill="#d4af37" stroke="#fff" stroke-width="1.5"/>
-<text x="750.0" y="397.5" font-size="9.5" fill="#111" text-anchor="end" font-weight="normal" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" paint-order="stroke" stroke="#f4f1ea" stroke-width="3.5" stroke-linejoin="round">PDN</text>
-<text x="840.0" y="397.5" font-size="9.5" fill="#111" text-anchor="start" font-weight="normal" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" paint-order="stroke" stroke="#f4f1ea" stroke-width="3.5" stroke-linejoin="round">B1</text>
 <circle cx="757.5" cy="412.5" r="3.0" fill="#d4af37" stroke="#fff" stroke-width="1.5"/>
 <circle cx="832.5" cy="412.5" r="3.0" fill="#d4af37" stroke="#fff" stroke-width="1.5"/>
-<text x="750.0" y="412.5" font-size="9.5" fill="#111" text-anchor="end" font-weight="normal" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" paint-order="stroke" stroke="#f4f1ea" stroke-width="3.5" stroke-linejoin="round">CLK</text>
-<text x="840.0" y="412.5" font-size="9.5" fill="#111" text-anchor="start" font-weight="normal" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" paint-order="stroke" stroke="#f4f1ea" stroke-width="3.5" stroke-linejoin="round">B2</text>
 <circle cx="757.5" cy="427.5" r="3.0" fill="#d4af37" stroke="#fff" stroke-width="1.5"/>
 <circle cx="832.5" cy="427.5" r="3.0" fill="#d4af37" stroke="#fff" stroke-width="1.5"/>
-<text x="750.0" y="427.5" font-size="9.5" fill="#111" text-anchor="end" font-weight="normal" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" paint-order="stroke" stroke="#f4f1ea" stroke-width="3.5" stroke-linejoin="round">STEP</text>
-<text x="840.0" y="427.5" font-size="9.5" fill="#111" text-anchor="start" font-weight="normal" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" paint-order="stroke" stroke="#f4f1ea" stroke-width="3.5" stroke-linejoin="round">VIO</text>
 <circle cx="757.5" cy="442.5" r="3.0" fill="#d4af37" stroke="#fff" stroke-width="1.5"/>
 <circle cx="832.5" cy="442.5" r="3.0" fill="#d4af37" stroke="#fff" stroke-width="1.5"/>
-<text x="750.0" y="442.5" font-size="9.5" fill="#111" text-anchor="end" font-weight="normal" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" paint-order="stroke" stroke="#f4f1ea" stroke-width="3.5" stroke-linejoin="round">DIR</text>
-<text x="840.0" y="442.5" font-size="9.5" fill="#111" text-anchor="start" font-weight="normal" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" paint-order="stroke" stroke="#f4f1ea" stroke-width="3.5" stroke-linejoin="round">GND</text>
-<rect x="702.0" y="283.5" width="201.0" height="42.0" rx="6.0" fill="#e67e00" stroke="none" stroke-width="0" opacity="0.16"/>
-<rect x="702.0" y="283.5" width="201.0" height="42.0" rx="6.0" fill="none" stroke="#e67e00" stroke-width="2" opacity="1" stroke-dasharray="8 5"/>
-<text x="802.5" y="304.5" font-size="12" fill="#111" text-anchor="middle" font-weight="bold" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" paint-order="stroke" stroke="#f4f1ea" stroke-width="3.5" stroke-linejoin="round">driver 3.3 V row</text>
-<rect x="702.0" y="466.5" width="201.0" height="51.0" rx="6.0" fill="#8e44ad" stroke="none" stroke-width="0" opacity="0.16"/>
-<rect x="702.0" y="466.5" width="201.0" height="51.0" rx="6.0" fill="none" stroke="#8e44ad" stroke-width="2" opacity="1" stroke-dasharray="8 5"/>
-<text x="802.5" y="480.7" font-size="12" fill="#111" text-anchor="middle" font-weight="bold" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" paint-order="stroke" stroke="#f4f1ea" stroke-width="3.5" stroke-linejoin="round">motor-supply sense</text>
-<text x="802.5" y="504.8" font-size="10.5" fill="#222" text-anchor="middle" font-weight="normal" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" paint-order="stroke" stroke="#f4f1ea" stroke-width="3.5" stroke-linejoin="round">100 kΩ, wire to A0</text>
-<rect x="165.0" y="555.0" width="180.0" height="120.0" rx="6.0" fill="#2e9e44" stroke="none" stroke-width="0" opacity="0.16"/>
-<rect x="165.0" y="555.0" width="180.0" height="120.0" rx="6.0" fill="none" stroke="#2e9e44" stroke-width="2" opacity="1" stroke-dasharray="8 5"/>
-<text x="255.0" y="603.8" font-size="12" fill="#111" text-anchor="middle" font-weight="bold" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" paint-order="stroke" stroke="#f4f1ea" stroke-width="3.5" stroke-linejoin="round">Stage 3: AS5600</text>
-<text x="255.0" y="627.8" font-size="10.5" fill="#222" text-anchor="middle" font-weight="normal" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" paint-order="stroke" stroke="#f4f1ea" stroke-width="3.5" stroke-linejoin="round">cable, 2.2 kΩ pull-ups</text>
+<text x="764.2" y="337.5" font-size="9" fill="#fff" text-anchor="start" font-weight="normal" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" paint-order="stroke" stroke="#202020" stroke-width="3.5" stroke-linejoin="round">EN</text>
+<text x="825.8" y="337.5" font-size="9" fill="#fff" text-anchor="end" font-weight="normal" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" paint-order="stroke" stroke="#202020" stroke-width="3.5" stroke-linejoin="round">VM</text>
+<text x="764.2" y="352.5" font-size="9" fill="#fff" text-anchor="start" font-weight="normal" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" paint-order="stroke" stroke="#202020" stroke-width="3.5" stroke-linejoin="round">MS1</text>
+<text x="825.8" y="352.5" font-size="9" fill="#fff" text-anchor="end" font-weight="normal" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" paint-order="stroke" stroke="#202020" stroke-width="3.5" stroke-linejoin="round">GND</text>
+<text x="764.2" y="367.5" font-size="9" fill="#fff" text-anchor="start" font-weight="normal" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" paint-order="stroke" stroke="#202020" stroke-width="3.5" stroke-linejoin="round">MS2</text>
+<text x="825.8" y="367.5" font-size="9" fill="#fff" text-anchor="end" font-weight="normal" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" paint-order="stroke" stroke="#202020" stroke-width="3.5" stroke-linejoin="round">A2</text>
+<text x="764.2" y="382.5" font-size="9" fill="#fff" text-anchor="start" font-weight="normal" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" paint-order="stroke" stroke="#202020" stroke-width="3.5" stroke-linejoin="round">PDN</text>
+<text x="825.8" y="382.5" font-size="9" fill="#fff" text-anchor="end" font-weight="normal" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" paint-order="stroke" stroke="#202020" stroke-width="3.5" stroke-linejoin="round">A1</text>
+<text x="764.2" y="397.5" font-size="9" fill="#fff" text-anchor="start" font-weight="normal" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" paint-order="stroke" stroke="#202020" stroke-width="3.5" stroke-linejoin="round">PDN</text>
+<text x="825.8" y="397.5" font-size="9" fill="#fff" text-anchor="end" font-weight="normal" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" paint-order="stroke" stroke="#202020" stroke-width="3.5" stroke-linejoin="round">B1</text>
+<text x="764.2" y="412.5" font-size="9" fill="#fff" text-anchor="start" font-weight="normal" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" paint-order="stroke" stroke="#202020" stroke-width="3.5" stroke-linejoin="round">CLK</text>
+<text x="825.8" y="412.5" font-size="9" fill="#fff" text-anchor="end" font-weight="normal" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" paint-order="stroke" stroke="#202020" stroke-width="3.5" stroke-linejoin="round">B2</text>
+<text x="764.2" y="427.5" font-size="9" fill="#fff" text-anchor="start" font-weight="normal" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" paint-order="stroke" stroke="#202020" stroke-width="3.5" stroke-linejoin="round">STEP</text>
+<text x="825.8" y="427.5" font-size="9" fill="#fff" text-anchor="end" font-weight="normal" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" paint-order="stroke" stroke="#202020" stroke-width="3.5" stroke-linejoin="round">VIO</text>
+<text x="764.2" y="442.5" font-size="9" fill="#fff" text-anchor="start" font-weight="normal" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" paint-order="stroke" stroke="#202020" stroke-width="3.5" stroke-linejoin="round">DIR</text>
+<text x="825.8" y="442.5" font-size="9" fill="#fff" text-anchor="end" font-weight="normal" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" paint-order="stroke" stroke="#202020" stroke-width="3.5" stroke-linejoin="round">GND</text>
+<rect x="702.0" y="298.5" width="201.0" height="31.5" rx="6.0" fill="#e67e00" stroke="none" stroke-width="0" opacity="0.16"/>
+<rect x="702.0" y="298.5" width="201.0" height="31.5" rx="6.0" fill="none" stroke="#e67e00" stroke-width="2" opacity="1" stroke-dasharray="8 5"/>
+<text x="802.5" y="314.3" font-size="12" fill="#111" text-anchor="middle" font-weight="bold" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" paint-order="stroke" stroke="#f4f1ea" stroke-width="3.5" stroke-linejoin="round">row 10: driver 3.3 V; row 11: sense</text>
+<rect x="165.0" y="547.5" width="180.0" height="127.5" rx="6.0" fill="#2e9e44" stroke="none" stroke-width="0" opacity="0.16"/>
+<rect x="165.0" y="547.5" width="180.0" height="127.5" rx="6.0" fill="none" stroke="#2e9e44" stroke-width="2" opacity="1" stroke-dasharray="8 5"/>
+<text x="255.0" y="600.0" font-size="12" fill="#111" text-anchor="middle" font-weight="bold" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" paint-order="stroke" stroke="#f4f1ea" stroke-width="3.5" stroke-linejoin="round">Stage 3: AS5600</text>
+<text x="255.0" y="624.0" font-size="10.5" fill="#222" text-anchor="middle" font-weight="normal" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" paint-order="stroke" stroke="#f4f1ea" stroke-width="3.5" stroke-linejoin="round">cable, 2.2 kΩ pull-ups</text>
 <rect x="435.0" y="577.5" width="180.0" height="105.0" rx="6.0" fill="#7f8c8d" stroke="none" stroke-width="0" opacity="0.16"/>
 <rect x="435.0" y="577.5" width="180.0" height="105.0" rx="6.0" fill="none" stroke="#7f8c8d" stroke-width="2" opacity="1" stroke-dasharray="8 5"/>
 <text x="525.0" y="618.8" font-size="12" fill="#111" text-anchor="middle" font-weight="bold" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" paint-order="stroke" stroke="#f4f1ea" stroke-width="3.5" stroke-linejoin="round">Optional: FRAM</text>
@@ -1644,7 +1640,7 @@
 <rect x="702.0" y="555.0" width="201.0" height="120.0" rx="6.0" fill="#d0021b" stroke="none" stroke-width="0" opacity="0.16"/>
 <rect x="702.0" y="555.0" width="201.0" height="120.0" rx="6.0" fill="none" stroke="#d0021b" stroke-width="2" opacity="1" stroke-dasharray="8 5"/>
 <text x="802.5" y="603.8" font-size="12" fill="#111" text-anchor="middle" font-weight="bold" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" paint-order="stroke" stroke="#f4f1ea" stroke-width="3.5" stroke-linejoin="round">Later: Stop button</text>
-<text x="802.5" y="627.8" font-size="10.5" fill="#222" text-anchor="middle" font-weight="normal" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" paint-order="stroke" stroke="#f4f1ea" stroke-width="3.5" stroke-linejoin="round">contacts in VM and EN</text>
+<text x="802.5" y="627.8" font-size="10.5" fill="#222" text-anchor="middle" font-weight="normal" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" paint-order="stroke" stroke="#f4f1ea" stroke-width="3.5" stroke-linejoin="round">replaces wires 9 and 23</text>
 <line x1="73.5" y1="349.5" x2="0.0" y2="349.5" stroke="#d0021b" stroke-width="4" stroke-linecap="round" opacity="1"/>
 <line x1="73.5" y1="378.0" x2="0.0" y2="378.0" stroke="#222" stroke-width="4" stroke-linecap="round" opacity="1"/>
 <line x1="73.5" y1="406.5" x2="0.0" y2="406.5" stroke="#c8c8c8" stroke-width="4" stroke-linecap="round" opacity="1"/>
@@ -1655,11 +1651,11 @@
 <circle cx="877.5" cy="390.0" r="4.1" fill="#555" stroke="#fff" stroke-width="1.5"/>
 <circle cx="1035.0" cy="390.0" r="4.1" fill="#555" stroke="#fff" stroke-width="1.5"/>
 <text x="1027.5" y="412.5" font-size="12" fill="#111" text-anchor="end" font-weight="bold" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" paint-order="stroke" stroke="#fff" stroke-width="3.5" stroke-linejoin="round">motor cable</text>
-<path d="M172.5,615.0 L0.0,615.0" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round" stroke-linecap="round"/>
-<path d="M172.5,615.0 L0.0,615.0" fill="none" stroke="#8a8a8a" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
-<circle cx="172.5" cy="615.0" r="4.1" fill="#8a8a8a" stroke="#fff" stroke-width="1.5"/>
-<circle cx="0.0" cy="615.0" r="4.1" fill="#8a8a8a" stroke="#fff" stroke-width="1.5"/>
-<text x="3.0" y="592.5" font-size="11" fill="#111" text-anchor="start" font-weight="bold" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" paint-order="stroke" stroke="#fff" stroke-width="3.5" stroke-linejoin="round">AS5600 cable</text>
+<path d="M172.5,600.0 L0.0,600.0" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M172.5,600.0 L0.0,600.0" fill="none" stroke="#8a8a8a" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="172.5" cy="600.0" r="4.1" fill="#8a8a8a" stroke="#fff" stroke-width="1.5"/>
+<circle cx="0.0" cy="600.0" r="4.1" fill="#8a8a8a" stroke="#fff" stroke-width="1.5"/>
+<text x="3.0" y="577.5" font-size="11" fill="#111" text-anchor="start" font-weight="bold" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" paint-order="stroke" stroke="#fff" stroke-width="3.5" stroke-linejoin="round">AS5600 cable</text>
 <text x="7.5" y="814.5" font-size="11.5" fill="#222" text-anchor="start" font-weight="normal" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central">Rail B: Nano 3.3 V (+) and ground (−)  ·  Rail C: tape over + (module's 3.3 V output, not used); − is ground  ·  Rail D: 12 V (+) and ground (−)</text>
 <text x="7.5" y="838.5" font-size="11.5" fill="#222" text-anchor="start" font-weight="normal" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central">Solid outlines: stage 1. Dashed: later stages. Module outlines are approximate; strip, row and column of every pin are exact.</text>
 </svg>
