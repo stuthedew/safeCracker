@@ -733,6 +733,69 @@ TEST(Faults, FollowingErrorWhenTheMotorStalls) {
   EXPECT_LT(r.w().angle.dialDeg, 100.5);
 }
 
+// The following error limit's speed ramp (procedures.md, "Requirements
+// outside the procedure"): LinuxCNC's MIN_FERROR and FERROR, drawn from the
+// limit at rest to the limit at the maximum dial speed.
+TEST(Faults, TheFollowingErrorLimitRisesWithSpeed) {
+  safecracker::SamplerLimits lim{};
+  lim.ferrLimitMdeg = 8200;
+  lim.maxSpeedMHz = 12800000;  // 4 rev/s at 3,200 steps a turn
+  EXPECT_EQ(safecracker::ferrLimitAt(lim, 0), 8200);  // no ramp set
+  lim.ferrMinMdeg = 3600;
+  EXPECT_EQ(safecracker::ferrLimitAt(lim, 0), 3600);
+  EXPECT_EQ(safecracker::ferrLimitAt(lim, 3200000), 4750);   // 1 rev/s
+  EXPECT_EQ(safecracker::ferrLimitAt(lim, -6400000), 5900);  // either way
+  EXPECT_EQ(safecracker::ferrLimitAt(lim, 12800000), 8200);
+  EXPECT_EQ(safecracker::ferrLimitAt(lim, 20000000), 8200);  // capped
+}
+
+// One skipped step cycle is 7.2 degrees, but at rest the encoder's
+// nonlinearity and the drive's play can take 2.2 of it. A dial that slips
+// 5 degrees at rest passes a flat limit of 7.2 and trips the ramp's 3.6.
+TEST(Faults, ASlipAtRestPassesAFlatLimitAndTripsTheRamp) {
+  for (const bool ramp : {false, true}) {
+    Rig r;
+    r.w().store.values["ferr_lim_mdeg"] = 7200;
+    if (ramp) {
+      r.w().store.values["ferr_min_mdeg"] = 3600;
+    }
+    r.toManualExecute();
+    r.w().runMs(20);
+    r.w().dialOffsetDeg -= 5.0;
+    r.keepAlive(50);
+    if (ramp) {
+      expectAborted(r, Fault::FollowingError);
+    } else {
+      EXPECT_EQ(r.m().state(), State::Execute);
+    }
+  }
+}
+
+TEST(Faults, AMoveAtTheRapidSpeedRunsWithinTheRamp) {
+  Rig r;
+  r.w().store.values["ferr_lim_mdeg"] = 8200;
+  r.w().store.values["ferr_min_mdeg"] = 3600;
+  r.toManualExecute();
+  EXPECT_TRUE(r.cmd("\"op\":\"goto\",\"to\":50,\"dir\":1"));
+  r.keepAlive(3000);
+  EXPECT_EQ(r.m().state(), State::Execute);
+}
+
+TEST(Faults, ARampThatFallsWithSpeedRefusesStart) {
+  Rig r;
+  r.w().store.values["ferr_lim_mdeg"] = 3400;
+  r.w().store.values["ferr_min_mdeg"] = 3600;
+  r.toIdle();
+  r.runSettings();
+  ASSERT_TRUE(r.cmd("\"op\":\"stop\""));
+  ASSERT_TRUE(r.w().runUntil(State::Stopped, 1000));
+  ASSERT_TRUE(r.cmd("\"op\":\"mode\",\"mode\":\"manual\""));
+  ASSERT_TRUE(r.cmd("\"op\":\"reset\""));
+  ASSERT_TRUE(r.w().runUntil(State::Idle, 2000));
+  EXPECT_FALSE(r.cmd("\"op\":\"start\""));
+  EXPECT_EQ(r.lastWhy, "over_limit:ferr_min_mdeg");
+}
+
 TEST(Faults, LoadCellDataRepeatedBadSamples) {
   Rig r;
   r.toManualExecute();

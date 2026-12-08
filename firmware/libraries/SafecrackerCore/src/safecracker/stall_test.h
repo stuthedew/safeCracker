@@ -84,6 +84,14 @@ const char* modelCheckName(ModelCheck c);
 // `backEmfMrps`. 0: not even the first test speed fits.
 int32_t stallTopMrps(int32_t ferrLimitMdeg, int32_t encLatencyUs,
                      int32_t playMdeg, int32_t backEmfMrps);
+// The same with the following error limit's speed ramp: `ferrMinMdeg` at
+// rest rising to `ferrLimitMdeg` at `maxSpeedMrps` (ferrLimitAt in
+// sampler.h). The top is the fastest test speed up to which the limit
+// stays above the lag, nonlinearity and play at every test speed. With
+// `ferrMinMdeg` 0 it is the function above.
+int32_t stallTopMrps(int32_t ferrLimitMdeg, int32_t ferrMinMdeg,
+                     int32_t maxSpeedMrps, int32_t encLatencyUs,
+                     int32_t playMdeg, int32_t backEmfMrps);
 
 // The fastest speed the motor can turn at all: where its back EMF alone
 // takes the whole supply, so no current flows and it gives no torque. It is

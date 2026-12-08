@@ -135,7 +135,7 @@
                "enc_latency_us", "enc_filter", "angle_src", "rev_play_mdeg",
                "step_sign", "dial_sign",
                "run_cur_ma", "hold_cur_ma", "chopper", "sc_toff", "sc_tbl",
-               "sc_hstrt", "sc_hend", "torque_lim_unm", "ferr_lim_mdeg",
+               "sc_hstrt", "sc_hend", "torque_lim_unm", "ferr_lim_mdeg", "ferr_min_mdeg",
                "max_speed_mrps", "max_accel_mrps2", "motor_kv_pm", "lc_bad_max", "lc_age_ms",
                "enc_age_ms", "move_margin_ms", "resume_tol_mdeg", "run_store",
                "auto_resume",

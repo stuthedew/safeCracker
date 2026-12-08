@@ -57,6 +57,34 @@ int32_t stallTopMrps(int32_t ferrLimitMdeg, int32_t encLatencyUs,
   return top < kStallStartMrps ? 0 : static_cast<int32_t>(top);
 }
 
+int32_t stallTopMrps(int32_t ferrLimitMdeg, int32_t ferrMinMdeg,
+                     int32_t maxSpeedMrps, int32_t encLatencyUs,
+                     int32_t playMdeg, int32_t backEmfMrps) {
+  const int32_t flat =
+      stallTopMrps(ferrLimitMdeg, encLatencyUs, playMdeg, backEmfMrps);
+  if (ferrMinMdeg <= 0 || maxSpeedMrps <= 0 || flat == 0) {
+    return flat;
+  }
+  // The ramp never exceeds the flat limit, so the flat top bounds the
+  // search.
+  const int64_t lagUs = static_cast<int64_t>(encLatencyUs) + kEncoderPeriodUs;
+  int32_t top = 0;
+  for (int32_t v = kStallStartMrps; v <= flat; v += kStallStepMrps) {
+    const int64_t limit =
+        v >= maxSpeedMrps ? ferrLimitMdeg
+                          : ferrMinMdeg + (static_cast<int64_t>(ferrLimitMdeg) -
+                                           ferrMinMdeg) *
+                                              v / maxSpeedMrps;
+    const int64_t error = kEncoderInlMdeg + playMdeg +
+                          static_cast<int64_t>(v) * lagUs * 360 / 1000000;
+    if (error > limit) {
+      break;
+    }
+    top = v;
+  }
+  return top;
+}
+
 int32_t backEmfLimitMrps(const MotorModel& m, int32_t runCurrentMa) {
   MotorModel whole = m;
   whole.usableSupplyPermille = 1000;

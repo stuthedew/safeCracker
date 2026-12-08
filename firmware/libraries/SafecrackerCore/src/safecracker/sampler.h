@@ -29,7 +29,12 @@ struct SamplerLimits {
   int32_t refTare;            // counts
   int32_t torqueLimitCounts;  // distance from refTare, either direction
   int32_t ferrLimitMdeg;
-  int32_t stepSign;  // +1 or -1
+  // The limit at rest, 0: none, and ferrLimitMdeg applies at every speed.
+  // Set, the limit is a straight line from it at rest to ferrLimitMdeg at
+  // maxSpeedMHz (ferrLimitAt).
+  int32_t ferrMinMdeg;
+  int64_t maxSpeedMHz;  // step rate at the maximum dial speed, 0.001 Hz
+  int32_t stepSign;     // +1 or -1
   int32_t stepsPerRev;
   // Angle travel after a reversal before samples count again: kReversalMdeg,
   // plus the play when the angle is the step count.
@@ -40,6 +45,18 @@ struct SamplerLimits {
   int64_t lcLatencyUs;
   int64_t encLatencyUs;
 };
+
+// The following error limit at a step rate of `speedMHz` (0.001 Hz, either
+// sign). Without a limit at rest it is lim.ferrLimitMdeg. With one it is
+// LinuxCNC's ramp of error trip points ("If MIN_FERROR is smaller than
+// FERROR, the two produce a ramp of error trip points", LinuxCNC INI
+// configuration), drawn as a straight line from the limit at rest to
+// ferrLimitMdeg at the maximum dial speed, and ferrLimitMdeg above it.
+// LinuxCNC's own line starts at 0 and is floored at MIN_FERROR; here the
+// error has a part that does not depend on speed (the encoder's
+// nonlinearity and the drive's windup and play), so the line starts at the
+// limit at rest (docs/firmware-architecture.md, "Following error").
+int32_t ferrLimitAt(const SamplerLimits& lim, int64_t speedMHz);
 
 // Samples within this encoder travel after a reversal are marked as not for
 // fitting (one-load-cell review, 26 Nov).
@@ -114,6 +131,18 @@ class Sampler {
     int32_t mdeg;
   };
   static constexpr int kRing = 16;
+  // The step rate for the following error limit is taken over this many
+  // encoder samples (8 ms at 1 ms), so that one pulse more or less moves it
+  // little. Encoder task only.
+  static constexpr int kRateSpan = 8;
+  struct PulseSample {
+    int64_t tUs;
+    int32_t pulses;
+  };
+  PulseSample rate_[kRateSpan] = {};
+  int rateHead_ = 0;
+  int rateCount_ = 0;
+  int64_t stepRateMHz(int64_t tUs, int32_t pulses);
 
   void raise(Fault f, const char* why = nullptr);
   static const char* badSampleWhy(Status st, int32_t raw);
