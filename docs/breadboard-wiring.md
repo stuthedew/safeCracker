@@ -6,7 +6,7 @@ Parts: Arduino Nano ESP32, BTT TMC2209 V1.3, the XFW-HX711 load cell amplifier b
 
 ## Layout and build stages
 
-Stuart builds on an Elenco 9438 breadboard with an Adafruit 184 breadboard power supply module, and checks each stage before the next. The layout plan places every part of the whole build first, so later stages add parts without moving earlier ones. It puts the Nano at the bottom of the board with its USB connector pointing off the bottom edge, and the 12 V input at the top. No wire crosses another wire in any stage.
+Stuart builds on an Elenco 9438 breadboard with an Adafruit 184 breadboard power supply module, and checks each stage before the next. The layout plan places every part of the whole build first, so later stages add parts without moving earlier ones. It puts the Nano at the bottom of the board with its USB connector pointing off the bottom edge, and the 12 V input at the top. Only one wire crosses another: stage 2's wire 26 passes over the end of wire 5b at Nano A1 (S2-58j), because both A1 holes on that side lie under wire 26's path. Lay wire 26 on top.
 
 ![Layout plan](breadboard/layout.png)
 
@@ -43,7 +43,8 @@ Each check below answers one question that only a measurement on this board can 
 | Power supply module | Across strip 1 at the top: Vo pins in rail A, Vi pins in rail B. Output switch at 3.3 V. Its body covers strip 1 rows 1 to about 7. Then tape over rail A + and over rail B + from row 10 down |
 | Nano ESP32 | Strip 2, parts up, USB connector at the bottom, off the board's edge: left pins (D1/TX to D12) in column d, right pins (VIN to D13) in column h, rows 48 to 62. Row 48 holds D1/TX and VIN; row 62 holds D12 and D13 |
 | XFW-HX711 | Header pins in S1 column f, rows 55 to 58: GND in row 55, then DT, SCK, VCC. The board lies to the left over rail A, screw terminals at the left edge |
-| Load cell | Red to E+, black to E−, white to A−, green to A+ (check the load cell's label) |
+| Load cell | Red to E+, white to A−, green to A+ (check the load cell's label). Black goes into S1-47a, not into E− (wire 5a) |
+| 22 Ω, excitation sense | See wire 5a. Its size is set by the HX711's input range: the inputs must stay between AGND + 1.2 V and AVDD − 1.3 V (HX711 datasheet p. 3), and the resistor lifts the bridge. The XFW board feeds AVDD from 3.3 V through an S8550 transistor with up to 0.6 V saturation drop ([S8550 datasheet](https://mm.digikey.com/Volume0/opasdata/d220001/medias/docus/5015/S8550.PDF)), so AVDD can be as low as 2.7 V. With the TAL221's 1,000 Ω bridge, 22 Ω puts E− at 2.7 V × 22 / 1,022 = 58 mV and the bridge midpoint at 1.38 V, under the 1.40 V limit; 100 Ω would put it at 1.47 V, outside. A1 then reads 58 to 69 mV for AVDD 2.7 to 3.2 V (my arithmetic). Nano A1 is GPIO2 on ADC1 ([Nano ESP32 full pinout](https://docs.arduino.cc/resources/pinouts/ABX00083-full-pinout.pdf)), which Wi-Fi does not use. A 10 to 22 Ω resistor works |
 | 2 × 10 MΩ, open-wire pull resistors | One from A+ to E+, one from A− to E−. Clamp each lead in the screw terminal beside the load cell wire. If a signal wire breaks, its input is pulled to a supply and the reading saturates, which the firmware rejects; without them an open input reads a plausible value (check 3). With the TAL221's 1,000 Ω output resistance ([TAL221 datasheet](https://cdn.components.ru/media/PDF/2459570.pdf)), each input sits about 500 Ω from its bridge side, so the pair shifts the zero by about 2 × 1.6 V × 500 Ω / 10 MΩ = 0.16 mV, against ±12.5 mV input range at gain 128 (±0.5 × AVDD / gain, HX711 datasheet p. 3), and the tare takes it out (my arithmetic, AVDD taken as 3.2 V) |
 
 | # | From | To | What |
@@ -53,6 +54,8 @@ Each check below answers one question that only a measurement on this board can 
 | 3 | HX711 GND (S1-55j) | Rail B − | Ground |
 | 4 | HX711 DT (S1-56j) | Nano D6 (S2-56a) | Data |
 | 5 | HX711 SCK (S1-57j) | Nano D7 (S2-57a) | Clock |
+| 5a | HX711 E− (screw terminal) | S1-47b, beside the load cell's black wire | A 22 Ω resistor, not a wire: the bridge current flows through it |
+| 5b | S1-47e (load cell black wire row) | Nano A1 (S2-58j) | Excitation sense, over the Nano. A1 reads the drop across 5a; a broken E+ or E− wire stops the current and A1 falls to 0 V |
 
 Checks, in order:
 
