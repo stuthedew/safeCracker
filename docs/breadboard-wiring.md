@@ -10,7 +10,7 @@ Stuart builds on an Elenco 9438 breadboard with an Adafruit 184 breadboard power
 
 ![Layout plan](breadboard/layout.png)
 
-**Board names.** The Elenco 9438 has three terminal strips of 63 rows, ten columns each (a to e and f to j), and ten bus lines of 50 holes: a pair of rails across the top and four vertical pairs ([j-tron listing](https://www.j-tron.com/product/breadboard-2390-points-9438/): 378 five-hole terminals and 10 bus lines of 50 points). This note calls the strips 1 to 3 from the left and the vertical rail pairs A to D from the left. "S2-9a" means strip 2, row 9, column a. On every rail pair of this board the red (+) line is on the left (photo of 8 Dec 2026). Rows 13 to 42 stay empty, and the drawings leave them out.
+**Board names.** The Elenco 9438 has three terminal strips of 63 rows, ten columns each (a to e and f to j), and ten bus lines of 50 holes: a pair of rails across the top and four vertical pairs ([j-tron listing](https://www.j-tron.com/product/breadboard-2390-points-9438/): 378 five-hole terminals and 10 bus lines of 50 points). This note calls the strips 1 to 3 from the left and the vertical rail pairs A to D from the left. "S2-9a" means strip 2, row 9, column a. Wherever a hole is in the same row as a pin of the Nano or another part, the note names the pin first, as in "Nano D6 (S2-56a)": the hole is only where to push the wire. On every rail pair of this board the red (+) line is on the left (photo of 8 Dec 2026). Rows 13 to 42 stay empty, and the drawings leave them out.
 
 **Why the parts go where they go.**
 
@@ -45,21 +45,21 @@ Place the module first and run check 1 before anything else goes on the board, b
 
 | # | From | To | What |
 | --- | --- | --- | --- |
-| 1 | S2-51a (Nano GND) | Rail B − | Ground |
-| 2 | S2-61i (Nano 3V3) | S1-58j (HX711 VCC) | 3.3 V, over the bottom of the Nano. Keep it clear of the Nano's reset button (beside row 59) |
-| 3 | S1-55j (HX711 GND) | Rail B − | Ground |
-| 4 | S1-56j (HX711 DT) | S2-56a (Nano D6) | Data |
-| 5 | S1-57j (HX711 SCK) | S2-57a (Nano D7) | Clock |
+| 1 | Nano GND (S2-51a) | Rail B − | Ground |
+| 2 | Nano 3V3 (S2-61i) | HX711 VCC (S1-58j) | 3.3 V, over the bottom of the Nano. Keep it clear of the Nano's reset button (beside row 59) |
+| 3 | HX711 GND (S1-55j) | Rail B − | Ground |
+| 4 | HX711 DT (S1-56j) | Nano D6 (S2-56a) | Data |
+| 5 | HX711 SCK (S1-57j) | Nano D7 (S2-57a) | Clock |
 
 Checks, in order:
 
 1. **Module, no load.** Only the module on the board. Plug the 12 V adapter into the module and switch it on. With a meter: rail B + to rail B − reads about +12 V, and rail A + to rail A − about +3.3 V. A negative reading means that header is reversed relative to the rail colours: switch off and report it before going on, because the Nano's ground goes on rail B −. Then switch the module off and check whether rail B reads 0 V: this shows whether the module's switch can serve as the motor's off switch in stage 2. Unplug the adapter; stage 1 does not use it.
-2. **No short.** Parts and wires 1 to 5 in place, USB unplugged: S1-58j (3.3 V) to rail B − must not beep on the meter's continuity setting.
-3. **Nano supply.** Plug in the USB cable. S1-58j to rail B − reads about 3.3 V.
+2. **No short.** Parts and wires 1 to 5 in place, USB unplugged: HX711 VCC (S1-58j) to rail B − must not beep on the meter's continuity setting.
+3. **Nano supply.** Plug in the USB cable. HX711 VCC (S1-58j) to rail B − reads about 3.3 V.
 4. **Load cell samples.** First switch the dial angle to the step count: in the dashboard, Settings > Dial angle source > Motor step count, or follow "Without the AS5600" under "Dial angle sensor" (`angle_src` 1, then `restart`). Without it no `d` lines arrive at all, because the robot sends a load cell sample only once it has a dial angle to pair it with (`Sampler::service` in `firmware/libraries/SafecrackerCore/src/safecracker/sampler.cpp`), and with no AS5600 it has none. Then run the firmware README's sensor on-target check 4 (section "On-target checks", build with the task report): `d` lines arrive at about 80 a second and their `raw` value follows a push on the load cell. Count them for 10 s: about 800 is the HX711's on-target check 1 (`docs/firmware/sensors.md`), which also confirms the 80 Hz jumper. The robot stays in Aborted with the fault `stop_button`, `"why":"supply_off"`: A0 has nothing on it until stage 2 and reads low, which the firmware takes as no motor supply. With no AS5600 a build with the core's log on also logs `i2cWriteReadNonStop returned Error 259` ten times a second. Both are expected at this stage. Measured on 8 Dec 2026 with main at db5a745: 85.6 samples a second, none missing, about 90 counts RMS at rest.
 5. **Load direction.** HX711 on-target check 3 (`docs/firmware/sensors.md`): push the load cell arm one way, then the other. `raw` moves in opposite directions from its resting value.
 6. **Load cell wire off.** HX711 on-target check 4: loosen the HX711's A+ screw terminal and pull the load cell's green wire out. `raw` pins at one end of the HX711's range (800000h or 7FFFFFh) and the `d` lines carry the bad flag, 4 in `f`. Put the wire back and tighten: `raw` returns to its resting value.
-7. **Data wire off.** Firmware README, sensor on-target check 9: pull wire 4 (DT) out of S2-56a. The `d` lines stop and nothing else changes. Push it back: they resume.
+7. **Data wire off.** Firmware README, sensor on-target check 9: pull wire 4 out of Nano D6 (S2-56a). The `d` lines stop and nothing else changes. Push it back: they resume.
 
 ### Stage 2: motor driver, 12 V, motor-supply sense
 
@@ -74,8 +74,8 @@ Place everything with the USB cable and the 12 V adapter unplugged, and connect 
 | Driver (BTT TMC2209) | Strip 3, potentiometer end at the top: J1 (EN to DIR) in column d, J2 (VM to GND) in column g, rows 46 to 53. Row 46 holds EN and VM; row 49 PDN_UART, row 52 STEP, row 53 DIR |
 | 100 µF electrolytic, 25 V or more | Long lead (+) in S3-46i (VM row), short lead in S3-47i (GND row) |
 | 1 kΩ, EN pull-up | S3-46a to rail C + |
-| 1 kΩ, UART | S2-48b (D1 row) to S2-49b (D0 row) |
-| 100 nF | S2-59i (A0 row) to rail C − |
+| 1 kΩ, UART | Nano D1/TX (S2-48b) to Nano D0/RX (S2-49b) |
+| 100 nF | Nano A0 (S2-59i) to rail C − |
 | 10 kΩ | S3-59b to rail C − |
 | 100 kΩ | S3-59e to S3-59f, across the centre channel |
 | Motor cable | S3-48j black, 49j green, 50j red, 51j blue ("Motor driver" table). Tie it down so it cannot pull out |
@@ -85,26 +85,26 @@ Place everything with the USB cable and the 12 V adapter unplugged, and connect 
 | 6 | Rail B + (first hole below the module) | Rail D + | 12 V across the top. The Stop button's 12 V contact replaces this wire later |
 | 7 | Rail B − | Rail C − | Ground across the top |
 | 8 | Rail C − | Rail D − | Ground across the top, whether or not the module joins its two ground pins inside |
-| 9 | S2-61j (Nano 3V3) | Rail C + | 3.3 V rail |
-| 10 | S3-46j (VM) | Rail D + | 12 V to the driver |
-| 11 | S3-47j (GND) | Rail D − | Driver power ground |
-| 12 | S3-53j (GND) | Rail D − | Driver logic ground |
+| 9 | Nano 3V3 (S2-61j) | Rail C + | 3.3 V rail |
+| 10 | Driver VM (S3-46j) | Rail D + | 12 V to the driver |
+| 11 | Driver GND (S3-47j) | Rail D − | Driver power ground |
+| 12 | Driver GND (S3-53j) | Rail D − | Driver logic ground |
 | 13 | 100 µF | See placement | "A minimum capacity of 100µF near the driver is recommended" (TMC2209 datasheet p. 11) |
 | 14 | Rail C + | S3-45a | 3.3 V to the row above the driver |
 | 15 | S3-45e | S3-45f | 3.3 V across the centre channel |
-| 16 | S3-45h | S3-52h (VCC_IO) | Driver logic supply |
+| 16 | S3-45h | Driver VCC_IO (S3-52h) | Driver logic supply |
 | 17 | 1 kΩ | See placement | EN pull-up: driver disabled while the Nano starts |
-| 18 | S3-47a (MS1) | Rail C + | UART address 3 |
-| 19 | S3-48a (MS2) | Rail C + | UART address 3 |
-| 20 | S3-51a (CLK) | Rail C − | Internal clock |
-| 21 | S2-49c (D0/RX) | S3-49a (PDN_UART) | Single-wire UART, over the Nano |
+| 18 | Driver MS1 (S3-47a) | Rail C + | UART address 3 |
+| 19 | Driver MS2 (S3-48a) | Rail C + | UART address 3 |
+| 20 | Driver CLK (S3-51a) | Rail C − | Internal clock |
+| 21 | Nano D0/RX (S2-49c) | Driver PDN_UART (S3-49a) | Single-wire UART, over the Nano |
 | 22 | 1 kΩ | See placement | D1 (TX) into the UART line |
-| 23 | S2-52c (D2) | S3-52a (STEP) | Step pulses, over the Nano |
-| 24 | S2-53c (D3) | S3-53a (DIR) | Direction, over the Nano |
-| 25 | S2-54b (D4) | S2-58b (D8 row) | D4 drives the enable line. The Stop button's EN contact replaces this wire later |
-| 26 | S2-58c (D8) | S3-58a | Enable line and its read-back, over the Nano. Keep it clear of the reset button |
-| 27 | S3-58c | S3-46c (EN) | Enable line up to the driver |
-| 28 | S2-59j (Nano A0) | S3-59a | Sense wire |
+| 23 | Nano D2 (S2-52c) | Driver STEP (S3-52a) | Step pulses, over the Nano |
+| 24 | Nano D3 (S2-53c) | Driver DIR (S3-53a) | Direction, over the Nano |
+| 25 | Nano D4 (S2-54b) | Nano D8 (S2-58b) | D4 drives the enable line. The Stop button's EN contact replaces this wire later |
+| 26 | Nano D8 (S2-58c) | S3-58a, an empty row used as a joint | Enable line and its read-back, over the Nano. Keep it clear of the reset button |
+| 27 | S3-58c (the joint row of wire 26) | Driver EN (S3-46c) | Enable line up to the driver |
+| 28 | Nano A0 (S2-59j) | S3-59a, the divider row | Sense wire |
 | 29 | 100 nF | See placement | Filter at A0 |
 | 30 | 10 kΩ | See placement | Lower half of the motor-supply divider |
 | 31 | 100 kΩ | See placement | Upper half of the motor-supply divider |
@@ -113,9 +113,9 @@ Place everything with the USB cable and the 12 V adapter unplugged, and connect 
 
 Checks, in order:
 
-1. **No short.** Both supplies unplugged, motor connected. On the meter's continuity setting, rail C + to rail C − is silent. S3-46j (VM) to rail D − may click once while the 100 µF charges, but must not beep steadily.
+1. **No short.** Both supplies unplugged, motor connected. On the meter's continuity setting, rail C + to rail C − is silent. Driver VM (S3-46j) to rail D − may click once while the 100 µF charges, but must not beep steadily.
 2. **Power up.** Plug in the USB cable first, then the 12 V adapter, then switch the module on. The Nano then holds the driver disabled before the motor supply arrives, as in use.
-3. **Voltages.** With the meter to rail D −: S3-46j (VM) reads what rail B read in stage 1 check 1, about 12 V. S2-59i (A0) reads one eleventh of VM, about 1.09 V at 12 V (100 kΩ over 10 kΩ, "Motor-supply sense"). S3-52h (VCC_IO) reads about 3.3 V.
+3. **Voltages.** With the meter to rail D −: Driver VM (S3-46j) reads what rail B read in stage 1 check 1, about 12 V. Nano A0 (S2-59i) reads one eleventh of VM, about 1.09 V at 12 V (100 kΩ over 10 kΩ, "Motor-supply sense"). Driver VCC_IO (S3-52h) reads about 3.3 V.
 4. **Dial angle from the step count.** Stage 1 check 4 set `angle_src` to 1. `hello` still names the angle sensor `steps`; if not, set it again as there.
 5. **Driver answers.** Firmware README, motor driver on-target check 2: the task report's `motor supply` is close to the VM reading of check 3 (the README expects 11,500 to 12,000 mV). Clear, then Reset: `evt` `self_test` shows `"driver":true`, and the state goes to Idle.
 6. **Motor turns.** README motor driver checks 3 and 9: Manual mode, Start, then a jog. `st` changes by 3,200 for one turn of the motor, and `am` by 360,000 with the same sign. If Start is refused with `not_set:<key>`, set that key first ("Host protocol" in the README).
@@ -134,9 +134,9 @@ The AS5600 board sits on the motor's rear shaft, so its cable comes in from the 
 | 36 | AS5600 VCC | S3-56e | 3.3 V. The board must tie VDD5V to VDD3V3 ("Dial angle sensor" table) |
 | 37 | AS5600 GND | Rail D − | Ground |
 | 38 | AS5600 DIR | Rail D − | DIR must not float |
-| 39 | S3-54a | S2-54j (Nano A5) | SCL |
-| 40 | S3-55a | S2-55j (Nano A4) | SDA |
-| 41 | S3-56a | Rail C + | 3.3 V |
+| 39 | AS5600 SCL row (S3-54a) | Nano A5 (S2-54j) | SCL |
+| 40 | AS5600 SDA row (S3-55a) | Nano A4 (S2-55j) | SDA |
+| 41 | AS5600 VCC row (S3-56a) | Rail C + | 3.3 V |
 | 42 | Pull-up | S3-54b to S3-56b | 2.2 kΩ if the AS5600 board has none; otherwise the value from the pull-up table |
 | 43 | Pull-up | S3-55d to S3-56d | Same value as 42 |
 
