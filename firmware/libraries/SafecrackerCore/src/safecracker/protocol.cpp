@@ -125,11 +125,20 @@ bool readCombination(JsonObjectConst o, Message& m) {
   return true;
 }
 
-// The commands that change the run's list of trial combinations.
+// The commands that change the run's list of trial combinations, and the
+// Manual cycles that take numbers.
 bool parseTrialCmd(const char* op, JsonObjectConst o, Message& m) {
   SAFECRACKER_ASSERT(op != nullptr);
   if (strcmp(op, "trial") == 0) {
     m.op = Op::Trial;
+    return readCombination(o, m);
+  }
+  if (strcmp(op, "try") == 0) {
+    m.op = Op::Try;
+    return readCombination(o, m);
+  }
+  if (strcmp(op, "position") == 0) {
+    m.op = Op::Position;
     return readCombination(o, m);
   }
   if (strcmp(op, "trials_clear") == 0) {
@@ -216,6 +225,11 @@ bool parseOtherCmd(const char* op, JsonObjectConst o, Message& m) {
   }
   if (strcmp(op, "run_resume") == 0) {
     m.op = Op::RunResume;
+    return true;
+  }
+  if (strcmp(op, "wheel_count") == 0) {
+    m.op = Op::WheelCount;
+    m.numberCount = 0;
     return true;
   }
   return parseDriverRegCmd(op, o, m) || parseTrialCmd(op, o, m) ||
@@ -554,6 +568,16 @@ void Reporter::stallStep(uint32_t seq, int32_t mrps, int32_t lostMdeg,
   doc["mrps"] = mrps;
   doc["lost_mdeg"] = lostMdeg;
   doc["unm"] = unm;
+  ReporterAccess::send(*this, doc);
+}
+
+void Reporter::cycle(uint32_t seq, const char* op, const char* end) {
+  SAFECRACKER_ASSERT(op != nullptr && end != nullptr);
+  SAFECRACKER_DOC("evt");
+  doc["code"] = "cycle";
+  doc["s"] = seq;
+  doc["op"] = op;
+  doc["end"] = end;
   ReporterAccess::send(*this, doc);
 }
 

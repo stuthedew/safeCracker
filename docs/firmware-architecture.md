@@ -682,7 +682,7 @@ PackML groups states into unit modes: "a manual mode may be used when the unit i
 | Unit mode | Used for | States |
 | --- | --- | --- |
 | Production | A run | All states in the table above |
-| Manual | Jog and Set zero | The same, without the Hold and Complete states |
+| Manual | Jog, Set zero, Go to number, one reading, and the Manual cycles (below) | The same, without the Hold and Complete states |
 
 - Every mode must support "Aborted, Stopped, Idle, and Execute. Of these states only Aborted and Stopped allow for a mode change" ([Beckhoff, PackML overview](https://beckhoff-usa-community.github.io/SPT-Libraries/Getting_Started/PackML%20Overview.html)). The firmware accepts a mode change in Stopped.
 - In Manual mode, Execute is the only state that accepts jog and Set zero. The driver is enabled there, with the same torque limit, following error check and fault reaction as in a run.
@@ -703,6 +703,23 @@ PackML groups states into unit modes: "a manual mode may be used when the unit i
 - Where they differ: Grbl and LinuxCNC start a jog from their idle state with no mode change. PackML, the CNC mode switch and the Axelent guidance put manual motion in a mode of its own. The difference follows from what idle means. Grbl may keep its motors powered in Idle ("you can keep all axes always enabled by setting `$1=255`", [Grbl settings](https://github.com/gnea/grbl/blob/master/doc/markdown/settings.md)). In this firmware Idle always has the driver disabled (States table), so a jog from Idle would break that rule.
 - Decision: kept as designed. It has no real-world downside found: the dashboard sends Stop, the mode change, Reset and Start before the first jog by itself, so you see one Jog control either way.
 
+### Manual cycles
+
+A Manual cycle is one step of the manipulation procedure that a Manual-mode command runs on its own, so that each step can be tried by hand on a lock before a run uses it (Stuart, 8 Dec: "manual control of stepper/lock (e.g. go to number, test specific combo, find contact points, count wheels, etc)").
+
+| Command | The step | Event |
+| --- | --- | --- |
+| `try` | One trial combination with its Final turn, as phase 1 dials each one | `trial` with `"ph":0` |
+| `position` | One position with the wheels on the numbers given: the Reset or the combination, the turn into the contact region, and the readings of both contact points with the run's repeats, short back-off and false-contact checks, as a Mapping position | `position` with `"ph":0` |
+| `wheel_count` | The wheel count of phase 3 | `wheel_count` |
+
+- **The same code as a run.** The procedure (`procedure.h`, `Procedure::startCycle`) gives the cycle's moves as it does in a run, and `machine_cycle.cpp` carries them out as `tickProcedure` does. What is tried by hand is what a run does.
+- **Where it ends.** Where a run would go on to its next step, the cycle ends with `cycle` `"end":"complete"`. Where a run would hold and ask, the cycle ends with the cause, because Manual mode has no Hold: `reading_rejected`. The wheel count never holds outside a run. A hard stop leaves the dial at the stop, with the driver on, in Execute.
+- **The host commands it.** Like a manual move, a cycle stops when the host goes quiet (`heartbeat`), and Stop ends it (`stopped`). Another manual command meanwhile is refused with `busy`.
+- **What it leaves.** The run's list of trial combinations stays as it is. A Manual session stores no procedure state in the checkpoint (Saving a run as built), so a run in progress resumes from its own checkpoint after a session with cycles.
+
+Evidence. Machine controls run a stored measuring cycle from the operator's manual entry as one command. A Renishaw probing cycle is called on a CNC control's manual data input line, for example `G65 P9812` for the web measuring cycle, which "measures along a single axis using two contact points" ([Renishaw Inspection Plus web cycle notes](https://industrialmonitordirect.com/blogs/knowledgebase/configuring-renishaw-omv-inspection-plus-web-measurement)); a position is the same measurement on the dial. LinuxCNC's Touchy screen "can invoke O-word macros using the MDI interface" ([Touchy](https://linuxcnc.org/docs/html/gui/touchy.html)). Klipper's `PROBE_ACCURACY` "will run the probe ten times" from the console ([Klipper, probe calibration](https://www.klipper3d.org/Probe_Calibrate.html)). PackML's Manual mode is for a unit "manually controlled for troubleshooting" ([OPC 30050, 4.2.4](https://reference.opcfoundation.org/specs/OPC-30050/4.2.4)). Two other ways were weighed. The laptop could chain `goto` and `read` itself, but a manual move cannot detect the hard stop or count the wheels, and the laptop would hold a second copy of the dialing sequence. A run limited to some phases cannot take the numbers to test.
+
 The first version of this document put jog and Set zero in Idle, which left Idle with the driver sometimes enabled. A note goes to the dashboard work: before the first jog the dashboard now sends Stop, the mode change, Reset and Start, and the reverse before a run. What you see on the screen does not have to change.
 
 ### Commands
@@ -714,7 +731,7 @@ The first version of this document put jog and Set zero in Idle, which left Idle
 | Resume, while Held | Unhold | Held | Unholding, then Execute |
 | Stop | Stop | Any state inside Running | Stopping, then Stopped |
 | Stop, pressed again in Stopping | None | Stopping | Driver disabled at once ([control-screen review](https://claude.ai/artifact/6HyeS3oPJsQHrruJ18SEAC)) |
-| Jog, Set zero | None. They are the activity of Execute in Manual mode | Execute, Manual mode | The move runs. The hold-to-run timeout and the host heartbeat timeout apply |
+| Jog, Set zero, Go to number, one reading, Try combination, Read contact points, Count wheels | None. They are the activity of Execute in Manual mode | Execute, Manual mode | The move or Manual cycle runs. The host heartbeat timeout applies, and to a jog the hold-to-run timeout |
 | None. The dashboard sends it around the dial position step | Mode change | Stopped | The unit mode changes |
 | Clear fault | Clear | Aborted | Clearing, then Stopped |
 | Resume, after a stop or a fault | Reset, then Start | Stopped | Resetting, then the run continues from its checkpoint. The dashboard sends one command, `run_resume`, and the robot issues both (Resume as built) |

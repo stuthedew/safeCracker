@@ -38,7 +38,7 @@ const char* Machine::stallRefusal(int32_t& top) const {
     return "wrong_state";
   }
   if (move_.kind != MoveKind::None || save_ != SaveStep::None ||
-      stall_.active) {
+      stall_.active || cycle_.active) {
     return kBusy;
   }
   // The step count cannot show a skipped step: it is the steps.
