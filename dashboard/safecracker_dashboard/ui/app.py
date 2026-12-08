@@ -63,6 +63,48 @@ RUN_SETTINGS = [
 ]
 RUN_INFO = {k: (label, unit, scale) for k, label, unit, scale in RUN_SETTINGS}
 
+# Robot settings with words and units, for the Settings screen (firmware/README.md,
+# "Settings"; firmware settings.h). A person reads the plain name and a value in a
+# normal unit; the firmware key stays in its own column for looking it up. Nielsen
+# Norman Group, heuristic 2: "Use words, phrases, and concepts familiar to the
+# user, rather than internal jargon"
+# (https://www.nngroup.com/articles/ten-usability-heuristics/).
+ROBOT_SETTINGS = [
+    ("lc_cnt_per_mnm", "Load cell calibration factor", "counts per mN·m", 1),
+    ("lc_ref_tare", "Load cell zero reading at calibration (reference tare)", "counts", 1),
+    ("lc_tare_tol", "Load cell zero: largest drift from the reference allowed at Start", "mN·m", 1000),
+    ("lc_noise_lim", "Load cell noise: largest allowed at Start", "mN·m", 1000),
+    ("lc_latency_us", "Load cell delay, for pairing its samples with the dial angle", "ms", 1000),
+    ("enc_latency_us", "Angle sensor delay, for pairing load cell samples with the dial angle", "ms", 1000),
+    ("enc_filter", "Angle sensor filter (AS5600 CONF bits 12 to 8; −1: the chip's own)", "", 1),
+    ("angle_src", "Dial angle source (0 angle sensor, 1 motor step count; used after a restart)", "", 1),
+    ("rev_play_mdeg", "Windup and play taken up after a reversal (step-count angle only)", "°", 1000),
+    ("step_sign", "Angle sensor direction for a forward motor step (+1 or −1)", "", 1),
+    ("dial_sign", "Angle sensor direction for rising dial numbers (+1 or −1)", "", 1),
+    ("run_cur_ma", "Motor current while turning", "A", 1000),
+    ("hold_cur_ma", "Motor current while standing", "A", 1000),
+    ("chopper", "Motor driver mode (0 StealthChop, 1 SpreadCycle)", "", 1),
+    ("sc_toff", "SpreadCycle off time, TOFF (−1: the chip's own)", "", 1),
+    ("sc_tbl", "SpreadCycle blank time, TBL (−1: the chip's own)", "", 1),
+    ("sc_hstrt", "SpreadCycle hysteresis start, HSTRT (−1: the chip's own)", "", 1),
+    ("sc_hend", "SpreadCycle hysteresis end, HEND (−1: the chip's own)", "", 1),
+    ("torque_lim_unm", "Torque limit: the motor stops above this dial torque", "mN·m", 1000),
+    ("ferr_lim_mdeg", "Following-error limit (at top speed when the at-rest limit is set)", "°", 1000),
+    ("ferr_min_mdeg", "Following-error limit at rest (not set: the limit above at every speed)", "°", 1000),
+    ("max_speed_mrps", "Top dial speed", "rev/s", 1000),
+    ("max_accel_mrps2", "Top acceleration", "rev/s²", 1000),
+    ("motor_kv_pm", "Motor model: usable share of the supply (not set: 0.737)", "", 1000),
+    ("lc_bad_max", "Load cell: bad samples in a row that make a fault", "samples", 1),
+    ("lc_age_ms", "Load cell: fault when its newest sample is older than", "ms", 1),
+    ("enc_age_ms", "Angle sensor: fault when its newest reading is older than", "ms", 1),
+    ("move_margin_ms", "Move timeout: time allowed past a move's expected end", "ms", 1),
+    ("resume_tol_mdeg", "Resume: largest dial movement allowed while stopped", "°", 1000),
+    ("run_store", "Store every run on the robot (1 yes, 0 no)", "", 1),
+    ("auto_resume", "Resume by itself after a power cut (1 yes, 0 no)", "", 1),
+]
+SETTING_INFO = {**RUN_INFO, **{k: (label, unit, scale) for k, label, unit, scale in ROBOT_SETTINGS}}
+LAYER_WORDS = {"robot": "Robot", "run": "Run"}
+
 ANGLE_SOURCES = {"0": "Angle sensor (AS5600)", "1": "Motor step count: stall detection off"}
 ANGLE_NAMES = {0: "the angle sensor (AS5600)", 1: "the motor step count, with stall detection off"}
 LABEL_WORDS = {"real": "Real contact", "false": "False contact", "unclear": "Unclear"}
@@ -99,9 +141,11 @@ def fmt(v, digits: int = 3) -> str:
 def shown_value(key: str, v) -> str:
     if v is None:
         return "not set"
-    label, unit, scale = RUN_INFO.get(key, ("", "", 1))
+    label, unit, scale = SETTING_INFO.get(key, ("", "", 1))
     val = v / scale if scale != 1 else v
     val = f"{val:g}" if isinstance(val, float) else str(val)
+    if unit == "°":  # no space before the degree sign (NIST SP 811, 7.2)
+        return f"{val}°"
     return f"{val} {unit}".strip()
 
 
@@ -234,7 +278,7 @@ class Dashboard:
         self.editors[view] = (lab, field)
 
     def friendly(self, view: str) -> bool:
-        return view == "run" and self.edit_key in RUN_INFO
+        return self.edit_key in SETTING_INFO
 
     def editor_text(self, view: str) -> str:
         k = self.edit_key
@@ -242,7 +286,8 @@ class Dashboard:
             return "Pick a setting in the table."
         entry = self.r.settings.get(k, {})
         if self.friendly(view):
-            name, unit, _ = RUN_INFO[k]
+            name, unit, _ = SETTING_INFO[k]
+            unit = "degrees" if unit == "°" else unit
             return f"{name} ({k}): now {shown_value(k, entry.get('v'))}." + (f" New value in {unit}." if unit else "")
         v = entry.get("v")
         return (f"{k}, {entry.get('layer', '?')} setting: now {'not set' if v is None else v} "
@@ -255,7 +300,7 @@ class Dashboard:
         for view, (lab, field) in self.editors.items():
             lab.set_text(self.editor_text(view))
             if self.friendly(view) and v is not None:
-                scale = RUN_INFO[self.edit_key][2]
+                scale = SETTING_INFO[self.edit_key][2]
                 field.set(f"{v / scale:g}" if scale != 1 else v)
             else:
                 field.set("" if v is None else v)
@@ -272,29 +317,33 @@ class Dashboard:
         if x is None:
             ui.notify("Type a number.", type="warning")
             return
-        scale = RUN_INFO[k][2] if self.friendly(view) else 1
+        scale = SETTING_INFO[k][2] if self.friendly(view) else 1
         await self.command("set", k=k, v=round(x * scale), what=f"Set {k}")
 
     async def unset_setting(self) -> None:
         if self.edit_key:
             await self.command("unset", k=self.edit_key, what=f"Unset {self.edit_key}")
 
-    def settings_table(self, keys: list[str], friendly: bool) -> str:
-        head = ("<tr><th>Setting</th><th>Value</th><th>Key</th></tr>" if friendly
-                else "<tr><th>Key</th><th>Layer</th><th>Value</th><th>Unit</th></tr>")
+    def settings_table(self, keys: list[str], layer: bool) -> str:
+        """Plain name, value in a normal unit and the firmware key. A key the
+        dashboard has no words for shows as the robot reports it."""
+        head = ("<tr><th>Setting</th><th>Value</th>" + ("<th>Kind</th>" if layer else "")
+                + "<th>Key</th></tr>")
         rows = []
         for k in keys:
             e = self.r.settings.get(k)
             if e is None:
                 continue
             on = " on" if k == self.edit_key else ""
-            if friendly:
-                rows.append(f'<tr class="sc-pick{on}" data-k="{k}"><td>{html.escape(RUN_INFO[k][0])}</td>'
-                            f"<td>{html.escape(shown_value(k, e.get('v')))}</td><td>{k}</td></tr>")
+            if k in SETTING_INFO:
+                name, value = SETTING_INFO[k][0], shown_value(k, e.get("v"))
             else:
-                v = "not set" if e.get("v") is None else e.get("v")
-                rows.append(f'<tr class="sc-pick{on}" data-k="{k}"><td>{k}</td><td>{e.get("layer")}</td>'
-                            f"<td>{v}</td><td>{html.escape(str(e.get('u', '')))}</td></tr>")
+                v = e.get("v")
+                name, value = k, ("not set" if v is None else f"{v} {e.get('u', '')}".strip())
+            kind = (f"<td>{html.escape(LAYER_WORDS.get(e.get('layer'), str(e.get('layer', ''))))}</td>"
+                    if layer else "")
+            rows.append(f'<tr class="sc-pick{on}" data-k="{k}"><td>{html.escape(name)}</td>'
+                        f"<td>{html.escape(value)}</td>{kind}<td>{k}</td></tr>")
         return f'<table class="sc-table">{head}{"".join(rows)}</table>'
 
     # ------------------------------------------------------------ manual view
@@ -807,8 +856,9 @@ class Dashboard:
         with ui.element("div").classes("sc-grid2") as root:
             with ui.element("div").classes("sc-panel"):
                 ui.html("<h2>Robot settings</h2>", sanitize=False)
-                ui.label("Every setting as the robot reports it, in its own whole-number unit. Robot "
-                         "settings are accepted in Ready and in Fault; run settings in Ready.").classes("sc-sub")
+                ui.label("Every setting the robot reports, by name and in normal units. Key is its name in "
+                         "the firmware manual. Robot settings are accepted in Ready and in Fault; run "
+                         "settings in Ready.").classes("sc-sub")
                 with ui.element("div").classes("sc-row"):
                     ix.Button("Ask for every setting", lambda: self.command("settings", what="Settings"),
                               "secondary", "refresh")
@@ -1664,7 +1714,7 @@ class Dashboard:
         elif v == "settings":
             if self.changed("settings", (tuple((k, e.get("v")) for k, e in self.r.settings.items()),
                                          self.edit_key)):
-                self.set_table.set_content(self.settings_table(list(self.r.settings), friendly=False))
+                self.set_table.set_content(self.settings_table(list(self.r.settings), layer=True))
                 self.editors["settings"][0].set_text(self.editor_text("settings"))
             self._firmware_tick()
             self._health_tick()
@@ -1906,7 +1956,7 @@ class Dashboard:
                                             for a, b in kv))
         keys = [k for k in RUN_INFO if k in r.settings]
         if self.changed("run_table", (tuple((k, r.settings[k].get("v")) for k in keys), self.edit_key)):
-            self.run_table.set_content(self.settings_table(keys, friendly=True))
+            self.run_table.set_content(self.settings_table(keys, layer=False))
             self.editors["run"][0].set_text(self.editor_text("run"))
         if self.changed("contact", (len(r.positions), len(r.low_points), r.grad, len(r.resumes))):
             self.set_chart(self.contact_chart, charts.contact_options(r, self.theme["color"]))
