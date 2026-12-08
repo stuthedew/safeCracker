@@ -32,7 +32,7 @@ The laptop can copy a run and confirm its copy (`run_read`, `run_read_stop`, `ru
 | Path | What it is |
 | --- | --- |
 | `libraries/SafecrackerCore/src/safecracker/` | Core. Plain C++20 with no Arduino, ESP-IDF or FreeRTOS headers, so it builds for the robot and for the host. `hal.h` holds the HAL interfaces. The folder has the name of the code's namespace, `safecracker`: headers in `src/` itself are a library's public face, and the Arduino library specification says to "place internal header files in a subfolder of the src/ folder" |
-| `libraries/Improv/` | The Improv Wi-Fi C++ SDK 1.2.7, an unchanged copy (Apache 2.0). Its `README.md` says where it came from |
+| `libraries/Improv/` | The Improv Wi-Fi C++ SDK 1.2.7 with one local fix (Apache 2.0). Its `README.md` says where it came from |
 | `safecracker/` | Target layer: the Arduino sketch, the board header, the build profile (`sketch.yaml`), `target_tasks.h` (the FreeRTOS tasks and what passes between them), `target_net.h` (Wi-Fi, USB port, TCP server, service discovery), `target_ota.h` (firmware update over Wi-Fi) and `update_sign.h` (switches on the signature check for the build) |
 | `libraries/SafecrackerDevices/src/safecracker/devices/` | Device drivers, one header and one source file per chip. Plain C++ like the Core. A driver reaches its chip through a small transport interface declared in its own header. The Target layer implements that interface with the Arduino core, and the host tests implement it with a simulated chip |
 | `host/sim/` | Simulation layer: simulated lock, motor and sensors, and the simulator program |
