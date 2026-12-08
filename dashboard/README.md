@@ -287,7 +287,7 @@ chunk, if any).
 |---|---|
 | USB, Wi-Fi and simulator links; reconnects by itself, also after 0.5 s with no line from the robot; a line every 125 ms | Lock profiles and the full setup flow |
 | Header: state, faults, Start, Pause, Resume, Reset, Clear fault, Stop; "Stall detection off" while the dial angle is the motor step count | Trial combination editor |
-| Manual mode: dial position and Set zero, hold-to-run jog, Go to, one reading | Playback of a stored run, re-running the checks with other limits ("what if"), and reject-rate drift |
+| Manual mode: Start Manual mode in one action (Stop, the mode change, Reset, Start); dial position and Set zero, hold-to-run jog, Go to, one reading; the Manual cycles Try combination, Read contact points and Count wheels (firmware `try`, `position`, `wheel_count`), each the run's own step run once, with its result under the button. Their readings show under Readings with phase Manual and stay off the run's contact graph | Playback of a stored run, re-running the checks with other limits ("what if"), and reject-rate drift |
 | Automatic run, phases 1 to 8, with its holds (wheel count, no low point, rejected readings, unclear wheel); deferred positions | Result screen |
 | Readings: plot of each reading with the robot's two lines and the laptop fit, the stop-rise sample, the confirmation travel and both false-contact checks against their limits; live trace; labels | Firmware update dialog |
 | Contact point graph by position; Resume and End run; copies of the robot's runs before Start; Runs page that decodes them | |

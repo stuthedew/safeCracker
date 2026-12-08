@@ -302,6 +302,21 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   void stallFinish(StallEnd end, int32_t skipMrps);
   MotorModel runModel() const;
 
+  // A Manual cycle (machine_cycle.cpp; Procedure::startCycle): one step of
+  // the procedure that a Manual-mode command runs on its own, with the moves
+  // the run would make for it.
+  struct CycleRun {
+    bool active = false;
+    const char* op = nullptr;   // the command that started it
+    bool stopWanted = false;    // the host went quiet: stop and end
+    const char* end = nullptr;  // how it ends once the move has stopped
+  };
+  const char* cmdCycle(const Message& m);
+  void cycleService(int64_t now);
+  void cycleStep();
+  void cycleAborted();
+  void cycleFinish(const char* end);
+
   // Health record (machine_health.cpp). One record at the end of each
   // position or trial combination, one a minute in Execute when none came,
   // and one where the run stops, completes or faults.
@@ -383,6 +398,7 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   const char* cmdDial(const Message& m);
   const char* cmdJog(const Message& m, int64_t now, Status& s);
   const char* cmdGotoOrRead(const Message& m, Status& s);
+  const char* manualAction(const Message& m, int64_t now, Status& s);
   // Why Start is refused. With a key, the reason sent is `why:name`.
   struct StartRefusal {
     const char* why = nullptr;
@@ -565,6 +581,10 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
 
   // The skipped-step test in course, if any.
   StallRun stall_;
+  // The Manual cycle in course, if any, and the text of a refusal that
+  // names a setting.
+  CycleRun cycle_;
+  char cycleWhy_[kStartRefusalMax] = {};
 
   // Newest samples, for `resend`
   Sample recent_[kResendSamples];

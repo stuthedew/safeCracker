@@ -58,7 +58,8 @@
         { "$ref": "#/$defs/evt_rapid_slowed" },
         { "$ref": "#/$defs/evt_torque_margin" },
         { "$ref": "#/$defs/evt_stall_step" },
-        { "$ref": "#/$defs/evt_stall_test" }
+        { "$ref": "#/$defs/evt_stall_test" },
+        { "$ref": "#/$defs/evt_cycle" }
       ]
     },
     "host_to_robot": {
@@ -82,6 +83,9 @@
         { "$ref": "#/$defs/cmd_diag_test" },
         { "$ref": "#/$defs/cmd_diag" },
         { "$ref": "#/$defs/cmd_stall_test" },
+        { "$ref": "#/$defs/cmd_try" },
+        { "$ref": "#/$defs/cmd_position" },
+        { "$ref": "#/$defs/cmd_wheel_count" },
         { "$ref": "#/$defs/cmd_restart" },
         { "$ref": "#/$defs/cmd_runs" },
         { "$ref": "#/$defs/cmd_storage_format" },
@@ -451,13 +455,13 @@
       "additionalProperties": false
     },
     "evt_position": {
-      "description": "Both contact points at one position (median of the readings). ph is the phase: 2 the contact region, 4 Mapping, 5 Narrowing, 6 a test combination of Wheel identification. pos is the number under test; in phase 2 it is the middle of the contact region setting, in phase 6 the gate number. n is the number dialed on each wheel, wheel 1 first",
+      "description": "Both contact points at one position (median of the readings). ph is the phase: 2 the contact region, 4 Mapping, 5 Narrowing, 6 a test combination of Wheel identification, 0 a Manual cycle (position command). pos is the number under test; in phase 2 it is the middle of the contact region setting, in phase 6 the gate number, in a Manual cycle wheel 1's number. n is the number dialed on each wheel, wheel 1 first",
       "type": "object",
       "properties": {
         "t": { "const": "evt" },
         "code": { "const": "position" },
         "s": { "$ref": "#/$defs/seq" },
-        "ph": { "enum": [2, 4, 5, 6] },
+        "ph": { "enum": [0, 2, 4, 5, 6] },
         "pos": { "$ref": "#/$defs/dial_number" },
         "n": {
           "type": "array",
@@ -565,13 +569,13 @@
       "additionalProperties": false
     },
     "evt_trial": {
-      "description": "A trial combination was dialed and its Final turn has ended. ph is the phase that dialed it: 1 Trial combinations, 8 Last number. stop is the dial number at the hard stop and is there exactly when the lock opened. peak_unm is the highest rise above the turn's own baseline, in uN.m, of a turn that met no stop; it is absent when the lock opened. base_unm is how far the turn's baseline lay from the reference tare value; the laptop checks with it that fin_stop_unm leaves room below the torque limit",
+      "description": "A trial combination was dialed and its Final turn has ended. ph is the phase that dialed it: 1 Trial combinations, 8 Last number, 0 a Manual cycle (try command). stop is the dial number at the hard stop and is there exactly when the lock opened. peak_unm is the highest rise above the turn's own baseline, in uN.m, of a turn that met no stop; it is absent when the lock opened. base_unm is how far the turn's baseline lay from the reference tare value; the laptop checks with it that fin_stop_unm leaves room below the torque limit",
       "type": "object",
       "properties": {
         "t": { "const": "evt" },
         "code": { "const": "trial" },
         "s": { "$ref": "#/$defs/seq" },
-        "ph": { "enum": [1, 8] },
+        "ph": { "enum": [0, 1, 8] },
         "n": { "$ref": "#/$defs/combination" },
         "opened": { "type": "boolean" },
         "stop": { "$ref": "#/$defs/dial_number" },
@@ -978,6 +982,19 @@
                    "unm", "vm_mv", "pred_mrps", "pred_vm_mrps", "model"],
       "additionalProperties": false
     },
+    "evt_cycle": {
+      "description": "A Manual cycle has ended. op is the command that started it. end: complete (the step ended as in a run; its trial, position or wheel_count event came before), stopped (Stop), heartbeat (the host went quiet), fault, or the cause with which a run would have held, reading_rejected",
+      "type": "object",
+      "properties": {
+        "t": { "const": "evt" },
+        "code": { "const": "cycle" },
+        "s": { "$ref": "#/$defs/seq" },
+        "op": { "enum": ["try", "position", "wheel_count"] },
+        "end": { "enum": ["complete", "stopped", "heartbeat", "fault", "reading_rejected"] }
+      },
+      "required": ["t", "code", "s", "op", "end"],
+      "additionalProperties": false
+    },
     "evt_rapid_limit": {
       "description": "Rapid speed at Max: the speed the logged running torque now allows",
       "type": "object",
@@ -1245,6 +1262,41 @@
         "dir": { "enum": [-1, 1] }
       },
       "required": ["t", "id", "op", "dir"],
+      "additionalProperties": false
+    },
+    "cmd_try": {
+      "description": "Manual cycle: dials one trial combination with the lock's dialing sequence and makes its Final turn, as phase 1 of a run does, then sends the trial event with ph 0 and the cycle event. Accepted in Execute in Manual mode with no move under way. The run's list of trial combinations is left as it is",
+      "type": "object",
+      "properties": {
+        "t": { "const": "cmd" },
+        "id": { "$ref": "#/$defs/uint32" },
+        "op": { "const": "try" },
+        "n": { "$ref": "#/$defs/combination" }
+      },
+      "required": ["t", "id", "op", "n"],
+      "additionalProperties": false
+    },
+    "cmd_position": {
+      "description": "Manual cycle: dials the wheels to n, one number per wheel (a Reset when all are the same), turns into the contact region and reads both contact points, as a Mapping position does, then sends the position event with ph 0 and the cycle event. Accepted in Execute in Manual mode with no move under way",
+      "type": "object",
+      "properties": {
+        "t": { "const": "cmd" },
+        "id": { "$ref": "#/$defs/uint32" },
+        "op": { "const": "position" },
+        "n": { "$ref": "#/$defs/combination" }
+      },
+      "required": ["t", "id", "op", "n"],
+      "additionalProperties": false
+    },
+    "cmd_wheel_count": {
+      "description": "Manual cycle: the wheel count of phase 3, then the wheel_count event and the cycle event. It never holds. Accepted in Execute in Manual mode with no move under way",
+      "type": "object",
+      "properties": {
+        "t": { "const": "cmd" },
+        "id": { "$ref": "#/$defs/uint32" },
+        "op": { "const": "wheel_count" }
+      },
+      "required": ["t", "id", "op"],
       "additionalProperties": false
     },
     "cmd_diag": {

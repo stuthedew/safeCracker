@@ -22,6 +22,10 @@ from ..robot import RESTART_WAIT_S, Reading
 from ..session import Session
 from . import charts, ix
 
+# The Manual cycles and the event that carries each one's result.
+CYCLE_EVENT = {"try": "trial", "position": "position", "wheel_count": "wheel_count"}
+MAX_WHEELS = 4  # the firmware's kMaxWheels
+
 VIEWS = [("run", "Run"), ("manual", "Manual"), ("readings", "Readings"), ("runs", "Runs"),
          ("settings", "Settings"), ("console", "Console")]
 
@@ -303,6 +307,7 @@ class Dashboard:
                     self.readout = ui.label("–").classes("sc-readout")
                     self.readout_sub = ui.html("", sanitize=False).classes("sc-kv")
                     self.manual_hint = ui.label("").classes("sc-sub")
+                    self.manual_b = ix.Button("Start Manual mode", self.enter_manual, "primary")
                 with ui.element("div").classes("sc-panel"):
                     ui.html("<h2>Dial position</h2>", sanitize=False)
                     ui.label("Type the number the dial shows at the opening index.").classes("sc-sub")
@@ -342,10 +347,133 @@ class Dashboard:
                                                   placeholder="setting")
                         ix.Button("Read", lambda: self.read(), "primary")
                     self.read_result = ui.label("").classes("sc-sub")
+                self._cycle_panels()
             with ui.element("div").classes("sc-panel"):
                 ui.html("<h2>Live trace</h2>", sanitize=False)
                 self.trace_m = self.chart("560px")
         return root
+
+    # Manual cycles: one step of the procedure on its own, with the moves a
+    # run makes for it (firmware/README.md, `try`, `position`, `wheel_count`;
+    # docs/firmware-architecture.md, "Manual cycles"). The words are the lock
+    # trade's: trial combination, hard stop, contact points, wheel count
+    # (Blaze 2004; Sparrows manual; S&G guide).
+
+    def _wheel_fields(self, key: str) -> list:
+        fields = []
+        with ui.element("div").classes("sc-row"):
+            for k in range(1, MAX_WHEELS + 1):
+                fields.append(ix.Field(f"Wheel {k}", "", "90px"))
+        self.wheel_fields[key] = fields
+        return fields
+
+    def _cycle_panels(self) -> None:
+        self.wheel_fields: dict[str, list] = {}
+        self.cycle_buttons: list = []
+        with ui.element("div").classes("sc-panel"):
+            ui.html("<h2>Trial combination</h2>", sanitize=False)
+            ui.label("Dials the combination in the lock's dialing sequence, then turns slowly in the opening "
+                     "direction. The dial stops at the hard stop if the bolt retracts.").classes("sc-sub")
+            self._wheel_fields("try")
+            with ui.element("div").classes("sc-row"):
+                self.cycle_buttons.append(ix.Button("Try combination", lambda: self.run_cycle("try"), "primary"))
+            self.cycle_result = {"try": ui.label("").classes("sc-sub")}
+        with ui.element("div").classes("sc-panel"):
+            ui.html("<h2>Contact points</h2>", sanitize=False)
+            ui.label("Parks the wheels on these numbers, turns into the contact region and reads the left and "
+                     "right contact points, as a Mapping position does. An empty wheel takes wheel 1's "
+                     "number.").classes("sc-sub")
+            self._wheel_fields("position")
+            with ui.element("div").classes("sc-row"):
+                self.cycle_buttons.append(ix.Button("Read contact points", lambda: self.run_cycle("position"),
+                                                    "primary"))
+            self.cycle_result["position"] = ui.label("").classes("sc-sub")
+        with ui.element("div").classes("sc-panel"):
+            ui.html("<h2>Wheel count</h2>", sanitize=False)
+            ui.label("Parks every wheel, then turns six turns the other way and counts the rises in running "
+                     "torque, one for each wheel picked up (Sargent & Greenleaf's wheel count).").classes("sc-sub")
+            with ui.element("div").classes("sc-row"):
+                self.cycle_buttons.append(ix.Button("Count wheels", lambda: self.run_cycle("wheel_count"),
+                                                    "primary"))
+            self.cycle_result["wheel_count"] = ui.label("").classes("sc-sub")
+
+    def _wheel_numbers(self, key: str) -> list[float] | None:
+        wheels = int(self.r.setting("wheels") or 3)
+        nums = [f.number() for f in self.wheel_fields[key][:wheels]]
+        if key == "position" and nums[0] is not None:
+            nums = [nums[0] if n is None else n for n in nums]
+        if any(n is None for n in nums):
+            ui.notify(f"Type a number for each of the {wheels} wheels.", type="warning")
+            return None
+        return nums
+
+    async def run_cycle(self, op: str) -> None:
+        numbers = None if op == "wheel_count" else self._wheel_numbers(op)
+        if op != "wheel_count" and numbers is None:
+            return
+        try:
+            ack = await self.r.run_cycle(op, numbers)
+        except (asyncio.TimeoutError, ConnectionError) as e:
+            self.cycle_result[op].set_text(f"No answer from the robot ({e.__class__.__name__}).")
+            return
+        if not ack.get("ok"):
+            self.cycle_result[op].set_text(f"Refused: {protocol.why_text(ack.get('why'))}.")
+
+    def cycle_text(self, op: str) -> str:
+        """The newest outcome of a Manual cycle of `op`, in words."""
+        r = self.r
+        if r.cycle and r.cycle["op"] == op:
+            return "Running. Stop or Esc stops it."
+        end = next((m for m in reversed(r.cycle_results) if m.get("code") == "cycle" and m.get("op") == op), None)
+        if end is None:
+            return ""
+        i = r.cycle_results.index(end)
+        result = next((m for m in reversed(r.cycle_results[:i])
+                       if m.get("code") != "cycle" and m.get("code") == CYCLE_EVENT[op]), None)
+        if end.get("end") != "complete" or result is None:
+            return protocol.CYCLE_END_TEXT.get(end.get("end"), end.get("end"))
+        n = "-".join(f"{x:g}" for x in result.get("n") or [])
+        if op == "try":
+            if result.get("opened"):
+                return f"{n}: opened. Hard stop at {fmt(result.get('stop'), 2)}; the dial stays there."
+            peak = result.get("peak_unm")
+            rise = f" Highest rise {peak / 1000:.1f} mN·m above the turn's baseline." if peak is not None else ""
+            return f"{n}: not opened, no hard stop.{rise}"
+        if op == "position":
+            left, right = result.get("left"), result.get("right")
+            return (f"Wheels on {n}: left contact point {fmt(left, 3)}, right {fmt(right, 3)}, width "
+                    f"{fmt(right - left, 3)}. The readings are under Readings.")
+        meas = result.get("meas")
+        counted = (f"{meas} wheels" if meas is not None
+                   else f"No clear count; the lock profile says {result.get('n')} wheels")
+        torque = ", ".join(f"{u / 1000:.0f}" for u in result.get("unm") or [])
+        picks = ", ".join(f"{p:g}" for p in result.get("pick") or [] if p is not None)
+        return (f"{counted}. Wheels parked at {result.get('at', 0):g}; mean torque of each turn {torque} mN·m"
+                + (f"; picked up at {picks}." if picks else "."))
+
+    async def enter_manual(self) -> None:
+        """Manual mode in one action: Stop, the mode change, Reset and Start,
+        which the firmware design leaves to the dashboard ("Unit modes": "the
+        dashboard sends Stop, the mode change, Reset and Start before the
+        first jog by itself")."""
+        r = self.r
+        if r.state not in ("Idle", "Stopped", "Complete"):
+            ui.notify("Manual mode starts from Ready, Stopped or Complete. Press Stop first.", type="warning")
+            return
+        steps = []
+        if r.state != "Stopped":
+            steps.append(("stop", {}, lambda: r.state == "Stopped", "Stop"))
+        if r.mode != "Manual":
+            steps.append(("mode", {"mode": "manual"}, lambda: r.mode == "Manual", "Manual mode"))
+        steps.append(("reset", {}, lambda: r.state == "Idle", "Reset"))
+        for op, args, cond, what in steps:
+            ack = await self.command(op, what=what, **args)
+            if not (ack and ack.get("ok")) or not await self._wait(cond, 15, what):
+                return
+        await r.wait_background()  # run values a restart lost go back first
+        ack = await self.command("start", what="Start", time=protocol.host_time())
+        if ack and ack.get("ok"):
+            await self._wait(lambda: r.state == "Execute", 15, "Start")
 
     # ------------------------------------------------------------ readings view
 
@@ -1897,10 +2025,25 @@ class Dashboard:
             if self.changed("readout_sub", sub):
                 self.readout_sub.set_content(sub)
         ok = r.state == "Execute" and r.mode == "Manual"
-        hint = ("" if ok else "Manual moves need Manual mode and Running: press Stop, choose Manual, then "
-                "Reset and Start.")
+        hint = ("" if ok else "Manual moves need Manual mode and Running. Start Manual mode stops, changes "
+                "the mode, resets and starts.")
         if self.changed("hint", hint):
             self.manual_hint.set_text(hint)
+        if self.changed("manual_b", (ok, r.state)):
+            self.manual_b.el.classes(add="sc-hidden") if ok else self.manual_b.el.classes(remove="sc-hidden")
+            self.manual_b.enable(r.state in ("Idle", "Stopped", "Complete"))
+        wheels = int(r.setting("wheels") or 3)
+        if self.changed("wheel_fields", wheels):
+            for fields in self.wheel_fields.values():
+                for k, f in enumerate(fields):
+                    f.el.classes(remove="sc-hidden") if k < wheels else f.el.classes(add="sc-hidden")
+        free = ok and r.cycle is None
+        for b in self.cycle_buttons:
+            b.enable(free)
+        texts = tuple(self.cycle_text(op) for op in CYCLE_EVENT)
+        if self.changed("cycle_text", texts):
+            for op, text in zip(CYCLE_EVENT, texts):
+                self.cycle_result[op].set_text(text)
         if not self.frozen and r.samples and self.changed("trace_m", r.samples[-1][0] // 4):
             self.set_chart(self.trace_m, charts.trace_options(r))
 

@@ -359,6 +359,55 @@ def test_wheel_count_hold_goes_on_with_the_measured_count(simulator, tmp_path):
     asyncio.run(main())
 
 
+def test_manual_cycles_try_a_combination_read_contact_points_and_count_wheels(simulator, tmp_path,
+                                                                              schema_check):
+    """The Manual tab's three cycles on the wheel pack (firmware
+    manual_cycle_test.cpp): 35-80-53 opens at the hard stop near 2.1, every
+    wheel on 50 reads 5.5 and 12.5, and the count is 3. Their events stay out
+    of the run's positions, trials and wheel count."""
+    async def main():
+        profile = WHEEL_PACK + [("fin_past_mnum", 8000)]
+        s, r = await start_session(simulator, tmp_path, speed=10, args=WHEEL_PACK_ARGS, profile=profile)
+        sent = []
+        r.listeners.append(lambda d, m, raw: sent.append(m) if d == "tx" else None)
+        await manual_execute(r)
+        ack = await r.run_cycle("position", [50, 50, 50])
+        assert ack["ok"], ack
+        assert not (await r.run_cycle("wheel_count"))["ok"]  # busy while one runs
+        await until(lambda: r.cycle is None, 60, "the position cycle")
+        ack = await r.run_cycle("wheel_count")
+        assert ack["ok"], ack
+        await until(lambda: r.cycle is None, 60, "the wheel count cycle")
+        ack = await r.run_cycle("try", [35, 80, 53])
+        assert ack["ok"], ack
+        await until(lambda: r.cycle is None, 60, "the trial combination cycle")
+        ack = await r.run_cycle("try", [35, 80])
+        assert not ack["ok"] and ack["why"] == "trial_wheels"
+        await until(lambda: all(x.laptop for x in r.readings), 10, "the laptop fits")
+        await s.close()
+        return s, r, sent
+
+    s, r, sent = asyncio.run(main())
+    for m in sent:
+        schema_check(m)
+    ends = [m for m in r.cycle_results if m.get("code") == "cycle"]
+    assert [(m["op"], m["end"]) for m in ends] == [("position", "complete"), ("wheel_count", "complete"),
+                                                  ("try", "complete")]
+    pos = next(m for m in r.cycle_results if m.get("code") == "position")
+    assert pos["ph"] == protocol.PHASE_MANUAL and pos["n"] == [50, 50, 50]
+    assert abs(pos["left"] - 5.5) < 0.125 and abs(pos["right"] - 12.5) < 0.125
+    count = next(m for m in r.cycle_results if m.get("code") == "wheel_count")
+    assert count["meas"] == 3
+    trial = next(m for m in r.cycle_results if m.get("code") == "trial")
+    assert trial["opened"] is True and abs(trial["stop"] - 2.1) < 0.5
+    assert not r.positions and not r.trials and r.wheel_count is None
+    # The position's readings are named as the Manual cycle's and recorded.
+    run = [x for x in r.readings if x.source == "run"]
+    assert run and all(x.phase == protocol.PHASE_MANUAL and x.pos == 50 for x in run)
+    rows = list(csv.DictReader((s.recorder.folder / "readings.csv").open()))
+    assert len(rows) == len(r.readings)
+
+
 def test_reconnects_after_the_link_drops(simulator, tmp_path):
     async def main():
         s, r = await start_session(simulator, tmp_path, speed=1)
