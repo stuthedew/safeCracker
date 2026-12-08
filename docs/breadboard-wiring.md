@@ -4,12 +4,71 @@ This note wires a breadboard so that the robot firmware runs on it unchanged. Th
 
 Parts: Arduino Nano ESP32, BTT TMC2209 V1.3, the XFW-HX711 load cell amplifier board, an AS5600 board with its magnet, an SPI FRAM board if you have one, the STEPPERONLINE 17HS19-1684D motor, the load cell, and a regulated 12 V adapter. No Stop button yet: see "Stopping the motor".
 
+## Layout and build stages
+
+Stuart builds on an Elenco 9438 breadboard with an Adafruit 184 breadboard power supply module, and checks each stage before the next. The layout plan places every part of the whole build first, so later stages add parts without moving earlier ones.
+
+![Layout plan](breadboard/layout.png)
+
+**Board names.** The Elenco 9438 has three terminal strips of 63 rows, ten columns each (a to e and f to j), and ten bus lines of 50 holes: a pair of rails across the top and four vertical pairs ([j-tron listing](https://www.j-tron.com/product/breadboard-2390-points-9438/): 378 five-hole terminals and 10 bus lines of 50 points). This note calls the strips 1 to 3 from the left and the vertical rail pairs A to D from the left. "S2-9a" means strip 2, row 9, column a. On every rail pair of this board the red (+) line is on the left (photo of 8 Dec 2026).
+
+**Why the parts go where they go.**
+
+- **Load cell on the left edge, motor on the right edge.** The TMC2209's motor outputs have a "high dV/dt" that couples into nearby high-resistance signals ([TMC2209 datasheet rev 1.03](https://pcbparts.dev/mcp/datasheet/C2150710), section 21.3). The load cell's millivolt bridge signal is the most sensitive line in the robot, so its cable and the HX711 sit at the opposite edge from the driver and the motor cable.
+- **Power supply module across strip 3.** Its two 2-pin headers plug into "the two power rails on the side of the breadboard" ([Adafruit guide](https://learn.adafruit.com/adjustable-breadboard-power-supply-kit.md?view=all)): the regulated output (Vo) into rail C and the raw input (Vi) into rail D. Rail D then carries 12 V beside the driver.
+- **Nano in strip 2 with its USB connector at the top.** The Nano's digital pins (D0 to D12) are then on its right, facing the driver, which uses six of them; the HX711 uses only two (D6, D7), whose wires cross over the Nano. The other way round, six wires would cross. The antenna end is at the bottom; nothing is placed within 10 mm of it: "High / large parts including metal shall not be placed closer than 10 mm to the module's antenna" ([u-blox NORA-W10 system integration manual](https://content.u-blox.com/sites/default/files/documents/NORA-W1_SIM_UBX-22005601.pdf), R08, 3.2.4.1; the Nano ESP32 carries a NORA-W106).
+- **Driver in strip 3, rows 12 to 19.** Its logic pins (EN to DIR) face the Nano and its power pins (VM to GND) face the 12 V rail and the right edge. Its STEP pin shares row 18 with the Nano's D2, and EN shares row 12 with D8.
+
+**Power: which source feeds what.**
+
+| Load | Source | Why |
+| --- | --- | --- |
+| Nano ESP32 | Laptop USB | The USB link is needed anyway, and the Nano stays on when the 12 V is pulled, which is how the robot is stopped until the Stop button arrives ("Stopping the motor"). The Nano's VIN pin stays empty: its datasheet gives no behaviour for USB and VIN connected together ([Nano ESP32 datasheet](https://docs.arduino.cc/resources/datasheets/ABX00083-datasheet.pdf), section 11) |
+| HX711, AS5600, driver logic (VCC_IO), FRAM | Nano 3V3 pin, on rail B | The HX711 datasheet: "Digital power supply (DVDD) should be the same power supply as the MCU power supply" ([HX711 datasheet](https://cdn.sparkfun.com/datasheets/Sensors/ForceFlex/hx711_english.pdf), p. 4). The XFW-HX711 has one VCC pin for both. A second 3.3 V source would also go dead whenever the 12 V is pulled while the Nano still drives the sensor lines. 5 V is ruled out: the Nano's pins take 3.3 V only (datasheet 11.2). The Nano's 3.3 V regulator (MP2322) gives 1 A ([MPS](https://www.monolithicpower.com/en/mp2322.html)); stage 1 adds about 11 mA (HX711 under 1.5 mA, datasheet p. 1, plus at most 9.4 mA for a 350 Ω bridge at 3.3 V) |
+| Driver motor supply (VM) | 12 V adapter through the module's input side, rail D | Stage 2 |
+| Nothing | The module's regulated output, rail C + | Set its switch to 3.3 V, the one value no part here is harmed by, and tape over rail C + so nothing goes in it. Rail C − is the module's ground |
+
+### Stage 1: power supply module, Nano ESP32, HX711
+
+![Stage 1 wiring](breadboard/stage1.png)
+
+Place the parts with the USB cable and the 12 V adapter unplugged.
+
+| Part | Where |
+| --- | --- |
+| Power supply module | Across strip 3 at the top: Vo pins in rail C, Vi pins in rail D. Output switch at 3.3 V. Its body covers strip 3 rows 1 to about 7 |
+| Nano ESP32 | Strip 2, parts up, USB connector at the top: left pins (D13 to VIN) in column d, right pins (D12 to D1/TX) in column h, rows 8 to 22. Row 8 holds D13 and D12; row 22 holds VIN and D1/TX |
+| XFW-HX711 | Header pins in S1 column f, rows 14 to 17: GND in row 14, then DT, SCK, VCC. The board lies to the left over rail A, screw terminals at the left edge |
+| Load cell | Red to E+, black to E−, white to A−, green to A+ (check the load cell's label) |
+
+| # | From | To | What |
+| --- | --- | --- | --- |
+| 1 | S2-9a (Nano 3V3) | Rail B + | 3.3 V |
+| 2 | S2-21a (Nano GND) | Rail B − | Ground |
+| 3 | S1-17j (HX711 VCC) | Rail B + | 3.3 V |
+| 4 | S1-14j (HX711 GND) | Rail B − | Ground |
+| 5 | S1-15h (HX711 DT) | S2-14j (Nano D6) | Data, over the Nano |
+| 6 | S1-16h (HX711 SCK) | S2-13j (Nano D7) | Clock, over the Nano |
+| 7 | 10 kΩ resistor: S2-11a (Nano A0) | Rail B − | Lower half of the motor-supply divider |
+| 8 | 100 nF capacitor: S2-11b (Nano A0) | Rail B − | Filter at A0 |
+
+Parts 7 and 8 are the lower half of the motor-supply sense ("Motor-supply sense"). With them in place A0 reads 0 V, and the firmware reports the Stop button pressed (`stop_button`) instead of the misleading `self_test` a floating A0 gives (firmware README, motor driver on-target check 1).
+
+Checks, in order:
+
+1. **Module, no load.** Plug the 12 V adapter into the module and switch it on. With a meter: rail D + to rail D − reads about +12 V, and rail C + to rail C − about +3.3 V. A negative reading means that header is reversed relative to the rail colours: switch off and report it before stage 2, which grounds the driver to these rails. Then switch the module off and check that rail D reads 0 V: this shows whether the module's switch can serve as the motor's off switch in stage 2. Unplug the adapter; stage 1 does not use it.
+2. **No short.** USB still unplugged: rail B + to rail B − must not beep on the meter's continuity setting.
+3. **Nano supply.** Plug in the USB cable. Rail B + to rail B − reads about 3.3 V.
+4. **Load cell samples.** Run the firmware README's sensor on-target check 4 (section "On-target checks", build with the task report): `d` lines arrive at about 80 a second and their `raw` value follows a push on the load cell. Count them for 10 s: about 800 is the HX711's on-target check 1 (`docs/firmware/sensors.md`), which also confirms the 80 Hz jumper. The robot stays in Aborted with `stop_button` (no 12 V on A0) and, with no AS5600, logs `i2cWriteReadNonStop returned Error 259` ten times a second; both are expected at this stage.
+
+Stage 2 (driver, 12 V, motor-supply sense) and stage 3 (AS5600) follow after these checks.
+
 ## Power
 
 | From | To | Notes |
 | --- | --- | --- |
 | Laptop USB | Nano USB-C | Powers the Nano and is the USB link. The Nano then stays on when the 12 V is pulled |
-| 12 V adapter + | Driver VM (J2 pin 1) | Through a barrel-jack-to-screw-terminal adapter. Check polarity first: the driver's motor supply must not go below −0.5 V ([TMC2209 datasheet rev 1.03](https://pcbparts.dev/mcp/datasheet/C2150710), p. 72), and the breadboard has none of the board's reverse-polarity protection |
+| 12 V adapter + | Driver VM (J2 pin 1) | Through the power supply module's input side, rail D ("Layout and build stages"). Check polarity first: the driver's motor supply must not go below −0.5 V ([TMC2209 datasheet rev 1.03](https://pcbparts.dev/mcp/datasheet/C2150710), p. 72), and the breadboard has none of the board's reverse-polarity protection |
 | 12 V adapter − | Driver GND (J2 pin 2) and breadboard ground rail | One ground for everything |
 | 100 µF electrolytic, 25 V or more | Across VM and GND, at the driver's pins | "A minimum capacity of 100µF near the driver is recommended" (datasheet p. 11). Long lead goes to VM |
 | Nano 3V3 | 3.3 V rail | Driver VCC_IO, HX711, AS5600, FRAM. The Nano has no 5 V output when it runs from VIN, and its pins take 3.3 V only ([Nano ESP32 datasheet](https://docs.arduino.cc/resources/datasheets/ABX00083-datasheet.pdf), 11.2 and 11.4) |
