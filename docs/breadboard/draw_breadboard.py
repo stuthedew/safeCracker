@@ -274,19 +274,8 @@ def draw_hx711(s):
 
 def load_cell_wires(s, x_end):
     x = hx(1, "f") - 13.6
-    for k, col in enumerate([RED, None, "#c8c8c8", C_SCK]):
-        if col:
-            s.line(x, HX_ROW1 - 1.2 + 1.9 * k, x_end, HX_ROW1 - 1.2 + 1.9 * k, col, 4)
-    # The black (E-) wire goes into S1-47a, the excitation sense row, and
-    # reaches the HX711's E- terminal through the 22 Ohm resistor (5a).
-    s.line(x_end, SENSE_ROW, hx(1, "a"), SENSE_ROW, "#222", 4)
-    s.dot(hx(1, "a"), SENSE_ROW, "#222")
-    # Open-wire pull resistors, 10 MOhm each, in the screw terminals beside
-    # the load cell wires: A+ to E+ and A- to E-.
-    y = [HX_ROW1 - 1.2 + 1.9 * k for k in range(4)]  # E+, E-, A-, A+
-    part(s, (x - 0.9, y[1]), (x - 0.9, y[2]), "R")
-    part(s, (x - 2.3, y[0]), (x - 2.3, y[3]), "R")
-    s.text(x - 1.6, y[3] + 1.0, "2 × 10 MΩ", 10, "#111", halo="#fff")
+    for k, col in enumerate([RED, "#222", "#c8c8c8", C_SCK]):
+        s.line(x, HX_ROW1 - 1.2 + 1.9 * k, x_end, HX_ROW1 - 1.2 + 1.9 * k, col, 4)
 
 
 DRV_J1 = ["EN", "MS1", "MS2", "PDN", "PDN", "CLK", "STEP", "DIR"]
@@ -367,7 +356,7 @@ def tape(s):
     below the hole wire 6 uses."""
     for x, y0 in ((rail_x("A", "+"), 8.0), (rail_x("B", "+"), TAPE_TOP)):
         s.rect(x - 0.45, y0, 0.9, ROW_HI + 0.6 - y0, "#f7d774", "#b89a2a", 1, opacity=0.95)
-        s.text(x, 44.6, "TAPE", 10.5, "#5a4a00", weight="bold", rot=-90)
+        s.text(x, 46.5, "TAPE", 10.5, "#5a4a00", weight="bold", rot=-90)
 
 
 # Rail hole rows used below (rail_rows(): 1 + 6.3 g + k)
@@ -375,14 +364,7 @@ def rr(g, k):
     return 1 + g * 6.3 + k
 
 
-SENSE_ROW = 47
-C_EXC = "#795548"
-
-
 def stage1_wires(s):
-    term_x = hx(1, "f") - 13.6
-    part(s, (term_x, HX_ROW1 + 0.7), (hx(1, "b"), SENSE_ROW), "R")             # 5a
-    s.wire([(hx(1, "e"), SENSE_ROW), (hx(2, "j"), 58)], C_EXC)                # 5b
     s.wire([(hx(2, "a"), 51), (rail_x("B", "-"), rr(8, 0))], C_GND)            # 1
     s.wire([(hx(2, "i"), 61), (hx(1, "j"), HX_ROW1 + 3)], C_3V3)               # 2
     s.wire([(hx(1, "j"), HX_ROW1), (rail_x("B", "-"), rr(8, 4))], C_GND)       # 3
@@ -391,13 +373,11 @@ def stage1_wires(s):
 
 
 def stage1_tags(s):
-    s.tag(19.4, 50.3, "1", C_GND)
+    s.tag(17.0, 50.4, "1", C_GND)
     s.tag(27.5, 60.2, "2", C_3V3)
     s.tag(17.0, 54.6, "3", C_GND)
     s.tag(17.0, 55.8, "4", C_DT)
     s.tag(17.0, 57.8, "5", C_SCK)
-    s.tag(3.6, 50.0, "5a", "#7a6a3a")
-    s.tag(14.0, 49.4, "5b", C_EXC)
 
 
 def stage2_wires(s):
@@ -572,8 +552,6 @@ def stage1():
     stage1_tags(s)
     footer(s, 69.0, [
         "1, 3: ground  ·  2: 3.3 V to the HX711, over the Nano  ·  4: DT to D6  ·  5: SCK to D7",
-        "5a: 22 Ω from E− to the load cell's black wire  ·  5b: excitation sense to A1  ·  "
-        "2 × 10 MΩ: open-wire pull resistors",
         "Rail holes are drawn approximately: any hole on the named line works."], 13)
     s.write("stage1.svg")
 

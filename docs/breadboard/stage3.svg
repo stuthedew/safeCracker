@@ -1333,9 +1333,9 @@
 <circle cx="0.0" cy="405.6" r="7.2" fill="#c8c8c8" stroke="#fff" stroke-width="1.5"/>
 <text x="-24.0" y="374.4" font-size="12" fill="#fff" text-anchor="middle" font-weight="bold" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central">Vi</text>
 <rect x="-490.8" y="444.0" width="21.6" height="672.0" rx="0.0" fill="#f7d774" stroke="#b89a2a" stroke-width="1" opacity="0.95"/>
-<text x="-480.0" y="660.0" font-size="10.5" fill="#5a4a00" text-anchor="middle" font-weight="bold" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" transform="rotate(-90 -480.0 660.0)">TAPE</text>
+<text x="-480.0" y="705.6" font-size="10.5" fill="#5a4a00" text-anchor="middle" font-weight="bold" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" transform="rotate(-90 -480.0 705.6)">TAPE</text>
 <rect x="-58.8" y="506.4" width="21.6" height="609.6" rx="0.0" fill="#f7d774" stroke="#b89a2a" stroke-width="1" opacity="0.95"/>
-<text x="-48.0" y="660.0" font-size="10.5" fill="#5a4a00" text-anchor="middle" font-weight="bold" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" transform="rotate(-90 -48.0 660.0)">TAPE</text>
+<text x="-48.0" y="705.6" font-size="10.5" fill="#5a4a00" text-anchor="middle" font-weight="bold" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" transform="rotate(-90 -48.0 705.6)">TAPE</text>
 <g opacity="0.28">
 <rect x="-516.0" y="847.2" width="326.4" height="201.6" rx="7.2" fill="#1e7a4a" stroke="#0e4a2a" stroke-width="1.5" opacity="0.95"/>
 <rect x="-530.4" y="856.8" width="72.0" height="182.4" rx="4.8" fill="#3fae5a" stroke="#1f6e3a" stroke-width="1" opacity="1"/>
@@ -1409,14 +1409,6 @@
 <circle cx="564.0" cy="861.6" r="4.8" fill="#d4af37" stroke="#fff" stroke-width="1.5"/>
 <circle cx="684.0" cy="861.6" r="4.8" fill="#d4af37" stroke="#fff" stroke-width="1.5"/>
 <g opacity="0.28">
-<line x1="-530.4" y1="926.4" x2="-348.0" y2="717.6" stroke="#666" stroke-width="2.2" stroke-linecap="round" opacity="1"/>
-<rect x="-453.2" y="816.0" width="28" height="12" rx="5" fill="#d9c08a" stroke="#7a6a3a" transform="rotate(-49 -439.2 822.0)"/>
-<circle cx="-530.4" cy="926.4" r="4.8" fill="#666" stroke="#fff" stroke-width="1.5"/>
-<circle cx="-348.0" cy="717.6" r="4.8" fill="#666" stroke="#fff" stroke-width="1.5"/>
-<path d="M-276.0,717.6 L324.0,981.6" fill="none" stroke="#fff" stroke-width="8" stroke-linejoin="round" stroke-linecap="round"/>
-<path d="M-276.0,717.6 L324.0,981.6" fill="none" stroke="#795548" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
-<circle cx="-276.0" cy="717.6" r="6.5" fill="#795548" stroke="#fff" stroke-width="1.5"/>
-<circle cx="324.0" cy="981.6" r="6.5" fill="#795548" stroke="#fff" stroke-width="1.5"/>
 <path d="M60.0,813.6 L0.0,823.2" fill="none" stroke="#fff" stroke-width="8" stroke-linejoin="round" stroke-linecap="round"/>
 <path d="M60.0,813.6 L0.0,823.2" fill="none" stroke="#222222" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
 <circle cx="60.0" cy="813.6" r="6.5" fill="#222222" stroke="#fff" stroke-width="1.5"/>
