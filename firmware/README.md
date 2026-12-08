@@ -352,7 +352,7 @@ The partition is in `safecracker/partitions.csv`, and reaches the board only thr
 
 1. Connect a jumper between GND and B1, press the RST button, and remove the jumper. The LED stays purple or yellow: the board is in download mode ([Arduino](https://support.arduino.cc/hc/en-us/articles/9810414060188-Reset-the-Arduino-bootloader-on-the-Nano-ESP32)).
 2. Run `firmware/tools/update.sh --table`. It builds, finds the board in download mode on USB and installs through the Esptool programmer: the bootloader, the partition table, the recovery firmware and the firmware. Robot settings and stored runs are left as they are.
-3. Press RST. The start-up log shows `Wi-Fi password store: new key burned in eFuse block KEYn`, and `the stored network moved to the encrypted store` if a network was stored.
+3. Press RST. A build with the core's log on (`build.code_debug=3`) shows `Wi-Fi password store: new key burned in eFuse block KEYn` in the start-up log, and `the stored network moved to the encrypted store` if a network was stored. The normal build prints neither line: to check the burn, put the board in download mode again and run `espefuse --chip esp32s3 summary` (from the Arduino core's `esptool_py` tools folder). One `KEY_PURPOSE_n` reads `HMAC_UP`. Then press RST.
 
 Until then, the robot keeps the passphrase unencrypted as before and logs `no wifisec partition`. The old unencrypted copy is erased after the move, but NVS leaves erased entries in flash until it reuses their page. To remove them too, erase the default NVS partition once, with the board in download mode: `esptool --chip esp32s3 erase-region 0x9000 0x5000` (`pip install esptool`). That also removes every robot setting (load cell calibration, currents, limits, the host name), which then have to be entered again; the passphrase is not affected.
 
@@ -398,6 +398,17 @@ On 8 Dec 2026 commit 78105e2 ran on the same bare board, which had a Wi-Fi netwo
 | Failed assertion (assertion check 1), with `SAFECRACKER_ASSERT(false);` first in `loop()`, installed over USB | `"reset":"panic"`, `evt` `assert` `"at":"safecracker.ino:538"`, fault `reset_reason` `"why":"assertion"`. The image never confirmed itself, so the bootloader went back to the previous firmware and `update` reports `"last":"rolled_back"` (update check 8, over USB) |
 | `update` lines during the transfer | Before the fix: none during the transfer of about 20 s. A refused image sent all of them at once at the end, and a good one lost them to the restart. After the fix (the update callbacks send the queue): `start`, then `receiving` every 2 s, then `written` 0.4 s after 100 and 0.5 s before the restart |
 
+On 8 Dec 2026 the same board got the encrypted Wi-Fi store (on-target check 11), with commit 94a3d44:
+
+| Check | Result |
+| --- | --- |
+| `update.sh --table`, board in download mode | Bootloader, partition table, recovery firmware and firmware installed and verified; the board stayed in download mode until RST |
+| First start (RST) | Back on its stored network without a new `join`. The normal build prints no `log_i` line, so the start-up log lines were not seen |
+| `espefuse summary`, download mode again | `KEY_PURPOSE_0` = `HMAC_UP`, block KEY0 read-protected (`RD_DIS` bit 0), KEY1 to KEY5 `USER` and free. JTAG, flash encryption and secure boot fuses unchanged |
+| Power cycle (USB out 5 s) | Joined its network |
+| `update.sh --force` over Wi-Fi | "The robot runs 94a3d44."; joined its network after the restart, so an update keeps `wifisec` |
+| Join of another network | Not run: no second network |
+
 The restart of the task report build had one cause, found in the core dump the panic stored in flash (read with `esp_core_dump_get_summary()` and decoded with `xtensa-esp-elf-addr2line`): the task watchdog fired because the Procedure task on core 1 had not run, while the Encoder task was inside `log_printfv()`. With no AS5600 each read failed and the Wire library logged it (`Wire.cpp`, line 532 or 539). The core sent that log to UART0 and waited until each line had left at 115,200 baud, about 6 ms for a line of 70 characters, against a read every 1 ms, so the Encoder task, at priority 21, never let the Procedure task run. Two changes fix it: a build with the core's log on sends it to the USB port (`Serial.setDebugOutput(true)` in `setup()`), which never waits, and the Encoder task waits 100 ms after a failed read.
 
 ### On-target checks
@@ -414,7 +425,7 @@ None of the robot's network code has run on a board. On the first Nano ESP32 (no
 8. `wifi_setup.py scan` and `wifi_setup.py join` while the stored network is out of reach. The firmware stops the driver's own connection attempts first, because the driver refuses both while it is connecting.
 9. Host name: `wifi_setup.py hostname vault-robot` prints "Host name: vault-robot (address vault-robot.local)", an `evt` `wifi` line carries the new name, `nc vault-robot.local 50505` connects and `dns-sd -B _safecracker._tcp` lists `vault-robot`. This is the first run of `mdns_hostname_set` on a board. After a power cycle the name is still `vault-robot`. `wifi_setup.py hostname safecracker` sets it back.
 10. Name conflict, with a second board, or with a computer that announces the same name: start both as `safecracker`. Expect the second robot to report `safecracker-2` in a `wifi` event and to keep that name after a power cycle. This is the first run of the component's rename and of its callback (`mdns_register_hostname_changed_callback`).
-11. Encrypted Wi-Fi store, with a network already joined by check 2: follow the three steps under "Wi-Fi password storage". Expect the log lines `new key burned in eFuse block KEYn` and `the stored network moved to the encrypted store`, and the robot back on its network without a new `join`. Restart: neither line comes again and the robot joins. `wifi_setup.py join` with another network then works as in check 2, and after a power cycle the robot joins that one. Last, install over Wi-Fi with `update.sh`: the robot still joins, which shows that an update keeps the partition. This is the first run of the eFuse burn and of `nvs_flash_secure_init_partition` on a board.
+11. Encrypted Wi-Fi store, with a network already joined by check 2: follow the three steps under "Wi-Fi password storage". Expect, in a build with the core's log on, the log lines `new key burned in eFuse block KEYn` and `the stored network moved to the encrypted store`, and the robot back on its network without a new `join`. Restart: neither line comes again and the robot joins. `wifi_setup.py join` with another network then works as in check 2, and after a power cycle the robot joins that one. Last, install over Wi-Fi with `update.sh`: the robot still joins, which shows that an update keeps the partition. This is the first run of the eFuse burn and of `nvs_flash_secure_init_partition` on a board.
 
 The firmware update has not run on a board either. With the same bare Nano ESP32:
 
