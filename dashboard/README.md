@@ -291,7 +291,7 @@ chunk, if any).
 | Automatic run, phases 1 to 8, with its holds (wheel count, no low point, rejected readings, unclear wheel); deferred positions | Result screen |
 | Readings: plot of each reading with the robot's two lines and the laptop fit, the stop-rise sample, the confirmation travel and both false-contact checks against their limits; live trace; labels | Firmware update dialog |
 | Contact point graph by position; Resume and End run; copies of the robot's runs before Start; Runs page that decodes them | |
-| Settings table; the firmware's version (its commit, then its release in brackets, such as `62ab299 (v0.1.0 + 4 commits)`); Wi-Fi network and host name over USB; dial angle source (angle sensor or motor step count) applied with a restart; run storage on the robot, and Format run storage after a confirmation; TMC2209 registers read as Klipper's [`DUMP_TMC`](https://www.klipper3d.org/G-Codes.html#dump_tmc) lists them | Phone layout |
+| Settings table; the firmware's version (its commit, then its release in brackets, such as `62ab299 (v0.1.0 + 4 commits)`); the robot's newest health record (gap between samples, samples missed, ring fill, lines lost, free memory, processor load; amber where data were lost or a core is above 80%, red above 95%, as Mainsail colours load); Wi-Fi network and host name over USB; dial angle source (angle sensor or motor step count) applied with a restart; run storage on the robot, and Format run storage after a confirmation; TMC2209 registers read as Klipper's [`DUMP_TMC`](https://www.klipper3d.org/G-Codes.html#dump_tmc) lists them | Phone layout |
 | Console of every line (pings and samples hidden unless asked) | |
 
 ## Tests

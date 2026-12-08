@@ -361,3 +361,14 @@ def test_each_fault_record_is_kept_once_in_order():
     r._handle(second)  # sent again after the next hello
     assert [(f["fault"], f["bits"]) for f in r.faults] == [("self_test", 2048), ("encoder", 2064)]
     assert r.fault["fault"] == "encoder"
+
+
+def test_health_records_keep_the_newest_and_add_up_the_losses():
+    r = Robot(lambda: None)
+    r._handle({"t": "evt", "code": "ring", "log": "fram", "slots": 5038, "records": 0})
+    base = {"t": "evt", "code": "health", "ms": 60000, "gap_us": 12600, "missed": 0, "ring": 10, "bad": 0,
+            "lines_ns": 0, "mem": 180000, "load": [10, 20], "tx_drop": 0, "links": 0}
+    r._handle({**base, "s": 100, "missed": 2, "links": 1})
+    r._handle({**base, "s": 200, "missed": 1})
+    assert r.health["s"] == 200 and r.health["host_t"] > 0 and r.ring_slots == 5038
+    assert r.health_totals == {"missed": 3, "bad": 0, "lines_ns": 0, "tx_drop": 0, "links": 1}

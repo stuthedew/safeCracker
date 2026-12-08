@@ -626,3 +626,60 @@ def kind(msg: dict) -> str:
     """`t`, or `evt:<code>` for events: the name the console filters on."""
     t = msg.get("t", "?")
     return f"evt:{msg.get('code')}" if t == "evt" else t
+
+
+# ---------------------------------------------------------------- health record
+
+# Counts in a `health` record that mean something was lost in its window
+# (firmware/README.md, "The health record"): samples that never reached the
+# state machine, damaged lines received, lines the sample ring did not take,
+# lines that found the queue to the laptop full, and TCP connections lost.
+HEALTH_LOSSES = ("missed", "bad", "lines_ns", "tx_drop", "links")
+# Processor load at which Mainsail colours a controller's load bar amber and
+# red (MCU_LOAD_WARNING 0.8 and MCU_LOAD_ERROR 0.95, src/store/printer/helpers.ts).
+LOAD_WARNING, LOAD_ALARM = 80, 95
+
+
+def health_rows(h: dict | None, totals: dict[str, int], ring_slots: int | None) -> list[tuple[str, str, str]]:
+    """The newest health record as (label, value, level) rows, level being
+    "", "warning" or "alarm". A loss count above 0 is a warning: the
+    firmware's own check expects 0 (firmware/README.md, on-target check 15).
+    Each loss count also gives its total since the dashboard started, as
+    Klipper's host adds up its link counters (bytes_invalid, bytes_retransmit)
+    over the whole connection and never resets them (klippy/chelper/serialqueue.c)."""
+    if h is None:
+        return []
+
+    def loss(key: str, label: str) -> tuple[str, str, str]:
+        n, total = int(h.get(key) or 0), totals.get(key, 0)
+        return label, f"{n:,} ({total:,} since the dashboard started)", "warning" if n > 0 else ""
+
+    rows = []
+    ms = h.get("ms")
+    when = datetime.fromtimestamp(h["host_t"]).strftime("%H:%M:%S") if h.get("host_t") else ""
+    rows.append(("Record", f"{when}, covers {ms / 1000:,.1f} s" if ms is not None else when, ""))
+    if h.get("gap_us") is not None:
+        # 0 when the record's window held fewer than two samples (machine_health.cpp).
+        gap = f"{h['gap_us'] / 1000:,.1f} ms" if h["gap_us"] > 0 else "None: fewer than two samples in the record"
+        rows.append(("Longest gap between samples", gap, ""))
+    rows.append(loss("missed", "Samples missed"))
+    if h.get("ring") is not None:
+        of = f" of {ring_slots:,} ({100 * h['ring'] / ring_slots:.0f}%)" if ring_slots else ""
+        rows.append(("Sample ring, most unsaved", f"{h['ring']:,} slots{of}", ""))
+    rows.append(loss("lines_ns", "Lines not stored"))
+    rows.append(loss("bad", "Damaged lines received"))
+    if "tx_drop" in h:
+        rows.append(loss("tx_drop", "Lines dropped before sending"))
+    if "links" in h:
+        rows.append(loss("links", "Wi-Fi connections lost"))
+    if h.get("mem") is not None:
+        rows.append(("Least free memory since start", f"{h['mem'] / 1024:,.0f} kB", ""))
+    load = h.get("load")
+    if isinstance(load, list) and load:
+        known = [x for x in load if x is not None and x >= 0]
+        text = ", ".join(f"core {i} {x}%" if x is not None and x >= 0 else f"core {i} not known"
+                         for i, x in enumerate(load))
+        top = max(known, default=0)
+        level = "alarm" if top > LOAD_ALARM else "warning" if top > LOAD_WARNING else ""
+        rows.append(("Processor load", text, level))
+    return rows

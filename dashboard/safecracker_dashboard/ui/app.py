@@ -690,6 +690,7 @@ class Dashboard:
                 self._setting_editor("settings")
             with ui.element("div").style("display:grid; gap:16px; align-content:start"):
                 self._firmware_panel()
+                self._health_panel()
                 self._wifi_panel()
                 with ui.element("div").classes("sc-panel"):
                     ui.html("<h2>Dial angle source</h2>", sanitize=False)
@@ -727,6 +728,35 @@ class Dashboard:
             return
         self.fw_now.set_text("Not known: the dashboard is not connected to the robot" if hello is None
                              else firmware_text(*key))
+
+    # ------------------------------------------------------------ health record
+
+    # The robot's newest `health` record as rows of figures, as Mainsail lists
+    # a controller's load and awake time on its Machine page
+    # (SystemPanelMcu.vue) and ESPHome's debug component reports free heap and
+    # loop time (esphome.io/components/debug). A row turns amber where data
+    # were lost or a core was busy more than 80% of the time, red above 95%
+    # (protocol.health_rows).
+    def _health_panel(self) -> None:
+        with ui.element("div").classes("sc-panel"):
+            ui.html("<h2>Robot health</h2>", sanitize=False)
+            ui.label("How the robot itself ran, from its newest health record. It sends one at the end of each "
+                     "position, at least once a minute while it works, and when it stops.").classes("sc-sub")
+            self.health_kv = ui.html("", sanitize=False).classes("sc-kv")
+
+    def _health_tick(self) -> None:
+        r = self.r
+        h = r.health
+        key = (None if h is None else h.get("host_t"), r.ring_slots)
+        if not self.changed("health", key):
+            return
+        rows = protocol.health_rows(h, r.health_totals, r.ring_slots)
+        if not rows:
+            self.health_kv.set_content("<div>Record</div><div>None yet since the dashboard started</div>")
+            return
+        cls = {"warning": ' class="sc-warn"', "alarm": ' class="sc-alarm"'}
+        self.health_kv.set_content("".join(
+            f"<div>{html.escape(k)}</div><div{cls.get(level, '')}>{html.escape(v)}</div>" for k, v, level in rows))
 
     # ------------------------------------------------------------ Wi-Fi over USB
 
@@ -1508,6 +1538,7 @@ class Dashboard:
                 self.set_table.set_content(self.settings_table(list(self.r.settings), friendly=False))
                 self.editors["settings"][0].set_text(self.editor_text("settings"))
             self._firmware_tick()
+            self._health_tick()
             self._wifi_tick()
             self._angle_tick()
             self._storage_tick()
