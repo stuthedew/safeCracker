@@ -340,6 +340,7 @@ void Machine::abortWith(uint32_t bits) {
   faultState_ = state_;
   // The cause is taken now, while the part's last read still holds it.
   faultWhy_ = given != nullptr ? given : whyFor(fault_);
+  stallAborted();      // a skipped-step test in course ends with its result
   autoReset_ = false;  // after a fault, Reset is the operator's command
   // A resume or an End run in course ends here; the run stays in progress.
   resume_ = ResumeStep::None;
@@ -372,6 +373,9 @@ const char* Machine::whyFor(Fault f) const {
       return d_.sampler.why(f);
     case Fault::StopButton:
       return d_.stepper.stopCause();
+    case Fault::FollowingError:
+      // In the skipped-step test a stall is what the test looks for.
+      return stall_.active ? "stall_test" : nullptr;
     default:
       return nullptr;
   }
@@ -653,7 +657,7 @@ int64_t Machine::moveDeadline(int64_t now, int32_t steps, uint32_t feed,
 }
 
 Status Machine::beginMove(MoveKind kind, uint32_t id, int32_t deltaMdeg,
-                          uint32_t speedMHz) {
+                          uint32_t speedMHz, uint32_t moveAccel) {
   SAFECRACKER_ASSERT(kind != MoveKind::None);
   // No move starts while a save is wanted or in course: flash is written
   // only at standstill.
@@ -673,7 +677,7 @@ Status Machine::beginMove(MoveKind kind, uint32_t id, int32_t deltaMdeg,
       static_cast<int32_t>((num + (num >= 0 ? 180000 : -180000)) / 360000);
   const int32_t dir = deltaMdeg > 0 ? 1 : (deltaMdeg < 0 ? -1 : 0);
   const uint32_t feed = feedMHz(settings_.get(Key::FeedMnps));
-  const uint32_t accel = accelSps2();
+  const uint32_t accel = moveAccel > 0 ? moveAccel : accelSps2();
 
   move_ = Move{};
   move_.kind = kind;
@@ -1424,6 +1428,7 @@ void Machine::tick() {
     default:
       break;  // Stopped, Idle, Held, Complete, Aborted: waiting for a command
   }
+  stallService(now);
   resendService();
 }
 
@@ -1473,6 +1478,9 @@ void Machine::onSample(const Sample& s) {
       !settings_.isSet(Key::RapidMrps)) {
     runningTorqueSample(s);
   }
+  if (move_.kind == MoveKind::Test && s.seq >= move_.s0) {
+    stallSample(s);
+  }
 }
 
 // One sample of a move at the rapid speed, when the lock profile leaves that
@@ -1495,7 +1503,7 @@ void Machine::runningTorqueSample(const Sample& s) {
   }
   runTorqueUnm_ = unm;
   const SpeedForTorque f =
-      fastestSpeedForTorque(cfg_.motor, settings_.get(Key::RunCurrentMa),
+      fastestSpeedForTorque(runModel(), settings_.get(Key::RunCurrentMa),
                             static_cast<int64_t>(kTorqueSafetyFactor) * unm);
   if (!f.reached && !marginWarned_) {
     // The run current cannot give the safety factor at any speed. The robot
@@ -2602,7 +2610,7 @@ void Machine::runEnded(Status status) {
   resetAsked_ = false;
   const bool ok = status == Status::Ok;
   out_.save(lastSeq_, d_.storage.draft().runId, ok, saveWhy(status), true,
-            sinceSaveAskedMs());
+            sinceSaveAskedMs(), ok ? d_.storage.savedBytes() : 0);
   if (ok) {
     unsaved_ = false;  // the ring's records went into the run's file
   }
@@ -2618,7 +2626,8 @@ void Machine::tailSaved(Status status) {
   SAFECRACKER_ASSERT(tailAsked_);
   tailAsked_ = false;
   out_.save(lastSeq_, d_.storage.checkpoint().runId, status == Status::Ok,
-            saveWhy(status), false, sinceSaveAskedMs());
+            saveWhy(status), false, sinceSaveAskedMs(),
+            status == Status::Ok ? d_.storage.savedBytes() : 0);
 }
 
 // ------------------------------------------------- the laptop's copy
@@ -2640,7 +2649,8 @@ void Machine::tailSaved(Status status) {
 // `flash_full`, which ends once the laptop has copied a run; a download
 // during a run moves "at the end of each position, and in Held, Stopped,
 // Idle and Complete" (design, "Consequence of the flash rule for
-// downloads"). The end of a position is not served yet.
+// downloads"). The end of a position is served by savedForNextMove(): one
+// part of the file after each save between two moves.
 bool Machine::copyAtStandstill() const {
   return storageAtRest() || (state_ == State::Held && !d_.stepper.isRunning() &&
                              move_.kind == MoveKind::None && !updating_);
@@ -2663,9 +2673,32 @@ const char* Machine::runCopyRefusal() const {
   return nullptr;
 }
 
+// `run_read` is taken in every state: a read that cannot be served where
+// the robot stands waits for the next place where it can, and the motor
+// never waits for the laptop's word. ArduPilot refuses the read instead
+// while the vehicle is armed ("Disarm for log download"); here the robot
+// stops at the end of each position anyway, to save, and a part of the
+// file is read at that stop (design, "Copying during a run as built").
+const char* Machine::runReadRefusal() const {
+  if (!d_.storage.ready()) {
+    return kNoStorage;
+  }
+  if (listAsked_ || listSending_ || copyBusy()) {
+    return kBusy;  // one at a time, as in runCopyRefusal()
+  }
+  return nullptr;
+}
+
+// True where the next part may be read at once: where a run's file is
+// read, with no other flash job in course or due first.
+bool Machine::readNow() const {
+  return copyAtStandstill() && !d_.storage.busy() && !copyJob_ &&
+         save_ == SaveStep::None && !tailDue_ && !tailAsked_;
+}
+
 void Machine::cmdRunRead(const Message& m) {
   SAFECRACKER_ASSERT(m.op == Op::RunRead);
-  const char* why = runCopyRefusal();
+  const char* why = runReadRefusal();
   if (why != nullptr) {
     out_.ack(m.id, false, why);
     return;
@@ -2682,7 +2715,11 @@ void Machine::cmdRunRead(const Message& m) {
     read_ = ReadStep::Closing;  // no byte was asked for
     return;
   }
-  askRead();
+  if (readNow()) {
+    askRead();
+  } else {
+    read_ = ReadStep::Waiting;  // until the next stop for a save, or a hold
+  }
 }
 
 // Asks the Storage task for the next part of the file. With the driver
@@ -2765,7 +2802,7 @@ void Machine::closeRead(const char* why) {
 void Machine::cmdRunReadStop(const Message& m) {
   SAFECRACKER_ASSERT(m.op == Op::RunReadStop);
   out_.ack(m.id, true, nullptr);
-  if (read_ == ReadStep::Sending) {
+  if (read_ == ReadStep::Sending || read_ == ReadStep::Waiting) {
     closeRead(kWhyStopped);
   } else if (read_ == ReadStep::Asked) {
     // The Storage task is reading a part: the read closes when that job
@@ -2777,6 +2814,14 @@ void Machine::cmdRunReadStop(const Message& m) {
 // Sends the part in hand, a line at a time while the link has room beyond
 // its reserve, then asks for the next part or closes the answer.
 void Machine::readService() {
+  if (read_ == ReadStep::Waiting) {
+    // In a run the next part is asked for by savedForNextMove(), at the
+    // stop for a save; here where the robot rests or holds.
+    if (readNow()) {
+      askRead();
+    }
+    return;
+  }
   if (read_ != ReadStep::Sending && read_ != ReadStep::Closing) {
     return;
   }
@@ -2807,16 +2852,18 @@ void Machine::readService() {
       readNext_ += static_cast<uint32_t>(n);
       continue;
     }
-    // The part is sent.
+    // The part is sent. Its lines came from memory, so they also go out
+    // while the motor turns; only the next part waits for a stop. A file
+    // of the run in progress ends here at its last save: the host asks
+    // again from here after the next one.
     if (readNext_ >= readEnd_ || readNext_ >= readBytes_) {
       read_ = ReadStep::Closing;
-    } else if (!copyAtStandstill()) {
-      closeRead("wrong_state");  // the robot moves on: ask again later
-    } else if (!d_.storage.busy() && save_ == SaveStep::None) {
+    } else if (readNow()) {
       askRead();
       break;
     } else {
-      break;  // a save comes first
+      read_ = ReadStep::Waiting;
+      break;
     }
   }
   out_.setStoring(true);
@@ -3027,9 +3074,26 @@ void Machine::wantSave(SaveKind kind) {
 // hold (procedure.h, save()), so a changed block is a save point: "The
 // firmware saves a checkpoint after each position, while the motor is
 // stopped" (design, "Checkpoints and resume").
+//
+// After a save between two moves of a run, the next move also waits for
+// one part of a read in course, so the laptop's copy moves "at the end of
+// each position" (design, "Consequence of the flash rule for downloads").
+// The motor stands for the save already; the read adds the time of one
+// flash read of up to kRunReadBytes. Its lines go out during the moves
+// that follow.
 bool Machine::savedForNextMove() {
   if (save_ != SaveStep::None) {
     return false;
+  }
+  if (readAtStop_) {
+    readAtStop_ = false;
+    if (read_ == ReadStep::Waiting && !d_.storage.busy() && !copyJob_ &&
+        !d_.stepper.isRunning()) {
+      askRead();
+    }
+  }
+  if (read_ == ReadStep::Asked) {
+    return false;  // the part is read while the motor stands
   }
   if (!storing_ || !blockCheck_) {
     return true;
@@ -3090,6 +3154,9 @@ void Machine::saveService(int64_t now) {
   saveFlagged_ = enabled;
   saveT0_ = now;
   save_ = SaveStep::Asked;
+  // A save between two moves of a run: a read in course takes its next
+  // part at the same stop (savedForNextMove).
+  readAtStop_ = state_ == State::Execute && mode_ == UnitMode::Production;
   if (!d_.storage.request(Storage::Job::Save)) {
     saveDone(Status::NotReady);  // run storage is gone
   }
@@ -3108,7 +3175,7 @@ void Machine::saveDone(Status status) {
   save_ = SaveStep::None;
   stageSpent_ = false;  // a save empties the stage buffer, or will again
   out_.save(lastSeq_, d_.storage.draft().runId, ok, saveWhy(status), saveEnds_,
-            sinceSaveAskedMs());
+            sinceSaveAskedMs(), ok ? d_.storage.savedBytes() : 0);
   saveFailed_ = !ok;
   if (ok) {
     savedCrc_ = draftCrc_;
@@ -3190,6 +3257,9 @@ void Machine::handleCommand(const Message& m) {
       break;
     case Op::Diag:
       cmdDiag(m);
+      break;
+    case Op::StallTest:
+      cmdStallTest(m);
       break;
     case Op::Restart:
       cmdRestart(m);

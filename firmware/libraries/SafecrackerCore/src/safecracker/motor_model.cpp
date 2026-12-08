@@ -33,7 +33,37 @@ double speedForCurrent(const MotorModel& m, double amps) {
   return (-qb + sqrt(qb * qb - 4.0 * qa * qc)) / (2.0 * qa);
 }
 
+// The largest RMS coil current the supply can push at the mechanical speed
+// `w` in rad/s: the same equation as speedForCurrent, solved for the
+// current. 0: the back EMF alone takes the whole supply.
+double currentForSpeed(const MotorModel& m, double w) {
+  const double r = (m.resistanceMohm + m.driverMohm) / 1000.0;
+  const double c = (m.holdingTorqueUnm / 1e6) / (2.0 * m.ratedCurrentMa / 1e3);
+  const double x = m.polePairs * (m.inductanceUh / 1e6) * w;
+  const double v =
+      (m.usableSupplyPermille / 1000.0) * (m.supplyMv / 1000.0) / kRootTwo;
+  const double qa = r * r + x * x;
+  const double qb = 2.0 * r * c * w;
+  const double qc = c * w * c * w - v * v;
+  if (qc >= 0.0) {
+    return 0.0;
+  }
+  return (-qb + sqrt(qb * qb - 4.0 * qa * qc)) / (2.0 * qa);
+}
+
 }  // namespace
+
+int64_t torqueAtSpeedUnm(const MotorModel& m, int32_t runCurrentMa,
+                         int32_t mrps) {
+  SAFECRACKER_ASSERT(m.ratedCurrentMa > 0 && m.pulloutTorqueUnm > 0);
+  if (runCurrentMa <= 0) {
+    return 0;
+  }
+  const double w = (mrps < 0 ? -mrps : mrps) / 1000.0 * kTwoPi;
+  const double maxMa = currentForSpeed(m, w) * 1000.0;
+  const double ma = maxMa < runCurrentMa ? maxMa : runCurrentMa;
+  return static_cast<int64_t>(ma * m.pulloutTorqueUnm / m.ratedCurrentMa);
+}
 
 SpeedForTorque fastestSpeedForTorque(const MotorModel& m, int32_t runCurrentMa,
                                      int64_t torqueUnm) {

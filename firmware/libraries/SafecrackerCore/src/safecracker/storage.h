@@ -171,6 +171,9 @@ class Storage {
     saveCloses_ = closes;
     saveAtRest_ = atRest;
   }
+  // After a Job::Save that ended Ok: the size of the run's file, 0 if it
+  // could not be read.
+  uint32_t savedBytes() const { return savedBytes_; }
 
   // Job::Resume. The asking task fills the robot's present values while
   // busy() is false, then asks; the job runs planResume() (run_store.h) on
@@ -193,8 +196,8 @@ class Storage {
 
   // Job::ReadRun. Up to kRunReadBytes of the file of `runId` from byte
   // `at`; readData() then holds readGot() bytes, and readFileBytes() is the
-  // file's size. Status::Refused: the run is open (the robot still writes
-  // it) or the motor turns; Status::NotReady: no such run.
+  // file's size. Status::Refused: the motor turns; Status::NotReady: no
+  // such run. The open run is read as far as its last save.
   void setRead(uint32_t runId, uint32_t at) {
     readRun_ = runId;
     readAt_ = at;
@@ -281,11 +284,12 @@ class Storage {
   uint32_t readAt_ = 0;
   size_t readGot_ = 0;
   uint32_t readFileBytes_ = 0;
+  uint32_t savedBytes_ = 0;
   uint32_t copiedBytes_ = 0;
   uint32_t copiedCrc_ = 0;
-  bool copiedAtRest_ = false;
   uint32_t openRunId_ = 0;
   uint32_t deletedRuns_ = 0;
+  bool copiedAtRest_ = false;
   // From survey(): the free room, and the bytes of the copied runs that
   // may be deleted.
   bool surveyed_ = false;

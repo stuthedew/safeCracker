@@ -1165,11 +1165,14 @@ Status RunStore::copiedBytes(uint32_t keepRunId, uint64_t& bytes) {
   return s;
 }
 
+// The run in progress is read too, up to its last save: each save appends
+// whole chunks and closes the file (writeStaged), and this read is a job of
+// the same Storage task, so it never meets a save half done.
 Status RunStore::readRun(uint32_t runId, uint32_t at, size_t& got,
                          uint32_t& fileBytes) {
   got = 0;
   fileBytes = 0;
-  if (d_.stepper.isRunning() || (open_ && runId == runId_)) {
+  if (d_.stepper.isRunning()) {
     return Status::Refused;
   }
   char path[kRunPathBytes];
@@ -1186,6 +1189,17 @@ Status RunStore::readRun(uint32_t runId, uint32_t at, size_t& got,
       s = Status::IoError;  // the size said there was more
     }
   }
+  d_.flashMutex.unlock();
+  return s;
+}
+
+Status RunStore::openFileBytes(uint32_t& bytes) {
+  bytes = 0;
+  if (!open_) {
+    return Status::NotReady;
+  }
+  d_.flashMutex.lock();
+  const Status s = d_.fs.size(path_, bytes);
   d_.flashMutex.unlock();
   return s;
 }

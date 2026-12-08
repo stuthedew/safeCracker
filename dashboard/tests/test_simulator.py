@@ -9,7 +9,7 @@ import time
 import zlib
 from pathlib import Path
 
-from safecracker_dashboard import GIT_DESCRIBE, improv, protocol, review, runfile
+from safecracker_dashboard import GIT_DESCRIBE, improv, protocol, review, runfile, stop_rise
 from safecracker_dashboard.copies import CopyError
 from safecracker_dashboard.links import SimLink, Simulator
 from safecracker_dashboard.session import Session
@@ -181,9 +181,20 @@ def test_a_whole_run_on_the_wheel_pack(simulator, tmp_path):
         await ok(r, "reset")
         await to_state(r, "Idle")
         await ok(r, "start")
+        run = r.run_in_progress_id
+        # During the run the laptop kept its copy of the run up to the
+        # robot's saves (copies.py, `_follow`): at most the last position's
+        # bytes are missing from it before the run ends.
+        part = tmp_path / "robot-runs" / f"run-{run}.part"
+        await until(lambda: len(r.positions) >= 10, 120, "ten positions")
+        await until(lambda: part.exists() and part.stat().st_size > 0, 60, "the copy during the run")
+        assert r.state == "Execute"
         await to_state(r, "Complete", 240)
         await until(lambda: all(x.laptop for x in r.readings), 10, "the laptop fits")
         await until(lambda: r.last_save and r.last_save.get("end"), 10, "the run file finished")
+        # After the last save the copy reads the run's last bytes at once.
+        await until(lambda: r.copies.following is None and part.exists()
+                    and part.stat().st_size == r.last_save["bytes"], 20, "the copy up to the last save")
         copies = await r.copies.copy_uncopied()
         await s.close()
         return s, r, copies
@@ -226,6 +237,66 @@ def test_a_whole_run_on_the_wheel_pack(simulator, tmp_path):
     assert diffs[-1] < 0.06, diffs[-1]
     rows = list(csv.DictReader((s.recorder.folder / "contacts.csv").open()))
     assert len(rows) == len(r.positions)
+
+
+def test_the_stop_rise_from_logged_final_turns(simulator, tmp_path):
+    """The rule of dialing-procedure.md, "How large the rise is: the rule once
+    turns are logged", on 22 Final turns that met no stop, in two runs: the
+    robot's copies and the dashboard's run folder hold the same turns, and
+    each is counted once."""
+    combos = [[(10 + 4 * i) % 100, (20 + 7 * i) % 100, (31 + 11 * i) % 100] for i in range(22)]
+    assert [35, 80, 53] not in combos
+
+    seen = []
+
+    async def run(r, trials):
+        await ok(r, "trials_clear")
+        for n in trials:
+            await ok(r, "trial", n=n)
+        await ok(r, "start", time=protocol.host_time())
+        await to_state(r, "Execute")  # a new run clears the trial events the dashboard shows
+        await until(lambda: len(r.trials) == len(trials), 240, "the trial events")
+        seen.extend(r.trials)
+        await ok(r, "stop")  # the list is done: the run would go on with phase 2
+        await to_state(r, "Stopped")
+        await ok(r, "reset")  # End run
+        await to_state(r, "Idle")
+
+    async def main():
+        s, r = await start_session(simulator, tmp_path, speed=100, args=WHEEL_PACK_ARGS, profile=WHEEL_PACK)
+        await manual_execute(r)
+        await ok(r, "stop")
+        await to_state(r, "Stopped")
+        await ok(r, "mode", mode="production")
+        await ok(r, "reset")
+        await to_state(r, "Idle")
+        await run(r, combos[:16])
+        await run(r, combos[16:])
+        await r.copies.copy_uncopied()
+        await s.close()
+        return r
+
+    asyncio.run(main())
+    assert len(seen) == 22 and all(not t["opened"] for t in seen)
+    turns, problems = stop_rise.collect([tmp_path])
+    assert problems == []
+    assert len(list((tmp_path / "robot-runs").glob("*.scr"))) >= 2
+    assert len(turns) == 22  # each turn once, from the copies and the run folder
+    results = stop_rise.analyse(turns)
+    assert len(results) == 1
+    res = results[0]
+    assert res.group.watch_mnps == 1000 and res.group.grad == 100  # fin_mnps not set: the feed rate
+    assert res.n == 22 and res.opened == 0
+    # Every turn carries its baseline: the drive cam's 30 mN·m on the model.
+    assert all(t.base_unm is not None and abs(t.base_unm - 30000) < 2000 for t in turns)
+    print(stop_rise.report(results))
+    assert res.shapiro_p is not None
+    if res.limit_unm is not None:
+        # Above every logged rise, and the room below the torque limit is checked.
+        assert res.limit_unm > max(res.peaks_unm)
+        assert res.ceiling_ok is not None
+    else:
+        assert "not normal" in res.why_none
 
 
 def _check_the_stored_run(r, path: Path) -> None:

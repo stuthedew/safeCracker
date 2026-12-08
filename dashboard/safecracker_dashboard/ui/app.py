@@ -1593,8 +1593,15 @@ class Dashboard:
                 self.copy_panel.set_visibility(False)
             return
         n = p["runs"]
-        label = (f"Copying {n} run{'' if n == 1 else 's'} to the laptop "
-                 + ("before Start" if p.get("purpose") == "start" else "so the robot can make room and carry on"))
+        if p.get("purpose") == "run":
+            # The copy of the run in progress is behind the robot's last save.
+            # It catches up one part at the end of each position, so the bar
+            # moves in steps (firmware design, "Consequence of the flash rule
+            # for downloads"), and the total grows with each save.
+            label = "Copying the run in progress to the laptop at the end of each position"
+        else:
+            label = (f"Copying {n} run{'' if n == 1 else 's'} to the laptop "
+                     + ("before Start" if p.get("purpose") == "start" else "so the robot can make room and carry on"))
         total = max(p["total"], 1)
         pc = min(100, round(100 * p["done"] / total))
         if p["total"] < 1e6:

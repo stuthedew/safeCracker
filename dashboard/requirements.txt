@@ -6,3 +6,5 @@ nicegui==4.1.0
 pyserial>=3.5               # USB serial link (3.5)
 numpy>=2.0                  # the laptop fit (2.5.3)
 piecewise-regression>=1.5   # the laptop fit (1.5.0)
+scipy>=1.11                 # the Final-turn stop rise: noncentral t, Shapiro-Wilk (1.18.1)
+matplotlib>=3.8             # the stop rise's normal probability plot (3.11.2)

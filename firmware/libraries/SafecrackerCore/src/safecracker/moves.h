@@ -152,6 +152,10 @@ class FinalTurn {
   // it: the load of a turn that met no stop, which fin_stop_unm must stay
   // above (dialing-procedure.md, "How large the rise is"). 0 before.
   int32_t peakCounts() const { return peak_; }
+  // How far the baseline lies from the reference tare value, either way: the
+  // torque limit leaves the stop rise and its overshoot the rest of its
+  // room (dialing-procedure.md, "The ceiling"). 0 before it is known.
+  int32_t baseOffsetCounts() const;
 
  private:
   int32_t rise_ = 0;

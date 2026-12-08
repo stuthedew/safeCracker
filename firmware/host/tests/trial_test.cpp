@@ -69,6 +69,9 @@ TEST(Trial, TheRunDialsTheListAndEndsAtTheHardStopOfTheRightCombination) {
   EXPECT_EQ(d["n"][2], 53);
   EXPECT_EQ(d["opened"], true);
   EXPECT_TRUE(d["peak_unm"].isNull());  // sent only by a turn with no stop
+  // Every turn reports how far its baseline lay from the reference tare
+  // value: the drive cam's 30 mN.m on the model.
+  EXPECT_NEAR(d["base_unm"].as<int>(), 30000, 2000);
   // The bolt's travel ends 20 degrees past the contact point at 7.67.
   EXPECT_NEAR(d["stop"].as<double>(), 2.1, 0.5);
   EXPECT_TRUE(r.w().wheelPack->gatesAligned());
@@ -101,6 +104,7 @@ TEST(Trial, AListThatDoesNotOpenTheLockLeadsIntoTheContactRegion) {
   ASSERT_TRUE(d["peak_unm"].is<int>()) << r.w().capture.lines.back();
   EXPECT_GT(d["peak_unm"].as<int>(), 0);
   EXPECT_LT(d["peak_unm"].as<int>(), 10000);
+  EXPECT_NEAR(d["base_unm"].as<int>(), 30000, 2000);
   // Phase 2 on the wheel pack: the Reset parks all three wheels opposite
   // the region, and the readings find both contact points.
   ASSERT_TRUE(r.last("evt", "position", d));
@@ -292,9 +296,10 @@ TEST(TrialProtocol, TheLongestTrialEventFitsOneLine) {
   sim::CaptureLink link;
   safecracker::Reporter r(link);
   const int32_t n[4] = {999999, 999999, 999999, 999999};
-  r.trial(safecracker::kPhaseLastNumber, n, 4, true, 999999, -1, 4294967295u);
+  r.trial(safecracker::kPhaseLastNumber, n, 4, true, 999999, -1, 2147483647,
+          4294967295u);
   // A turn with no stop sends its highest rise instead, a longer field.
-  r.trial(safecracker::kPhaseLastNumber, n, 4, false, 0, 2147483647,
+  r.trial(safecracker::kPhaseLastNumber, n, 4, false, 0, 2147483647, 2147483647,
           4294967295u);
   EXPECT_EQ(r.dropped(), 0u);
   ASSERT_EQ(link.lines.size(), 2u);
@@ -302,10 +307,10 @@ TEST(TrialProtocol, TheLongestTrialEventFitsOneLine) {
   EXPECT_LE(link.lines[1].size(), safecracker::kMaxLine);
   EXPECT_EQ(
       link.lines[0],
-      R"({"t":"evt","code":"trial","s":4294967295,"ph":8,"n":[999.999,999.999,999.999,999.999],"opened":true,"stop":999.999})");
+      R"({"t":"evt","code":"trial","s":4294967295,"ph":8,"n":[999.999,999.999,999.999,999.999],"opened":true,"stop":999.999,"base_unm":2147483647})");
   EXPECT_EQ(
       link.lines[1],
-      R"({"t":"evt","code":"trial","s":4294967295,"ph":8,"n":[999.999,999.999,999.999,999.999],"opened":false,"peak_unm":2147483647})");
+      R"({"t":"evt","code":"trial","s":4294967295,"ph":8,"n":[999.999,999.999,999.999,999.999],"opened":false,"peak_unm":2147483647,"base_unm":2147483647})");
 }
 
 }  // namespace

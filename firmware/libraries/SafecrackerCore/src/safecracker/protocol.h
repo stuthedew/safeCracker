@@ -52,6 +52,7 @@ enum class Op : uint8_t {
   RunReadStop,    // end the read in course
   DiagTest,       // switch the test of the driver's DIAG wire on or off
   Diag,           // report the DIAG wire's level
+  StallTest,      // the skipped-step test (stall_test.h)
 };
 
 // One parsed line from the host. Numbers arrive as JSON numbers in the units
@@ -68,7 +69,8 @@ struct Message {
   Command command;  // Op::Packml
   int32_t wheels;   // unhold: the wheel count to go on with; 0 = not given
   UnitMode mode;    // Op::Mode
-  int32_t dir;      // jog, goto: +1 rising numbers, -1 falling, 0 shortest
+  int32_t dir;      // jog, goto, stall_test: +1 rising numbers, -1 falling,
+                    // 0 shortest (goto only)
   int32_t turns;    // goto: extra full turns
   int32_t toMnum;   // goto, read, dial ("n")
   int32_t mnps;     // jog, read: speed; 0 = use the setting
@@ -120,6 +122,33 @@ struct HelloInfo {
   // ring in RAM start again at 0, and a count that went up says so even
   // when the numbers have already passed the old ones.
   uint32_t bootCount;
+};
+
+// The result of the skipped-step test (event `stall_test`). Speeds in
+// 0.001 rev/s; 0 means none. The fields after `model` are sent only when
+// they have a value: `max` with a speed that ran clean, `kv` with the check
+// "over".
+// The largest values a `stall_test` line reports: with them the line is 255
+// bytes. A speed, current or voltage above 99,999 (100 rev/s, 100 A, 100 V)
+// or a torque above 9,999,999 uN.m (10 N.m, 23 times the motor's holding
+// torque) is reported as this.
+constexpr int32_t kStallReportTop = 99999;
+constexpr int32_t kStallReportTopUnm = 9999999;
+
+struct StallReport {
+  int32_t dir;
+  int32_t runCurrentMa;
+  const char* end;  // stallEndName
+  int32_t skipMrps;
+  int32_t cleanMrps;
+  int32_t topMrps;
+  int32_t torqueUnm;
+  int32_t supplyMv;    // -1: not measured
+  int32_t predMrps;    // the model as the run uses it
+  int32_t predVmMrps;  // the same at the measured supply; -1: none
+  const char* model;   // modelCheckName
+  int32_t maxMrps;     // the proposed maximum dial speed
+  int32_t kvPermille;  // the refitted usable share of the supply
 };
 
 // The largest ratio a `fit` line reports, in 0.001: with it the longest line
@@ -253,9 +282,11 @@ class Reporter {
   // the design's number of the phase that dialed it, and `stopMnum` the dial
   // number at the hard stop, sent when the lock opened.
   // `peakUnm` is the highest rise above the turn's baseline of a turn that
-  // met no stop, in micronewton-metres, or -1 when not sent.
+  // met no stop, in micronewton-metres, or -1 when not sent. `baseUnm` is
+  // how far the turn's baseline lay from the reference tare value, either
+  // way, in micronewton-metres, or -1 when no baseline was known.
   void trial(int phase, const int32_t* mnum, int count, bool opened,
-             int32_t stopMnum, int32_t peakUnm, uint32_t seq);
+             int32_t stopMnum, int32_t peakUnm, int32_t baseUnm, uint32_t seq);
   // The wheel count has ended (phase 3). `used` is the count the run goes
   // on with, and `measured` the count the six turns gave, 0 when they gave
   // none. `levelUnm` holds the mean running torque of each of the `turns`
@@ -274,6 +305,12 @@ class Reporter {
                   const int32_t* levelUnm, int turns, const int32_t* pickMnum,
                   const bool* pickFound, uint32_t seq);
   void driverReg(uint32_t seq, uint8_t reg, uint32_t value);
+  // One move of the skipped-step test: its speed, how far the dial at rest
+  // was behind the steps since the test began, and the highest load cell
+  // torque of the move.
+  void stallStep(uint32_t seq, int32_t mrps, int32_t lostMdeg, int32_t unm);
+  // The skipped-step test's result (StallReport).
+  void stallTest(uint32_t seq, const StallReport& r);
   // The DIAG wire check: whether the stall output test is on, the wire's
   // level now, and whether it was high on any pass since the test was
   // switched on.
@@ -328,8 +365,9 @@ class Reporter {
                  bool zeroSet, int32_t movedMdeg, bool gap);
   // A save to flash has ended. `end`: it was the run's last, and its file is
   // finished.
+  // `bytes`: the size of the run's file after a save that went through.
   void save(uint32_t seq, uint32_t runId, bool ok, const char* why, bool end,
-            uint32_t ms);
+            uint32_t ms, uint32_t bytes);
   void run(uint32_t seq, uint32_t runId, uint32_t bytes, bool copied);
   // A part of a run's file, in answer to `run_read`: `n` bytes, at most
   // kRunDataBytes (run_store.h), that stand at byte `at` of the file, as

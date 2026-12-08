@@ -149,6 +149,22 @@ copy is over USB and Wi-Fi is not measured yet (firmware on-target check 14);
 the simulator sends a file at once. The copy checks each chunk's CRC-32
 (`copies.jsonl`, `bad_at`); the Runs page decodes the file.
 
+**The run in progress.** During a run the laptop keeps its copy of the run's
+file up to the robot's last save (firmware of 7 Dec; firmware design,
+"Copying during a run as built"). After each `save` event of the run it sends
+`run_read` from the end of `run-<n>.part`. The robot reads that part from
+flash at its next stop for a save, the end of the next position, and sends it
+during the moves that follow; a save that came while the read waited is asked
+for at once after it. A laptop that was away, or that connects during a run,
+catches up one part (64,512 bytes) a position. While the copy is more than one
+part behind, the progress bar shows "Copying the run in progress to the laptop
+at the end of each position", against the size the last `save` event gave
+(`bytes`). After the run's last save the copy reads the last bytes at once, so
+the copy before the next Start only confirms it. While the robot waits for a
+stop, a quiet link does not count against the read's 10 s answer time. With
+firmware from before 7 Dec, which refuses `run_read` in Execute, the laptop
+stops asking until the next connection.
+
 **Runs page.** Runs lists the copies in `robot-runs/` (newest first) and opens
 one for review after a trial, with no robot needed. The page follows the
 debug view document's "Replaying stored runs" and mock-up v45: the stored run's
@@ -182,6 +198,28 @@ the same to 0.001°: protocol 2 sends them as whole 0.001° (`am`,
 `xm`; firmware/README.md, "Host protocol"), and the dashboard turns them
 into degrees as each line arrives (`protocol.in_degrees`). Lines of protocol 1,
 in older run files too, carry degrees and are read as they are.
+
+**Final-turn stop rise from the logged turns.** Every Final turn that meets
+no stop reports `peak_unm`, its highest rise above its own baseline. Once 20
+or more are logged on one lock, `fin_stop_unm` is their one-sided upper
+tolerance limit (`docs/firmware/dialing-procedure.md`, "How large the rise
+is: the rule once turns are logged"). Give the command the runs of that lock:
+
+```sh
+cd dashboard && python -m safecracker_dashboard.stop_rise ~/safecracker-runs --out OUT_DIR
+```
+
+It reads the run folders (`wire.jsonl`) and the robot's copies (`.scr`) at
+any depth, counts a turn seen in both once, and works out one limit for each
+watch speed, graduations and run current. It prints the limit and the value
+to set, or why there is none: fewer than 20 turns, or rises that are not
+normal (Shapiro-Wilk at 0.05) even after a Box-Cox transformation. It checks
+that the baseline, the limit and the stop's overshoot stay below the torque
+limit, from `base_unm` of the `trial` events, and names the watch speed that
+fits when they do not. `--out` writes `turns.csv` and the normal probability
+plot of each group, to look at before setting the value. `stop_rise.py` gives
+the sources; `test_stop_rise.py` checks the factor k1 against NIST's
+examples and its coverage by simulation.
 
 **Wi-Fi setup over USB.** Settings, Wi-Fi and host name, gives the robot
 its network and its host name with Improv Wi-Fi over serial
@@ -281,6 +319,8 @@ robot's Wi-Fi link. `test_copies.py` checks the copy against a stand-in robot: e
 uncopied run, a copy that goes on from where it stopped, a mismatch, a run in
 progress, Stop, and a `flash_full` hold, where the stand-in saves after each
 copy and refuses commands `busy` meanwhile, as the firmware does.
+A simulator test logs 22 Final turns that meet no stop, in two runs, and
+works out the stop rise from the run folder and the robot's copies.
 `test_runfile.py` checks the decoder against chunks it builds itself (every
 predictor order, the escape code, angles in counts, every chunk type, damaged
 chunks) and against the firmware's own reader: it runs the firmware test

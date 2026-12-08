@@ -38,6 +38,8 @@ enum class Key : uint8_t {
   FerrLimitMdeg,  // following error limit
   MaxSpeedMrps,   // machine limit: maximum dial speed
   MaxAccelMrps2,  // machine limit: maximum acceleration
+  MotorKvPm,      // the motor model's usable share of the supply, 0.001;
+                  // not set: the compiled-in fit (motor_model.h)
   LcBadMax,       // consecutive bad samples that make a fault
   LcAgeMs,        // newest load cell sample older than this is a fault
   EncAgeMs,
