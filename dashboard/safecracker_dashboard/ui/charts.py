@@ -11,6 +11,7 @@ import bisect
 import numpy as np
 
 from .. import analysis
+from ..protocol import F_BAD
 from ..review import OVERVIEW_POINTS, lttb
 from ..robot import Reading, Robot
 
@@ -156,6 +157,23 @@ def reading_options(robot: Robot, r: Reading | None) -> dict:
     }
 
 
+RATE_S = 10.0  # the HX711's sample rate check counts 10 s (docs/firmware/sensors.md, on-target check 1)
+
+
+def sample_rate_text(window: list) -> str:
+    """Samples a second over the newest 10 s, from the robot's sample
+    numbers and its clock, and the bad samples among them (flag 4).
+    Numbers that never arrived still count, because the chip took them."""
+    us_now = window[-1][1]
+    recent = [r for r in window if r[1] >= us_now - RATE_S * 1e6]
+    bad = sum(1 for r in recent if r[5] & F_BAD)
+    span = (recent[-1][1] - recent[0][1]) / 1e6
+    if len(recent) < 2 or span <= 0:
+        return ""
+    rate = (recent[-1][0] - recent[0][0]) / span
+    return f"{rate:.1f} samples/s over the last {span:.0f} s, {bad} bad"
+
+
 def trace_options(robot: Robot) -> dict:
     rows = robot.samples
     if not rows:
@@ -165,8 +183,15 @@ def trace_options(robot: Robot) -> dict:
     window = rows[-int(80 * TRACE_S * 1.2):][lo:]
     torque, dial = [], []
     use_number = robot.number(window[-1][3]) is not None
+    # Before the load cell is calibrated there is no torque to draw, so the
+    # trace draws the counts, as the fit table does without a scale. The
+    # breadboard checks (docs/breadboard-wiring.md, stage 1) need them.
+    counts = robot.torque_mnm(window[-1][4]) is None
     for s in window:
         t = round((s[1] - us_now) / 1e6, 3)
+        if counts:
+            torque.append([t, s[4]])
+            continue
         tq = robot.torque_mnm(s[4])
         torque.append([t, None if tq is None else round(tq, 4)])
         d = robot.number(s[3]) if use_number else s[3]
@@ -189,13 +214,16 @@ def trace_options(robot: Robot) -> dict:
         marks.append({"xAxis": t, "label": {"formatter": text, "rotate": 90, "fontSize": 10}})
     return {
         "animation": False,
+        "title": {"text": sample_rate_text(window), "right": 24, "top": 0,
+                  "textStyle": {"fontSize": 12, "fontWeight": "normal"}},
         "tooltip": {"trigger": "axis"},
-        "grid": [{"left": 64, "right": 24, "top": 16, "height": "40%"},
-                 {"left": 64, "right": 24, "top": "60%", "bottom": 40}],
+        "grid": [{"left": 72 if counts else 64, "right": 24, "top": 24, "height": "38%"},
+                 {"left": 72 if counts else 64, "right": 24, "top": "60%", "bottom": 40}],
         "xAxis": [{"type": "value", "min": -TRACE_S, "max": 0, "gridIndex": 0, "axisLabel": {"show": False}},
                   {"type": "value", "min": -TRACE_S, "max": 0, "gridIndex": 1, "name": "Seconds before now",
                    "nameLocation": "middle", "nameGap": 26}],
-        "yAxis": [_base_axis("Torque (mN·m)", gridIndex=0, nameGap=44),
+        "yAxis": [_base_axis("Load cell (counts, not calibrated)" if counts else "Torque (mN·m)",
+                             gridIndex=0, nameGap=58 if counts else 44),
                   _base_axis("Dial number" if use_number else "Dial angle (°)", gridIndex=1, nameGap=44)],
         "axisPointer": {"link": [{"xAxisIndex": "all"}]},
         "series": [
