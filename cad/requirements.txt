@@ -1,0 +1,11 @@
+# Python packages of the printability check: pip install -r cad/requirements.txt
+# Python 3.11 or newer. Checked with the versions in the comments.
+numpy>=2.0        # 2.5.3
+scipy>=1.11       # 1.18.1, trimesh's face grouping
+trimesh>=4.0      # 5.2.2, mesh loading, stable poses, ray casting
+rtree>=1.0        # 1.4.1, trimesh's ray casting without Embree
+networkx>=3.0     # 3.7, trimesh's 3MF loader
+lxml>=5.0         # 6.1.3, trimesh's 3MF loader
+matplotlib>=3.8   # 3.11.2, the four-view picture
+build123d>=0.9    # 0.14.0, STEP files (tessellation) and code-based parts
+pytest>=8         # 9.1.1, cad/tests
