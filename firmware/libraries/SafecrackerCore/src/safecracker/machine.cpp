@@ -524,6 +524,14 @@ bool Machine::startAllowed(StartRefusal& r) const {
   if (!speedsAllowed(r)) {
     return false;
   }
+  // The limit at rest above the limit at the maximum speed would make the
+  // ramp fall with speed.
+  if (!d_.angle.fromSteps() && settings_.isSet(Key::FerrMinMdeg) &&
+      settings_.get(Key::FerrMinMdeg) > settings_.get(Key::FerrLimitMdeg)) {
+    r.why = "over_limit";
+    r.key = Key::FerrMinMdeg;
+    return false;
+  }
   if (mode_ == UnitMode::Production) {
     if (!zeroSet_) {
       r.why = "dial_position_not_set";
@@ -864,6 +872,9 @@ Fault Machine::enableDriver() {
   lim.refTare = settings_.get(Key::LcRefTare);
   lim.torqueLimitCounts = unmToCounts(settings_.get(Key::TorqueLimitUnm));
   lim.ferrLimitMdeg = settings_.get(Key::FerrLimitMdeg);
+  lim.ferrMinMdeg =
+      settings_.isSet(Key::FerrMinMdeg) ? settings_.get(Key::FerrMinMdeg) : 0;
+  lim.maxSpeedMHz = static_cast<int64_t>(maxSpeedMHz());
   lim.stepSign = stepSign();
   lim.stepsPerRev = cfg_.stepsPerRev;
   lim.reversalMdeg = reversalMdeg();

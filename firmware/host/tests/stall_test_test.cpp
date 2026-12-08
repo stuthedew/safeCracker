@@ -34,6 +34,22 @@ TEST(StallArithmetic, TheTopIsWhereTheLagFillsTheFollowingErrorLimit) {
   EXPECT_EQ(safecracker::stallTopMrps(7200, 286, 1200, 9880), 9900);
 }
 
+// With the speed ramp the limit at rest is lower, so the top can come
+// earlier: 3.6 degrees at rest rising to 8.2 at 4 rev/s keeps 1.4 degrees
+// above the error at every speed (procedures.md, "Requirements outside the
+// procedure"), and 8.2 flat would allow (8.2 - 2.2) / 1.152 = 5.2 rev/s.
+TEST(StallArithmetic, TheSpeedRampSetsTheTopWhereTheErrorMeetsTheRamp) {
+  EXPECT_EQ(safecracker::stallTopMrps(8200, 3600, 4000, 2200, 1200, 0), 5200);
+  // No ramp: the flat limit's top.
+  EXPECT_EQ(safecracker::stallTopMrps(7200, 0, 4000, 2200, 1200, 0), 4300);
+  // A ramp that rises more slowly than the lag: 3.4 degrees at rest to 5.0
+  // at 4 rev/s is 3.4 + 0.4 v against 2.2 + 1.152 v, which meet at 1.6 rev/s.
+  EXPECT_EQ(safecracker::stallTopMrps(5000, 3400, 4000, 2200, 1200, 0), 1500);
+  // 3.2 at rest rising to 3.6: 3.3 at 1 rev/s, below the error of 3.35 at the
+  // first test speed, so there is no test.
+  EXPECT_EQ(safecracker::stallTopMrps(3600, 3200, 4000, 2200, 1200, 0), 0);
+}
+
 TEST(StallArithmetic, TheBackEmfLimitIsTheModelWithTheWholeSupply) {
   // 11.5 V / sqrt(2) over 0.131 V per rad/s: 62 rad/s, 9.9 rev/s.
   const int32_t v = safecracker::backEmfLimitMrps(kMotor17Hs19OnTmc2209, 900);

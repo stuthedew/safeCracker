@@ -47,7 +47,9 @@ const char* Machine::stallRefusal(int32_t& top) const {
   }
   const int32_t runMa = settings_.get(Key::RunCurrentMa);
   top = stallTopMrps(
-      settings_.get(Key::FerrLimitMdeg), settings_.get(Key::EncLatencyUs),
+      settings_.get(Key::FerrLimitMdeg),
+      settings_.isSet(Key::FerrMinMdeg) ? settings_.get(Key::FerrMinMdeg) : 0,
+      settings_.get(Key::MaxSpeedMrps), settings_.get(Key::EncLatencyUs),
       settings_.get(Key::RevPlayMdeg), backEmfLimitMrps(runModel(), runMa));
   // Below the first test speed the following error limit is too small to
   // tell a stall from the encoder's lag.
