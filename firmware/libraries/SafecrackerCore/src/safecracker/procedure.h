@@ -83,10 +83,17 @@ constexpr char kHoldWheelUnclear[] = "wheel_unclear";
 // The most trial combinations the run's list holds. A size of the list in
 // memory and nothing more: no source sets it.
 constexpr int kMaxTrials = 16;
-// Phase 8 tries the last number at this many places round the dial: "You
-// test from 0-100 in 2 1/2 increments" (Sparrows manual p. 9), which is 40
-// on a dial with 100 graduations.
-constexpr int kLastNumberTrials = 40;
+// Phase 8 tries the last number in two passes round the dial. The first is
+// the Sparrows manual's "You test from 0-100 in 2 1/2 increments" (p. 9): 40
+// places, the fortieths of a turn, which open a lock whose dialing tolerance
+// is +-1.25 or wider. Locks range "between +-.75 and +-1.25 in each dialed
+// number, depending on the lock model" (Blaze 2004, p. 5), and on a +-0.75
+// lock the 2.5 steps miss 2 gate positions in 5. The second pass tries the
+// 40 places halfway between, so the two together step 1.25 and open any
+// lock of +-0.625 or wider (docs/firmware/procedures.md, "Searching the last
+// number").
+constexpr int kLastNumberPass = 40;
+constexpr int kLastNumberTrials = 2 * kLastNumberPass;
 // Mapping reads the contact region at "40 positions, at intervals of 2.5
 // dial graduations (e.g., at 0, 2.5, 5, 7.5, 10, 12.5, etc)" (Blaze 2004,
 // p. 28): fortieths of a turn.

@@ -20,11 +20,11 @@ def test_k1_matches_the_nist_examples():
     assert sr.k1_natrella(6, 0.90, 0.99) == pytest.approx(5.2808, abs=5e-4)
 
 
-def test_the_coverage_is_one_false_opening_in_twenty_runs_of_56_turns():
-    assert sr.COVERAGE == pytest.approx(0.99908, abs=1e-5)
-    assert sr.COVERAGE ** 56 == pytest.approx(0.95)
+def test_the_coverage_is_one_false_opening_in_twenty_runs_of_96_turns():
+    assert sr.COVERAGE == pytest.approx(0.99947, abs=1e-5)
+    assert sr.COVERAGE ** 96 == pytest.approx(0.95)
     # The dialing-procedure note's figures (Natrella) and the exact ones.
-    for n, natrella in ((10, 5.2), (20, 4.3), (40, 3.9), (80, 3.6)):
+    for n, natrella in ((10, 5.45), (20, 4.54), (40, 4.07), (80, 3.80)):
         assert sr.k1_natrella(n) == pytest.approx(natrella, abs=0.05)
         assert sr.k1_factor(n) >= sr.k1_natrella(n)  # the approximation is the lower one here
 
@@ -33,7 +33,7 @@ def test_the_limit_covers_the_share_p_with_the_stated_confidence():
     """Monte Carlo: of many samples of 20 normal values, about 95% give a
     limit above the population's p quantile."""
     rng = np.random.default_rng(1)
-    q = 3.1163  # the standard normal quantile at p = 0.99908 (z_p)
+    q = 3.2719  # the standard normal quantile at p = 0.99947 (z_p)
     assert q == pytest.approx(float(sr.stats.norm.ppf(sr.COVERAGE)), abs=1e-3)
     k1 = sr.k1_factor(20)
     x = rng.standard_normal((20000, 20))

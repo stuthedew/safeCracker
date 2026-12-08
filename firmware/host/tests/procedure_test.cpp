@@ -2215,15 +2215,38 @@ TEST(WheelPack, TheLastNumberCanBelongToAnyWheel) {
   EXPECT_TRUE(b.rig.sent(R"("n":[35,80,53],"opened":true)"));
 }
 
-TEST(WheelPack, AllFortyLastNumbersAreTriedWhenNoneOpens) {
+TEST(WheelPack, BothPassesOfLastNumbersAreTriedWhenNoneOpens) {
   Bench b;
   b.rig.proc.start();
   b.rig.proc.know(1, 36000);
   b.rig.proc.know(2, 20000);  // not this lock's second number
   ASSERT_TRUE(b.run());
   EXPECT_FALSE(b.rig.proc.opened());
-  EXPECT_EQ(b.trials(), safecracker::kLastNumberTrials);
+  EXPECT_EQ(b.trials(), 80);
+  // The first pass ends at 97.5; the second starts at 1.25 and ends at 98.75.
   EXPECT_TRUE(b.rig.sent(R"("n":[36,20,97.5],"opened":false,"peak_unm":)"));
+  EXPECT_TRUE(b.rig.sent(R"("n":[36,20,1.25],"opened":false,"peak_unm":)"));
+  EXPECT_TRUE(b.rig.sent(R"("n":[36,20,98.75],"opened":false,"peak_unm":)"));
+}
+
+TEST(WheelPack, ATightLockMissedByTheFirstPassOpensInTheSecond) {
+  // Dialing tolerance +-0.75, the tight end of Blaze's range (p. 5), and the
+  // last gate at 54: 1.5 from 52.5 and 1 from 55, so no number of the first
+  // pass opens it. 53.75 of the second pass is 0.25 from it: the 62nd trial
+  // (40 + 22).
+  sim::LockModelParams p;
+  p.toleranceNum = 0.75;
+  p.wheels[2].gateNum = 54.0;
+  Bench b(p);
+  b.rig.proc.start();
+  b.rig.proc.know(1, 35000);
+  b.rig.proc.know(2, 80000);
+  ASSERT_TRUE(b.run());
+  EXPECT_TRUE(b.rig.proc.opened());
+  EXPECT_EQ(b.trials(), 62);
+  EXPECT_TRUE(b.rig.sent(R"("n":[35,80,52.5],"opened":false,"peak_unm":)"));
+  EXPECT_TRUE(b.rig.sent(R"("n":[35,80,55],"opened":false,"peak_unm":)"));
+  EXPECT_TRUE(b.rig.sent(R"("ph":8,"n":[35,80,53.75],"opened":true)"));
 }
 
 TEST(WheelPack, AFourWheelLockOpensWithTheFourWheelSequence) {
