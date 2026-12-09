@@ -10,7 +10,7 @@ To update: replace the two files, check whether upstream has fixed each local ch
 
 | Date | File | Change | Why | Upstream |
 | --- | --- | --- | --- | --- |
-| 8 Dec 2026 | `src/improv.cpp`, `parse_improv_data` | Checksum loop counter `uint8_t i` became `size_t i`. | An 8-bit counter wraps from 255 to 0, so a checksummed frame of 257 or 258 bytes (data length 254 or 255) never leaves the loop. GitHub code scanning alert 1 (CodeQL `cpp/comparison-with-wider-type`). Test: `firmware/host/tests/improv_sdk_test.cpp`. | Not yet reported. |
+| 8 Dec 2026 | `src/improv.cpp`, `parse_improv_data` | Checksum loop counter `uint8_t i` became `size_t i`. | An 8-bit counter wraps from 255 to 0, so a checksummed frame of 257 or 258 bytes (data length 254 or 255) never leaves the loop. GitHub code scanning alert 1 (CodeQL `cpp/comparison-with-wider-type`). Test: `firmware/host/tests/improv_sdk_test.cpp`. | Reported privately on 8 Dec 2026 as [GHSA-pfq5-cr38-xj3m](https://github.com/improv-wifi/sdk-cpp/security/advisories/GHSA-pfq5-cr38-xj3m) (visible to the maintainers until published). |
 
 The robot's own Improv code never reaches this loop: serial packets are passed in with `check_checksum` false. Bluetooth LE frames carry the checksum, and the robot does not use Bluetooth LE.
 
