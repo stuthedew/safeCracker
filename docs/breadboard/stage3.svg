@@ -1480,6 +1480,7 @@
 <rect x="424.0" y="688.8" width="28" height="12" rx="5" fill="#d9c08a" stroke="#7a6a3a" transform="rotate(179 438.0 694.8)"/>
 <circle cx="492.0" cy="693.6" r="4.8" fill="#666" stroke="#fff" stroke-width="1.5"/>
 <circle cx="384.0" cy="696.0" r="4.8" fill="#666" stroke="#fff" stroke-width="1.5"/>
+<text x="316.8" y="693.6" font-size="11" font-weight="bold" fill="#3a2f10" text-anchor="end" dominant-baseline="central" font-family="Helvetica, Arial, sans-serif" paint-order="stroke" stroke="#fff" stroke-width="3.5" stroke-linejoin="round">1 kΩ</text>
 <path d="M492.0,717.6 L384.0,720.0" fill="none" stroke="#fff" stroke-width="8" stroke-linejoin="round" stroke-linecap="round"/>
 <path d="M492.0,717.6 L384.0,720.0" fill="none" stroke="#e67e00" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
 <circle cx="492.0" cy="717.6" r="6.5" fill="#e67e00" stroke="#fff" stroke-width="1.5"/>
@@ -1500,6 +1501,7 @@
 <rect x="70.0" y="747.6" width="28" height="12" rx="5" fill="#d9c08a" stroke="#7a6a3a" transform="rotate(90 84.0 753.6)"/>
 <circle cx="84.0" cy="741.6" r="4.8" fill="#666" stroke="#fff" stroke-width="1.5"/>
 <circle cx="84.0" cy="765.6" r="4.8" fill="#666" stroke="#fff" stroke-width="1.5"/>
+<text x="64.0" y="753.6" font-size="11" font-weight="bold" fill="#3a2f10" text-anchor="end" dominant-baseline="central" font-family="Helvetica, Arial, sans-serif" paint-order="stroke" stroke="#fff" stroke-width="3.5" stroke-linejoin="round">1 kΩ</text>
 <path d="M108.0,837.6 L492.0,837.6" fill="none" stroke="#fff" stroke-width="8" stroke-linejoin="round" stroke-linecap="round"/>
 <path d="M108.0,837.6 L492.0,837.6" fill="none" stroke="#c2185b" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
 <circle cx="108.0" cy="837.6" r="6.5" fill="#c2185b" stroke="#fff" stroke-width="1.5"/>
@@ -1528,14 +1530,17 @@
 <ellipse cx="366.0" cy="1038.0" rx="9" ry="7" fill="#e0a030" stroke="#8a5a10"/>
 <circle cx="300.0" cy="1005.6" r="4.8" fill="#666" stroke="#fff" stroke-width="1.5"/>
 <circle cx="432.0" cy="1070.4" r="4.8" fill="#666" stroke="#fff" stroke-width="1.5"/>
+<text x="352.8" y="1039.2" font-size="11" font-weight="bold" fill="#3a2f10" text-anchor="end" dominant-baseline="central" font-family="Helvetica, Arial, sans-serif" paint-order="stroke" stroke="#fff" stroke-width="3.5" stroke-linejoin="round">100 nF</text>
 <line x1="516.0" y1="1005.6" x2="432.0" y2="1046.4" stroke="#666" stroke-width="2.2" stroke-linecap="round" opacity="1"/>
 <rect x="460.0" y="1020.0" width="28" height="12" rx="5" fill="#d9c08a" stroke="#7a6a3a" transform="rotate(154 474.0 1026.0)"/>
 <circle cx="516.0" cy="1005.6" r="4.8" fill="#666" stroke="#fff" stroke-width="1.5"/>
 <circle cx="432.0" cy="1046.4" r="4.8" fill="#666" stroke="#fff" stroke-width="1.5"/>
+<text x="501.6" y="1044.0" font-size="11" font-weight="bold" fill="#3a2f10" text-anchor="start" dominant-baseline="central" font-family="Helvetica, Arial, sans-serif" paint-order="stroke" stroke="#fff" stroke-width="3.5" stroke-linejoin="round">10 kΩ</text>
 <line x1="588.0" y1="1005.6" x2="660.0" y2="1005.6" stroke="#666" stroke-width="2.2" stroke-linecap="round" opacity="1"/>
 <rect x="610.0" y="999.6" width="28" height="12" rx="5" fill="#d9c08a" stroke="#7a6a3a" transform="rotate(0 624.0 1005.6)"/>
 <circle cx="588.0" cy="1005.6" r="4.8" fill="#666" stroke="#fff" stroke-width="1.5"/>
 <circle cx="660.0" cy="1005.6" r="4.8" fill="#666" stroke="#fff" stroke-width="1.5"/>
+<text x="624.0" y="985.6" font-size="11" font-weight="bold" fill="#3a2f10" text-anchor="middle" dominant-baseline="central" font-family="Helvetica, Arial, sans-serif" paint-order="stroke" stroke="#fff" stroke-width="3.5" stroke-linejoin="round">100 kΩ</text>
 <path d="M816.0,1022.4 L756.0,1005.6" fill="none" stroke="#fff" stroke-width="8" stroke-linejoin="round" stroke-linecap="round"/>
 <path d="M816.0,1022.4 L756.0,1005.6" fill="none" stroke="#d0021b" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
 <circle cx="816.0" cy="1022.4" r="6.5" fill="#d0021b" stroke="#fff" stroke-width="1.5"/>
@@ -1585,10 +1590,12 @@
 <rect x="502.0" y="903.6" width="28" height="12" rx="5" fill="#d9c08a" stroke="#7a6a3a" transform="rotate(90 516.0 909.6)"/>
 <circle cx="516.0" cy="885.6" r="4.8" fill="#666" stroke="#fff" stroke-width="1.5"/>
 <circle cx="516.0" cy="933.6" r="4.8" fill="#666" stroke="#fff" stroke-width="1.5"/>
+<text x="530.4" y="897.6" font-size="11" font-weight="bold" fill="#3a2f10" text-anchor="start" dominant-baseline="central" font-family="Helvetica, Arial, sans-serif" paint-order="stroke" stroke="#fff" stroke-width="3.5" stroke-linejoin="round">2.2 kΩ</text>
 <line x1="564.0" y1="909.6" x2="564.0" y2="933.6" stroke="#666" stroke-width="2.2" stroke-linecap="round" opacity="1"/>
 <rect x="550.0" y="915.6" width="28" height="12" rx="5" fill="#d9c08a" stroke="#7a6a3a" transform="rotate(90 564.0 921.6)"/>
 <circle cx="564.0" cy="909.6" r="4.8" fill="#666" stroke="#fff" stroke-width="1.5"/>
 <circle cx="564.0" cy="933.6" r="4.8" fill="#666" stroke="#fff" stroke-width="1.5"/>
+<text x="584.0" y="921.6" font-size="11" font-weight="bold" fill="#3a2f10" text-anchor="start" dominant-baseline="central" font-family="Helvetica, Arial, sans-serif" paint-order="stroke" stroke="#fff" stroke-width="3.5" stroke-linejoin="round">2.2 kΩ</text>
 <text x="146.4" y="741.6" font-size="10" fill="#fff" text-anchor="start" font-weight="normal" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" paint-order="stroke" stroke="#0f5a8a" stroke-width="3.5" stroke-linejoin="round">D1/TX</text>
 <text x="261.6" y="741.6" font-size="10" fill="#fff" text-anchor="end" font-weight="normal" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" paint-order="stroke" stroke="#0f5a8a" stroke-width="3.5" stroke-linejoin="round">VIN</text>
 <text x="146.4" y="765.6" font-size="10" fill="#fff" text-anchor="start" font-weight="normal" font-family="Helvetica, Arial, sans-serif" dominant-baseline="central" paint-order="stroke" stroke="#0f5a8a" stroke-width="3.5" stroke-linejoin="round">D0/RX</text>

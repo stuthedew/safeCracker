@@ -324,9 +324,11 @@ C_I2C_C = "#43a047"
 C_RES = "#7a6a3a"
 
 
-def part(s, a, b, kind):
+def part(s, a, b, kind, value=None, side=1, at=None):
     """A resistor (R), ceramic capacitor (C) or electrolytic capacitor (E)
-    between holes a and b."""
+    between holes a and b, with its value written beside it (side 1 or -1
+    picks which side of the part; at = (x, y, anchor) in board units places
+    it by hand where both sides are crowded)."""
     import math
     (x1, y1), (x2, y2) = a, b
     s.line(x1, y1, x2, y2, "#666", 2.2)
@@ -346,6 +348,18 @@ def part(s, a, b, kind):
               f'dominant-baseline="central" font-family="{FONT}">100µF</text>')
     s.dot(x1, y1, "#666", 0.2)
     s.dot(x2, y2, "#666", 0.2)
+    if value:
+        r = math.radians(ang)
+        nx, ny = -math.sin(r) * side, math.cos(r) * side
+        off = 20 if kind == "R" else 18
+        tx, ty = mx + nx * off, my + ny * off
+        anchor = "start" if nx > 0.3 else "end" if nx < -0.3 else "middle"
+        if at:
+            (tx, ty), anchor = s.p(at[0], at[1]), at[2]
+        s.add(f'<text x="{tx:.1f}" y="{ty:.1f}" font-size="11" font-weight="bold" fill="#3a2f10" '
+              f'text-anchor="{anchor}" dominant-baseline="central" font-family="{FONT}" '
+              f'paint-order="stroke" stroke="#fff" stroke-width="3.5" '
+              f'stroke-linejoin="round">{value}</text>')
 
 
 TAPE_TOP = 10.6
@@ -396,13 +410,13 @@ def stage2_wires(s):
     s.wire([(rail_x("C", "+"), rr(7, 0)), (a3, 45)], C_3V3)                             # 14
     s.wire([(hx(3, "e"), 45), (hx(3, "f"), 45)], C_3V3)                                 # 15
     s.wire([(hx(3, "h"), 45), (hx(3, "h"), 52)], C_3V3)                                 # 16
-    part(s, (a3, 46), (rail_x("C", "+"), rr(7, 1)), "R")                                # 17
+    part(s, (a3, 46), (rail_x("C", "+"), rr(7, 1)), "R", "1 kΩ", at=(33.2, 46.0, "end"))                                # 17
     s.wire([(a3, 47), (rail_x("C", "+"), rr(7, 2))], C_3V3)                             # 18
     s.wire([(a3, 48), (rail_x("C", "+"), rr(7, 3))], C_3V3)                             # 19
     s.wire([(a3, 51), (rail_x("C", "-"), rr(8, 0))], C_GND)                             # 20
     # signals across the Nano
     s.wire([(hx(2, "c"), 49), (a3, 49)], C_UART)                                        # 21
-    part(s, (hx(2, "b"), 48), (hx(2, "b"), 49), "R")                                    # 22
+    part(s, (hx(2, "b"), 48), (hx(2, "b"), 49), "R", "1 kΩ")                                    # 22
     s.wire([(hx(2, "c"), 52), (a3, 52)], C_STEP)                                        # 23
     s.wire([(hx(2, "c"), 53), (a3, 53)], C_DIR)                                         # 24
     s.wire([(hx(2, "b"), 54), (hx(2, "b"), 58)], C_EN, 4)                               # 25
@@ -410,9 +424,9 @@ def stage2_wires(s):
     s.wire([(c3, 58), (c3, 46)], C_EN, 4)                                               # 27
     # motor-supply sense
     s.wire([(hx(2, "j"), 59), (a3, 59)], C_SENSE)                                       # 28
-    part(s, (hx(2, "i"), 59), (rail_x("C", "-"), rr(9, 4)), "C")                        # 29
-    part(s, (hx(3, "b"), 59), (rail_x("C", "-"), rr(9, 3)), "R")                        # 30
-    part(s, (hx(3, "e"), 59), (hx(3, "f"), 59), "R")                                    # 31
+    part(s, (hx(2, "i"), 59), (rail_x("C", "-"), rr(9, 4)), "C", "100 nF", at=(34.7, 60.4, "end"))                        # 29
+    part(s, (hx(3, "b"), 59), (rail_x("C", "-"), rr(9, 3)), "R", "10 kΩ", at=(40.9, 60.6, "start"))                        # 30
+    part(s, (hx(3, "e"), 59), (hx(3, "f"), 59), "R", "100 kΩ", side=-1)                                    # 31
     s.wire([(rail_x("D", "+"), rr(9, 2)), (hx(3, "j"), 59)], C_12V)                     # 32
     # motor
     for k, col in enumerate(["#222", C_SCK, RED, BLUE]):                                # 33
@@ -437,15 +451,15 @@ def stage2_tags(s):
     s.tag(39.2, 48.0, "19", C_3V3)
     s.tag(39.6, 51.1, "20", C_GND)
     s.tag(34.8, 49.0, "21", C_UART)
-    s.tag(21.0, 48.5, "22", C_RES)
+    s.tag(20.6, 47.0, "22", C_RES)
     s.tag(34.8, 52.0, "23", C_STEP)
     s.tag(34.8, 53.0, "24", C_DIR)
     s.tag(21.3, 55.0, "25", C_EN)
     s.tag(34.8, 58.0, "26", C_EN)
     s.tag(42.5, 56.5, "27", C_EN)
     s.tag(37.0, 59.0, "28", C_SENSE)
-    s.tag(34.3, 60.3, "29", "#8a5a10")
-    s.tag(41.6, 60.6, "30", C_RES)
+    s.tag(37.0, 62.7, "29", "#8a5a10")
+    s.tag(41.6, 62.0, "30", C_RES)
     s.tag(46.0, 60.2, "31", C_RES)
     s.tag(52.8, 60.8, "32", C_12V)
     s.tag(60.0, 49.5, "33", "#555")
@@ -464,8 +478,8 @@ def stage3_wires(s):
     s.wire([(a3, 54), (hx(2, "j"), 54)], C_I2C_C)                                       # 39
     s.wire([(a3, 55), (hx(2, "j"), 55)], C_I2C_D)                                       # 40
     s.wire([(a3, 56), (rail_x("C", "+"), rr(8, 4))], C_3V3)                             # 41
-    part(s, (hx(3, "b"), 54), (hx(3, "b"), 56), "R")                                    # 42
-    part(s, (hx(3, "d"), 55), (hx(3, "d"), 56), "R")                                    # 43
+    part(s, (hx(3, "b"), 54), (hx(3, "b"), 56), "R", "2.2 kΩ", at=(42.1, 54.5, "start"))                                    # 42
+    part(s, (hx(3, "d"), 55), (hx(3, "d"), 56), "R", "2.2 kΩ", side=-1)                                    # 43
 
 
 def stage3_tags(s):
