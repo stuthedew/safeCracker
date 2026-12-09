@@ -74,4 +74,12 @@ The same data sheets give the heat deflection temperature, the temperature at wh
 
 Clearances and hole sizes that Stuart's own test prints gave, by filament and orientation. Use these instead of the starting values above once they exist.
 
-None yet.
+| Feature | Print orientation | Drawn size | Result (date) |
+| --- | --- | --- | --- |
+| Locating pin into a drilled PCB hole of about 3.8 mm (AS5600 board; hole size from Stuart's 600 dpi scan, ±0.2 mm) | Pin axis horizontal, part standing | Square turned 45° (diamond), 4.1 mm across corners, 45° lead-in | Snug, no play; board pushed on by hand, then screwed down (9 Dec 2026) |
+| Same hole | Same | 45° cone, 3.5 mm where the board sits | Fits with noticeable play (8 Dec 2026) |
+| Same hole | Same | 45° cone, 3.9 mm where the board sits | Board would not go on (8 Dec 2026) |
+| Bore onto the 5 mm stepper shaft (magnet cap) | Bore axis vertical, opening on the bed | 5.05 mm | Fits (9 Dec 2026) |
+| Pocket for a 4.0 x 2 mm magnet (magnet cap) | Pocket axis vertical, opening up | 4.1 mm | Very tight: magnet only just seats (9 Dec 2026). Draw about 4.2 mm for an easy push fit |
+
+Filament for these prints was not recorded. A square or octagonal pin in a round hole locates on its corners, which deform slightly, so it can be drawn a little larger than the hole; a round pin needs clearance and so keeps some play ([Make, press-fit tips](https://makezine.com/2015/07/22/tips-3d-printing-press-fit-parts)). A straight round pin standing out of a vertical wall has a flat underside with nothing below it, so give pins printed sideways 45° faces.
