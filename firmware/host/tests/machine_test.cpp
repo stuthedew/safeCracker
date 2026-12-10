@@ -179,11 +179,13 @@ TEST(Settings, AreStoredAndRefusedInStopped) {
   EXPECT_EQ(r.lastWhy, "unknown_key");
   EXPECT_FALSE(r.cmd("\"op\":\"set\",\"k\":\"chopper\",\"v\":7"));
   EXPECT_EQ(r.lastWhy, "out_of_range");
-  // The run current stops at the driver's full scale on this board.
-  EXPECT_TRUE(r.cmd("\"op\":\"set\",\"k\":\"run_cur_ma\",\"v\":1795"));
-  EXPECT_FALSE(r.cmd("\"op\":\"set\",\"k\":\"run_cur_ma\",\"v\":1796"));
+  // The run current stops at the motor's rated 1,680 mA, below the driver's
+  // full scale of 1,795 mA on this board.
+  EXPECT_TRUE(r.cmd("\"op\":\"set\",\"k\":\"run_cur_ma\",\"v\":1680"));
+  EXPECT_FALSE(r.cmd("\"op\":\"set\",\"k\":\"run_cur_ma\",\"v\":1681"));
   EXPECT_EQ(r.lastWhy, "out_of_range");
-  EXPECT_EQ(r.w().store.values["run_cur_ma"], 1795);
+  EXPECT_FALSE(r.cmd("\"op\":\"set\",\"k\":\"run_cur_ma\",\"v\":1795"));
+  EXPECT_EQ(r.w().store.values["run_cur_ma"], 1680);
   r.w().store.failWrites = true;
   EXPECT_FALSE(r.cmd("\"op\":\"set\",\"k\":\"torque_lim_unm\",\"v\":46000"));
   EXPECT_EQ(r.lastWhy, "store_failed");

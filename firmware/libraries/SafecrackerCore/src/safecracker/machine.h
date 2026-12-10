@@ -35,9 +35,19 @@ struct MachineConfig {
   bool simulated;         // true in the software-in-the-loop simulator
   MotorModel motor;       // motor, driver and supply, for the rapid speed
   // The largest run current the driver can set with the board's sense
-  // resistors, in mA. A larger `run_cur_ma` is refused. 0 = no limit known.
+  // resistors, in mA. 0 = no limit known. `run_cur_ma` is refused above the
+  // lower of this and the motor's rated current (runCurrentLimitMa).
   int32_t maxRunCurrentMa;
 };
+
+// The largest `run_cur_ma` accepted: the lower of the driver's full scale and
+// the motor's rated current, each where it is known (above 0).
+constexpr int32_t runCurrentLimitMa(const MachineConfig& c) {
+  const int32_t rated =
+      c.motor.ratedCurrentMa > 0 ? c.motor.ratedCurrentMa : INT32_MAX;
+  const int32_t driver = c.maxRunCurrentMa > 0 ? c.maxRunCurrentMa : INT32_MAX;
+  return rated < driver ? rated : driver;
+}
 
 enum class ResetReason : uint8_t {
   PowerOn,
