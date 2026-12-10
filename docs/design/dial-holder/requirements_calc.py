@@ -197,12 +197,12 @@ print(f"Per full run: about {turns:.0f} dial turns, {revs:.0f} torque reversals,
 print("  one hard stop at the feed rate if the lock opens (each trial's Final turn ends")
 print("  on a stop rise or at the stop; firmware-architecture.md, Final turn)")
 print("Stuart's touchstone counts on/off cycles: 3 a week for 2 years:", 3 * 52 * 2)
-for label, onoff, runs in (("demand (Claude)", 100, 100), ("x2 life test", 200, 200)):
+for label, onoff, runs in (("counted", 332, 322), ("x2 life test", 664, 644)):
     print(f"  {label:16s} {onoff} on/off; {runs} runs = {runs*turns/1e3:.0f} k turns, "
           f"{runs*revs/1e6:.2f} M reversals, {runs*1.95:.0f} h if run as full runs")
 t_rev = 2 * 10 / (2.4 * 360) + 0.05   # 10 deg out and back at rapid speed + dwell
 print(f"  Accelerated: reversals as 10 deg swings at 2.4 rev/s take about "
-      f"{200*revs*t_rev/3600:.0f} h for the x2 count")
+      f"{644*revs*t_rev/3600:.0f} h for the x2 count")
 n_ok = 10
 print(f"Success-run: {n_ok} passes, no failure -> reliability >= {0.05**(1/n_ok):.2f} at 95 % confidence")
 
