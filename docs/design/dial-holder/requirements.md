@@ -50,8 +50,8 @@ Status: draft for Stuart. Layers 1 (every printed part, [cad/README.md](../../..
 | R9 | Come off without pulling the dial off its spindle | Pull-off below the dial's hold (TBR) | D | Test | S4 |
 | R10 | Stay seated | Under 0.1 mm of axial movement through a full run and LC1 to LC6 | D | Test | S4, 6 |
 | R11 | Touch only the motor shaft and the dial | Pass or fail | D | Inspection | 3, 6 |
-| R12 | Last through its on/off cycles | 120 counted; Objective 312 | D | Life test, 240 cycles | S4, 4.7 |
-| R13 | Last through its running | 110 runs counted (below) | D | Life test, 2× counts | 4.4, 7.6 |
+| R12 | Last through its on/off cycles | 332 counted | D | Life test of a spare print, 664 by hand, unless similarity to a proven fit applies | S4, 4.7 |
+| R13 | Last through its running | 322 runs counted (below) | D | Hard stops: robot life test, 644. Reversals: low stress by calculation, re-inspection | 4.4, 7.6 |
 | R14 | Still meet R1 after sitting on the dial unused | 30 days at up to 30 °C | D | Test | S5, 4.8 |
 | R15 | Meet R1, R2 and R5 with the shaft hot | Shaft up to 110 °C (TBR) | D | Analysis and test | O3 |
 | R16 | Fit the motor's front shaft and clear its boss | Below | D | Inspection | 3, 6 |
@@ -101,17 +101,17 @@ Status: draft for Stuart. Layers 1 (every printed part, [cad/README.md](../../..
 
 **R12 and R13, life.** Each kind of cycle is counted separately, then setup, test and contingency are added (NASA-STD-5017B 4.19.3, via the process change of 10 Dec). Failure: R1, R2, R5 or R10 no longer met.
 
-| Cycle | Use | Tests and contingency | Counted | Life test (2×) |
+| Cycle | Use | Tests and contingency | Counted | Life test, if one is needed (2×) |
 |---|---|---|---|---|
-| On/off | 100 (judgment) | 10 (R7) + 10 | 120 | 240, by hand |
-| Full runs | 100 | 10 | 110 | Counts below |
-| Dial turns | 1,300 a run | | 144,000 | 288,000 |
-| Torque reversals | 3,600 a run | | 392,000 | 784,000 |
-| Hard stops at feed rate | 1 a run | | 110 | 220 |
+| On/off | 312 | 10 (R7) + 10 | 332 | 664, by hand |
+| Full runs | 312 | 10 | 322 | Counts below |
+| Dial turns | 1,300 a run | | 421,000 | 843,000 |
+| Torque reversals | 3,600 a run | | 1.15 million | 2.3 million |
+| Hard stops at feed rate | 1 a run | | 322 | 644 |
 
-- Objective, Stuart 21:41Z: "comes on and off by hand without tools, stays firmly attached and is lets so goes on and off 3 times a week for 2 years as a life time design target (that's way longer than anticipated). Use that as a touch stone only. Not a requirement." That is 312 on/off cycles.
-- The use count of 100 is Claude's reading of "way longer than anticipated".
-- The robot runs the reversals and turns unattended as short swings at speed: about 14 h for the 2× count (calc 7). Performance is checked on the first and last cycles.
+- Stuart 21:41Z: "goes on and off 3 times a week for 2 years as a life time design target (that's way longer than anticipated). Use that as a touch stone only. Not a requirement." That is 312 on/off cycles.
+- Stuart 23:28Z: "I want it to be durable and robust and last for foreseeable future but not spend a lot of time over building it to last a nuclear blast. But I also don't want it to be designed to last a limited time." Claude's reading, for Stuart to correct: the life is counted at the top of his foreseen use, 312 on/off cycles with one full run per mounting, because a life requirement is best set at "a high stress value that accommodates most customers and applications" ([ReliaSoft, Reliability Basics 80](https://www.weibull.com/hotwire/issue80/relbasics80.htm)), and his later words rule out a short-life design. His 21:41Z status for 312, touchstone, is his; this count is Claude's design choice. Avoiding the hand life test below, with a joint that does not wear when removed, is the preferred route (his 8 Dec rule: his test time is the last resort).
+- Verification, as the scoping-research thread concluded (PR 201, pending): no validated calculation predicts how a printed fit loosens over many removals, so on/off cycles get a life test of a spare print to 2× the count by hand, pass criteria set beforehand, performance checked on the first and last cycles. It is skipped only if an earlier part with the same interface, material and settings has a recorded cycle count above the target and met the same pass criteria when checked (similarity, NASA SE Handbook 5.3). Cracker's press fit has neither ("plausible", Stuart 21:20Z). Hard stops: the robot runs 2× unattended. Torque reversals: no 2× test (NASA's factor targets wear, not fatigue) and no validated fatigue calculation for printed parts, so step 4 keeps the cyclic stress low and step 6 re-inspects after a set number of runs.
 
 **R14, 30 days.** Stuart, 21:49Z: "It will probably stay attached for days/weeks". A grip held on printed plastic relaxes over time; lower stress lowers it (Stankevics et al. 2025, [Polymers 17(15):2075](https://www.mdpi.com/2073-4360/17/15/2075)). Reading "weeks" as up to 30 days is a judgment.
 
