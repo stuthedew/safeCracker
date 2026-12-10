@@ -57,7 +57,7 @@ The polished prototype (S). Stuart, 9 Dec 15:58Z: "polished version of what I ha
 ## 6. Constraints
 
 - Every printed part: [cad/README.md](../../../cad/README.md), plus A2.
-- Printed or bought only; no metal machining (project instructions).
+- Printed or bought only; no metal machining (project instructions). Stuart 21:43Z: common hardware ("nuts bolts bearings, rods, etc") "where clearly the right move"; when fully printed and printed-plus-hardware are both good, "Choose 100% 3d printed for convenience"; "if something like a rod or bearing is clearly the best solution, don't do a janky 3d printed rod."
 - Sparrows dial only; adjustability only if a requirement needs it (S, item 2).
 - Goes on and off by hand without tools and stays firmly attached (Stuart 21:41Z); not permanently attached, and does not "fall apart coming on and off" (21:16Z).
 - Leaves the number at the OPENING index line readable, because setting the dial position depends on it (item 4.3).
