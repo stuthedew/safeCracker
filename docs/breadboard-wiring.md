@@ -225,7 +225,7 @@ When the button arrives, wire it as on the board: one normally closed contact in
 | 4.7 kΩ (marked 472) | 4.7 kΩ | 2.35 kΩ |
 | 10 kΩ (marked 103) | 2.7 kΩ | 2.1 kΩ |
 
-The AS5600 is the only I²C device. Its magnet sits on the motor's rear shaft (Stuart's decision, 8 Dec 2026), where SparkFun's safe-cracking robot also reads its angle: its encoder is on the motor ([SparkFun, "Dial and Coupler"](https://learn.sparkfun.com/tutorials/building-a-safe-cracking-robot/dial-and-coupler)). A sensor on the motor cannot see the gripper slip on the dial, so the final gripper must not slip; Claude proposed a clamping hub in place of the press fit (8 Dec), open until the gripper's concept step ([brief](design/dial-gripper/brief.md)). SparkFun: "hubs with set screws would loosen quickly and wreak havoc with our control algorithms. Use a clamping hub!"
+The AS5600 is the only I²C device. Its magnet sits on the motor's rear shaft (Stuart's decision, 8 Dec 2026), where SparkFun's safe-cracking robot also reads its angle: its encoder is on the motor ([SparkFun, "Dial and Coupler"](https://learn.sparkfun.com/tutorials/building-a-safe-cracking-robot/dial-and-coupler)). A sensor on the motor cannot see the gripper slip on the dial, so the final gripper must not slip; Claude proposed a clamping hub in place of the press fit (8 Dec), open until the gripper's concept step. SparkFun: "hubs with set screws would loosen quickly and wreak havoc with our control algorithms. Use a clamping hub!"
 
 **Without the AS5600**, the dial angle can come from the step count (PR #102; firmware README, "Dial angle from the step count"). A robot without the sensor starts in Aborted; robot settings are accepted there.
 
