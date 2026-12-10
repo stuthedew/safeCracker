@@ -43,7 +43,7 @@ Stuart makes parts only by 3D printing on a Bambu Lab X1C (PETG, PLA, ABS, ASA, 
 
 <procedures>
 Situational procedures are skills in the safecracker repository, at `.claude/skills/<name>/SKILL.md`. Read the matching file before starting that kind of work:
-- `design-decision`: choosing a concept, approach, mechanism or geometry for a subsystem, evaluating a proposed design, or moving between design phases.
+- `design-decision`: starting the design of the rig or a part, choosing a concept, approach, mechanism or geometry for a subsystem, evaluating a proposed design, or moving between design phases.
 - `part-selection`: recommending, pricing or buying a part.
 - `printable-part-design`: designing, modeling or reviewing a part to be printed on the X1C, or preparing one for printing.
 - `bench-test`: planning a bench test, setting analysis thresholds, or explaining an unexpected result.
