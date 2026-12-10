@@ -2,9 +2,11 @@
 
 Step 1 of the design process ([step-1-frame.md](../../design-process/step-1-frame.md)). Draft of 10 Dec 2026, for Stuart's OK. It frames the problem only: no shapes, sketches or new parts. Each item names its source or is marked **Assumed** or **Open**. Times are UTC.
 
-**Scope.** Stuart, 10 Dec 17:29Z: "Let's start final sparrows specific gripper design"; 19:04Z: "It's dial holder. The whole thing is the safe cracker." So this brief covers the gripper: the part that connects the motor's front shaft to the vault's dial. Claude's reading: the rest of Cracker (Stuart's first rig) is the fixed context for this part.
+**Project goal.** Stuart, 10 Dec 19:14Z: "I want this project to understand that's our current goal (polished prototype/proof of concept above)". "Above" is his 9 Dec 15:58Z intent (the coordinator's reading): "the rig I want to design is the next prototype rig that is a polished version of what I have now (specific to sparrows vault, doesn't need to be adjustable as a proof of concept but fully functional). Once that's all figured out, then down the road, expand to maybe a universal gripper, safe mount with magnets or something, etc".
 
-**Departure from the process, recorded.** The design-decision skill runs steps 1-3 for the whole rig before any part. No rig is being redesigned here, so Cracker as built stands in for the rig, and this part's step 2 also sets the rig-wide items the gripper touches: the total angle error budget, the torque-reading error it may add, and the shaft temperature.
+**Scope.** Stuart, 10 Dec 17:29Z: "Let's start final sparrows specific gripper design"; 19:04Z: "It's dial holder. The whole thing is the safe cracker." So this brief covers the gripper, the part that connects the motor's front shaft to the vault's dial, as the first part of the polished prototype rig. The rest of the rig is Cracker (Stuart's first rig) today, and its other printed parts may be redesigned later for the same goal.
+
+**Order of work, recorded.** The design-decision skill runs steps 1-3 for the whole rig before any part. The gripper goes first because Stuart asked for it and because gripper-to-shaft is one of the two clean interfaces in the agreed architecture (C, 9 Dec 16:00Z, [design-process README](../../design-process/README.md)): the gripper is designed to that interface, with Cracker giving today's numbers. Its step 2 sets what the gripper needs from the rest of the rig (how far off the dial's axis the shaft may sit) and passes it on as an interface requirement for the rig's later steps.
 
 Who set each decision ([design-process README](../../design-process/README.md)): **S** = Stuart asked for it or chose it; changed only after a case and his decision. **C** = Claude proposed it and Stuart accepted; changed for a compelling reason and reported.
 
@@ -16,10 +18,10 @@ Who set each decision ([design-process README](../../design-process/README.md)):
 | O2 | No vault run of Cracker found (breadboard stage 1 running on 8 Dec) | Assumed: go ahead | Stuart asked to start. Cost: step 2 budgets the gripper's play without the reversal log (test T9) that a Cracker vault run would give; play stays "to be resolved" until then (project rule 4) |
 | O3 | Dial numbers: diameter, depth, grip surface, the raised ring behind it, clearance to the vault face | Open | The manual gives no dial dimensions (searched 10 Dec). First source: Cracker's current gripper in Fusion, when Stuart's Mac is online (offline 10 Dec). Cracker's vault model has no dial ring (Fusion review, 9 Dec), so Stuart will likely measure the ring's diameter and its clearance to the dial |
 | O4 | Motor front shaft: length past the front mount, round or with a flat | Open | Motor datasheet and Cracker's Fusion design, in step 2 |
-| O5 | How far Cracker's shaft sits off the dial's axis, offset and tilt, across setups | Open | A range, not one number: Cracker and the vault are placed on the table at each setup (Stuart 9 Dec 16:39Z). Step 2 estimates it from Cracker's numbers |
+| O5 | How far the shaft may sit off the dial's axis, offset and tilt, across setups | Open | A range, not one number: rig and vault are placed on the table at each setup (Stuart 9 Dec 16:39Z). Step 2 estimates today's range from Cracker's numbers and sets the limit the rig must meet |
 | O6 | Shaft temperature over a 2 h run | Open | Step 2; the filament's heat deflection temperature (where a loaded bar starts to bend) must exceed it ([cad/README.md](../../../cad/README.md)) |
 | O7 | Runs are unattended; tens of runs over months; indoors at home | Assumed | Step 2 sets numbers. Unattended matters: nobody would see a slip |
-| O8 | The motor and its shaft stay the same if Cracker is later redesigned | Assumed | Stuart 9 Dec 02:10Z: "Will eventually want to redesign cracker (3d printed parts) from scratch" names printed parts only |
+| O8 | The polished rig keeps the same motor and shaft | Assumed | Stuart 9 Dec 02:10Z: "Will eventually want to redesign cracker (3d printed parts) from scratch" names printed parts only |
 | O9 | Filaments on hand | Open | Asked in step 4 |
 | O10 | May the gripper mark the dial? | Assumed: no | It is Stuart's training lock |
 
@@ -29,7 +31,7 @@ Turn the Sparrows vault's dial with the motor, both ways, so that dial angle and
 
 ## 2. Version
 
-- **This version:** the gripper for "the next prototype rig that is a polished version of what I have now (specific to sparrows vault, doesn't need to be adjustable as a proof of concept but fully functional)" (Stuart 9 Dec 15:58Z, intent).
+- **This version:** the gripper for the polished prototype rig (project goal, above).
 - **Later:** "maybe a universal gripper" (same message). An idea, not a requirement.
 
 ## 3. Place in the rig
@@ -70,7 +72,7 @@ Every printed part follows [cad/README.md](../../../cad/README.md) (printer limi
 |---|---|
 | Printed on the X1C or bought; no metal machining | Stuart's fabrication limits ([project instructions](../../project-instructions.md)) |
 | Made for the Sparrows dial; fixed geometry unless a requirement shows a need | S: Stuart 9 Dec 15:58Z and 16:39Z |
-| Works with Cracker's motor shaft and the dial as Cracker places them (O3-O5) | Scope (19:04Z) and Stuart 9 Dec 16:39Z: "we have the info from first prototype and can remeasure if needed" |
+| Works with the motor shaft and the Sparrows dial, within the misalignment limit step 2 sets (O3-O5); Cracker gives today's numbers | Stuart 9 Dec 16:39Z: "we have the info from first prototype and can remeasure if needed" |
 | The angle sensor stays on the motor's rear shaft | S: Stuart's decision of 8 Dec ([breadboard-wiring.md](../../breadboard-wiring.md)). A slip at the gripper cannot be detected, so it must be prevented. It departs from the design doc's early idea M7 (sensor on the dial side) |
 | Touches only the shaft and the dial | Anything else touching the motor body would carry torque around the load cell (design doc, early ideas M5, M6) |
 | Readable OPENING and CHANGING index lines and dial numbers with the gripper on | Stuart sets the dial position by reading them (section 3) |
@@ -95,4 +97,4 @@ Every printed part follows [cad/README.md](../../../cad/README.md) (printer limi
 
 ## 9. Ideas in the request
 
-None: the request names no concept. "maybe a universal gripper" belongs to a later version. Cracker's current gripper and Claude's earlier note on the shaft joint ([breadboard-wiring.md](../../breadboard-wiring.md), 8 Dec, a proposal still open) enter at step 3, after our own concepts. The rig is fixed, so the gripper's concept is open and step 3 runs in full ([step-3-concepts.md](../../design-process/step-3-concepts.md), per-part gate).
+None: the request names no concept. "maybe a universal gripper" comes after the current goal ("down the road"). Cracker's current gripper and Claude's earlier note on the shaft joint ([breadboard-wiring.md](../../breadboard-wiring.md), 8 Dec, a proposal still open) enter at step 3, after our own concepts. The gripper's concept is open, so step 3 runs in full ([step-3-concepts.md](../../design-process/step-3-concepts.md), per-part gate).
