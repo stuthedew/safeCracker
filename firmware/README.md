@@ -458,7 +458,7 @@ The skipped-step test needs the motor, the driver, the AS5600, the load cell and
 1. Start in Manual mode and send `stall_test` with `dir` 1, then with `dir` −1. Expect `stall_step` lines with `lost_mdeg` below 1,000 up to the skip, and `end` `ferr` or `lost`. Compare `skip_mrps` in the two directions: the lock's drag may differ.
 2. Read `lost_mdeg` on the clean speeds. Values well above the AS5600's ±1° mean that the drive winds up or slips at rest, and the 3.6° loss limit needs a second look.
 3. Compare `vm_mv` with a meter on the 12 V supply during the moves. This is the first use of the A0 reading during motion.
-4. After an `end` `ferr`, check by eye that the gripper did not slip on the dial knob: a slip shows the same following error as a stall. Mark the knob and the gripper before the test.
+4. After an `end` `ferr`, check by eye that the gripper did not slip on the dial knob: the AS5600 reads the motor's rear shaft, so a slip shows no following error and only the marks reveal it. Mark the knob and the gripper before the test.
 5. Listen at 1 to 1.5 rev/s, where the maker's full-step curve dips by resonance (dial speeds document, limit 1). A skip there with clean speeds above it is resonance, not the top speed.
 6. Repeat at two more run currents (`run_cur_ma`, set in Idle). Expect `model` `ok` at each. With `over`, set `motor_kv_pm` to `kv_pm`, run the test again and expect `ok`.
 7. Set `max_speed_mrps` to `max_mrps`, then run the torque-limited rapid speed checks above again.
