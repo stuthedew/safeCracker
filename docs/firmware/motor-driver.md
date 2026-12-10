@@ -121,7 +121,7 @@ The on-target check that the circuit board thread asked for: `setStallOutputTest
 3. **Encoder task:** `pulsePosition()` every 1 ms. It reads the PCNT unit and is safe from any task.
 4. **Any task:** `faultReaction()`. `forceStopAndNewPosition()` "can be called from an interrupt" (FastAccelStepper.h), and `gpio_set_level()` writes one register.
 5. **`Status::Invalid` from `configure()`** means a setting outside the chip's range (listed above), not a silent driver. `Machine::enableDriver()` and `rewriteDriver()` now report every failure as `stop_button` or `driver_comm`. Suggested: report `Invalid` as a settings problem at Start, or range-check the five driver settings when they are written.
-6. **Robot settings.** `run_cur_ma` above about 1,790 mA is refused. `sc_toff` 0 is refused. The SpreadCycle settings are register field values.
+6. **Robot settings.** `run_cur_ma` above the motor's rated 1,680 mA is refused (the driver's own limit is about 1,790 mA; `runCurrentLimitMa` in `machine.h` takes the lower). `sc_toff` 0 is refused. The SpreadCycle settings are register field values.
 
 ## On-target checks
 

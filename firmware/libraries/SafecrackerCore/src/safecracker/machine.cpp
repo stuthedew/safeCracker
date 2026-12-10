@@ -1850,13 +1850,15 @@ void Machine::cmdSetting(const Message& m) {
     out_.ack(m.id, false, refusal);
     return;
   }
-  // The driver's full-scale current is fixed by the board, so the table of
-  // settings cannot hold it. A larger value is refused and not lowered to
-  // full scale without a word, as Klipper does (tmc2130.py,
+  // The largest run current is the lower of the driver's full scale, fixed
+  // by the board, and the motor's rated current: "As a guideline operate a
+  // stepper at 50% to 100% of nominal current" (Trinamic AN001, Table 1).
+  // The table of settings cannot hold either. A larger value is refused and
+  // not lowered without a word, as Klipper does (tmc2130.py,
   // _calc_current_bits): the rapid speed is worked out from this setting,
   // so it must be the current the motor gets.
-  const bool overCurrent = k == Key::RunCurrentMa && cfg_.maxRunCurrentMa > 0 &&
-                           m.value > cfg_.maxRunCurrentMa;
+  const bool overCurrent =
+      k == Key::RunCurrentMa && m.value > runCurrentLimitMa(cfg_);
   char conflict[40];
   if (chopperConflict(k, m.op == Op::Unset ? -1 : m.value, conflict,
                       sizeof(conflict))) {
