@@ -45,6 +45,7 @@ The polished prototype (S). Stuart, 9 Dec 15:58Z: "polished version of what I ha
 5. Faults: a hard stop at speed, such as the bolt's stop on the final turn (manual p. 1, step 5), or a stall.
 6. Hand turning with the motor off, holder on (breadboard bring-up checks).
 7. Take off: at every lever change, which needs the door open (manual pp. 6-7). Stuart 21:13Z: "yes it will come on and off dial."
+   Life touchstone, Stuart 21:41Z: "comes on and off by hand without tools, stays firmly attached and is lets so goes on and off 3 times a week for 2 years as a life time design target (that's way longer than anticipated). Use that as a touch stone only. Not a requirement." That is about 310 cycles (3 × 52 × 2, my arithmetic).
 8. Store between sessions: Open whether it stays on the dial; it does not change the work.
 
 ## 5. Resources
@@ -58,7 +59,7 @@ The polished prototype (S). Stuart, 9 Dec 15:58Z: "polished version of what I ha
 - Every printed part: [cad/README.md](../../../cad/README.md), plus A2.
 - Printed or bought only; no metal machining (project instructions).
 - Sparrows dial only; adjustability only if a requirement needs it (S, item 2).
-- Not permanently attached, and does not "fall apart coming on and off" (Stuart 21:16Z).
+- Goes on and off by hand without tools and stays firmly attached (Stuart 21:41Z); not permanently attached, and does not "fall apart coming on and off" (21:16Z).
 - Leaves the number at the OPENING index line readable, because setting the dial position depends on it (item 4.3).
 - Touches nothing fixed to the vault, frame or table except the dial, so no torque bypasses the load cell (item 3).
 - Clears the motor's 22 mm boss (item 3).
