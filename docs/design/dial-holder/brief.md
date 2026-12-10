@@ -46,7 +46,7 @@ The polished prototype (S). Stuart, 9 Dec 15:58Z: "polished version of what I ha
 6. Hand turning with the motor off, holder on (breadboard bring-up checks).
 7. Take off: at every lever change, which needs the door open (manual pp. 6-7). Stuart 21:13Z: "yes it will come on and off dial."
    Life touchstone, Stuart 21:41Z: "comes on and off by hand without tools, stays firmly attached and is lets so goes on and off 3 times a week for 2 years as a life time design target (that's way longer than anticipated). Use that as a touch stone only. Not a requirement." That is about 310 cycles (3 × 52 × 2, my arithmetic).
-8. Store between sessions: Open whether it stays on the dial; it does not change the work.
+8. Store between sessions: Stuart 21:49Z: "It will probably stay attached for days/weeks with both sitting on my desk for whenever I want to come over and tinker". A grip held on printed plastic for weeks slowly relaxes (Stankevics et al. 2025, cited in step 2's definition), so step 2 carries a held-load case for it.
 
 ## 5. Resources
 
@@ -57,7 +57,7 @@ The polished prototype (S). Stuart, 9 Dec 15:58Z: "polished version of what I ha
 ## 6. Constraints
 
 - Every printed part: [cad/README.md](../../../cad/README.md), plus A2.
-- Printed or bought only; no metal machining (project instructions). Stuart 21:43Z: common hardware ("nuts bolts bearings, rods, etc") "where clearly the right move"; when fully printed and printed-plus-hardware are both good, "Choose 100% 3d printed for convenience"; "if something like a rod or bearing is clearly the best solution, don't do a janky 3d printed rod."
+- Printed or bought only; no metal machining (project instructions). Stuart 21:43Z: common hardware ("nuts bolts bearings, rods, etc") "where clearly the right move"; when fully printed and printed-plus-hardware are both good, "Choose 100% 3d printed for convenience"; "if something like a rod or bearing is clearly the best solution, don't do a janky 3d printed rod." Stuart 21:45Z: "Real, easily accessible, off the shelf hardware, with as standard of sizes/common/widely available as possible (amazon, hardware store, mccmaster as last resort)"; common hardware over exotic (21:48Z).
 - Sparrows dial only; adjustability only if a requirement needs it (S, item 2).
 - Goes on and off by hand without tools and stays firmly attached (Stuart 21:41Z); not permanently attached, and does not "fall apart coming on and off" (21:16Z).
 - Leaves the number at the OPENING index line readable, because setting the dial position depends on it (item 4.3).
