@@ -49,6 +49,7 @@ C, Claude's proposals he accepted:
 - Full step 2 for every part, no light pass (Claude extended his step-1 ruling; labelled as Claude's idea).
 - Writing the agreed flow into the skills after all six steps.
 - Step 3's contents and how it runs (Stuart 10 Dec 00:43Z, answering the step-3 card: "whatever is researched best practice"). This includes the per-part gate (option A, the researched Pahl & Beitz option); Claude picked it under his delegation, so it is C, not S.
+- Four scoping additions (10 Dec): life events with how often, how long and a failure definition, and Stuart's usage targets labelled Objective, in step 1 item 4; service life and storage in step 2's checklist; cycle counting and the life-test rule in step 2; the life check in step 6. Stuart 22:16Z: "as long as they are the best way to achieve what we want, aren't reinventing the wheel on the best way to do it, and are the right choice then i agree". Sources: NASA SE Handbook 4.1, Pugh's product design specification, ReliaSoft, NASA-STD-5017B.
 
 ## Stuart's additions, in his words (9 Dec)
 
