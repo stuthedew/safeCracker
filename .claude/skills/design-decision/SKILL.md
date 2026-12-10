@@ -9,7 +9,7 @@ Stuart asked that a design request never be answered with a design "spit out" be
 
 ## Around every step
 
-- Steps 1-3 run once for the whole rig before any part. A request for a part when the rig has no brief yet (for example the gripper) starts with the rig's step 1; say so. Each part then runs the steps, citing the rig's documents. Outputs go in `docs/design/<subject>/`.
+- Steps 1-3 run once for the whole rig before any part of a rig being designed; each part then runs the steps, citing the rig's documents. A part that replaces one on an existing rig (for example the gripper, Stuart's word for the dial holder, on Cracker) takes that rig as built as its fixed context and says so in its brief (Stuart, 10 Dec: "It's dial holder. The whole thing is the safe cracker."). Ask only if it is unclear whether the rig itself is being redesigned. Outputs go in `docs/design/<subject>/`.
 - Parts with no load or alignment role (a cable clip, a cover) may go through the steps together, one card per step for the batch. A snap fit or clamp still has a load case.
 - Before Stuart sees a step's draft, run the "Fresh-context review" below; the reviewer tests each element against his null hypothesis that it cuts corners, departs from best practice or is under-researched (project rule 1).
 - Stuart wants only what is critical: end each step with a decision card and one short message giving the context and numbered, specific questions.
