@@ -4,6 +4,17 @@ Subject: the dial holder of the polished Sparrows prototype. Stuart, 10 Dec 2026
 
 Status: draft for Stuart's OK. Process: [step 1](../../design-process/step-1-frame.md). Labels: **S** = Stuart set it; **C** = Claude proposed, Stuart accepted; **Assumed**; **Open**. Dates are 2026, times UTC.
 
+## Decisions Stuart set (S)
+
+Scope confirmed 10 Dec 21:56Z: "we can agree gripper is the thing that attaches to the stepper shaft and the dial on the other end right?" and "update my decisions now that im agreeing to with that update". Each changes only after a case is presented and he decides.
+
+1. The dial holder ("gripper") is the part between the stepper's front shaft and the dial (19:04Z, 21:55Z).
+2. Polished prototype, Sparrows dial only; no adjustability unless a requirement needs it (item 2).
+3. Designed from scratch; Cracker's holder is a touchstone, not a default; simple, robust, gets the job done (item 9).
+4. Comes on and off the dial by hand without tools and stays firmly attached; about 310 cycles as a touchstone, not a requirement (item 4.7).
+5. Stays on the dial for days or weeks between sessions (item 4.8).
+6. Printed on the X1C; common, easily bought hardware where clearly the right move, fully printed when both are good (item 6).
+
 ## 10. Open items and assumptions
 
 | # | Item | How it gets settled |
