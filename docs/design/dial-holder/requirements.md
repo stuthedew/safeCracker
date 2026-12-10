@@ -2,7 +2,7 @@
 
 Subject: the dial holder ("gripper") of the polished Sparrows prototype, the part between the stepper motor's front shaft and the dial ([brief](brief.md), decision 1). Process: [step 2](../../design-process/step-2-requirements.md). Calculations: [requirements_calc.py](requirements_calc.py) (Python 3 with numpy; run from the repository root). "Calc 3" means section 3 of its output.
 
-Status: draft for Stuart. Layers 1 (every printed part, [cad/README.md](../../../cad/README.md)) and 2 (whole rig) apply. No rig brief exists yet (brief A1), so the rig items this part touches are carried here as TBR and become rig requirements later.
+Status: approved by Stuart, 10 Dec 23:53Z ("Approve as written" on the step-2 card), with hand turning into the stop as a load case per his 23:53Z answer (R22). This is the baseline for step 3. Layers 1 (every printed part, [cad/README.md](../../../cad/README.md)) and 2 (whole rig) apply. No rig brief exists yet (brief A1), so the rig items this part touches are carried here as TBR and become rig requirements later.
 
 ## Terms used here
 
@@ -60,6 +60,7 @@ Status: draft for Stuart. Layers 1 (every printed part, [cad/README.md](../../..
 | R19 | Leave the OPENING index line and its number readable | Pass or fail | D | Inspection from Stuart's seat | 4.3, 6 |
 | R20 | Print on the X1C and pass the print check | Pass or fail | D | `print_check.py` | 7.7 |
 | R21 | Use filament the Bambu Lab store sells, and common hardware | Stuart's rules, quoted below | D | Inspection | 6 |
+| R22 | Survive being turned by hand into the bolt's stop | Up to 10 N·m without damage; R1 still met afterwards | D | Analysis; test once | 4.6 |
 
 ## How each value was set
 
@@ -123,6 +124,8 @@ Status: draft for Stuart. Layers 1 (every printed part, [cad/README.md](../../..
 
 **R18, misalignment.** Offset, tilt and gap are rig values (brief O2). Best estimates: gap 32 mm from dial front to motor face (Fusion model). Offset and tilt: no estimate yet; R6's test sets how much the holder tolerates, and the rig layout must stay inside it.
 
+**R22, hand turning.** Stuart, 23:53Z, asked whether he might turn the dial by hand into the bolt's stop with the holder on: "Maybe in 1. Wouldn't rule out". The torque goes from his hand through the holder and the dial joint into the lock; the shaft joint sees only the motor (above). Measured maximum twisting torque on a 51.2 mm cylindrical handle, about the knob's size: men 6.9 ± 1.3 N·m, women 2.8 ± 1.7 N·m (mean ± SD, 6 each, power grip; [Seo et al. 2008](https://pmc.ncbi.nlm.nih.gov/articles/PMC6774193), Table 1). Judgment: 10 N·m, above the men's mean plus 2 SD (9.5 N·m); a grip on a printed knob is likely weaker than a power grip on a handle. The holder must not break or loosen under it; a slip at the dial joint is allowed, because the dial position is set again with `dial` before the next run (item 4.3). R1 is checked again afterwards.
+
 **R21, materials and hardware, in Stuart's words.** 22:02Z: "use bambulabs store for material they sell as the types of material available for us to consider using. use best practice material selection ... if multiple good options and it's largely an arbitrary choice and it really doesn't matter, PETG, PLA, ASA are preferred (in order of preference for me)." 21:43Z: "If there is a good way to make a part 100% 3d printed or include printed parts and hardware, but both are fine. Choose 100% 3d printed for convenience. But if something like a rod or bearing is clearly the best solution, don't do a janky 3d printed rod." 21:45Z: "Real, easily accessible, off the shelf hardware, with as standard of sizes/common/widely available as possible (amazon, hardware store, mccmaster as last resort)." The screening method is in the printable-part-design skill (PR 196).
 
 ## Load cases at the outer interfaces
@@ -136,7 +139,7 @@ Status: draft for Stuart. Layers 1 (every printed part, [cad/README.md](../../..
 | LC5 | Stored on the dial | Grip only | Up to 30 days, 15 to 30 °C |
 | LC6 | Misalignment | Side force from the rig's offset and tilt (TBR) | Every turn |
 | LC7 | Hot shaft | Shaft end up to 110 °C (TBR) | Whole run |
-| LC8 | Hand turning | Motor off, dial free: rotor detent and friction only. Turning by hand into the bolt's stop is open (below) | Bring-up checks |
+| LC8 | Hand turning | Up to 10 N·m into the bolt's stop, through the hand's grip on the holder and the dial joint; the shaft joint sees only the motor's detent (motor off) or at most its 0.44 N·m stall torque (motor on) | Occasional |
 
 ## Error budget (totals only)
 
@@ -150,7 +153,6 @@ Status: draft for Stuart. Layers 1 (every printed part, [cad/README.md](../../..
 | Input | Best estimate | How it is settled |
 |---|---|---|
 | Shaft temperature | 110 °C bound | One reading by Stuart, or a lower current cap if the filament choice hinges on it; before step 3 |
-| Hand turning into the bolt's stop | Not covered by R1 | Stuart's intent: avoid it, or must the holder take it (question 2) |
 | Sparrows running torque | 0.17 N·m (federal upper value) | Robot logs it on its first spin |
 | Dial's own lash | Half the zone kept for it | Reversal log, test T9 |
 | Rotor-side holder inertia | 80 g·cm² | Step-4 model |
@@ -165,7 +167,7 @@ Searched without a number: hand torque on a knob of about 50 mm (FAA HFDS ch. 14
 
 ## Completeness check
 
-Life phases (brief item 4): build (R20, R21), put on (R8, R16 to R18), set dial position (R19), run (R1 to R6, R15), faults (R1, R3, R4), hand turning (LC8), take off (R7 to R9, R12), store (R14). Main headings: geometry (R16 to R18), kinematics (R2, R5), forces (R1, R3, R8 to R10), energy (R3, R4), material (R15, R21), signals (R6, R11), safety (R1 protects the lock; R8), ergonomics (R8, R19), production (R20), quality control (R7), assembly (R8), operation (R10, R19), service life (R12, R13), storage (R14). Transport, recycling and schedule: nothing for this part. Costs: no cap (brief item 5).
+Life phases (brief item 4): build (R20, R21), put on (R8, R16 to R18), set dial position (R19), run (R1 to R6, R15), faults (R1, R3, R4), hand turning (R22, LC8), take off (R7 to R9, R12), store (R14). Main headings: geometry (R16 to R18), kinematics (R2, R5), forces (R1, R3, R8 to R10), energy (R3, R4), material (R15, R21), signals (R6, R11), safety (R1 protects the lock; R8), ergonomics (R8, R19), production (R20), quality control (R7), assembly (R8), operation (R10, R19), service life (R12, R13), storage (R14). Transport, recycling and schedule: nothing for this part. Costs: no cap (brief item 5).
 
 ## Sources
 
