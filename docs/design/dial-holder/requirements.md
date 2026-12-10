@@ -12,17 +12,17 @@ Status: draft for Stuart. Layers 1 (every printed part, [cad/README.md](../../..
 - **Judgment**: Claude's choice where no source sets the value; the reason is given.
 - **Lost motion**: dial angle the motor turns through at a reversal before the dial follows: play plus the change in twist.
 - **Rotor side, dial side**: the parts of the holder between the motor and its springy section, and between that section and the dial.
-- **First impact**: the first torque peak when the dial meets a hard stop at speed.
+- **Hard-stop impacts**: the torque peaks when the dial meets a hard stop at speed, counted until stall detection has switched the motor off.
 - **Guard band**: the test uncertainty added to a pass mark so a pass is a real pass (step 6, JCGM 106).
 - Brief references such as "S4" are the brief's decisions list; "7.1" is brief item 7, point 1.
 
 ## Main findings
 
-1. **The holder must carry 0.565 N·m without slipping, at both ends.** That is the federal lock specification's wheel-slip test torque, 5 lbf·in ([FF-L-2937](https://exwc.navfac.navy.mil/Portals/88/Documents/EXWC/DoD_Locks/PDFs/FF-L-2937.pdf) 3.12.1). The specification prints the conversion as 0.575 N·m; 5 lbf·in is 0.565 N·m (calc 1). It is above the motor's 0.47 N·m stall torque at the highest current the firmware accepts. A slip goes unseen, because the angle sensor is on the motor's rear shaft.
-2. **Stiffness has a narrow band, and inertia narrows it more.** Lost motion at a reversal needs at least 39 N·m/rad with no play, 65 N·m/rad with 0.2° of play (calc 4). A first impact at the 2.4 rev/s rapid speed stays under 0.565 N·m only below about 95 N·m/rad with the rotor alone, and below about 45 N·m/rad if the holder adds 80 g·cm² on the rotor side (calc 3). A light holder near the shaft keeps the band open.
-3. **The firmware's impact formula leaves out the torque the holder already carries.** The first impact is the running torque plus ω√(kJ), not ω√(kJ) alone: 0.17 N·m more (calc 2). Later impacts, while the motor keeps driving until stall detection trips, can be higher still; the model without damping cannot size them. Both go to the firmware work.
+1. **The holder must carry 0.565 N·m without slipping, at both ends.** That is the federal lock specification's wheel-slip test torque, 5 lbf·in ([FF-L-2937](https://exwc.navfac.navy.mil/Portals/88/Documents/EXWC/DoD_Locks/PDFs/FF-L-2937.pdf) 3.12.1). The specification prints the conversion as 0.575 N·m; 5 lbf·in is 0.565 N·m (calc 1). It is above the motor's 0.44 N·m stall torque at 1.68 A, the highest current the firmware accepts. A slip goes unseen, because the angle sensor is on the motor's rear shaft.
+2. **The torsional stiffness target is about 40 to 60 N·m/rad, with little play and little weight near the shaft.** Lost motion at a reversal needs at least 39 N·m/rad with no play, 65 N·m/rad with 0.2° of play (calc 4). Hard-stop impacts at 1.68 A stay under 0.565 N·m at 1.0 rev/s only up to about 63 N·m/rad with the rotor alone, and about 50 N·m/rad if the holder adds 80 g·cm² near the shaft (calc 3). At 1.2 A, 2.4 rev/s is possible up to about 70 N·m/rad with the rotor alone. Run current is still unset, so the band widens once it is.
+3. **The firmware's impact formula was too low; it is now fixed.** The first impact is the running torque plus ω√(kJ), not ω√(kJ) alone, and later impacts, while the motor keeps driving until stall detection trips, are higher still. The firmware thread confirmed both and added `firmware/tools/hard_stop_check.py`, which this list now uses (PR 198).
 4. **Small ripple matters only at many waves per turn.** Through the firmware's own two-line fit, a once-per-turn torque ripple may reach 4.8 mN·m before the contact point moves its share; 8 waves per turn, 0.50 mN·m; 36 waves per turn, 0.028 mN·m (calc 6).
-5. **The motor shaft may run hot.** The winding may rise 80 °C above room at rated current; at the firmware's 1.795 A maximum that scales to 91 °C, so up to 121 °C in a 30 °C room (calc 8). The shaft runs cooler by an unknown amount. This decides which filaments can touch the shaft, so it is settled before step 3.
+5. **The motor shaft may run hot.** The winding may rise 80 °C above room at 1.68 A, the firmware's maximum, so up to 110 °C in a 30 °C room (calc 8). The shaft runs cooler by an unknown amount. This decides which filaments can touch the shaft, so it is settled before step 3.
 
 ## Functions
 
@@ -41,7 +41,7 @@ Status: draft for Stuart. Layers 1 (every printed part, [cad/README.md](../../..
 |---|---|---|---|---|---|
 | R1 | Carry torque without slipping, at the shaft and at the dial, both directions | 0.565 N·m | D | Test after R10 and R11, at 0.565 N·m plus guard band | 7.1 |
 | R2 | Keep lost motion at a reversal small, at running torque | D 0.5° (TBR); W 0.1° | D, W2 | Test: torque-angle loop | 7.2 |
-| R3 | Keep stiffness and rotor-side inertia low enough for a first impact under 0.565 N·m at speed | D 1.0 rev/s; W 2.4 rev/s | D, W1 | Analysis (calc 3) with measured stiffness | 7.3 |
+| R3 | Keep stiffness and rotor-side inertia low enough that hard-stop impacts stay under 0.565 N·m at speed | D 1.0 rev/s at 1.68 A; W 2.4 rev/s at the run current | D, W1 | Analysis (calc 3) with measured stiffness | 7.3 |
 | R4 | Keep inertia on the dial side low | Value TBR; reported | W2 | Analysis from the model | 7.3 |
 | R5 | Hold the motor-to-dial angle offset steady through a full run | 0.029° each direction | D | Analysis and test | 1, 7.1 |
 | R6 | Add only small torque ripple | Per waves per turn, calc 6, 8° line column | D | Test | 7.4 |
@@ -53,7 +53,7 @@ Status: draft for Stuart. Layers 1 (every printed part, [cad/README.md](../../..
 | R12 | Last through its on/off cycles | 120 counted; Objective 312 | D | Life test, 240 cycles | S4, 4.7 |
 | R13 | Last through its running | 110 runs counted (below) | D | Life test, 2× counts | 4.4, 7.6 |
 | R14 | Still meet R1 after sitting on the dial unused | 30 days at up to 30 °C | D | Test | S5, 4.8 |
-| R15 | Meet R1, R2 and R5 with the shaft hot | Shaft up to 121 °C (TBR) | D | Analysis and test | O3 |
+| R15 | Meet R1, R2 and R5 with the shaft hot | Shaft up to 110 °C (TBR) | D | Analysis and test | O3 |
 | R16 | Fit the motor's front shaft and clear its boss | Below | D | Inspection | 3, 6 |
 | R17 | Fit the Sparrows dial and clear its base and ring | Below (TBR) | D | Inspection, trial fit | O1 |
 | R18 | Meet R1 and R6 with the rig's misalignment | Offset, tilt, gap TBR | D | Test | O2 |
@@ -65,29 +65,27 @@ Status: draft for Stuart. Layers 1 (every printed part, [cad/README.md](../../..
 
 **R1, 0.565 N·m.** A stall and a hard stop can push torque through the holder.
 
-- The motor stalls at 0.44 N·m at its rated 1.68 A ([motor drawing](https://www.omc-stepperonline.com/download/17HS19-1684D.pdf)). The firmware accepts up to 1,795 mA (firmware-architecture.md, "SpreadCycle settings and motor current"), which scales to 0.47 N·m (calc 1).
+- The motor stalls at 0.44 N·m at its rated 1.68 A ([motor drawing](https://www.omc-stepperonline.com/download/17HS19-1684D.pdf)), the highest run current the firmware accepts (firmware-architecture.md, "SpreadCycle settings and motor current", PR 198).
 - At a hard stop, the firmware's speed ceiling is meant to keep dial torque under the lock's damage limit (design document R11). That limit is FF-L-2937 3.12.1: "The wheel centers shall resist slippage when torqued to 5 inch-pound-force (lbf.in) (0.575 Newton meter (N.m))". The correct conversion is 0.565 N·m.
 - The larger figure, 0.565 N·m, sets R1. The Sparrows vault's own limit is unpublished; a lower limit lowers the ceiling and eases R1.
 - No safety factor is applied here. R1 is verified by test on a conditioned part with the guard band added; step 4 sizes the design margin from the chosen joint's own data.
-- R1 holds only if the firmware ceiling covers every impact until the driver is off, including dial-side inertia (finding 3, R4). That is a requirement on the firmware, passed on.
-- Twisting the holder by hand cannot overload the load cell: the rotor turns at 0.47 N·m at most, under the TAL221's 0.603 N·m safe overload on the 82 mm arm ([TAL221](https://cdn.components.ru/media/PDF/2459570.pdf): 150 % of full scale).
+- R1 holds only if the firmware's speed ceiling covers every impact until the driver is off. It now does for the rotor side (PR 198); the dial side is still open, because the lock's stiffness and the dial's inertia are not published (R4).
+- Twisting the holder by hand cannot overload the load cell: the rotor turns at 0.44 N·m at most, under the TAL221's 0.603 N·m safe overload on the 82 mm arm ([TAL221](https://cdn.components.ru/media/PDF/2459570.pdf): 150 % of full scale).
 
-**R2, lost motion 0.5°.** After each reversal the firmware skips samples until the angle sensor has moved 1°, then starts the reading's baseline ([firmware-architecture.md](../../firmware-architecture.md), "Backlash at reversals"). Lost motion longer than 1° leaves the reversal in the baseline. The holder and the dial's own lash share the 1°; the dial's lash is unknown. Judgment: half each, until the robot's reversal log (test T9) measures the total. Twist change is 2·T_run/k. T_run is up to 0.17 N·m (FF-L-2937 3.12.3; Sparrows value TBR). That needs k ≥ 39 N·m/rad with no play, 65 N·m/rad with 0.2° of play (calc 4). The other way out is a wider zone: each extra degree costs about 10 minutes per run (calc 4). The wish, 0.1°, needs k ≥ 195 N·m/rad, which R3 forbids at 2.4 rev/s. **R3's wish ranks above R2's**, because a full run at 1 rev/s takes 15 % longer (2.25 h against 1.95 h, `full_run_time.py`) while lost motion under 0.5° costs nothing.
+**R2, lost motion 0.5°.** After each reversal the firmware skips samples until the angle sensor has moved 1°, then starts the reading's baseline ([firmware-architecture.md](../../firmware-architecture.md), "Backlash at reversals"). Lost motion longer than 1° leaves the reversal in the baseline. The holder and the dial's own lash share the 1°; the dial's lash is unknown. Judgment: half each, until the robot's reversal log (test T9) measures the total. Twist change is 2·T_run/k. T_run is up to 0.17 N·m (FF-L-2937 3.12.3; Sparrows value TBR). That needs k ≥ 39 N·m/rad with no play, 65 N·m/rad with 0.2° of play (calc 4). The other way out is a wider zone: each extra degree costs about 10 minutes per run (calc 4). The wish, 0.1°, needs k ≥ 195 N·m/rad, which R3 forbids even at 1 rev/s. **R3's wish ranks above R2's**, because a full run at 1 rev/s takes 15 % longer (2.25 h against 1.95 h, `full_run_time.py`) while lost motion under 0.5° costs nothing.
 
-**R3, impact versus speed.** At a hard stop the rotor's speed and the torque already in the holder both load it. The model drives the rotor with the motor's torque-angle curve, "T = - h sin ( ((π / 2) / S) θ )" ([Jones](https://homepage.cs.uiowa.edu/~dwjones/step/physics.html)), against the holder as a spring that already carries T_run (calc 2). It matches ω√(kJ) when the motor and T_run are set to zero, and T_run + ω√(kJ) within 0.02 N·m otherwise, because the motor's own stiffness (about 22 N·m/rad at rated current) is soft beside the holder over a short impact. Fastest speed whose first impact stays under 0.565 N·m (calc 3, rev/s, 1.2 A):
+**R3, impact versus speed.** At a hard stop the rotor's speed, the torque already in the holder and the motor's own torque all load it. The firmware's model (`firmware/tools/hard_stop_check.py`, PR 198) drives the rotor with the motor's torque-angle curve, "T = - h sin ( ((π / 2) / S) θ )" ([Jones](https://homepage.cs.uiowa.edu/~dwjones/step/physics.html)), against the holder as a spring that already carries T_run, and counts every impact until stall detection has switched the driver off. It has no damping: the damping is unknown, and a little damping lowered most cases but raised one, so the undamped result is the working bound. The first impact is T_run + ω√(kJ) within 0.02 N·m; later impacts are higher, because the motor reaches its full stall torque before stall detection trips (calc 2). Fastest speed with every impact under 0.565 N·m (calc 3, rev/s):
 
-| Stiffness | Rotor only | Rotor + 80 g·cm² holder (TBR) |
-|---|---|---|
-| 40 N·m/rad | 3.70 | 2.50 |
-| 63 N·m/rad | 2.95 | 2.00 |
-| 100 N·m/rad | 2.35 | 1.60 |
-| 200 N·m/rad | 1.65 | 1.10 |
-| 1,000 N·m/rad | 0.75 | 0.50 |
+| Stiffness | 1.2 A, rotor only | 1.2 A, + 80 g·cm² holder | 1.68 A, rotor only | 1.68 A, + 80 g·cm² holder |
+|---|---|---|---|---|
+| 40 N·m/rad | 3.7 | 2.5 | 1.7 | 1.1 |
+| 63 N·m/rad | 2.9 | 2.0 | 1.5 | 1.0 |
+| 100 N·m/rad | 1.7 | 1.1 | 1.0 | 0.6 |
+| 200 N·m/rad | 1.1 | 0.7 | 0.6 | 0.4 |
 
-- The rapid speed is a setting; 2.4 rev/s is the starting value ([dial speeds](https://claude.ai/artifact/PdmwYNfszf2C1TBCoD49bp)) and the firmware's top-speed setting defaults to 4 rev/s. 1 rev/s is the reset speed in the design document, so it is the demand.
+- The rapid speed is a setting; 2.4 rev/s is the starting value ([dial speeds](https://claude.ai/artifact/PdmwYNfszf2C1TBCoD49bp)) and the firmware's top-speed setting defaults to 4 rev/s. 1 rev/s is the reset speed in the design document, so it is the demand, judged at 1.68 A because the run current is not yet set. The wish is judged at the run current once it is set (best estimate 1.2 A, TBR).
 - Every move expected to end at a stop already runs at the feed rate (firmware-architecture.md, "Torque limit"). R3 covers an unexpected stop.
 - The 80 g·cm² is a judgment: Cracker's holder is 10.4 cm³ in the Fusion model, about 13 g at 1.27 g/cm³, with its mass taken at 25 mm radius. The density has no source here: the Bambu PETG HF data sheet did not load.
-- Later impacts before stall detection trips are left out of R3: without damping the model overstates them (calc 2, last column). A damped model belongs to the firmware's speed ceiling. Until it exists, R3's wish is checked on the first impact only.
 
 **R4, dial-side inertia.** Inertia between the springy section and the dial stops against the lock's own stop, which is far stiffer than the holder. Its impact passes through the dial joint and into the lock without the holder's spring to soften it. The lock's stiffness is unknown (TBR), so no number is set; the step-4 model reports the dial-side inertia, and the firmware ceiling includes it.
 
@@ -117,7 +115,7 @@ Status: draft for Stuart. Layers 1 (every printed part, [cad/README.md](../../..
 
 **R14, 30 days.** Stuart, 21:49Z: "It will probably stay attached for days/weeks". A grip held on printed plastic relaxes over time; lower stress lowers it (Stankevics et al. 2025, [Polymers 17(15):2075](https://www.mdpi.com/2073-4360/17/15/2075)). Reading "weeks" as up to 30 days is a judgment.
 
-**R15, shaft temperature.** The winding may rise up to 80 °C above room at standstill with both phases energized (motor drawing). Copper loss scales with current squared: 91 °C at 1.795 A, 41 °C at 1.2 A, 20 °C at 0.84 A; in a 30 °C room, 121, 71 and 50 °C (calc 8). The front shaft runs cooler than the winding by an unknown amount, and no calculation found bounds it tighter. Run current is still unset (firmware-architecture.md: 0.84 to 1.68 A per Trinamic AN001). Two ways settle it: cap the run current in firmware, or Stuart reads the front boss after a long run at the highest current he will use.
+**R15, shaft temperature.** The winding may rise up to 80 °C above room at standstill with both phases energized (motor drawing). Copper loss scales with current squared: 80 °C at 1.68 A, 41 °C at 1.2 A, 20 °C at 0.84 A; in a 30 °C room, 110, 71 and 50 °C (calc 8). The front shaft runs cooler than the winding by an unknown amount, and no calculation found bounds it tighter. The firmware now refuses run currents above 1.68 A (PR 198); the run current itself is still unset (0.84 to 1.68 A per Trinamic AN001). A lower cap would lower the bound, but locks with a running torque above about 0.13 N·m would then lose the 2× torque margin, a real trade-off taken to Stuart only if the filament choice hinges on it. Otherwise Stuart reads the front boss after a long run at the highest current he will use.
 
 **R16, motor side.** Shaft Ø5 mm (+0/−0.012 mm), round, no flat, 24 ± 1 mm from the motor face; a Ø22 mm boss stands 2 mm proud, so about 22 mm of shaft stands beyond the boss (motor drawing). The drawing gives no load limits for the motor's bearings (TBR): push-on force and side force go to the rig's own shaft bearings.
 
@@ -132,12 +130,12 @@ Status: draft for Stuart. Layers 1 (every printed part, [cad/README.md](../../..
 | # | Case | Load | Duration and count |
 |---|---|---|---|
 | LC1 | Running | ±0.17 N·m (TBR), reversing | 1.95 h a run; 3,600 reversals, 1,300 turns |
-| LC2 | Stall | Up to 0.47 N·m | Rare; seconds |
+| LC2 | Stall | Up to 0.44 N·m | Rare; seconds |
 | LC3 | Hard stop | Up to 0.565 N·m peak at each joint, if the firmware ceiling holds | Under 1 ms; one opening a run, plus faults |
 | LC4 | Put on, take off | Up to 27 N axial | 240 in the life test |
 | LC5 | Stored on the dial | Grip only | Up to 30 days, 15 to 30 °C |
 | LC6 | Misalignment | Side force from the rig's offset and tilt (TBR) | Every turn |
-| LC7 | Hot shaft | Shaft end up to 121 °C (TBR) | Whole run |
+| LC7 | Hot shaft | Shaft end up to 110 °C (TBR) | Whole run |
 | LC8 | Hand turning | Motor off, dial free: rotor detent and friction only. Turning by hand into the bolt's stop is open (below) | Bring-up checks |
 
 ## Error budget (totals only)
@@ -151,11 +149,12 @@ Status: draft for Stuart. Layers 1 (every printed part, [cad/README.md](../../..
 
 | Input | Best estimate | How it is settled |
 |---|---|---|
-| Shaft temperature | 121 °C bound | Firmware current cap, or one reading by Stuart; before step 3 |
+| Shaft temperature | 110 °C bound | One reading by Stuart, or a lower current cap if the filament choice hinges on it; before step 3 |
 | Hand turning into the bolt's stop | Not covered by R1 | Stuart's intent: avoid it, or must the holder take it (question 2) |
 | Sparrows running torque | 0.17 N·m (federal upper value) | Robot logs it on its first spin |
 | Dial's own lash | Half the zone kept for it | Reversal log, test T9 |
 | Rotor-side holder inertia | 80 g·cm² | Step-4 model |
+| Run current | 1.68 A bound; 1.2 A best estimate | Set from the first torque logs |
 | Lock stiffness and dial inertia | Unknown | Firmware ceiling work |
 | Knob size, ring behind the dial | Fusion model values | Check of the model's source; Stuart's caliper only if none |
 | Rig offset, tilt, gap | Gap 32 mm | Rig layout |
@@ -178,4 +177,4 @@ Life phases (brief item 4): build (R20, R21), put on (R8, R16 to R18), set dial 
 - [FAA Human Factors Design Standard, ch. 14](https://hf.tc.faa.gov/hfds/download-hfds/hfds_pdfs/Ch14_Anthropometry_and_biomechanics_Oct2009.pdf)
 - NASA-STD-5017B 4.19.3 and NASA SE Handbook 4.1, as written into the design process by the scoping-research thread (PR 195)
 - [Stankevics et al. 2025](https://www.mdpi.com/2073-4360/17/15/2075), PETG creep
-- Firmware: [firmware-architecture.md](../../firmware-architecture.md), [dialing-procedure.md](../../firmware/dialing-procedure.md), `firmware/tools/reading_stop_check.py`; dial speeds scripts `speed_limits.py`, `full_run_time.py` (project files, `dial-speeds/`)
+- Firmware: [firmware-architecture.md](../../firmware-architecture.md), [dialing-procedure.md](../../firmware/dialing-procedure.md), `firmware/tools/reading_stop_check.py`, `firmware/tools/hard_stop_check.py`; dial speeds scripts `speed_limits.py`, `full_run_time.py` (project files, `dial-speeds/`)

@@ -4,6 +4,7 @@ Run from the repository root:  python docs/design/dial-holder/requirements_calc.
 Python 3 with numpy (as the firmware tools use). Every input carries its source; "TBR" marks an
 input still to be resolved, with the best estimate used here.
 """
+import importlib.util
 import math
 
 DEG = math.pi / 180
@@ -19,10 +20,9 @@ RISE_MAX = 80.0          # degC temperature rise, standstill, 2 phases energized
 #   https://homepage.cs.uiowa.edu/~dwjones/step/physics.html
 # Run current guideline 50-100 % of nominal (Trinamic AN001, Table 1, as quoted
 #   in docs/firmware-architecture.md, "SpreadCycle settings and motor current")
-I_RUN_RANGE = (0.84, 1.2, 1.68, 1.795)
-# 1.795 A: the highest run current the firmware accepts (driver full scale with
-#   110 mOhm sense resistors; firmware-architecture.md, "SpreadCycle settings
-#   and motor current")
+I_RUN_RANGE = (0.84, 1.2, 1.68)
+# 1.68 A: the highest run current the firmware accepts, the motor's rating
+#   (firmware-architecture.md, "SpreadCycle settings and motor current", PR 198)
 # FF-L-2937 (31 Jan 2005) 3.12.1: wheel centers resist slippage at 5 lbf.in
 #   (0.575 N.m); 3.12.3: wheel-pack torque 16-24 ozf.in (0.1136-0.1704 N.m).
 #   Federal-lock test values. The Sparrows vault's own values are unpublished.
@@ -57,94 +57,48 @@ def header(text):
 # ------------------------------------------- 1. torque the holder must carry
 header("1. Torque the holder must carry without slip")
 hold_max = T_HOLD_RATED * I_RUN_RANGE[-1] / I_RATED
-print(f"Motor stall torque at the highest current the firmware accepts, 1.795 A: {hold_max:.3f} N.m"
-      " (linear in current; the drawing rates 0.44 N.m at 1.68 A)")
+print(f"Motor stall torque at the highest current the firmware accepts, 1.68 A: {hold_max:.3f} N.m")
 print(f"FF-L-2937 3.12.1 prints {T_LIMIT_PRINTED} N.m for 5 lbf.in; 5 lbf.in = {T_LIMIT_LOCK:.3f} N.m")
 print(f"Required no-slip torque = larger of the two:          {max(hold_max, T_LIMIT_LOCK):.3f} N.m")
 print(f"Load cell safe overload {1.5*LC_FS:.3f} N.m > motor stall {hold_max:.3f} N.m: "
       "twisting the holder through the rotor cannot overload the load cell")
 
 
-# ------------------------------------------- 2. hard stop: peak holder torque
-# Stall detection: following error checked every 1 ms; limit 3.6 deg at rest
-#   rising to 8.2 deg at 4 rev/s (firmware-architecture.md, "Following error",
-#   values); the forced stop then disables the driver.
-def ferr_limit_deg(rev_s):
-    return 3.6 + 1.15 * min(rev_s, 4.0)
-
-
-def stop_peak(k, rev_s, t_h, j, t_run=T_RUN, first_only=False, dt=2e-7):
-    """Peak torque in the holder when the dial meets a rigid stop at speed.
-
-    Rotor (inertia j) is driven by T = t_h sin((pi/2)/S * lag) (Jones), the
-    commanded angle advancing at rev_s. Holder + dial spindle = spring k,
-    meeting the stop while carrying the running torque. Before contact the
-    rotor runs at speed with the lag that gives the running torque. No
-    damping (a smaller peak with it). Closed form for comparison:
-    peak ~ t_run + w*sqrt(k*j), since the motor's own stiffness (about
-    14-23 N.m/rad) is soft beside the holder over the short impact.
-    first_only: stop when the rotor first turns back (the first impact).
-    Otherwise run until stall detection trips (lag > following-error limit,
-    plus one 1 ms check), with the driver then switched off."""
-    w = 2 * math.pi * rev_s
-    kq = (math.pi / 2) / STEP
-    lag0 = math.asin(min(1.0, t_run / t_h)) / kq
-    # The holder already carries t_run when the dial meets the stop: angles are
-    # measured so that the spring holds t_run at theta = 0 (no sudden load).
-    th, om, tc = 0.0, w, lag0
-    peak, t, t_trip = 0.0, 0.0, None
-    while t < 0.05:
-        spring = t_run + k * th if th > -t_run / k else 0.0
-        peak = max(peak, spring)
-        drive = t_h * math.sin(kq * (tc - th)) if t_trip is None or t < t_trip else 0.0
-        om += (drive - spring) / j * dt
-        th += om * dt
-        tc += w * dt
-        t += dt
-        if first_only and om < 0:
-            break
-        if t_trip is None and (tc - th) > ferr_limit_deg(rev_s) * DEG:
-            t_trip = t + 1e-3
-        if t_trip is not None and t > t_trip and th <= 0 and om < 0:
-            break
-    return peak
-
-
-header("2. Peak holder torque at a hard stop (model, N.m)")
-print("Rotor-only formula w*sqrt(kJ) (speed_limits.py section 6) against the model")
-print("with the motor still driving at 1.68 A: the first impact, and every impact")
-print("until stall detection switches the driver off. The second column has no")
-print("damping, so the motor pumps energy into later impacts without loss; it is an")
-print("upper bound, shown to say that later impacts need their own check.")
+# ------------------------------------------- 2-3. hard stop and speed ceiling
+# The firmware's own model, firmware/tools/hard_stop_check.py (function
+# hard_stop): rotor on the motor's torque-angle curve (Jones), holder as a
+# spring already carrying T_run, every impact until stall detection has
+# switched the driver off, no damping (the working upper bound: damping is
+# unknown, and 0.05 raised one case in the tool's own comparison).
+_spec2 = importlib.util.spec_from_file_location(
+    "hsc", __file__.rsplit("docs/", 1)[0] + "firmware/tools/hard_stop_check.py")
+_hsc = importlib.util.module_from_spec(_spec2)
+_spec2.loader.exec_module(_hsc)
 J_HOLDER_EST = 80e-7    # TBR, judgment: Cracker holder 10.4 cm3, ~13 g, mass at 25 mm
-for k in (40, 63, 200, 1000):
-    for v in (1.0, 2.4, 4.0):
-        j = J_ROTOR
+
+header("2. Peak holder torque at a hard stop, 1.68 A (N.m)")
+print("  k N.m/rad  rev/s   T_run + w*sqrt(kJ)   first impact   all impacts")
+for k in (40, 63, 100, 200):
+    for v in (1.0, 2.4):
         w = 2 * math.pi * v
-        print(f"  k {k:5.0f} N.m/rad  {v:3.1f} rev/s  formula {w*math.sqrt(k*j):5.3f}  "
-              f"T_run+formula {T_RUN + w*math.sqrt(k*j):5.3f}  "
-              f"first {stop_peak(k, v, hold_max, j, first_only=True):5.3f}  "
-              f"to trip {stop_peak(k, v, hold_max, j):5.3f}")
+        f = _hsc.hard_stop(v, k, T_HOLD_RATED, first_only=True)[0]
+        a_ = _hsc.hard_stop(v, k, T_HOLD_RATED)[0]
+        print(f"  {k:6d}     {v:4.1f}     {T_RUN + w*math.sqrt(k*J_ROTOR):5.3f}             {f:5.3f}          {a_:5.3f}")
 
-
-def speed_ceiling(k, t_h, j, limit=T_LIMIT_LOCK, first_only=False):
-    """Highest speed, scanned in 0.05 rev/s steps, with every slower speed safe."""
-    v = 0.05
-    while v <= 6.0:
-        if stop_peak(k, v, t_h, j, first_only=first_only, dt=5e-7) > limit:
-            return v - 0.05
-        v += 0.05
-    return 6.0
-
-
-header(f"3. Fastest dial speed whose first impact stays at or under {T_LIMIT_LOCK:.3f} N.m")
-print("  k N.m/rad  J              formula    model 1.2 A   model 1.68 A  (rev/s)")
-for k in (20, 30, 40, 50, 63, 100, 200, 1000):
-    for j_lab, j in (("rotor", J_ROTOR), ("rotor+holder", J_ROTOR + J_HOLDER_EST)):
-        vf = T_LIMIT_LOCK / math.sqrt(k * j) / (2 * math.pi)
-        v12 = speed_ceiling(k, T_HOLD_RATED * 1.2 / I_RATED, j, first_only=True)
-        v17 = speed_ceiling(k, hold_max, j, first_only=True)
-        print(f"  {k:6.0f}   {j_lab:13s} {vf:6.2f}     {v12:6.2f}        {v17:6.2f}")
+header(f"3. Fastest dial speed with every impact under {T_LIMIT_LOCK:.3f} N.m (rev/s)")
+print("  The holder's rotor-side inertia adds to the rotor's. The tool's rotor inertia")
+print("  is replaced for the second column.")
+print("  k N.m/rad   current   rotor only   rotor + 80 g.cm2 holder")
+_jr = _hsc.J_R
+for k in (40, 50, 63, 80, 100, 200):
+    for i in (1.2, 1.68):
+        th_ = T_HOLD_RATED * i / I_RATED
+        _hsc.J_R = _jr
+        c0 = _hsc.ceiling(k, th_, False)
+        _hsc.J_R = _jr + J_HOLDER_EST
+        c1 = _hsc.ceiling(k, th_, False)
+        _hsc.J_R = _jr
+        print(f"  {k:6d}      {i:4.2f} A     {c0:4.1f}         {c1:4.1f}")
 
 
 # ------------------------------------------- 4. lost motion and stiffness floor
