@@ -2,7 +2,7 @@
 
 Subject: the dial holder ("gripper") of the polished Sparrows prototype, the part between the stepper motor's front shaft and the dial ([brief](brief.md), decision 1). Process: [step 2](../../design-process/step-2-requirements.md). Calculations: [requirements_calc.py](requirements_calc.py) (Python 3 with numpy; run from the repository root). "Calc 3" means section 3 of its output.
 
-Status: approved by Stuart, 10 Dec 23:53Z ("Approve as written" on the step-2 card), with hand turning into the stop as a load case per his 23:53Z answer (R22). This is the baseline for step 3. Layers 1 (every printed part, [cad/README.md](../../../cad/README.md)) and 2 (whole rig) apply. No rig brief exists yet (brief A1), so the rig items this part touches are carried here as TBR and become rig requirements later.
+Status: approved by Stuart, 10 Dec 23:53Z ("Approve as written" on the step-2 card), with hand turning into the stop as a load case per his 23:53Z answer (R22). This is the baseline for step 3. Changed by Stuart 11 Dec 00:12Z: no life testing (R12, R13); durability by analysis and margin. Layers 1 (every printed part, [cad/README.md](../../../cad/README.md)) and 2 (whole rig) apply. No rig brief exists yet (brief A1), so the rig items this part touches are carried here as TBR and become rig requirements later.
 
 ## Terms used here
 
@@ -13,7 +13,7 @@ Status: approved by Stuart, 10 Dec 23:53Z ("Approve as written" on the step-2 ca
 - **Lost motion**: dial angle the motor turns through at a reversal before the dial follows: play plus the change in twist.
 - **Rotor side, dial side**: the parts of the holder between the motor and its springy section, and between that section and the dial.
 - **Hard-stop impacts**: the torque peaks when the dial meets a hard stop at speed, counted until stall detection has switched the motor off.
-- **Guard band**: the test uncertainty added to a pass mark so a pass is a real pass (step 6, JCGM 106).
+- **In use**: seen during normal work (the robot's reversal and torque logs, the number at the OPENING index against where the robot says the dial stopped, the lock opening), with no separate test or scheduled inspection; a part that fails is reprinted. This is a one-off build (Stuart, 11 Dec 00:12Z: "This isn't a production part. It's a one off").
 - Brief references such as "S4" are the brief's decisions list; "7.1" is brief item 7, point 1.
 
 ## Main findings
@@ -39,28 +39,28 @@ Status: approved by Stuart, 10 Dec 23:53Z ("Approve as written" on the step-2 ca
 
 | # | The dial holder shall | Value | D/W | Verification | Brief |
 |---|---|---|---|---|---|
-| R1 | Carry torque without slipping, at the shaft and at the dial, both directions | 0.565 N·m | D | Test after R10 and R11, at 0.565 N·m plus guard band | 7.1 |
-| R2 | Keep lost motion at a reversal small, at running torque | D 0.5° (TBR); W 0.1° | D, W2 | Test: torque-angle loop | 7.2 |
+| R1 | Carry torque without slipping, at the shaft and at the dial, both directions | 0.565 N·m | D | Analysis with margin; in use: dial number against robot angle | 7.1 |
+| R2 | Keep lost motion at a reversal small, at running torque | D 0.5° (TBR); W 0.1° | D, W2 | In use: reversal log (test T9) | 7.2 |
 | R3 | Keep stiffness and rotor-side inertia low enough that hard-stop impacts stay under 0.565 N·m at speed | D 1.0 rev/s at 1.68 A; W 2.4 rev/s at the run current | D, W1 | Analysis (calc 3) with measured stiffness | 7.3 |
 | R4 | Keep inertia on the dial side low | Value TBR; reported | W2 | Analysis from the model | 7.3 |
-| R5 | Hold the motor-to-dial angle offset steady through a full run | 0.029° each direction | D | Analysis and test | 1, 7.1 |
-| R6 | Add only small torque ripple | Per waves per turn, calc 6, 8° line column | D | Test | 7.4 |
-| R7 | Meet R2 and R6 after each re-mount | Checked over 10 re-mounts | D | Test | 7.5 |
-| R8 | Go on and come off by hand, without tools | Push and pull 27 N or less | D | Test: spring scale | S4 |
-| R9 | Come off without pulling the dial off its spindle | Pull-off below the dial's hold (TBR) | D | Test | S4 |
-| R10 | Stay seated | Under 0.1 mm of axial movement through a full run and LC1 to LC6 | D | Test | S4, 6 |
+| R5 | Hold the motor-to-dial angle offset steady through a full run | 0.029° each direction | D | Analysis; in use: dial number against robot angle | 1, 7.1 |
+| R6 | Add only small torque ripple | Per waves per turn, calc 6, 8° line column | D | In use: torque log at two holder positions | 7.4 |
+| R7 | Meet R2 and R6 after each re-mount | Every mounting | D | In use: reversal and torque logs | 7.5 |
+| R8 | Go on and come off by hand, without tools | Push and pull 27 N or less | D | First fit, by hand | S4 |
+| R9 | Come off without pulling the dial off its spindle | Pull-off below the dial's hold (TBR) | D | First fit | S4 |
+| R10 | Stay seated | Under 0.1 mm of axial movement through a full run and LC1 to LC6 | D | Analysis; in use | S4, 6 |
 | R11 | Touch only the motor shaft and the dial | Pass or fail | D | Inspection | 3, 6 |
-| R12 | Last through its on/off cycles | 332 counted | D | Life test of a spare print, 664 by hand, unless similarity to a proven fit applies | S4, 4.7 |
-| R13 | Last through its running | 322 runs counted (below) | D | Hard stops: robot life test, 644. Reversals: low stress by calculation, re-inspection | 4.4, 7.6 |
-| R14 | Still meet R1 after sitting on the dial unused | 30 days at up to 30 °C | D | Test | S5, 4.8 |
-| R15 | Meet R1, R2 and R5 with the shaft hot | Shaft up to 110 °C (TBR) | D | Analysis and test | O3 |
+| R12 | Last through its on/off cycles | 332 counted | D | Analysis with margin; failure seen in use | S4, 4.7 |
+| R13 | Last through its running | 322 runs counted (below) | D | Analysis with margin; failure seen in use | 4.4, 7.6 |
+| R14 | Still meet R1 after sitting on the dial unused | 30 days at up to 30 °C | D | Analysis; in use | S5, 4.8 |
+| R15 | Meet R1, R2 and R5 with the shaft hot | Shaft up to 110 °C (TBR) | D | Analysis | O3 |
 | R16 | Fit the motor's front shaft and clear its boss | Below | D | Inspection | 3, 6 |
 | R17 | Fit the Sparrows dial and clear its base and ring | Below (TBR) | D | Inspection, trial fit | O1 |
-| R18 | Meet R1 and R6 with the rig's misalignment | Offset, tilt, gap TBR | D | Test | O2 |
+| R18 | Meet R1 and R6 with the rig's misalignment | Offset, tilt, gap TBR | D | Analysis; in use: torque log | O2 |
 | R19 | Leave the OPENING index line and its number readable | Pass or fail | D | Inspection from Stuart's seat | 4.3, 6 |
 | R20 | Print on the X1C and pass the print check | Pass or fail | D | `print_check.py` | 7.7 |
 | R21 | Use filament the Bambu Lab store sells, and common hardware | Stuart's rules, quoted below | D | Inspection | 6 |
-| R22 | Survive being turned by hand into the bolt's stop | Up to 10 N·m without damage; R1 still met afterwards | D | Analysis; test once | 4.6 |
+| R22 | Survive being turned by hand into the bolt's stop | Up to 10 N·m without damage; R1 still met afterwards | D | Analysis | 4.6 |
 
 ## How each value was set
 
@@ -69,7 +69,7 @@ Status: approved by Stuart, 10 Dec 23:53Z ("Approve as written" on the step-2 ca
 - The motor stalls at 0.44 N·m at its rated 1.68 A ([motor drawing](https://www.omc-stepperonline.com/download/17HS19-1684D.pdf)), the highest run current the firmware accepts (firmware-architecture.md, "SpreadCycle settings and motor current", PR 198).
 - At a hard stop, the firmware's speed ceiling is meant to keep dial torque under the lock's damage limit (design document R11). That limit is FF-L-2937 3.12.1: "The wheel centers shall resist slippage when torqued to 5 inch-pound-force (lbf.in) (0.575 Newton meter (N.m))". The correct conversion is 0.565 N·m.
 - The larger figure, 0.565 N·m, sets R1. The Sparrows vault's own limit is unpublished; a lower limit lowers the ceiling and eases R1.
-- No safety factor is applied here. R1 is verified by test on a conditioned part with the guard band added; step 4 sizes the design margin from the chosen joint's own data.
+- No safety factor is applied to the value itself. R1 is shown by analysis, with step 4 sizing the design margin from the chosen joint's own data, and watched in use.
 - R1 holds only if the firmware's speed ceiling covers every impact until the driver is off. It now does for the rotor side (PR 198); the dial side is still open, because the lock's stiffness and the dial's inertia are not published (R4).
 - Twisting the holder by hand cannot overload the load cell: the rotor turns at 0.44 N·m at most, under the TAL221's 0.603 N·m safe overload on the 82 mm arm ([TAL221](https://cdn.components.ru/media/PDF/2459570.pdf): 150 % of full scale).
 
@@ -92,9 +92,9 @@ Status: approved by Stuart, 10 Dec 23:53Z ("Approve as written" on the step-2 ca
 
 **R5, offset drift.** Twist at running torque is T_run/k. If stiffness falls as the holder warms, or the lock's running torque changes during a run, the twist changes and every contact point moves. Left and right contact points move opposite ways, so their spread, the signal on the manipulation graph, moves twice as far. Load noise already uses about 0.10° of the 0.13° contact-point target (firmware-architecture.md, sample-rate simulation, white noise at 80/s). Judgment: split what is left, 0.083°, equally by root-sum-square between drift (R5) and ripple (R6), 0.059° each; halve it for the spread: 0.029° each direction (calc 5, 6). Any slip counts against R5.
 
-**R6, ripple.** The firmware fits two lines with free slopes, so a torque change that is straight across a reading cancels; curvature moves the contact point. Calc 6 adds a sine ripple to the firmware's own fit (`firmware/tools/reading_stop_check.py`), noise-free, over 24 phases, for the 3°, 5° and 8° free-running lines the firmware cycles through. It finds the amplitude at which the contact point moves 0.059° RMS. The 8° line binds: 4.8 mN·m once per turn, 2.4 twice, 1.2 four times, 0.50 eight times, 0.028 at 36 waves per turn. As a design guide only, with an unsourced spindle friction coefficient of 0.2 and radius of 4 mm, 1 mN·m of ripple is about 1.25 N of side-force swing. Test: the ripple that moves with the holder when it is turned to a second position on the shaft is the holder's; the lock's own drag ripple stays put.
+**R6, ripple.** The firmware fits two lines with free slopes, so a torque change that is straight across a reading cancels; curvature moves the contact point. Calc 6 adds a sine ripple to the firmware's own fit (`firmware/tools/reading_stop_check.py`), noise-free, over 24 phases, for the 3°, 5° and 8° free-running lines the firmware cycles through. It finds the amplitude at which the contact point moves 0.059° RMS. The 8° line binds: 4.8 mN·m once per turn, 2.4 twice, 1.2 four times, 0.50 eight times, 0.028 at 36 waves per turn. As a design guide only, with an unsourced spindle friction coefficient of 0.2 and radius of 4 mm, 1 mN·m of ripple is about 1.25 N of side-force swing. Check in use: the ripple that moves with the holder when it is turned to a second position on the shaft is the holder's; the lock's own drag ripple stays put.
 
-**R7, re-mounts.** Ten re-mounts with no failure show at least 74 % reliability at 95 % confidence (success-run formula, calc 7).
+**R7, re-mounts.** Checked at every mounting from the robot's own logs; no separate re-mount test, because this is a one-off build (Stuart, 11 Dec 00:12Z).
 
 **R8, 27 N by hand.** Judgment, a conservative stand-in. The FAA design value for a thumb-finger grip is 48 N for 5th percentile men, already 80 % of maximum; the guide bases limits on 5th percentile women, at 56.5 % of men's upper-body strength ([FAA HFDS ch. 14](https://hf.tc.faa.gov/hfds/download-hfds/hfds_pdfs/Ch14_Anthropometry_and_biomechanics_Oct2009.pdf), 14.5.2.1, 14.5.2.3; calc 9). That is a squeeze, not an axial pull; arm push and pull values there are higher (78 N and up for men). The squeeze limit is used because the holder is held in the fingers.
 
@@ -102,17 +102,17 @@ Status: approved by Stuart, 10 Dec 23:53Z ("Approve as written" on the step-2 ca
 
 **R12 and R13, life.** Each kind of cycle is counted separately, then setup, test and contingency are added (NASA-STD-5017B 4.19.3, via the process change of 10 Dec). Failure: R1, R2, R5 or R10 no longer met.
 
-| Cycle | Use | Tests and contingency | Counted | Life test, if one is needed (2×) |
-|---|---|---|---|---|
-| On/off | 312 | 10 (R7) + 10 | 332 | 664, by hand |
+| Cycle | Use | Tests and contingency | Counted |
+|---|---|---|---|
+| On/off | 312 | 20 | 332 |
 | Full runs | 312 | 10 | 322 | Counts below |
-| Dial turns | 1,300 a run | | 421,000 | 843,000 |
-| Torque reversals | 3,600 a run | | 1.15 million | 2.3 million |
-| Hard stops at feed rate | 1 a run | | 322 | 644 |
+| Dial turns | 1,300 a run | | 421,000 |
+| Torque reversals | 3,600 a run | | 1.15 million |
+| Hard stops at feed rate | 1 a run | | 322 |
 
 - Stuart 21:41Z: "goes on and off 3 times a week for 2 years as a life time design target (that's way longer than anticipated). Use that as a touch stone only. Not a requirement." That is 312 on/off cycles.
-- Stuart 23:28Z: "I want it to be durable and robust and last for foreseeable future but not spend a lot of time over building it to last a nuclear blast. But I also don't want it to be designed to last a limited time." Claude's reading, for Stuart to correct: the life is counted at the top of his foreseen use, 312 on/off cycles with one full run per mounting, because a life requirement is best set at "a high stress value that accommodates most customers and applications" ([ReliaSoft, Reliability Basics 80](https://www.weibull.com/hotwire/issue80/relbasics80.htm)), and his later words rule out a short-life design. His 21:41Z status for 312, touchstone, is his; this count is Claude's design choice. Avoiding the hand life test below, with a joint that does not wear when removed, is the preferred route (his 8 Dec rule: his test time is the last resort).
-- Verification, as the scoping-research thread concluded (PR 201, pending): no validated calculation predicts how a printed fit loosens over many removals, so on/off cycles get a life test of a spare print to 2× the count by hand, pass criteria set beforehand, performance checked on the first and last cycles. It is skipped only if an earlier part with the same interface, material and settings has a recorded cycle count above the target and met the same pass criteria when checked (similarity, NASA SE Handbook 5.3). Cracker's press fit has neither ("plausible", Stuart 21:20Z). Hard stops: the robot runs 2× unattended. Torque reversals: no 2× test (NASA's factor targets wear, not fatigue) and no validated fatigue calculation for printed parts, so step 4 keeps the cyclic stress low and step 6 re-inspects after a set number of runs.
+- Stuart 23:28Z: "I want it to be durable and robust and last for foreseeable future but not spend a lot of time over building it to last a nuclear blast. But I also don't want it to be designed to last a limited time." Claude's reading, for Stuart to correct: the life is counted at the top of his foreseen use, 312 on/off cycles with one full run per mounting, because a life requirement is best set at "a high stress value that accommodates most customers and applications" ([ReliaSoft, Reliability Basics 80](https://www.weibull.com/hotwire/issue80/relbasics80.htm)), and his later words rule out a short-life design. His 21:41Z status for 312, touchstone, is his; this count is Claude's design choice.
+- Verification, set by Stuart 11 Dec 00:12Z: "We aren't doing life cycle testing. This isn't a production part. It's a one off". Durability is shown by analysis and margin instead: joints whose preload comes from metal (springs, screws, magnets) or from form (ribs, pins in grooves) rather than from squeezed plastic; printed parts that do not slide under load when the holder comes off; cyclic stress kept low in step 4. No scheduled inspection either (Stuart, 11 Dec 00:14Z, via the scoping thread). A slip or loosening shows in steps Stuart already does: the number at the OPENING index no longer matches where the robot says the dial stopped, the reversal log shows more lost motion, or a run fails to open the lock. A holder that fails is reprinted.
 
 **R14, 30 days.** Stuart, 21:49Z: "It will probably stay attached for days/weeks". A grip held on printed plastic relaxes over time; lower stress lowers it (Stankevics et al. 2025, [Polymers 17(15):2075](https://www.mdpi.com/2073-4360/17/15/2075)). Reading "weeks" as up to 30 days is a judgment.
 
@@ -122,7 +122,7 @@ Status: approved by Stuart, 10 Dec 23:53Z ("Approve as written" on the step-2 ca
 
 **R17, dial side.** Cracker's Fusion vault model: base cone Ø79 mm, knob tapering from Ø51.5 to Ø50 mm over 19.5 mm, 36 grooves 1.2 × 0.75 mm. Where those numbers came from is not recorded, and the ring behind the dial is not modelled (brief O1).
 
-**R18, misalignment.** Offset, tilt and gap are rig values (brief O2). Best estimates: gap 32 mm from dial front to motor face (Fusion model). Offset and tilt: no estimate yet; R6's test sets how much the holder tolerates, and the rig layout must stay inside it.
+**R18, misalignment.** Offset, tilt and gap are rig values (brief O2). Best estimates: gap 32 mm from dial front to motor face (Fusion model). Offset and tilt: no estimate yet; R6's in-use check shows how much the holder tolerates, and the rig layout must stay inside it.
 
 **R22, hand turning.** Stuart, 23:53Z, asked whether he might turn the dial by hand into the bolt's stop with the holder on: "Maybe in 1. Wouldn't rule out". The torque goes from his hand through the holder and the dial joint into the lock; the shaft joint sees only the motor (above). Measured maximum twisting torque on a 51.2 mm cylindrical handle, about the knob's size: men 6.9 ± 1.3 N·m, women 2.8 ± 1.7 N·m (mean ± SD, 6 each, power grip; [Seo et al. 2008](https://pmc.ncbi.nlm.nih.gov/articles/PMC6774193), Table 1). Judgment: 10 N·m, above the men's mean plus 2 SD (9.5 N·m); a grip on a printed knob is likely weaker than a power grip on a handle. The holder must not break or loosen under it; a slip at the dial joint is allowed, but then the dial position must be set again with `dial` (item 4.3) before the robot runs, because the angle sensor cannot see the slip. R1 is checked again afterwards.
 
@@ -135,7 +135,7 @@ Status: approved by Stuart, 10 Dec 23:53Z ("Approve as written" on the step-2 ca
 | LC1 | Running | ±0.17 N·m (TBR), reversing | 1.95 h a run; 3,600 reversals, 1,300 turns |
 | LC2 | Stall | Up to 0.44 N·m | Rare; seconds |
 | LC3 | Hard stop | Up to 0.565 N·m peak at each joint, if the firmware ceiling holds | Under 1 ms; one opening a run, plus faults |
-| LC4 | Put on, take off | Up to 27 N axial | 240 in the life test |
+| LC4 | Put on, take off | Up to 27 N axial | 332 counted |
 | LC5 | Stored on the dial | Grip only | Up to 30 days, 15 to 30 °C |
 | LC6 | Misalignment | Side force from the rig's offset and tilt (TBR) | Every turn |
 | LC7 | Hot shaft | Shaft end up to 110 °C (TBR) | Whole run |
