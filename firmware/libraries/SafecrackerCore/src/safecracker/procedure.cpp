@@ -143,7 +143,9 @@ uint8_t Procedure::holdCode() const {
   if (hold_ == kHoldWheelCount) {
     return kProcedureHoldWheelCount;
   }
-  SAFECRACKER_ASSERT(hold_ == nullptr);
+  // A slip is not asked for again after a restore: the phase starts again
+  // from its first position once the dial position is set (kHoldDialSlip).
+  SAFECRACKER_ASSERT(hold_ == nullptr || hold_ == kHoldDialSlip);
   return kProcedureHoldNone;
 }
 
@@ -187,6 +189,7 @@ void Procedure::resetRun() {
   expectKnown_[1] = false;
   slopeRef_[0] = 0;
   slopeRef_[1] = 0;
+  slip_.reset();
   for (int i = 0; i < kMaxCombination; ++i) {
     isKnown_[i] = false;
   }
@@ -867,6 +870,9 @@ void Procedure::positionDone(int32_t leftMnum, int32_t rightMnum,
     enter(Phase::Done);
     return;
   }
+  if (slipped(leftMnum, rightMnum, seq)) {
+    return;
+  }
   if (phase_ == Phase::ContactRegion) {
     leftMnum_ = leftMnum;
     rightMnum_ = rightMnum;
@@ -896,6 +902,33 @@ void Procedure::positionDone(int32_t leftMnum, int32_t rightMnum,
                 seq);
   }
   afterPosition(seq);
+}
+
+// The dial slip check (slip_check.h) takes every position of a run, phase 2
+// on. When both contact points of a position, or of one of the positions
+// that set the reference, have moved the same way, the robot holds with the
+// cause dial_slip and the phase starts again from its first position: the
+// positions read since the slip may lie in the wrong place, and the next
+// reference is taken after the new Set zero. Returns true then.
+bool Procedure::slipped(int32_t leftMnum, int32_t rightMnum, uint32_t seq) {
+  const DialSequence dial = sequence();
+  const int32_t full = dial.fullMnum();
+  // kSlipMinScatterMdeg in thousandths of a number, rounded up.
+  const int32_t floorMnum = static_cast<int32_t>(
+      (int64_t{kSlipMinScatterMdeg} * full + 359999) / 360000);
+  const SlipResult r = slip_.add(leftMnum, rightMnum, full, floorMnum);
+  if (!r.slipped) {
+    return false;
+  }
+  const int ph =
+      phase_ == Phase::ContactRegion ? kPhaseContactRegion : deferPhase();
+  out_.dialSlip(ph, positionMnum(dial), r, seq);
+  slip_.reset();
+  enter(phase_);
+  expectKnown_[0] = false;
+  expectKnown_[1] = false;
+  hold_ = kHoldDialSlip;
+  return true;
 }
 
 // The design's number of a phase that reads positions and can defer them.

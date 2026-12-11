@@ -452,6 +452,53 @@ The technician listens for the pickup. The robot measures torque, so it counts t
 
 The first draft of this change made a Final turn when a reading on the opening side found no contact point or was rejected, on the claim that this reading is the one that fails when the lever has dropped. No source gives that claim. The manual's sign is a narrow width, not a failed reading, and on the model with lever #1 the readings at 25 pass with a width of 0.5, against 6.25 at a normal gate (`procedure_test.cpp`, `WheelPack.TheSparrowsManualsLockWithLeverOneOpens`). Nothing tests for an open in phases 4 to 7 until on-target check 7 shows which sign the vault gives (decision 2). Until then such a lock opens on the first trial of phase 8, about 18 minutes later than it could (my arithmetic: the rest of phase 7's Mapping and Narrowing, 40 positions at the 22 minutes for 51, plus the tests). The result is the same.
 
+## Dial slip check
+
+**Written** (`slip_check.h` and `.cpp`, `Procedure::slipped`; 11 Dec). Nothing has run on a board or a lock.
+
+**Why.** Stuart decided on 11 Dec that the dial holder will be a plastic press fit on the motor shaft, with software to catch a slip: "Put put something in software to catch drift and flagging error and if that starts happening, then we will go back and redesign." His idea: "use known contact point position as a registration for the gripper on shaft and monitor for slipping? Like if those start drifting, we know it's slipping". The angle sensor reads the motor's rear shaft, so a slip at either joint of the holder leaves the motor angle right and every dial number wrong by the slip. Before this check, only a stall or a hard-stop fault cleared the dial position (`../firmware-architecture.md`, "Dial position after a stall or a hard stop"); a slip with no fault went unseen.
+
+**Why the contact points show a slip.** The contact region is a mark on the dial side of the holder. It "remains at about the same dial location regardless of the state of the wheel pack" (Blaze p. 26), because the drive cam is fixed to the spindle. A gate under the fence only narrows it: "at 'low points' in the wheel pack the range between the left and right contact points narrows" (Blaze p. 24), and on the vault "both the left and right contact points move in to each other" (Sparrows p. 5). One side can move more than the other, and "Some locks will not show any changes in the right contact point at all" (Blaze p. 26). A slip moves both contact points the same way by the same amount. Holder twist that changes with drag moves them apart (twist check, 11 Dec). So both points moving the same way is a slip, and nothing else in the lock does it. The middle of the region is not used: where one side moves alone, a gate shifts the middle by half its narrowing.
+
+**Comparable practice.** A machine that measures its position at the motor checks it against a mark on the load side. Yaskawa's fully closed loop servos compare the motor encoder with an encoder on the load and stop with alarm A.d10, "Motor-Load Position Deviation Overflow": "There was too much position deviation between the motor and load during fully-closed loop control." One listed cause is "an error in the connection between the load (e.g., stage) and external encoder coupling" ([Yaskawa Σ-7S SERVOPACK product manual, alarm list and alarm causes](https://www.yaskawa.eu.com/_downloads/download_d5575)). Trinamic's motion controllers latch the motor position at a reference switch "for consistency checks on-the-fly" ([TMC5130A datasheet](https://cdn.sparkfun.com/assets/8/f/b/2/e/TMC5130_datasheet.pdf), sections 1.9 and 14.4). A metrology lab watches a check standard the same way: "Bias and long-term variability are controlled by monitoring measurements on a check standard over time" ([NIST e-Handbook 2.2.2](https://www.itl.nist.gov/div898/handbook/mpc/section2/mpc22.htm)). The Kaba-Mas autodialer patent mentions only that "slippage of the belt may be tracked throughout the program" ([US 2005/0261804 A1](https://patents.google.com/patent/US20050261804A1/en)). No source found describes a slip check on contact points. Using the two contact points' directions is my reasoning on the sourced lock behaviour above.
+
+**The rule.**
+
+1. The reference of each contact point is its median over the run's first 41 positions: phase 2 and the first Mapping, which goes round the whole dial. Its scatter is the median absolute deviation (MAD) of the same positions, so a few gate positions do not change it.
+2. Every later position is compared with the reference. It stands out on a side when its modified Z-score, 0.6745 (x − median) / MAD, is beyond 3.5: Iglewicz and Hoaglin's outlier rule, as the NIST handbook gives it (NIST outliers), the rule the low point already uses.
+3. A slip is a position that stands out on both sides in the same direction. When the reference is set, the 41 positions that set it are checked too, so a slip inside them can still show.
+4. The comparison is always with the reference, not with the position before. Small slips that add up show once their sum stands out.
+5. The smallest scatter used is 0.032°, the resolution of the coarser angle source (the step count at 16 microsteps, 0.1125°) as a standard uncertainty, 0.1125 / √12 ([GUM, JCGM 100:2008](https://www.bipm.org/documents/20126/2071204/JCGM_100_2008_E.pdf), F.2.2.1). A MAD of 0 would otherwise make any change stand out.
+
+**What the robot does on a slip.**
+
+1. Sends `dial_slip` with the size of the slip, each side's distance from its reference, and the limits.
+2. Clears the dial position, as after a stall: `dial_zero` with `why` `dial_slip`.
+3. Holds with `why` `dial_slip`. Unhold is refused with `dial_position_lost` until Set zero. Set zero is a Manual-mode command, so the way on is Stop, Set zero, then Resume.
+4. Starts the phase again from its first position, because the positions read since the slip may lie in the wrong place. Positions from earlier phases were read before the slip, so they stay.
+5. Takes a new reference after the Set zero. A by-eye Set zero sits a little apart from the last one, so comparing with the old reference would flag that difference.
+
+**Feasibility** (`firmware/tools/slip_check_sim.py`: a three-wheel run of 108 positions; 2,000 runs per row for holds with no slip, 400 for each slip). The read-to-read scatter of one contact point on the vault is not measured yet. The twist-check simulation gives 0.09° from load cell noise alone, so the model also runs at three times that.
+
+| Scatter of one contact point | Slip caught after the first Mapping (every run) | Slip caught during the first Mapping (82 % or more) | Runs held with no slip |
+| --- | --- | --- | --- |
+| 0.09° | 1.0° (0.28 number) | 2.0° | 0 to 5.5 % |
+| 0.27° | 1.0° | 2.0° | 0 to 1.5 % |
+
+- The false holds come only from a lock whose right contact point never moves and whose second Mapping reads narrower throughout (an assumed 0.3°): the left side then stands out by itself, and the right side's noise decides. Wheels that are not perfectly round widen the scatter and remove them.
+- Does a slip too small to catch matter? Stuart, 11 Dec: "If the slip doesn't stand out from normal scatter, then it probably wouldn't be introducing bias". On the vault that holds. The last-number search leaves a gate up to 0.625 numbers from a number tried, and the vault opens within ±1.25 or wider (`procedures.md`, "Searching the last number"), which leaves 2.25° for every other error. A slip of 1° after the first Mapping is caught. On a lock of ±0.75, which leaves 0.45°, a slip between 0.45° and 1° could cost the opening and go unseen.
+- A slip before the reference is set is not lost: the rest of the run shares it, so the gates found and the numbers dialed move together and the lock still opens. Only the numbers reported for dialing by hand are off by it.
+
+**What it does not catch.**
+
+- Phase 8 reads no positions, so a slip during the search for the last number is not seen; the search then ends with every number tried and the lock shut.
+- A slip smaller than the limits above.
+- A slip of whole turns, which changes no dial number.
+- A slip during a power cut before a resume: the reference is taken again after every resume.
+- A Manual `position` cycle is not checked.
+
+**On-target check.** Add to check 9 (a Mapping and a Narrowing of a known combination): record each `dial_slip` event and the `lim` it reports. With no slip, the logged contact points give the vault's scatter and show whether the right side moves at a gate. Those two inputs set the false-hold rate above.
+
 ## Decisions
 
 Both are decided. They can be changed later.

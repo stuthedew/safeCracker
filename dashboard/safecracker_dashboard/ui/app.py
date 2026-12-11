@@ -1877,6 +1877,16 @@ class Dashboard:
                       f"{fmt(lp.get('high'))} numbers. Look at the contact graph and the readings under "
                       "Readings, then repeat the mapping, or press Stop.",
                       [("Repeat mapping", lambda: self.unhold())])
+        elif why == "dial_slip":
+            # The robot cleared the dial position and refuses Unhold until Set
+            # zero, a Manual-mode command (firmware/README.md, `dial_slip`).
+            ds = r.dial_slips[-1] if r.dial_slips else {}
+            shift = ds.get("shift")
+            size = f" by {fmt(abs(shift))} numbers" if shift is not None else ""
+            self._bar("warning", f"Paused by the robot: the dial slipped on the dial holder{size}. Both contact "
+                      "points moved the same way from where this run first measured them. Press Stop, set the "
+                      "dial position on the Manual tab, then resume the run: this phase starts again.",
+                      [("Stop", self.stop)])
         elif why == "reading_rejected":
             self._bar("warning", "Paused by the robot: a reading found no contact point, or it was rejected "
                       "four times in a row by the fit or a false-contact check. Look at it under Readings, "

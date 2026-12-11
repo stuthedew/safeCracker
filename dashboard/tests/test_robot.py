@@ -372,3 +372,11 @@ def test_health_records_keep_the_newest_and_add_up_the_losses():
     r._handle({**base, "s": 200, "missed": 1})
     assert r.health["s"] == 200 and r.health["host_t"] > 0 and r.ring_slots == 5038
     assert r.health_totals == {"missed": 3, "bad": 0, "lines_ns": 0, "tx_drop": 0, "links": 1}
+
+
+def test_a_dial_slip_is_kept_for_the_run():
+    r = Robot(lambda: None)
+    slip = {"t": "evt", "code": "dial_slip", "s": 1, "ph": 4, "pos": 51.0, "at": 44, "shift": 1.0,
+            "d": [1.0, 1.0], "ref": [10.0, 20.0], "lim": [0.4, 0.4]}
+    r._handle(slip)
+    assert r.dial_slips == [slip]

@@ -1029,6 +1029,28 @@ void Reporter::lowPoint(int phase, bool found, int32_t lowMnum,
   ReporterAccess::send(*this, doc);
 }
 
+void Reporter::dialSlip(int phase, int32_t posMnum, const SlipResult& r,
+                        uint32_t seq) {
+  SAFECRACKER_ASSERT(r.slipped);
+  SAFECRACKER_DOC("evt");
+  doc["code"] = "dial_slip";
+  doc["s"] = seq;
+  doc["ph"] = phase;
+  doc["pos"] = milli(posMnum);
+  doc["at"] = r.index;
+  doc["shift"] = milli(r.shiftMnum);
+  JsonArray d = doc["d"].to<JsonArray>();
+  d.add(milli(r.leftMnum));
+  d.add(milli(r.rightMnum));
+  JsonArray ref = doc["ref"].to<JsonArray>();
+  ref.add(milli(r.refMnum[0]));
+  ref.add(milli(r.refMnum[1]));
+  JsonArray lim = doc["lim"].to<JsonArray>();
+  lim.add(milli(r.limitMnum[0]));
+  lim.add(milli(r.limitMnum[1]));
+  ReporterAccess::send(*this, doc);
+}
+
 void Reporter::deferred(int phase, int32_t posMnum, int wheel, int count,
                         const char* why, uint32_t seq) {
   SAFECRACKER_ASSERT(count >= 1);

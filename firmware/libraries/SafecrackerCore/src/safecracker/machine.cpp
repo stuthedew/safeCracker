@@ -599,6 +599,25 @@ const char* Machine::startRefusalText(const StartRefusal& r, char* text,
   return (n > 0 && static_cast<size_t>(n) < size) ? text : r.why;
 }
 
+// Why a command that the state machine accepts is still refused, or nullptr.
+// Start needs its checks (startAllowed). A run held after a dial slip would
+// go on dialing in the wrong place, so Unhold waits for Set zero, as Start
+// and run_resume do. Set zero is a Manual-mode command, so the way on is
+// Stop, Set zero, then resume.
+const char* Machine::commandRefusal(Command c, char* text, size_t size) const {
+  if (c == Command::Unhold && mode_ == UnitMode::Production &&
+      zeroLostBy_ != nullptr) {
+    return positionRefusal();
+  }
+  if (c == Command::Start) {
+    StartRefusal r;
+    if (!startAllowed(r)) {
+      return startRefusalText(r, text, size);
+    }
+  }
+  return nullptr;
+}
+
 void Machine::command(Command c, uint32_t id, bool fromHost) {
   // The firmware's own commands carry no id, so they get no reply.
   SAFECRACKER_ASSERT(fromHost || id == 0);
@@ -618,15 +637,13 @@ void Machine::command(Command c, uint32_t id, bool fromHost) {
     }
     return;
   }
-  if (c == Command::Start) {
-    StartRefusal r;
-    if (!startAllowed(r)) {
-      char text[kStartRefusalMax];
-      if (fromHost) {
-        out_.ack(id, false, startRefusalText(r, text, sizeof(text)));
-      }
-      return;
+  char text[kStartRefusalMax];
+  const char* refused = commandRefusal(c, text, sizeof(text));
+  if (refused != nullptr) {
+    if (fromHost) {
+      out_.ack(id, false, refused);
     }
+    return;
   }
   if (fromHost) {
     out_.ack(id, true, nullptr);
@@ -1177,6 +1194,14 @@ void Machine::procEnd(const ProcStep& st) {
   }
   if (st.kind == ProcStep::Kind::Hold) {
     SAFECRACKER_ASSERT(st.why != nullptr);
+    // By text: each file has its own copy of the constant.
+    if (strcmp(st.why, kHoldDialSlip) == 0) {
+      // The contact points show that the dial has moved against the motor
+      // (Procedure::slipped): the dial position is lost, as after a stall.
+      loseDialPosition(kHoldDialSlip);
+      zeroLostDue_ = false;
+      out_.dialZero(lastSeq_, false, 0, zeroLostBy_);
+    }
     holdWhy_ = st.why;
     command(Command::Hold, 0, false);
   } else if (st.kind == ProcStep::Kind::Complete) {

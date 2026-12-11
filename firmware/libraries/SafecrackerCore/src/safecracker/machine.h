@@ -266,6 +266,7 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   void abortWith(uint32_t bits);
   void loseDialPosition(const char* why);
   const char* positionRefusal() const;
+  const char* commandRefusal(Command c, char* text, size_t size) const;
   void fail(Fault f);
   // The same, with the cause the fault record carries in `why`.
   void fail(Fault f, const char* why);
