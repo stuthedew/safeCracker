@@ -204,7 +204,7 @@ print("  No life test (Stuart, 11 Dec 00:12Z): these counts are the design basis
 
 
 # ------------------------------------------- 8. shaft temperature
-header("8. Front shaft temperature bound")
+header("8. Winding temperature limit from the motor drawing (not a shaft reading; R15)")
 for i in I_RUN_RANGE:
     rise = RISE_MAX * (i / I_RATED) ** 2
     print(f"  run current {i:.2f} A: winding rise <= {rise:4.0f} degC -> "
