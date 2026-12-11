@@ -57,7 +57,7 @@ Status: Agreed 10 Dec 2026 00:54Z (Stuart tapped "Approve, pilot both tools"); t
 2. Simulation questions are written down, then run with item 11's checks.
 3. Settings table, across-layer re-check; loop until every limit passes.
 4. Premortem; fresh-context review.
-5. Stuart reads a one-screen summary per part (load-path sketch, key numbers, settings table) and approves on a card.
+5. Stuart gets a one-screen report per part (load-path sketch, key numbers, settings table). No approval card, unless a choice turns on his intent or a trade-off he owns.
 
 **Scaling:** every part gets all items. Simulation scales by itself ("where appropriate"), and a part with no load case gets the maker's profile with that stated basis. No separate gate is needed.
 
