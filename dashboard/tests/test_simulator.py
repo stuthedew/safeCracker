@@ -369,7 +369,10 @@ def test_manual_cycles_try_a_combination_read_contact_points_and_count_wheels(si
         profile = WHEEL_PACK + [("fin_past_mnum", 8000)]
         # Speed 4: the robot stops a cycle after 0.5 simulated seconds with no
         # line, 125 ms of real time here. At speed 10 (50 ms) a busy test
-        # machine missed it in 4 of 6 tries.
+        # machine missed it in 4 of 6 tries. With 8 copies of this test at once
+        # on 4 cores, the longest gap between pings was 0.2 to 0.4 s while the
+        # first fit imported its package, and 35 to 87 ms once the package was
+        # imported with the dashboard (analysis.py).
         s, r = await start_session(simulator, tmp_path, speed=4, args=WHEEL_PACK_ARGS, profile=profile)
         sent = []
         r.listeners.append(lambda d, m, raw: sent.append(m) if d == "tx" else None)

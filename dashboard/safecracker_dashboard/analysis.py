@@ -13,6 +13,21 @@ import warnings
 
 from . import protocol
 
+# Imported with this module, when the dashboard starts, not at the first fit.
+# The first import of piecewise-regression runs about 1.7 s of Python. Run
+# inside the first fit, it ran in the fit's thread during a Manual cycle and
+# held Python's global interpreter lock, which lets one thread run Python at a
+# time (https://docs.python.org/3/glossary.html#term-global-interpreter-lock).
+# The event loop then sent no ping for up to 0.4 s, and the robot ended the
+# cycle with `heartbeat` (tests/test_simulator.py, the Manual cycles test,
+# run 8 at a time on a 4-core machine, 11 Dec 2026).
+try:
+    import numpy as np
+    import piecewise_regression
+except ImportError:  # the fit reports no_package
+    np = None
+    piecewise_regression = None
+
 MIN_POINTS = 12
 _lock = threading.Lock()  # the package draws its start value from numpy's global generator
 
@@ -23,10 +38,7 @@ def fit_reading(rows: list[tuple], number=None) -> dict:
     keep = [r for r in rows if r[5] & (protocol.F_NOT_FOR_FIT | protocol.F_UNPAIRED) == 0]
     if len(keep) < MIN_POINTS:
         return {"status": "too_few_points", "n": len(keep)}
-    try:
-        import numpy as np
-        import piecewise_regression
-    except ImportError:
+    if piecewise_regression is None:
         return {"status": "no_package", "n": len(keep)}
     x = np.array([r[3] for r in keep], dtype=float)
     y = np.array([r[4] for r in keep], dtype=float)
