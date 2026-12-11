@@ -4,7 +4,7 @@ Status: Agreed 10 Dec 2026 00:54Z (Stuart tapped "Approve, pilot both tools"); t
 
 **Purpose.** Turn the chosen concept into sized geometry before the detailed model: layout, load path, main dimensions, bought parts, filament, print orientation and print settings, each with a stated basis and checked by analysis. Textbook name: embodiment design (Pahl & Beitz phase 3; [Slocum Topic 1](https://ocw.mit.edu/courses/2-75-precision-machine-design-fall-2001/fde22c3c1be52641434edbadc992dc84_topic1designisaprocess.pdf) steps 5-6, modules then components; [NASA SE Handbook 4.4](https://www.nasa.gov/reference/4-4-design-solution-definition/)).
 **Output.** `docs/design/<subject>/layout.md`, with calculation scripts, simulation files and result images in the same folder.
-**Ends with** a short report to Stuart; the layout is then the baseline for step 5. Layout and sizing are engineering, so there is no approval card unless a choice turns on his intent or a real trade-off he owns (see step 3, "Ends with").
+**Ends with** a short report to Stuart; the layout is then the baseline for step 5. Layout and sizing are engineering, so there is no approval card unless a choice turns on his intent or a real trade-off he owns (see step 3, "Ends with"). Step 5 starts only after he has looked at the report (design-decision skill).
 
 ## What layout.md contains
 
