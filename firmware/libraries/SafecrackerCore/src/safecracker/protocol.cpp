@@ -620,7 +620,11 @@ void Reporter::driverReg(uint32_t seq, uint8_t reg, uint32_t value) {
 // sample message's angle. Grbl reports its work coordinate offset the same
 // way, so that a host "can easily compute the other position vector"
 // (interface.md, WCO).
-void Reporter::dialZero(uint32_t seq, bool set, int32_t zeroMdeg) {
+//
+// `why`: the dial position was cleared by a fault that can have let the
+// dial holder slip (Machine::loseDialPosition), named by that fault.
+void Reporter::dialZero(uint32_t seq, bool set, int32_t zeroMdeg,
+                        const char* why) {
   SAFECRACKER_DOC("evt");
   doc["code"] = "dial_zero";
   doc["s"] = seq;
@@ -628,6 +632,9 @@ void Reporter::dialZero(uint32_t seq, bool set, int32_t zeroMdeg) {
     doc["am"] = zeroMdeg;
   } else {
     doc["am"] = nullptr;
+  }
+  if (!set && why != nullptr) {
+    doc["why"] = why;
   }
   ReporterAccess::send(*this, doc);
 }

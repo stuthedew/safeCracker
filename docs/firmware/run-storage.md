@@ -181,7 +181,7 @@ On-target check 7 confirms the 24 KB on the board.
 | --- | --- | --- |
 | 1 | A valid checkpoint is stored | `no_checkpoint`, `checkpoint_damaged`, `checkpoint_version` |
 | 2 | It says the run is in progress | `run_ended` |
-| 3 | It holds a dial position (Start needs one, so only a firmware fault fails this) | `zero_not_set` |
+| 3 | It holds a dial position, or one was set since the restart. Start needs one, so a run has one until a stall or a hard stop clears it (design, "Dial position after a stall or a hard stop") | `dial_position_lost` |
 | 4 | The self-test passes (U16) | `self_test` |
 | 5 | The encoder is the same kind (counts per turn) | `encoder_changed` |
 | 6 | The dial stands within `resume_tol_mdeg` of where it stood at the save (U16) | `dial_moved` |

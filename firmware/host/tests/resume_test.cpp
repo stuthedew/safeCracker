@@ -480,6 +480,70 @@ TEST(RunResume, ARunThatMetAFaultGoesOnAfterClear) {
   expectWhole(fileOf(r, kRun2));
 }
 
+// A stall or a hard stop in a run may have let the dial holder slip, so the
+// save after the fault stores no dial position, and the resume waits for
+// Set zero: before Clear, after it, and after a power cut.
+TEST(RunResume, AStallInARunNeedsSetZeroBeforeTheResume) {
+  Rig r(wheelPack());
+  toFirstSave(r);
+  r.w().runMs(3000);
+  r.m().faultRaised(Fault::FollowingError);
+  ASSERT_TRUE(r.w().runUntil(State::Aborted, 2000));
+  r.w().runMs(500);  // the save after the fault
+  EXPECT_EQ(stored(r).status, RunStatus::InProgress);
+  EXPECT_FALSE(stored(r).zeroSet);
+  ASSERT_TRUE(r.cmd("\"op\":\"clear\""));
+  ASSERT_TRUE(r.w().runUntil(State::Stopped, 2000));
+  EXPECT_FALSE(r.cmd("\"op\":\"run_resume\""));
+  EXPECT_EQ(r.lastWhy, "dial_position_lost");
+
+  // The same after a power cut: only the checkpoint remembers it.
+  auto b = powerCycled(r);
+  ASSERT_EQ(b->m().state(), State::Stopped);
+  EXPECT_FALSE(b->cmd("\"op\":\"run_resume\""));
+  EXPECT_EQ(b->lastWhy, "dial_position_lost");
+  setDialPosition(*b);
+  ASSERT_TRUE(b->cmd("\"op\":\"run_resume\"")) << b->lastWhy;
+  ASSERT_TRUE(b->runUntilEvent("run_resume", 2000));
+  JsonDocument d;
+  ASSERT_TRUE(b->last("evt", "run_resume", d));
+  ASSERT_TRUE(d["ok"].as<bool>()) << d["why"].as<const char*>();
+  EXPECT_TRUE(d["zero_set"].as<bool>());
+  ASSERT_TRUE(b->w().runUntil(State::Complete, 600000));
+  // The first combination was finished before the fault.
+  EXPECT_EQ(trials(*b), (std::vector<std::string>{"[40,50,60] closed",
+                                                  "[35,80,53] opened"}));
+  expectWhole(fileOf(*b, kRun2));
+}
+
+// A Manual session while a run waits saves no checkpoint. A stall in it
+// still holds the resume until Set zero.
+TEST(RunResume, AStallInTheManualSessionBeforeAResumeNeedsSetZero) {
+  Rig r(wheelPack());
+  toFirstSave(r);
+  r.w().runMs(3000);
+  ASSERT_TRUE(r.cmd("\"op\":\"stop\""));
+  ASSERT_TRUE(r.w().runUntil(State::Stopped, 5000));
+  ASSERT_TRUE(r.cmd("\"op\":\"mode\",\"mode\":\"manual\""));
+  ASSERT_TRUE(r.cmd("\"op\":\"reset\""));
+  ASSERT_TRUE(r.w().runUntil(State::Idle, 2000));
+  ASSERT_TRUE(r.cmd("\"op\":\"start\"")) << r.lastWhy;
+  ASSERT_TRUE(r.w().runUntil(State::Execute, 3000));
+  r.m().faultRaised(Fault::TorqueLimit);
+  ASSERT_TRUE(r.w().runUntil(State::Aborted, 2000));
+  r.w().runMs(500);
+  EXPECT_TRUE(stored(r).zeroSet);  // nothing saved in the session
+  ASSERT_TRUE(r.cmd("\"op\":\"clear\""));
+  ASSERT_TRUE(r.w().runUntil(State::Stopped, 2000));
+  ASSERT_TRUE(r.cmd("\"op\":\"mode\",\"mode\":\"production\""));
+  EXPECT_FALSE(r.cmd("\"op\":\"run_resume\""));
+  EXPECT_EQ(r.lastWhy, "dial_position_lost");
+  setDialPosition(r);
+  ASSERT_TRUE(r.cmd("\"op\":\"run_resume\"")) << r.lastWhy;
+  ASSERT_TRUE(r.w().runUntil(State::Complete, 600000));
+  EXPECT_EQ(trials(r).size(), 3u);
+}
+
 // End run after a power cut: the ring's records go into the run's file
 // first, then the checkpoint says the run has ended.
 TEST(RunResume, EndRunAfterAPowerCutFinishesTheRunsFile) {

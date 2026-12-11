@@ -264,6 +264,8 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   void complete();
   void command(Command c, uint32_t id, bool fromHost);
   void abortWith(uint32_t bits);
+  void loseDialPosition(const char* why);
+  const char* positionRefusal() const;
   void fail(Fault f);
   // The same, with the cause the fault record carries in `why`.
   void fail(Fault f, const char* why);
@@ -560,6 +562,11 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
 
   // Dial position
   bool zeroSet_ = false;
+  // Why the dial position was cleared since the last Set zero: the fault
+  // code of a fault that can have let the dial holder slip, or "stall_test"
+  // for a loss the skipped-step test found at rest. nullptr: not cleared.
+  const char* zeroLostBy_ = nullptr;
+  bool zeroLostDue_ = false;  // its dial_zero event follows the fault record
   // The DIAG wire check (cmdDiagTest): the stall output test is on, and
   // the wire was high on a pass since it was switched on.
   bool diagTest_ = false;
