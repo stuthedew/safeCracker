@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""PostToolUse hook: record each tool call and a short copy of its result.
+"""PostToolUse and PostToolUseFailure hook: record each tool call and a short
+copy of its result or error.
 
 The claim check (claim_check.md) reads this log, because hook input in cloud
 threads carries no transcript. Messages Claude sends are left out: they are
-what the check reviews, not evidence.
+what the check reviews, not evidence. Failures are kept because an error such as
+"access denied" is the evidence for a claim like "I can't reach GitHub".
 """
 import json
 import pathlib
@@ -30,7 +32,8 @@ def main():
         "agent_id": hook.get("agent_id"),
         "tool": name,
         "input": short(hook.get("tool_input"), 400),
-        "result": short(hook.get("tool_response"), 1500),
+        "result": short(hook["error"] if "error" in hook else hook.get("tool_response"), 1500),
+        "failed": "error" in hook,
     }
     LOG_DIR.mkdir(parents=True, exist_ok=True)
     with (LOG_DIR / f"log-{hook.get('session_id', 'unknown')}.jsonl").open("a") as log:

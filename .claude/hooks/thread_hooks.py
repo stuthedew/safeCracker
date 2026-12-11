@@ -6,8 +6,9 @@ setup script adds a SessionStart hook that looks for
 .claude/hooks/thread_hooks.py). Claude Code reloads settings while running, so
 the hooks apply from the thread's first message.
 
-Two hooks:
-- PostToolUse: log_tool.py records every tool call and its result.
+Hooks:
+- PostToolUse and PostToolUseFailure: log_tool.py records every tool call and
+  its result or error.
 - PreToolUse on outgoing messages: an agent hook reads that log and holds a
   message with an unchecked claim (prompt in claim_check.md).
 
@@ -30,10 +31,12 @@ def main():
     settings = json.loads(SETTINGS.read_text()) if SETTINGS.exists() else {}
     hooks = settings.setdefault("hooks", {})
     prompt = (HERE / "claim_check.md").read_text()
+    log = {"matcher": "*", "hooks": [{
+        "type": "command", "async": True,
+        "command": f"python3 '{HERE / 'log_tool.py'}' # {MARKER}"}]}
     wanted = {
-        "PostToolUse": {"matcher": "*", "hooks": [{
-            "type": "command", "async": True,
-            "command": f"python3 '{HERE / 'log_tool.py'}' # {MARKER}"}]},
+        "PostToolUse": log,
+        "PostToolUseFailure": log,
         "PreToolUse": {"matcher": OUTGOING, "hooks": [{
             "type": "agent", "timeout": 90, "statusMessage": "Checking claims before sending",
             "prompt": f"<!-- {MARKER} -->\n{prompt}"}]},
