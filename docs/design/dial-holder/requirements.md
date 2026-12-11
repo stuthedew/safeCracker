@@ -22,7 +22,7 @@ Status: approved by Stuart, 10 Dec 23:53Z ("Approve as written" on the step-2 ca
 2. **The torsional stiffness target is about 40 to 60 N·m/rad, with little play and little weight near the shaft.** Lost motion at a reversal needs at least 39 N·m/rad with no play, 65 N·m/rad with 0.2° of play (calc 4). Hard-stop impacts at 1.68 A stay under 0.565 N·m at 1.0 rev/s only up to about 63 N·m/rad with the rotor alone, and about 50 N·m/rad if the holder adds 80 g·cm² near the shaft (calc 3). At 1.2 A, 2.4 rev/s is possible up to about 70 N·m/rad with the rotor alone. Run current is still unset, so the band widens once it is.
 3. **The firmware's impact formula was too low; it is now fixed.** The first impact is the running torque plus ω√(kJ), not ω√(kJ) alone, and later impacts, while the motor keeps driving until stall detection trips, are higher still. The firmware thread confirmed both and added `firmware/tools/hard_stop_check.py`, which this list now uses (PR 198).
 4. **Small ripple matters only at many waves per turn.** Through the firmware's own two-line fit, a once-per-turn torque ripple may reach 4.8 mN·m before the contact point moves its share; 8 waves per turn, 0.50 mN·m; 36 waves per turn, 0.028 mN·m (calc 6).
-5. **The motor shaft may run hot.** The winding may rise 80 °C above room at 1.68 A, the firmware's maximum, so up to 110 °C in a 30 °C room (calc 8). The shaft runs cooler by an unknown amount. This decides which filaments can touch the shaft, so it is settled before step 3.
+5. **Shaft temperature is not known and does not drive the filament choice.** No measurement of a stepper's shaft temperature was found; the 110 °C first used here was the motor drawing's allowed winding rise, not a shaft reading (R15). PETG stays the default at the shaft; a part that softens in use is a print failure, and only then does the filament change (Stuart, 11 Dec 00:22Z).
 
 ## Functions
 
@@ -53,7 +53,7 @@ Status: approved by Stuart, 10 Dec 23:53Z ("Approve as written" on the step-2 ca
 | R12 | Last through its on/off cycles | 332 counted | D | Analysis with margin; failure seen in use | S4, 4.7 |
 | R13 | Last through its running | 322 runs counted (below) | D | Analysis with margin; failure seen in use | 4.4, 7.6 |
 | R14 | Still meet R1 after sitting on the dial unused | 30 days at up to 30 °C | D | Analysis; in use | S5, 4.8 |
-| R15 | Meet R1, R2 and R5 with the shaft hot | Shaft up to 110 °C (TBR) | D | Analysis | O3 |
+| R15 | Meet R1, R2 and R5 at the shaft's running temperature | Not known; no measurement found | D | In use: a part that softens is a print failure | O3 |
 | R16 | Fit the motor's front shaft and clear its boss | Below | D | Inspection | 3, 6 |
 | R17 | Fit the Sparrows dial and clear its base and ring | Below (TBR) | D | Inspection, trial fit | O1 |
 | R18 | Meet R1 and R6 with the rig's misalignment | Offset, tilt, gap TBR | D | Analysis; in use: torque log | O2 |
@@ -116,7 +116,7 @@ Status: approved by Stuart, 10 Dec 23:53Z ("Approve as written" on the step-2 ca
 
 **R14, 30 days.** Stuart, 21:49Z: "It will probably stay attached for days/weeks". A grip held on printed plastic relaxes over time; lower stress lowers it (Stankevics et al. 2025, [Polymers 17(15):2075](https://www.mdpi.com/2073-4360/17/15/2075)). Reading "weeks" as up to 30 days is a judgment.
 
-**R15, shaft temperature.** The winding may rise up to 80 °C above room at standstill with both phases energized (motor drawing). Copper loss scales with current squared: 80 °C at 1.68 A, 41 °C at 1.2 A, 20 °C at 0.84 A; in a 30 °C room, 110, 71 and 50 °C (calc 8). The front shaft runs cooler than the winding by an unknown amount, and no calculation found bounds it tighter. The firmware now refuses run currents above 1.68 A (PR 198); the run current itself is still unset (0.84 to 1.68 A per Trinamic AN001). A lower cap would lower the bound, but locks with a running torque above about 0.13 N·m would then lose the 2× torque margin, a real trade-off taken to Stuart only if the filament choice hinges on it. Otherwise Stuart reads the front boss after a long run at the highest current he will use.
+**R15, shaft temperature.** The motor drawing allows the winding to rise up to 80 °C above room at the rated 1.68 A, both phases on; that is a limit for the coil, not a shaft reading. Searched for a measured stepper shaft temperature (maker documents, papers, printer forums): none found. One hobbyist measured a NEMA 17 case at 52 °C on 2 W in a 14 °C room ([softsolder.com](https://softsolder.com/2013/03/11/stepper-motor-thermal-coefficient/)); Prusa forum posts describe extruder motors as hot to the touch and blame PLA gears softening, without temperatures ([thread](https://forum.prusa3d.com/forum/assembly-and-first-prints-troubleshooting/extruder-getting-hot-enough-to-melt-pla-filament-on-gears)). An earlier draft treated the shaft as near case temperature and used 110 °C; that was Claude's inference and is withdrawn. Stuart, 11 Dec 00:22Z: "Always attempt to use only 3d printed parts for sake of argument and find where it doesn't make sense based on simulation or my input or print failure." So PETG stays the default, and softening at the shaft in use is the print failure that would change it.
 
 **R16, motor side.** Shaft Ø5 mm (+0/−0.012 mm), round, no flat, 24 ± 1 mm from the motor face; a Ø22 mm boss stands 2 mm proud, so about 22 mm of shaft stands beyond the boss (motor drawing). The drawing gives no load limits for the motor's bearings (TBR): push-on force and side force go to the rig's own shaft bearings.
 
@@ -138,7 +138,7 @@ Status: approved by Stuart, 10 Dec 23:53Z ("Approve as written" on the step-2 ca
 | LC4 | Put on, take off | Up to 27 N axial | 332 counted |
 | LC5 | Stored on the dial | Grip only | Up to 30 days, 15 to 30 °C |
 | LC6 | Misalignment | Side force from the rig's offset and tilt (TBR) | Every turn |
-| LC7 | Hot shaft | Shaft end up to 110 °C (TBR) | Whole run |
+| LC7 | Warm shaft | Shaft at its running temperature (not known) | Whole run |
 | LC8 | Hand turning | Up to 10 N·m into the bolt's stop, through the hand's grip on the holder and the dial joint; the shaft joint sees only the motor's detent (motor off) or at most its 0.44 N·m stall torque (motor on) | Occasional |
 
 ## Error budget (totals only)
@@ -152,7 +152,7 @@ Status: approved by Stuart, 10 Dec 23:53Z ("Approve as written" on the step-2 ca
 
 | Input | Best estimate | How it is settled |
 |---|---|---|
-| Shaft temperature | 110 °C bound | One reading by Stuart, or a lower current cap if the filament choice hinges on it; before step 3 |
+| Shaft temperature | Not known | Seen in use: softening at the shaft is a print failure |
 | Sparrows running torque | 0.17 N·m (federal upper value) | Robot logs it on its first spin |
 | Dial's own lash | Half the zone kept for it | Reversal log, test T9 |
 | Rotor-side holder inertia | 80 g·cm² | Step-4 model |
