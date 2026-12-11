@@ -38,6 +38,8 @@ S, Stuart's requests:
 - Print settings (wall count, infill type and density) derived for each part from best practice, calculation or simulation where appropriate, never picked as "more than usual" (16:53Z).
 - Project rules 1 and 8 (PR #187, merged 17:19Z): a hedge such as "where appropriate" triggers best-practice research, never a decision from memory (16:59Z); Claude's own approach only "as a last resort when no best practice that applies", "clearly be labeled as your idea", tested with "the null hypothesis being it's a bad idea that cuts corners or doesn't follow best practice, isn't adequately researched etc. Only present it to me if null hypothesis fails" (17:02Z). Applies to defining steps 3-6.
 
+- No life tests and no scheduled inspections: parts here are one-offs, designed with margin and reprinted if they fail in use (11 Dec 00:12Z: "We aren't doing life cycle testing. This isn't a production part. It's a one off"; 00:14Z: "It's still asking for mid cycle inspections"). Replaces the life-test rule added with the scoping fixes.
+
 C, Claude's proposals he accepted:
 - The six steps, their contents and order, and the stop for his OK after each (15:58Z "ok sounds all good").
 - Steps 1-3 once for the whole rig before any part; how later steps scale for simple parts is settled under "Scaling" in Agreed flow.
@@ -49,7 +51,7 @@ C, Claude's proposals he accepted:
 - Full step 2 for every part, no light pass (Claude extended his step-1 ruling; labelled as Claude's idea).
 - Writing the agreed flow into the skills after all six steps.
 - Step 3's contents and how it runs (Stuart 10 Dec 00:43Z, answering the step-3 card: "whatever is researched best practice"). This includes the per-part gate (option A, the researched Pahl & Beitz option); Claude picked it under his delegation, so it is C, not S.
-- Four scoping additions (10 Dec): life events with how often, how long and a failure definition, and Stuart's usage targets labelled Objective, in step 1 item 4; service life and storage in step 2's checklist; cycle counting and the life-test rule in step 2; the life check in step 6. Stuart 22:16Z: "as long as they are the best way to achieve what we want, aren't reinventing the wheel on the best way to do it, and are the right choice then i agree". Sources: NASA SE Handbook 4.1, Pugh's product design specification, ReliaSoft, NASA-STD-5017B.
+- Four scoping additions (10 Dec): life events with how often, how long and a failure definition, and Stuart's usage targets labelled Objective, in step 1 item 4; service life and storage in step 2's checklist; cycle counting in step 2. Stuart 22:16Z: "as long as they are the best way to achieve what we want, aren't reinventing the wheel on the best way to do it, and are the right choice then i agree". Sources: NASA SE Handbook 4.1, Pugh's product design specification, ReliaSoft, NASA-STD-5017B.
 
 ## Stuart's additions, in his words (9 Dec)
 
