@@ -736,7 +736,7 @@ TEST(Faults, FollowingErrorWhenTheMotorStalls) {
 }
 
 // After a stall or a hard stop the dial holder may have slipped, which the
-// angle sensor on the motor cannot see (dial holder requirement R22). The
+// angle sensor on the motor cannot see. The
 // dial position is gone until Set zero, and the fault record says why.
 namespace {
 void expectPositionLost(Rig& r, const char* why) {

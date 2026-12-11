@@ -11,7 +11,7 @@ Choosing the concept (what the part is, printed or stock metal) belongs to the `
 
 ## Checking a claim about a printed part
 
-Before stating or acting on anything that depends on how a printed part behaves, such as a strength limit, a failure mode, a fit or a filament, run steps 1 to 3 on it, also outside design work and in a relay or brief: name the load, find the stretched direction, and compare it with the layers in the part's actual or planned print orientation. When the orientation is not known, say so instead of stating the limit. Cause: on 11 Dec 2026 a relay named hoop stress splitting the printed hub as a limit on its press fit. The hub prints with its hole axis vertical, so that stretch runs along the layers, and the unchecked limit reached two briefs.
+Before stating or acting on anything that depends on how a printed part behaves, such as a strength limit, a failure mode, a fit or a filament, run steps 1 to 3 on it, also outside design work and in a relay or brief: name the load, find the stretched direction, and compare it with the layers in the part's actual or planned print orientation. When the orientation is not known, say so instead of stating the limit. Reason: a limit that sounds like general engineering can be wrong for a printed part, because the print orientation decides which direction is weak.
 
 ## Steps
 
