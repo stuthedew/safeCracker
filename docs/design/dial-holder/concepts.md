@@ -2,7 +2,7 @@
 
 Subject: the dial holder of the polished Sparrows prototype ([brief](brief.md), [requirements](requirements.md)). Process: [step 3](../../design-process/step-3-concepts.md). Calculations: [concepts_calc.py](concepts_calc.py) (Python 3, run from the repository root); "calc 2" means its section 2. Sketches: [concepts_sketch.png](concepts_sketch.png) (made by `concepts_sketch.py`, needs matplotlib).
 
-Status: draft for Stuart's choice. Dates are 2026, times UTC.
+Status: concept B chosen by Claude, 11 Dec 2026 (C: Claude's engineering choice, reported to Stuart; his rule, 10 Dec 21:34Z and 11 Dec 01:55Z: concept choice is an engineering question, not his to decide). B is the baseline for step 4; A is the backup. Dates are 2026, times UTC.
 
 ## Rules this step follows (Stuart, 11 Dec)
 
@@ -127,9 +127,9 @@ Run 1 separates only on the dial grip and part count. The ? rows are design outp
 | Groove shape: depth, flank angle, along the axis? | B's cam-out; R17 | Fusion model's source; then a fit print on the knob in step 4 |
 | Arm geometry for 40–60 N·m/rad | R2, R3 | Step 4 calculation and model |
 
-## 9. Recommendation and backup
+## 9. Choice and backup
 
-- **Recommended: B, Stuart's concept with ribs at the knob.** It keeps everything he asked for (firmer shaft end, arms sized and shaped by calculation, a ring pressed on the knob) and adds ribs, so the torque no longer depends on how tight the fit is. A smooth fit's margin is at most 1.2 before it loosens. If his ring already has ribs, A and B are the same holder.
+- **Chosen: B, Stuart's concept with ribs at the knob.** It keeps everything he asked for (firmer shaft end, arms sized and shaped by calculation, a ring pressed on the knob) and adds ribs, so the torque no longer depends on how tight the fit is. A smooth fit's margin is at most 1.2 before it loosens. If his ring already has ribs, A and B are the same holder.
 - **Backup: A, smooth press fit,** which published dialers and Stuart's own use support.
 - C adds parts for side softness that has no number yet; D is the simplest but needs a 12 mm solid rod and is stiff sideways.
 
