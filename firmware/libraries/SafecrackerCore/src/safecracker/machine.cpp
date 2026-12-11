@@ -326,7 +326,7 @@ void Machine::abortWith(uint32_t bits) {
   nextWhy_ = nullptr;
   faultBits_ |= bits;
   // A stall or a hard stop may have let the dial holder slip, which the
-  // angle sensor on the motor cannot see (dial holder requirement R22).
+  // angle sensor on the motor cannot see.
   // A later fault of the same abort counts too.
   if ((bits & faultBit(Fault::FollowingError)) != 0) {
     loseDialPosition(faultCode(Fault::FollowingError));
