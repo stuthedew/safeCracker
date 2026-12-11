@@ -8,6 +8,7 @@ Status: Agreed 10 Dec 2026 00:54Z (Stuart tapped "Approve, pilot both tools"); t
 
 ## What layout.md contains
 
+0. **Published design practice first.** Before any calculation or simulation shapes or sizes an element (an arm, a spring, a clamp, a joint), gather the published design practice for that kind of element and start from it: design handbooks and guides, peer-reviewed design or optimization studies of the same element, makers' guidance, and professional products that do the same job (their manuals, product pages and patents). Report the take-home points with sources. Simulation then checks and sizes a shape the literature supports; it never picks one the literature has not been checked for (project rule 1). Cause: on 11 Dec 2026 dial-holder arm shapes were compared in CalculiX before the flexure-spring literature was read, and Stuart asked: "is this on purpose with the research not fininished yet or an other example of starting work before properly researching".
 1. **Spatial layout.** Envelope of each module, rough scale layout, interference, cable routing (stepper, AS5600 board), and tool access for assembly (Slocum 1-22: a module has an envelope and defined inputs and outputs; Pahl & Beitz preliminary layouts). Where two layouts are both open, compare them as in step 3 (NASA 4.4).
 2. **Load path.** Trace every step-2 load case from the dial to the table through each part and joint, and say how each joint carries it (clamp, press fit, bearing, bolt). Paths short, direct and symmetric (Skakoon, *The Elements of Mechanical Design*, ASME Press 2008, Part I rule 4; [outline](https://www.secs.oakland.edu/~latcha/me486/MechanicalDesign.pdf)).
 3. **Constraint check.** Each part held exactly once in each direction; no over-constraint that binds, for example between the stepper shaft and the dial (Skakoon Part I rule 3).
@@ -22,6 +23,7 @@ Status: Agreed 10 Dec 2026 00:54Z (Stuart tapped "Approve, pilot both tools"); t
     - a hand-calculation estimate before the run, compared after;
     - mesh convergence;
     - reaction forces equal to the applied loads;
+    - loads that reverse in use are run in both directions, with large-deflection analysis (CalculiX NLGEOM) when the part is not mirror-symmetric (Claude's rule from Stuart's 11 Dec 03:15Z ask, "Run it in other direction": curved dial-holder arms differed by 2.6 % between directions at working twist, 10 % at four times the twist);
     - the expected error stated honestly. For stiffness, published models of printed parts came within about 9% at full density ([Gonabadi et al. 2022](https://link.springer.com/article/10.1007/s00170-021-07940-4), PLA, detailed model) and mostly within 15%, up to 25% over, with explicit infill ([Martulli et al. 2021](https://re.public.polimi.it/bitstream/11311/1189096/1/Preprint.pdf)). Neither covers strength.
     - **Calibration test (Claude's idea, from R0098 10.4):** the first time a filament and settings combination is modelled, Stuart prints one small beam and measures its deflection under a known weight, to check the model's stiffness. One test per combination, not per part.
 12. **Print settings table, with every setting's basis** (Stuart 16:53Z). Columns: setting, value, basis (cited test, calculation or simulation), source.
@@ -53,7 +55,7 @@ Status: Agreed 10 Dec 2026 00:54Z (Stuart tapped "Approve, pilot both tools"); t
 **Visuals for Stuart** (his request, 00:57Z: "can you still give me visuals on simulation so i can watch and understand what is going on to (can be summary after the simulation is run) just because i find it interesting"): every simulation ends with a short picture summary: the mesh, the deformed shape (exaggerated), the stress map with the highest point marked, and the convergence plot, each with one plain sentence on what it shows.
 
 ## How it runs
-1. Claude drafts layout.md from the concept, requirements and error budget: layout, load path, constraint check, internal loads, hand-calculated sizes.
+1. Claude gathers the published design practice (item 0), then drafts layout.md from it, the concept, requirements and error budget: layout, load path, constraint check, internal loads, hand-calculated sizes.
 2. Simulation questions are written down, then run with item 11's checks.
 3. Settings table, across-layer re-check; loop until every limit passes.
 4. Premortem; fresh-context review.
