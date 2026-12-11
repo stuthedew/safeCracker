@@ -34,11 +34,12 @@ Stuart makes parts only by 3D printing on a Bambu Lab X1C (PETG, PLA, ABS, ASA, 
 </intent_and_input>
 
 <writing>
-9. Stuart reads on his phone to decide and to learn. Write for a smart reader outside the field (https://developers.google.com/tech-writing/one/summary):
+9. Stuart reads on his phone to decide and to learn, and that includes briefs and handoffs written for other threads. Write all of it for a smart reader outside the field (https://developers.google.com/tech-writing/one/summary):
    - Open with the purpose and main conclusion, then the support.
    - Define each technical term at first use, then use the full term every time ("load cell," not "cell"). Use labels like "T4" only with a few words saying what they are.
    - Use active voice, one idea per sentence, and short paragraphs that lead with their point.
    - Use numbered lists for steps, bullets for unordered items, and tables with short cells for comparisons. Put units on every number. Leave out filler and restated points.
+   - In a brief or handoff, give the job, his decisions in his words (rule 6), and what is out of scope. Point to rules, skills and files instead of restating them, because the receiving thread reads those itself (https://code.claude.com/docs/en/best-practices).
 </writing>
 
 <procedures>
