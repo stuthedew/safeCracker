@@ -1,13 +1,17 @@
 ---
 name: printable-part-design
-description: Use when designing, modeling, changing or reviewing a part Stuart will 3D print on his Bambu Lab X1C, including a part he drew himself, choosing its filament, or preparing one for printing.
+description: Use when designing, modeling, changing, reviewing or preparing to print a part on Stuart's Bambu Lab X1C, including a part he drew himself, and whenever a statement, estimate, limit or decision depends on how a 3D-printed part behaves (strength, stiffness, fit, failure, filament, orientation, print settings), in any work, including relays, briefs and answers. Printed parts are weak across layers, so the answer depends on print orientation and general engineering knowledge is not enough.
 ---
 
 # Designing a printable part
 
 A part that fits the robot can still fail as a print: too big for the X1C, full of supports, weak because its load pulls the layers apart, or loose where it holds a bought part. These steps make printability a design input instead of something found at the slicer. The printer facts and design rules, each with its source, are in `cad/README.md`; read it first.
 
-Choosing the concept (what the part is, printed or stock metal) belongs to the `design-decision` skill. This skill starts once a part is to be printed, and carries out the printing side of steps 4 and 5 of the design process in `docs/design-process/`. Print settings follow step 4, item 12: each setting gets a stated basis.
+Choosing the concept (what the part is, printed or stock metal) belongs to the `design-decision` skill. In design work, this skill starts once a part is to be printed, and carries out the printing side of steps 4 and 5 of the design process in `docs/design-process/`. Print settings follow step 4, item 12: each setting gets a stated basis.
+
+## Checking a claim about a printed part
+
+Before stating or acting on anything that depends on how a printed part behaves, such as a strength limit, a failure mode, a fit or a filament, run steps 1 to 3 on it, also outside design work and in a relay or brief: name the load, find the stretched direction, and compare it with the layers in the part's actual or planned print orientation. When the orientation is not known, say so instead of stating the limit. Cause: on 11 Dec 2026 a relay named hoop stress splitting the printed hub as a limit on its press fit. The hub prints with its hole axis vertical, so that stretch runs along the layers, and the unchecked limit reached two briefs.
 
 ## Steps
 
