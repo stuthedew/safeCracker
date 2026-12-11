@@ -13,7 +13,7 @@ Status: approved by Stuart, 10 Dec 23:53Z ("Approve as written" on the step-2 ca
 - **Lost motion**: dial angle the motor turns through at a reversal before the dial follows: play plus the change in twist.
 - **Rotor side, dial side**: the parts of the holder between the motor and its springy section, and between that section and the dial.
 - **Hard-stop impacts**: the torque peaks when the dial meets a hard stop at speed, counted until stall detection has switched the motor off.
-- **In use**: checked while the robot does its normal work (its reversal log, its torque log, or the dial number at the OPENING index against the robot's angle), with no separate test. This is a one-off build (Stuart, 11 Dec 00:12Z: "This isn't a production part. It's a one off").
+- **In use**: seen during normal work (the robot's reversal and torque logs, the number at the OPENING index against where the robot says the dial stopped, the lock opening), with no separate test or scheduled inspection; a part that fails is reprinted. This is a one-off build (Stuart, 11 Dec 00:12Z: "This isn't a production part. It's a one off").
 - Brief references such as "S4" are the brief's decisions list; "7.1" is brief item 7, point 1.
 
 ## Main findings
@@ -50,8 +50,8 @@ Status: approved by Stuart, 10 Dec 23:53Z ("Approve as written" on the step-2 ca
 | R9 | Come off without pulling the dial off its spindle | Pull-off below the dial's hold (TBR) | D | First fit | S4 |
 | R10 | Stay seated | Under 0.1 mm of axial movement through a full run and LC1 to LC6 | D | Analysis; in use | S4, 6 |
 | R11 | Touch only the motor shaft and the dial | Pass or fail | D | Inspection | 3, 6 |
-| R12 | Last through its on/off cycles | 332 counted | D | Analysis with margin; in use: inspection at set points | S4, 4.7 |
-| R13 | Last through its running | 322 runs counted (below) | D | Analysis with margin; in use: inspection at set points | 4.4, 7.6 |
+| R12 | Last through its on/off cycles | 332 counted | D | Analysis with margin; failure seen in use | S4, 4.7 |
+| R13 | Last through its running | 322 runs counted (below) | D | Analysis with margin; failure seen in use | 4.4, 7.6 |
 | R14 | Still meet R1 after sitting on the dial unused | 30 days at up to 30 °C | D | Analysis; in use | S5, 4.8 |
 | R15 | Meet R1, R2 and R5 with the shaft hot | Shaft up to 110 °C (TBR) | D | Analysis | O3 |
 | R16 | Fit the motor's front shaft and clear its boss | Below | D | Inspection | 3, 6 |
@@ -112,7 +112,7 @@ Status: approved by Stuart, 10 Dec 23:53Z ("Approve as written" on the step-2 ca
 
 - Stuart 21:41Z: "goes on and off 3 times a week for 2 years as a life time design target (that's way longer than anticipated). Use that as a touch stone only. Not a requirement." That is 312 on/off cycles.
 - Stuart 23:28Z: "I want it to be durable and robust and last for foreseeable future but not spend a lot of time over building it to last a nuclear blast. But I also don't want it to be designed to last a limited time." Claude's reading, for Stuart to correct: the life is counted at the top of his foreseen use, 312 on/off cycles with one full run per mounting, because a life requirement is best set at "a high stress value that accommodates most customers and applications" ([ReliaSoft, Reliability Basics 80](https://www.weibull.com/hotwire/issue80/relbasics80.htm)), and his later words rule out a short-life design. His 21:41Z status for 312, touchstone, is his; this count is Claude's design choice.
-- Verification, set by Stuart 11 Dec 00:12Z: "We aren't doing life cycle testing. This isn't a production part. It's a one off". Durability is shown by analysis and margin instead: joints whose preload comes from metal (springs, screws, magnets) or from form (ribs, pins in grooves) rather than from squeezed plastic; printed parts that do not slide under load when the holder comes off; cyclic stress kept low in step 4. In use, the holder is inspected against the failure definition at set points, the first one early, because printed press fits lose grip fastest in their first cycles (Jovanovic Pesic 2025, via the scoping thread's PR 201); the robot's own logs (lost motion at reversals, dial number against robot angle) show loosening between checks. A holder that fails is reprinted.
+- Verification, set by Stuart 11 Dec 00:12Z: "We aren't doing life cycle testing. This isn't a production part. It's a one off". Durability is shown by analysis and margin instead: joints whose preload comes from metal (springs, screws, magnets) or from form (ribs, pins in grooves) rather than from squeezed plastic; printed parts that do not slide under load when the holder comes off; cyclic stress kept low in step 4. No scheduled inspection either (Stuart, 11 Dec 00:14Z, via the scoping thread). A slip or loosening shows in steps Stuart already does: the number at the OPENING index no longer matches where the robot says the dial stopped, the reversal log shows more lost motion, or a run fails to open the lock. A holder that fails is reprinted.
 
 **R14, 30 days.** Stuart, 21:49Z: "It will probably stay attached for days/weeks". A grip held on printed plastic relaxes over time; lower stress lowers it (Stankevics et al. 2025, [Polymers 17(15):2075](https://www.mdpi.com/2073-4360/17/15/2075)). Reading "weeks" as up to 30 days is a judgment.
 
