@@ -55,6 +55,32 @@ Rules for a 0.4 mm nozzle. Where sources differ, the table gives the range and t
 | Threads | Brass heat-set inserts for anything taken apart more than once. Blind hole about 1 mm deeper than the insert, straight, no chamfer; diameter from the insert maker's table and a test print | [CNC Kitchen, heat-set inserts](https://www.cnckitchen.com/blog/tipps-amp-tricks-fr-gewindeeinstze-im-3d-druck-3awey) |
 | Mesh | A closed (manifold) solid, or the slicer cannot slice it | Prusa |
 
+## Avoiding supports
+
+Supports cost filament and print time, add chances for a print to fail, and leave marks on the faces they touch ([Protolabs Network FDM guide](https://www.hubs.com/knowledge-base/how-design-parts-fdm-3d-printing/); [Prusa](https://help.prusa3d.com/article/modeling-with-3d-printing-in-mind_164135); [Pinshape via Onshape](https://www.onshape.com/en/resource-center/tech-tips/top-5-design-tips-for-3d-printing)). Design them out where a sound shape or orientation does it; where none does and supports are the best choice, use them (Stuart, 11 Dec 2026: "Don't use supports when there is a good way to avoid (like 45 deg angle ledges instead of hard over hangs etc) but if there is no other good option, and they are the best choice then use them"). A published review of 57 support studies sums up the shared rules: avoid large holes parallel to the bed, steep overhangs, and supports trapped where they cannot be removed ([Jiang, Xu & Stringer 2018](https://www.mdpi.com/2504-4494/2/4/64/htm), J. Manuf. Mater. Process. 2(4):64, sec. 5.3).
+
+Try these in order, re-checking strength after each, because an orientation that saves support can put the load across the layers (Jiang et al. sec. 5.1; "Strength across layers" below):
+
+| Strategy | When | Source |
+|---|---|---|
+| Reorient the part | First, within the strength ranking of the `printable-part-design` skill, step 3. For several holes in different directions, keep blind holes vertical first, then smallest to largest, then the most critical | Protolabs Network, hole orientation and build direction; Prusa, orientation |
+| Slope overhangs to 45 degrees or less from vertical (a "Y" shape, not a "T") | Any ledge or flat underside | Protolabs Network; Prusa (45 to 60 degrees); [Pinshape via Onshape](https://www.onshape.com/en/resource-center/tech-tips/top-5-design-tips-for-3d-printing), "YHT rule" |
+| Chamfer, not fillet, on edges facing the bed | Downward edges | Prusa; [Slant 3D via Hackaday](https://hackaday.com/2022/12/05/designing-to-remove-supports) |
+| Keep bridges short | Flat roofs between two walls: under 5 mm prints clean; longer ones sag a little | Protolabs Network |
+| Teardrop or diamond top on a horizontal hole | Hole axis must lie flat | Protolabs Network (shape the top); [Tom's Hardware](https://www.tomshardware.com/how-to/3d-print-without-supports) (diamond holes); Stuart's diamond pin under "Measured on Stuart's X1C" |
+| Sacrificial bridge layers under a hole that starts in mid-air (a bolt hole over a counterbore or nut pocket) | Small hole near a wall: cut a 0.2 mm racetrack groove tangent to the hole, then a rectangle at right angles, so each layer bridges onto the last; or one thin solid layer drilled out after | [Bambu Lab (MakerWorld)](https://makerworld.com/en/community/post/728077); [Maker's Muse via Hackaday](https://hackaday.com/2023/05/28/3d-printing-bores-without-support); [Hackaday 2017](https://hackaday.com/2017/10/17/sacrificial-bridge-avoids-3d-printed-supports) |
+| Chamfer the floor of a pocket instead of leaving it flat | The hole's shape matches the pocket and there is room above. Bambu suggests more than 20 degrees from horizontal; the 45 degree rule is the conservative value | Bambu Lab (MakerWorld) |
+| Anchor an outstanding feature to the body | A feature that would stick out unsupported | Pinshape via Onshape |
+| Split the part and join the pieces with pegs, pins or bolts | Nothing above works in one piece | Protolabs Network; Prusa |
+
+When supports are the best choice:
+
+- Paint supports only where needed instead of using auto support. In Bambu Lab's example this saved 20 g of filament and 28 minutes with no visible change in quality (Bambu Lab, MakerWorld).
+- Bambu Studio's auto support starts at faces within 30 degrees of horizontal. It always supports a cantilever (an overhang held at one end), however small ([Bambu Lab wiki, support](https://wiki.bambulab.com/en/software/bambu-studio/support)).
+- Keep supports off fit-critical and sliding faces, and out of pockets they cannot be removed from (Jiang et al. sec. 5.3).
+- A dedicated support filament on the interface layer, such as Bambu Support for PLA/PETG, gives a smooth supported face and still peels off. It needs a second filament slot (Bambu Lab wiki, support).
+- Remove supports within 2 hours of printing, especially on nylon (Bambu Lab wiki, support).
+
 ## Strength across layers
 
 A printed part is weakest where the layers are pulled apart. Orient each part so that the direction its material is stretched runs along the layers. For a beam in bending, that is the beam's long axis; for a boss that a screw pulls on, it is the screw axis.
