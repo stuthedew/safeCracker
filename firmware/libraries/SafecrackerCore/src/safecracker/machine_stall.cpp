@@ -138,6 +138,11 @@ void Machine::stallAtRest() {
       lost > INT32_MAX ? INT32_MAX : static_cast<int32_t>(lost);
   out_.stallStep(lastSeq_, stall_.mrps, lostMdeg, stall_.stepUnm);
   if (lostMdeg > stallLossLimitMdeg(cfg_.motor)) {
+    // A stall that the following error check did not catch is still a
+    // stall: the dial holder may have slipped (Machine::loseDialPosition).
+    loseDialPosition("stall_test");
+    zeroLostDue_ = false;
+    out_.dialZero(lastSeq_, false, 0, zeroLostBy_);
     stallFinish(StallEnd::Lost, stall_.mrps);
     return;
   }

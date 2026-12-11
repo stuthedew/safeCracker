@@ -320,7 +320,8 @@ class Reporter {
   // level now, and whether it was high on any pass since the test was
   // switched on.
   void diag(uint32_t seq, bool test, bool high, bool seen);
-  void dialZero(uint32_t seq, bool set, int32_t zeroMdeg);
+  void dialZero(uint32_t seq, bool set, int32_t zeroMdeg,
+                const char* why = nullptr);
   // Run storage as the robot found it at start-up: whether the flash file
   // system mounted, what the checkpoint copies held (`checkpoint`:
   // checkpointFoundName), and the run the checkpoint names, when it holds

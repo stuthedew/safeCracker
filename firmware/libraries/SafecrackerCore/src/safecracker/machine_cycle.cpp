@@ -41,7 +41,7 @@ const char* Machine::cmdCycle(const Message& m) {
                      m.op == Op::WheelCount);
   SAFECRACKER_ASSERT(state_ == State::Execute && mode_ == UnitMode::Manual);
   if (!zeroSet_) {
-    return "dial_position_not_set";
+    return positionRefusal();
   }
   StartRefusal r{};
   r.why = "not_set";

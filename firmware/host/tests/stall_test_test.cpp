@@ -294,6 +294,16 @@ TEST(StallTest, TheDialAtRestShowsTheLoss) {
   ASSERT_TRUE(s.r.last("evt", "stall_step", step));
   EXPECT_EQ(step["mrps"], 4300);
   EXPECT_GT(step["lost_mdeg"].as<int>(), 3600);
+  // A stall may have let the dial holder slip, so the dial position is
+  // gone until Set zero; jog and Set zero still work in Execute.
+  JsonDocument zero;
+  ASSERT_TRUE(s.r.last("evt", "dial_zero", zero));
+  EXPECT_TRUE(zero["am"].isNull());
+  EXPECT_EQ(zero["why"], "stall_test");
+  EXPECT_FALSE(s.r.m().dialPositionKnown());
+  EXPECT_FALSE(s.r.cmd("\"op\":\"goto\",\"to\":50,\"dir\":1,\"turns\":0"));
+  EXPECT_EQ(s.r.lastWhy, "dial_position_lost");
+  ASSERT_TRUE(s.r.cmd("\"op\":\"dial\",\"n\":0"));
   // Another test can follow at once.
   ASSERT_TRUE(s.r.cmd("\"op\":\"goto\",\"to\":50,\"dir\":1,\"turns\":0"))
       << s.r.lastWhy;

@@ -1256,7 +1256,7 @@ TEST(Resume, EveryFailureHasItsName) {
       {"checkpoint_version",
        [](Resume& x) { x.report.found = CheckpointFound::OtherVersion; }},
       {"run_ended", [](Resume& x) { x.cp.status = RunStatus::Ended; }},
-      {"zero_not_set", [](Resume& x) { x.cp.zeroSet = false; }},
+      {"dial_position_lost", [](Resume& x) { x.cp.zeroSet = false; }},
       {"self_test", [](Resume& x) { x.now.selfTestOk = false; }},
       {"encoder_changed", [](Resume& x) { x.now.encCpr = 16384; }},
       {"dial_moved", [](Resume& x) { x.now.encCounts = 1000 + 2048; }},
@@ -1330,6 +1330,26 @@ TEST(Resume, SetZeroAfterTheRestartReplacesTheAngleCheck) {
   y.now.zeroSet = true;
   y.now.selfTestOk = false;
   EXPECT_EQ(y.plan().why, ResumeWhy::SelfTest);
+}
+
+// A stall or a hard stop cleared the dial position, and the save after the
+// fault stored that: Set zero since the restart is the only way on.
+TEST(Resume, ADialPositionLostInAFaultNeedsSetZero) {
+  Resume x;
+  x.cp.zeroSet = false;
+  EXPECT_EQ(x.plan().why, ResumeWhy::ZeroLost);
+  EXPECT_EQ(safecracker::checkResumeRecord(x.cp, x.report, false),
+            ResumeWhy::ZeroLost);
+  Resume y;
+  y.cp.zeroSet = false;
+  y.now.zeroSet = true;
+  y.now.zeroMdeg = 1234;
+  EXPECT_EQ(safecracker::checkResumeRecord(y.cp, y.report, true),
+            ResumeWhy::Ok);
+  const ResumePlan p = y.plan();
+  ASSERT_EQ(p.why, ResumeWhy::Ok);
+  EXPECT_TRUE(p.rezeroed);
+  EXPECT_EQ(p.zeroMdeg, 1234);
 }
 
 // ------------------------------------------------------------ save rule

@@ -483,7 +483,7 @@ WHY_TEXT = {
     "checkpoint_damaged": "both copies of the robot's checkpoint failed their check",
     "checkpoint_version": "the checkpoint was saved by another firmware version, which this one does not read",
     "run_ended": "the robot's checkpoint says the run has ended",
-    "zero_not_set": "the checkpoint holds no dial position: a firmware error",
+    "dial_position_lost": "a stall or a hard stop may have let the dial holder slip; set the dial position again",
     "too_fast": "faster than the maximum dial speed",
     "stop_too_small": "the stop rise is below one load cell count",
     "out_of_range": "value out of range",
@@ -512,7 +512,6 @@ RESUME_TEXT = {
     "checkpoint_damaged": "Both copies of the robot's checkpoint failed their check.",
     "checkpoint_version": "The checkpoint was saved by another firmware version, and this firmware does not read it.",
     "run_ended": "The robot's checkpoint says this run has ended.",
-    "zero_not_set": "The checkpoint holds no dial position. This is a firmware error.",
     "encoder_changed": "The angle sensor reports a different number of counts per turn than when the run started.",
     "dial_moved": "The dial is not where the last save saw it, as after a power cut during a move.",
     "motor_running": "The motor was turning when the robot checked.",
@@ -554,6 +553,7 @@ RESUME_NEEDS_DIAL = {
     "dial_moved": RESUME_TEXT["dial_moved"],
     "not_set:resume_tol_mdeg": "The robot cannot check where the dial stands: the robot setting resume_tol_mdeg is "
                                "not set (its value waits for a bench measurement).",
+    "dial_position_lost": "A stall or a hard stop may have let the dial holder slip, and the robot cannot see a slip.",
     "dial_position_not_set": "The dial angle comes from the motor step count, so the dial position must be set again "
                              "after a restart.",
 }

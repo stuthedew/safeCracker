@@ -370,7 +370,8 @@ enum class ResumeWhy : uint8_t {
   CheckpointDamaged,  // both copies fail their check
   CheckpointVersion,  // the newest copy is of another format version
   RunEnded,           // the newest checkpoint says the run ended
-  ZeroNotSet,         // the checkpoint has no dial position (Set zero)
+  ZeroLost,           // the checkpoint has no dial position, and none is set
+                      // since the restart: a stall or hard stop cleared it
   SelfTest,           // the self-test failed
   EncoderChanged,     // counts per revolution differ from the checkpoint's
   DialMoved,          // the dial angle differs by more than resume_tol_mdeg
@@ -421,11 +422,13 @@ struct ResumePlan {
   bool rezeroed = false;    // the zero comes from Set zero after the restart
 };
 
-// Checks 1 to 3, which need only the checkpoint: a valid record of a run
-// in progress that holds a dial position. The state machine asks this
-// before it accepts the `resume` command; planResume() asks it again.
+// Checks 1 to 3, which need only the checkpoint and whether Set zero was
+// sent since the restart: a valid record of a run in progress, and a dial
+// position, the checkpoint's or one set since (`zeroSetNow`). The state
+// machine asks this before it accepts the `resume` command; planResume()
+// asks it again.
 ResumeWhy checkResumeRecord(const Checkpoint& cp,
-                            const CheckpointReport& report);
+                            const CheckpointReport& report, bool zeroSetNow);
 
 // Runs the checks in order and stops at the first failure. On Ok the run's
 // file is open again in `store` and the run settings are in `settings`.

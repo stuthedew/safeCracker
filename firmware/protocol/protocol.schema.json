@@ -201,7 +201,7 @@
                        "wheels_not_offered", "not_readable", "no_answer", "spreadcycle",
                        "restarting", "no_storage", "flash_full",
                        "log_unsaved", "no_checkpoint", "checkpoint_damaged",
-                       "checkpoint_version", "run_ended", "zero_not_set",
+                       "checkpoint_version", "run_ended", "dial_position_lost",
                        "no_angle_sensor", "ferr_lim_low"] },
             { "type": "string", "pattern": "^(not_set|over_limit)(:[a-z0-9_]+)?$",
               "description": "Start refused: a setting it needs has no value, or is above its machine limit" },
@@ -625,13 +625,14 @@
       "additionalProperties": false
     },
     "evt_dial_zero": {
-      "description": "The dial position as the robot holds it: am is the angle (the am of a sample) at which the dial shows number 0, or null while the dial position is not set. Sent after each hello and after each accepted dial command. Dial number = (sample am - this am) / 1000 x dial_sign x grad / 360, wrapped to 0 up to grad",
+      "description": "The dial position as the robot holds it: am is the angle (the am of a sample) at which the dial shows number 0, or null while the dial position is not set. Sent after each hello, after each accepted dial command, and after a fault or a skipped-step test loss that clears the dial position. why, only with am null: the dial position was cleared because the dial holder may have slipped, and names the cause: following_error (a stall), torque_limit (a hard stop), or stall_test (the skipped-step test found a loss at rest). It stays until Set zero, and commands that dial a number are refused with dial_position_lost. Dial number = (sample am - this am) / 1000 x dial_sign x grad / 360, wrapped to 0 up to grad",
       "type": "object",
       "properties": {
         "t": { "const": "evt" },
         "code": { "const": "dial_zero" },
         "s": { "$ref": "#/$defs/seq" },
-        "am": { "anyOf": [{ "$ref": "#/$defs/angle_mdeg" }, { "type": "null" }] }
+        "am": { "anyOf": [{ "$ref": "#/$defs/angle_mdeg" }, { "type": "null" }] },
+        "why": { "enum": ["following_error", "torque_limit", "stall_test"] }
       },
       "required": ["t", "code", "s", "am"],
       "additionalProperties": false
@@ -861,7 +862,7 @@
       "additionalProperties": false
     },
     "evt_run_resume": {
-      "description": "The answer to run_resume, and to the robot's own resume after a restart when the run's setting auto_resume is 1. ok true: the resume checks passed, the run's settings and the procedure are back, and Start follows by itself. zero_set true: the dial position set since this start-up is used. zero_set false: the checkpoint's dial position is used, and moved_mdeg is how far the dial stands from where the last save left it, the short way round. gap true: the sample ring was formatted since the last save (a ring kept in RAM after a power cut), so the records after that save are lost. ok false: why names the first check that failed (no_checkpoint, checkpoint_damaged, checkpoint_version, run_ended, zero_not_set, encoder_changed, dial_moved, motor_running, run_file_missing, run_file_damaged, run_file_unreadable, run_file_short, procedure_rejected, settings_invalid), or why the Start after the checks was refused (the reasons of a refused start), or no_storage. The robot is then back in Stopped with the run still in progress. run: the run's number, 0 when no checkpoint names one",
+      "description": "The answer to run_resume, and to the robot's own resume after a restart when the run's setting auto_resume is 1. ok true: the resume checks passed, the run's settings and the procedure are back, and Start follows by itself. zero_set true: the dial position set since this start-up is used. zero_set false: the checkpoint's dial position is used, and moved_mdeg is how far the dial stands from where the last save left it, the short way round. gap true: the sample ring was formatted since the last save (a ring kept in RAM after a power cut), so the records after that save are lost. ok false: why names the first check that failed (no_checkpoint, checkpoint_damaged, checkpoint_version, run_ended, dial_position_lost (a stall or hard stop cleared the dial position and no Set zero followed), encoder_changed, dial_moved, motor_running, run_file_missing, run_file_damaged, run_file_unreadable, run_file_short, procedure_rejected, settings_invalid), or why the Start after the checks was refused (the reasons of a refused start), or no_storage. The robot is then back in Stopped with the run still in progress. run: the run's number, 0 when no checkpoint names one",
       "type": "object",
       "properties": {
         "t": { "const": "evt" },
@@ -1344,7 +1345,7 @@
       "additionalProperties": false
     },
     "cmd_run_resume": {
-      "description": "Resume: goes on with the run that is in progress in the robot's checkpoint, after a stop, a cleared fault or a restart. Accepted in Stopped in Production mode. The robot then issues Reset and Start itself: Resetting runs the self-test and the resume checks, and the run_resume event says how they ended. Refused with wrong_state (another state, or Manual mode), busy (a storage job is in course), no_storage, the reason that holds a Start during an update or before a restart, no_checkpoint, checkpoint_damaged, checkpoint_version, run_ended, zero_not_set, not_set:resume_tol_mdeg, and dial_position_not_set (the angle comes from the step count and the dial position was not set since this start-up). End run is the reset command in Production mode",
+      "description": "Resume: goes on with the run that is in progress in the robot's checkpoint, after a stop, a cleared fault or a restart. Accepted in Stopped in Production mode. The robot then issues Reset and Start itself: Resetting runs the self-test and the resume checks, and the run_resume event says how they ended. Refused with wrong_state (another state, or Manual mode), busy (a storage job is in course), no_storage, the reason that holds a Start during an update or before a restart, no_checkpoint, checkpoint_damaged, checkpoint_version, run_ended, dial_position_lost (a stall or hard stop cleared the dial position, in this start-up or before the last save, and no Set zero followed), not_set:resume_tol_mdeg, and dial_position_not_set (the angle comes from the step count and the dial position was not set since this start-up). End run is the reset command in Production mode",
       "type": "object",
       "properties": {
         "t": { "const": "cmd" },

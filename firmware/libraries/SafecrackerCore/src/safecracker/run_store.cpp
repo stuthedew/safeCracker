@@ -1318,8 +1318,8 @@ const char* resumeWhyName(ResumeWhy w) {
       return "checkpoint_version";
     case ResumeWhy::RunEnded:
       return "run_ended";
-    case ResumeWhy::ZeroNotSet:
-      return "zero_not_set";
+    case ResumeWhy::ZeroLost:
+      return "dial_position_lost";
     case ResumeWhy::SelfTest:
       return "self_test";
     case ResumeWhy::EncoderChanged:
@@ -1393,7 +1393,7 @@ ResumeWhy fromReopen(Status s) {
 
 // The checks of the record itself.
 ResumeWhy checkResumeRecord(const Checkpoint& cp,
-                            const CheckpointReport& report) {
+                            const CheckpointReport& report, bool zeroSetNow) {
   const ResumeWhy why = fromFound(report.found);
   if (why != ResumeWhy::Ok) {
     return why;
@@ -1401,8 +1401,11 @@ ResumeWhy checkResumeRecord(const Checkpoint& cp,
   if (cp.status != RunStatus::InProgress) {
     return ResumeWhy::RunEnded;
   }
-  if (!cp.zeroSet) {
-    return ResumeWhy::ZeroNotSet;  // Start needs it, so a run has it
+  // Start needs a dial position, so a run has one until a stall or a hard
+  // stop clears it (Machine::loseDialPosition). The save after that fault
+  // stores the cleared one; Set zero since the restart replaces it.
+  if (!cp.zeroSet && !zeroSetNow) {
+    return ResumeWhy::ZeroLost;
   }
   return ResumeWhy::Ok;
 }
@@ -1444,7 +1447,7 @@ ResumePlan planResume(const Checkpoint& cp, const CheckpointReport& report,
                       RunStore& store, Settings& settings) {
   ResumePlan plan;
   plan.rezeroed = now.zeroSet;
-  plan.why = checkResumeRecord(cp, report);
+  plan.why = checkResumeRecord(cp, report, now.zeroSet);
   if (plan.why == ResumeWhy::Ok && !now.selfTestOk) {
     plan.why = ResumeWhy::SelfTest;
   }

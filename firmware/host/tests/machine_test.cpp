@@ -735,6 +735,118 @@ TEST(Faults, FollowingErrorWhenTheMotorStalls) {
   EXPECT_LT(r.w().angle.dialDeg, 100.5);
 }
 
+// After a stall or a hard stop the dial holder may have slipped, which the
+// angle sensor on the motor cannot see (dial holder requirement R22). The
+// dial position is gone until Set zero, and the fault record says why.
+namespace {
+void expectPositionLost(Rig& r, const char* why) {
+  EXPECT_FALSE(r.m().dialPositionKnown());
+  JsonDocument d;
+  ASSERT_TRUE(r.last("evt", "dial_zero", d));
+  EXPECT_TRUE(d["am"].isNull());
+  EXPECT_EQ(d["why"], why);
+  // The fault record goes first, then the dial position it cleared.
+  int fault = -1, zero = -1;
+  for (size_t i = 0; i < r.w().capture.lines.size(); ++i) {
+    const std::string& line = r.w().capture.lines[i];
+    if (line.find("\"code\":\"fault\"") != std::string::npos) {
+      fault = static_cast<int>(i);
+    }
+    if (line.find("\"code\":\"dial_zero\"") != std::string::npos) {
+      zero = static_cast<int>(i);
+    }
+  }
+  EXPECT_LT(fault, zero);
+  // A host that connects now learns it too.
+  r.w().send(R"({"t":"hello","proto":2})");
+  ASSERT_TRUE(r.last("evt", "dial_zero", d));
+  EXPECT_TRUE(d["am"].isNull());
+  EXPECT_EQ(d["why"], why);
+}
+
+// Clear, then a Manual session: every command that dials a number is
+// refused until Set zero, and works after it.
+void expectSetZeroNeeded(Rig& r) {
+  ASSERT_TRUE(r.cmd("\"op\":\"clear\""));
+  ASSERT_TRUE(r.w().runUntil(State::Stopped, 2000));
+  ASSERT_TRUE(r.cmd("\"op\":\"reset\""));
+  ASSERT_TRUE(r.w().runUntil(State::Idle, 2000));
+  ASSERT_TRUE(r.cmd("\"op\":\"start\"")) << r.lastWhy;
+  ASSERT_TRUE(r.w().runUntil(State::Execute, 3000));
+  EXPECT_FALSE(r.cmd("\"op\":\"goto\",\"to\":40,\"dir\":-1"));
+  EXPECT_EQ(r.lastWhy, "dial_position_lost");
+  EXPECT_FALSE(r.cmd("\"op\":\"read\",\"to\":40,\"dir\":-1"));
+  EXPECT_EQ(r.lastWhy, "dial_position_lost");
+  EXPECT_FALSE(r.cmd("\"op\":\"try\",\"n\":[10,20,30]"));
+  EXPECT_EQ(r.lastWhy, "dial_position_lost");
+  ASSERT_TRUE(r.cmd("\"op\":\"dial\",\"n\":0"));
+  EXPECT_TRUE(r.m().dialPositionKnown());
+  JsonDocument d;
+  ASSERT_TRUE(r.last("evt", "dial_zero", d));
+  EXPECT_FALSE(d["am"].isNull());
+  EXPECT_TRUE(d["why"].isNull());
+  EXPECT_TRUE(r.cmd("\"op\":\"goto\",\"to\":40,\"dir\":-1")) << r.lastWhy;
+}
+}  // namespace
+
+TEST(DialPosition, AStallClearsItUntilSetZero) {
+  sim::LockParams p;
+  p.hardStopDeg = 100.0;
+  p.stallMnm = 40.0;  // the motor stalls before the torque limit of 60 mN.m
+  Rig r(p);
+  r.toManualExecute();
+  EXPECT_TRUE(r.cmd("\"op\":\"goto\",\"to\":40,\"dir\":1"));
+  r.keepAlive(3000);
+  expectAborted(r, Fault::FollowingError);
+  expectPositionLost(r, "following_error");
+  expectSetZeroNeeded(r);
+}
+
+TEST(DialPosition, AHardStopAtTheTorqueLimitClearsIt) {
+  sim::LockParams p;
+  p.hardStopDeg = 100.0;
+  Rig r(p);
+  r.toManualExecute();
+  EXPECT_TRUE(r.cmd("\"op\":\"read\",\"to\":40,\"dir\":1,\"stop_mNm\":1000"));
+  for (int i = 0; i < 60000 && r.m().state() == State::Execute; ++i) {
+    if (i % 250 == 0) r.w().send("{\"t\":\"ping\",\"n\":1}");
+    r.w().step();
+  }
+  expectAborted(r, Fault::TorqueLimit);
+  expectPositionLost(r, "torque_limit");
+  expectSetZeroNeeded(r);
+}
+
+// Faults that cannot load the dial holder past the motor's own torque keep
+// the dial position: the driver is switched off and the dial coasts with
+// the rotor.
+TEST(DialPosition, OtherFaultsKeepIt) {
+  for (const Fault f : {Fault::MotionTimeout, Fault::Encoder,
+                        Fault::LoadCellData, Fault::Driver}) {
+    Rig r;
+    r.toManualExecute();
+    r.w().capture.lines.clear();
+    r.m().faultRaised(f);
+    ASSERT_TRUE(r.w().runUntil(State::Aborted, 200));
+    EXPECT_TRUE(r.m().dialPositionKnown()) << safecracker::faultCode(f);
+    EXPECT_EQ(r.count("evt", "dial_zero"), 0) << safecracker::faultCode(f);
+  }
+}
+
+// A torque limit that trips while the robot is already Aborting or Aborted,
+// after another fault, still clears it.
+TEST(DialPosition, ALaterFaultOfTheSameAbortClearsIt) {
+  Rig r;
+  r.toManualExecute();
+  r.m().faultRaised(Fault::MotionTimeout);
+  ASSERT_TRUE(r.w().runUntil(State::Aborted, 200));
+  ASSERT_TRUE(r.m().dialPositionKnown());
+  r.m().faultRaised(Fault::TorqueLimit);
+  r.w().runMs(20);
+  EXPECT_EQ(r.m().fault(), Fault::MotionTimeout);  // the first stays
+  expectPositionLost(r, "torque_limit");
+}
+
 // The following error limit's speed ramp (procedures.md, "Requirements
 // outside the procedure"): LinuxCNC's MIN_FERROR and FERROR, drawn from the
 // limit at rest to the limit at the maximum dial speed.
