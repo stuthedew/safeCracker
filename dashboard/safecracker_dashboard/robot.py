@@ -167,6 +167,7 @@ class Robot:
         self.readings: list[Reading] = []
         self.positions: list[dict] = []
         self.low_points: list[dict] = []
+        self.dial_slips: list[dict] = []  # dial_slip events: the dial moved against the motor
         self.wheel_count: dict | None = None
         self.trials: list[dict] = []
         self.wheel_ids: list[dict] = []  # wheel_id events, with where the positions then stood
@@ -598,6 +599,8 @@ class Robot:
             self._place_readings(m, m["ph"], m["pos"])
         elif code == "low_point":
             self.low_points.append(m)
+        elif code == "dial_slip":
+            self.dial_slips.append(m)
         elif code == "wheel_count":
             if self.mode == "Manual":  # no run goes on with a Manual count
                 self._cycle_result(m)
@@ -689,6 +692,7 @@ class Robot:
         self.run_started = time.time()
         self.positions.clear()
         self.low_points.clear()
+        self.dial_slips.clear()
         self.wheel_count = None
         self.trials.clear()
         self.wheel_ids.clear()

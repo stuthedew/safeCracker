@@ -975,10 +975,18 @@ TEST(Procedure, AHoldInTheRegionRepeatsTheReadingWithoutDialingAgain) {
 }
 
 TEST(Procedure, AContactRegionAcrossZeroHasItsWidthMeasuredUpTheDial) {
-  // Left at 97, right at 4: 7 numbers wide.
+  // Left at 97, right at 4: 7 numbers wide. Phase 2 reads the same region,
+  // so the dial slip check sees no slip.
   ProcRig r;
   r.set(Key::CrMidMnum, 500);
-  toMapping(r);
+  r.startParked();
+  for (int i = 0; i < 3; ++i) {
+    r.good(349200);  // 97
+  }
+  for (int i = 0; i < 3; ++i) {
+    r.good(14400);  // 4
+  }
+  r.countThree();
   for (int i = 0; i < safecracker::kMapPositions; ++i) {
     const bool low = i == 20;
     (void)r.position(low ? 97250 : 97000, low ? 3750 : 4000);
@@ -2671,6 +2679,47 @@ TEST(Block, AHoldIsAskedForAgain) {
   st = to.move();
   EXPECT_EQ(st.mnum, 2500);
   EXPECT_EQ(st.turns, 4);
+}
+
+TEST(Block, ASlipIsNotAskedForAgainAndThePhaseStartsOver) {
+  // Phase 2 and the Mapping at 10 and 20 set the slip check's reference.
+  // Three Narrowing positions later both contact points read a whole
+  // number higher: the dial slipped (slip_check.h).
+  ProcRig r;
+  toMapping(r);
+  r.mapWithLowAt(21);
+  for (int i = 0; i < 3; ++i) {
+    const bool low = i >= 3;
+    (void)r.position(low ? 10250 : 10000, low ? 19750 : 20000);
+  }
+  ASSERT_EQ(r.proc.step().kind, ProcStep::Kind::GoToNumber);
+  (void)r.position(11000, 21000);
+  ProcStep st = r.proc.step();
+  ASSERT_EQ(st.kind, ProcStep::Kind::Hold);
+  EXPECT_STREQ(st.why, safecracker::kHoldDialSlip);
+  EXPECT_TRUE(r.sent(R"("code":"dial_slip","s":)"));
+  EXPECT_TRUE(
+      r.sent(R"("ph":5,"pos":51,"at":44,"shift":1,"d":[1,1],"ref":[10,20])"));
+  // The Narrowing starts again from its first number, 48: the positions
+  // since the slip may lie in the wrong place.
+  r.proc.resume();
+  st = r.move();
+  EXPECT_EQ(st.mnum, 48000);
+  // A power cut in the hold: the block holds no hold, and the Narrowing
+  // starts over too, after the Set zero that the lost dial position asks
+  // for.
+  ProcRig again;
+  toMapping(again);
+  again.mapWithLowAt(21);
+  (void)again.position(11000, 21000);
+  ASSERT_EQ(again.proc.step().kind, ProcStep::Kind::Hold);
+  const ProcedureBlock b = saved(again);
+  EXPECT_EQ(b.bytes[3], safecracker::kProcedureHoldNone);
+  ProcRig to;
+  ASSERT_TRUE(to.proc.restore(b));
+  st = to.proc.step();
+  ASSERT_EQ(st.kind, ProcStep::Kind::GoToNumber);
+  EXPECT_EQ(st.mnum, 48000);
 }
 
 TEST(Block, TheWheelCountHoldStillOffersBothCounts) {

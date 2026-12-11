@@ -31,6 +31,7 @@
         { "$ref": "#/$defs/evt_trial" },
         { "$ref": "#/$defs/evt_wheel_count" },
         { "$ref": "#/$defs/evt_low_point" },
+        { "$ref": "#/$defs/evt_dial_slip" },
         { "$ref": "#/$defs/evt_wheel_id" },
         { "$ref": "#/$defs/evt_otpw" },
         { "$ref": "#/$defs/evt_driver_reg" },
@@ -326,7 +327,7 @@
     },
 
     "evt_state": {
-      "description": "State change, with the PackML state value and the unit mode. Holding and Held add why, the cause of the hold: command (the host's hold command), reading_rejected (the robot held after a reading_rejected event), wheel_count (count_wheels is 0 and the measured wheel count of the wheel_count event differs from the wheels setting), no_low_point (the robot held after a low_point event whose n is null), wheel_unclear (the robot held after a wheel_id event whose wheel is null), flash_full or save_failed (the robot held after a save event with ok false and the same why; unhold tries the save again)",
+      "description": "State change, with the PackML state value and the unit mode. Holding and Held add why, the cause of the hold: command (the host's hold command), reading_rejected (the robot held after a reading_rejected event), wheel_count (count_wheels is 0 and the measured wheel count of the wheel_count event differs from the wheels setting), no_low_point (the robot held after a low_point event whose n is null), wheel_unclear (the robot held after a wheel_id event whose wheel is null), dial_slip (the robot held after a dial_slip event; Unhold is refused with dial_position_lost until Set zero), flash_full or save_failed (the robot held after a save event with ok false and the same why; unhold tries the save again)",
       "type": "object",
       "properties": {
         "t": { "const": "evt" },
@@ -335,7 +336,7 @@
         "sv": { "type": "integer", "minimum": 1, "maximum": 17 },
         "mode": { "enum": ["Production", "Manual"] },
         "s": { "$ref": "#/$defs/seq" },
-        "why": { "enum": ["command", "reading_rejected", "wheel_count", "no_low_point", "wheel_unclear", "flash_full", "save_failed"] }
+        "why": { "enum": ["command", "reading_rejected", "wheel_count", "no_low_point", "wheel_unclear", "dial_slip", "flash_full", "save_failed"] }
       },
       "required": ["t", "code", "name", "sv", "mode", "s"],
       "if": { "properties": { "name": { "enum": ["Holding", "Held"] } } },
@@ -512,6 +513,24 @@
       "required": ["t", "code", "s", "ph", "n", "w", "high"],
       "additionalProperties": false
     },
+    "evt_dial_slip": {
+      "description": "The dial slip check: a position of a run whose two contact points have both moved the same way from where the run first measured them, each beyond its limit. A wheel gate only narrows the contact region, so this is a slip of the dial against the motor, which the angle sensor on the motor cannot see. The reference is the median of each contact point over the run's first 41 positions (phase 2 and the first Mapping), and the limit of each side is a modified Z-score of 3.5 from the median absolute deviation of the same positions (NIST e-Handbook 1.3.5.17). The robot then clears the dial position (dial_zero with why dial_slip), holds with why dial_slip, and starts the phase again from its first position; Unhold is refused with dial_position_lost until Set zero. ph and pos are the position just read; at is the position that stood out, counted from 0 at the first position read since the run started, was resumed, or last held for a slip (it can be an earlier one when the reference has just been set). shift is the size of the slip, the mean of d, the distance of each contact point (left, right) from its reference ref; lim is each side's limit. All in dial numbers, positive toward higher numbers",
+      "type": "object",
+      "properties": {
+        "t": { "const": "evt" },
+        "code": { "const": "dial_slip" },
+        "s": { "$ref": "#/$defs/seq" },
+        "ph": { "enum": [2, 4, 5, 6] },
+        "pos": { "$ref": "#/$defs/dial_number" },
+        "at": { "type": "integer", "minimum": 0 },
+        "shift": { "type": "number" },
+        "d": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
+        "ref": { "type": "array", "items": { "$ref": "#/$defs/dial_number" }, "minItems": 2, "maxItems": 2 },
+        "lim": { "type": "array", "items": { "type": "number", "minimum": 0 }, "minItems": 2, "maxItems": 2 }
+      },
+      "required": ["t", "code", "s", "ph", "pos", "at", "shift", "d", "ref", "lim"],
+      "additionalProperties": false
+    },
     "evt_reading_rejected": {
       "description": "A reading found no contact point, or it was rejected four times in a row by the fit or by a false-contact check; the robot is holding. With rd_defer 1 it is sent only when the robot holds: in the contact region, at the third position in a row to fail, and after a redone event with ok false",
       "type": "object",
@@ -625,14 +644,14 @@
       "additionalProperties": false
     },
     "evt_dial_zero": {
-      "description": "The dial position as the robot holds it: am is the angle (the am of a sample) at which the dial shows number 0, or null while the dial position is not set. Sent after each hello, after each accepted dial command, and after a fault or a skipped-step test loss that clears the dial position. why, only with am null: the dial position was cleared because the dial holder may have slipped, and names the cause: following_error (a stall), torque_limit (a hard stop), or stall_test (the skipped-step test found a loss at rest). It stays until Set zero, and commands that dial a number are refused with dial_position_lost. Dial number = (sample am - this am) / 1000 x dial_sign x grad / 360, wrapped to 0 up to grad",
+      "description": "The dial position as the robot holds it: am is the angle (the am of a sample) at which the dial shows number 0, or null while the dial position is not set. Sent after each hello, after each accepted dial command, and after a fault or a skipped-step test loss that clears the dial position. why, only with am null: the dial position was cleared because the dial holder may have slipped, and names the cause: following_error (a stall), torque_limit (a hard stop), stall_test (the skipped-step test found a loss at rest), or dial_slip (the contact points of a run moved, dial_slip event). It stays until Set zero, and commands that dial a number are refused with dial_position_lost. Dial number = (sample am - this am) / 1000 x dial_sign x grad / 360, wrapped to 0 up to grad",
       "type": "object",
       "properties": {
         "t": { "const": "evt" },
         "code": { "const": "dial_zero" },
         "s": { "$ref": "#/$defs/seq" },
         "am": { "anyOf": [{ "$ref": "#/$defs/angle_mdeg" }, { "type": "null" }] },
-        "why": { "enum": ["following_error", "torque_limit", "stall_test"] }
+        "why": { "enum": ["following_error", "torque_limit", "stall_test", "dial_slip"] }
       },
       "required": ["t", "code", "s", "am"],
       "additionalProperties": false
@@ -1077,7 +1096,7 @@
       "maxItems": 4
     },
     "cmd_packml": {
-      "description": "PackML command. start can carry time, the host's clock as an RFC 3339 date and time (for example 2026-11-29T02:30:00.250-06:00): the robot has no clock, and writes it into the header of the run's file. unhold can carry wheels, the wheel count the run goes on with: accepted only while the robot is held with why wheel_count, and only when it is the meas or the wheels setting of that hold's wheel_count event; otherwise refused with wheels_not_offered and the hold stays. The robot then sends the wheel_count event again with n set to that count. Without wheels, unhold goes on with the wheels setting",
+      "description": "PackML command. start can carry time, the host's clock as an RFC 3339 date and time (for example 2026-11-29T02:30:00.250-06:00): the robot has no clock, and writes it into the header of the run's file. unhold can carry wheels, the wheel count the run goes on with: accepted only while the robot is held with why wheel_count, and only when it is the meas or the wheels setting of that hold's wheel_count event; otherwise refused with wheels_not_offered and the hold stays. The robot then sends the wheel_count event again with n set to that count. Without wheels, unhold goes on with the wheels setting. In Production mode unhold is refused with dial_position_lost while the dial position is cleared (dial_zero with a why), as after a dial_slip hold: Stop, Set zero in Manual mode, then run_resume",
       "type": "object",
       "properties": {
         "t": { "const": "cmd" },

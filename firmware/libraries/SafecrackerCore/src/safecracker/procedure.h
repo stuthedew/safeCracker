@@ -37,6 +37,7 @@
 #include "safecracker/reading.h"
 #include "safecracker/run_store.h"
 #include "safecracker/settings.h"
+#include "safecracker/slip_check.h"
 #include "safecracker/wheel_count.h"
 
 namespace safecracker {
@@ -80,6 +81,15 @@ constexpr char kHoldNoLowPoint[] = "no_low_point";
 // owns the gate: no test, or more than one, reads high. Resume dials the
 // tests again.
 constexpr char kHoldWheelUnclear[] = "wheel_unclear";
+// Both contact points of a position have moved the same way from where the
+// run first measured them: the dial has slipped against the motor, which the
+// angle sensor on the motor cannot see (slip_check.h). The state machine
+// clears the dial position, so Unhold is refused until Set zero, and the
+// phase starts again from its first position, because the positions read
+// since the slip may lie in the wrong place. The checkpoint stores no hold
+// for it (kProcedureHoldNone): a restored run starts the phase again, after
+// the Set zero that the lost dial position asks for.
+constexpr char kHoldDialSlip[] = "dial_slip";
 // The most trial combinations the run's list holds. A size of the list in
 // memory and nothing more: no source sets it.
 constexpr int kMaxTrials = 16;
@@ -362,6 +372,7 @@ class Procedure : public ProcedureCheck {
   void afterPosition(uint32_t seq);
   int32_t readingStart(const DialSequence& seq, int32_t& travelMnum) const;
   void positionDone(int32_t leftMnum, int32_t rightMnum, uint32_t seq);
+  bool slipped(int32_t leftMnum, int32_t rightMnum, uint32_t seq);
   void endMapping(uint32_t seq);
   void endNarrowing(uint32_t seq);
   void chooseTestNumbers();
@@ -440,6 +451,8 @@ class Procedure : public ProcedureCheck {
   uint64_t deferred_ = 0;
   int failedInRow_ = 0;
   bool redo_ = false;
+  // The dial slip check: the run's positions, phase 2 on.
+  SlipCheck slip_;
   bool regionKnown_ = false;
   int32_t leftMnum_ = 0;  // the contact points phase 2 found
   int32_t rightMnum_ = 0;

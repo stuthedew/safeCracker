@@ -1153,7 +1153,7 @@ No override like Grbl's `$X` is offered. Its purpose, moving off a switch, is se
 
 - A power cut between the fault and the save after it (the save starts once the motor stands) leaves the old checkpoint, and a resume after the restart uses its position.
 - A Manual session while a run waits stores no checkpoint. A stall there blocks the resume until Set zero, but a restart before Set zero loses that fact; the resume then compares the motor's angle with the checkpoint (`dial_moved`), which catches it only if the motor stopped more than `resume_tol_mdeg` from where the last save left it.
-- A slip with no fault, such as a joint creeping at running torque, is not caught. Requirement R1 sizes the holder against it.
+- A slip with no fault, such as a joint creeping at running torque, raises no fault. Since 11 Dec the dial slip check catches it from the contact points once the run's first Mapping has set the reference, and holds with `why` `dial_slip` after clearing the dial position the same way (`dial_zero` `why` `dial_slip`; [dialing-procedure.md](firmware/dialing-procedure.md), "Dial slip check"). Unhold then waits for Set zero. Requirement R1 still sizes the holder against it.
 
 ## Settings storage
 

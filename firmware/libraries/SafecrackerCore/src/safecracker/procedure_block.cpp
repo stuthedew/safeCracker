@@ -598,6 +598,10 @@ bool Procedure::restore(const ProcedureBlock& b) {
   expectKnown_[1] = false;
   slopeRef_[0] = 0;
   slopeRef_[1] = 0;
+  // The dial slip check takes its reference again: a restored run follows a
+  // restart or a stop, after which the dial position may have been set
+  // again, by eye, a little apart from where it was.
+  slip_.reset();
   if (phase_ == Phase::Trials || phase_ == Phase::LastNumber) {
     beginTrial();
   } else if (atPositions()) {

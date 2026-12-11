@@ -11,6 +11,7 @@
 #include "safecracker/hal.h"
 #include "safecracker/packml.h"
 #include "safecracker/settings.h"
+#include "safecracker/slip_check.h"
 
 namespace safecracker {
 
@@ -265,6 +266,11 @@ class Reporter {
   // graph and `highMnum` the width it is measured from.
   void lowPoint(int phase, bool found, int32_t lowMnum, int32_t widthMnum,
                 int32_t highMnum, uint32_t seq);
+  // The dial slip check found a position whose two contact points have both
+  // moved the same way (slip_check.h); the robot holds with why dial_slip.
+  // `phase` and `posMnum` are those of the position just read; the result
+  // says which position of the run stood out and by how much.
+  void dialSlip(int phase, int32_t posMnum, const SlipResult& r, uint32_t seq);
   // Defer (run setting rd_defer). A position whose reading failed was left
   // out, to be read again at the end of its phase; `count` positions of the
   // phase are deferred now. `why` is the cause of the hold the robot would
