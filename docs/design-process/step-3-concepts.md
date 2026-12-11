@@ -4,7 +4,7 @@ Status: Agreed 10 Dec 2026 00:43Z: Stuart, answering the approval card, "whateve
 
 **Purpose.** Compare several ways of working (working principles) against the agreed requirements before any shape is drawn, so the design does not lock onto the first idea or onto Cracker.
 **Output.** `docs/design/<subject>/concepts.md`, with sketches and calculation scripts in the same folder.
-**Ends with** Stuart choosing a concept on a decision card. That choice is his (S), and the chosen concept is the baseline for step 4.
+**Ends with** Claude choosing the concept from the evidence and reporting the choice, the backup and the reasons to Stuart in a few lines. Choosing a concept is an engineering question, so it is not put to him (Stuart, 10 Dec 21:34Z: "he doesn't ask me if the safety factor is adequate. It either is or it isn't"; 11 Dec 01:55Z, after a concept card: "why is it asking me these decisions? Isnt that an engineering question?"). A card goes to him only when the choice turns on his intent or a real trade-off he owns, such as his time, money, or how the robot behaves for him. The chosen concept is the baseline for step 4 (C: he can overrule it).
 
 ## What concepts.md contains
 
@@ -38,7 +38,7 @@ Status: Agreed 10 Dec 2026 00:43Z: Stuart, answering the approval card, "whateve
 5. Pugh runs; weighted scoring only if two stay close.
 6. Premortem on the leader.
 7. Fresh-context review, given the requirements, concepts and premortem but not Claude's pick (design-decision skill, "Fresh-context review").
-8. Stuart reads a one-screen summary per finalist plus the Pugh matrix, and chooses on a decision card: recommended, runner-up, or his own when close.
+8. Claude chooses: the best by the evidence, and his concept when it is close (project rule 8). Stuart gets a short report: the choice, the backup, and why.
 9. Saved to the repo.
 
 ## Open question for Stuart: does every part get its own step 3?

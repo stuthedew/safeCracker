@@ -4,7 +4,7 @@ Status: Agreed 10 Dec 2026 00:54Z (Stuart tapped "Approve, pilot both tools"); t
 
 **Purpose.** Turn the chosen concept into sized geometry before the detailed model: layout, load path, main dimensions, bought parts, filament, print orientation and print settings, each with a stated basis and checked by analysis. Textbook name: embodiment design (Pahl & Beitz phase 3; [Slocum Topic 1](https://ocw.mit.edu/courses/2-75-precision-machine-design-fall-2001/fde22c3c1be52641434edbadc992dc84_topic1designisaprocess.pdf) steps 5-6, modules then components; [NASA SE Handbook 4.4](https://www.nasa.gov/reference/4-4-design-solution-definition/)).
 **Output.** `docs/design/<subject>/layout.md`, with calculation scripts, simulation files and result images in the same folder.
-**Ends with** Stuart's OK on a decision card; the layout is then the baseline for step 5.
+**Ends with** a short report to Stuart; the layout is then the baseline for step 5. Layout and sizing are engineering, so there is no approval card unless a choice turns on his intent or a real trade-off he owns (see step 3, "Ends with").
 
 ## What layout.md contains
 
@@ -57,7 +57,7 @@ Status: Agreed 10 Dec 2026 00:54Z (Stuart tapped "Approve, pilot both tools"); t
 2. Simulation questions are written down, then run with item 11's checks.
 3. Settings table, across-layer re-check; loop until every limit passes.
 4. Premortem; fresh-context review.
-5. Stuart reads a one-screen summary per part (load-path sketch, key numbers, settings table) and approves on a card.
+5. Stuart gets a one-screen report per part (load-path sketch, key numbers, settings table). No approval card, unless a choice turns on his intent or a trade-off he owns.
 
 **Scaling:** every part gets all items. Simulation scales by itself ("where appropriate"), and a part with no load case gets the maker's profile with that stated basis. No separate gate is needed.
 
