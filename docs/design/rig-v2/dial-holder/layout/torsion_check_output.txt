@@ -1,0 +1,6 @@
+iso: h=4.0 mm, 926 elements: rotation 5.059817e-03 rad, theory 5.060400e-03 rad (G 537 MPa), error -0.01%
+iso: h=2.5 mm, 3645 elements: rotation 5.060350e-03 rad, theory 5.060400e-03 rad (G 537 MPa), error -0.00%
+iso: h=1.5 mm, 14506 elements: rotation 5.060396e-03 rad, theory 5.060400e-03 rad (G 537 MPa), error -0.00%
+ortho: h=4.0 mm, 926 elements: rotation 6.595739e-03 rad, theory 6.596593e-03 rad (G 412 MPa), error -0.01%
+ortho: h=2.5 mm, 3645 elements: rotation 6.596521e-03 rad, theory 6.596593e-03 rad (G 412 MPa), error -0.00%
+ortho: h=1.5 mm, 14506 elements: rotation 6.596587e-03 rad, theory 6.596593e-03 rad (G 412 MPa), error -0.00%

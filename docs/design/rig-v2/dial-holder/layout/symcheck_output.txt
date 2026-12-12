@@ -1,0 +1,5 @@
+z=22.0: section area 929.5 mm2, best mirror line 0.0 deg, mismatch 0.00% of area
+z=30.0: section area 147.9 mm2, best mirror line 0.0 deg, mismatch 0.05% of area
+z=36.0: section area 150.8 mm2, best mirror line 0.0 deg, mismatch 0.05% of area
+z=44.0: section area 196.4 mm2, best mirror line 0.0 deg, mismatch 0.00% of area
+z=47.5: section area 492.1 mm2, best mirror line 0.0 deg, mismatch 0.01% of area
