@@ -98,6 +98,8 @@ Stiffness runs on the detailed gripper (bore 5.00 mm, all three changes), agains
 
 The small drop comes from the bore chamfer, which shortens the fixed length of the bore, and the plate-edge chamfer. With four teeth bearing, the whole path still meets DH-2 unless more than 26 mm of shaft twists inside the motor (25 mm if the model is 9% too stiff, 22 mm if 25%), the same as step 4 (`layout_calcs.py` `inside_max`).
 
+For the Fusion simulation's comparison (Fusion takes only an isotropic material), the same two cases were run with isotropic PETG, E 1460 MPa and ν 0.36: every tooth 6.86 N·m per degree (d5i_h14), four teeth 6.16 (d5c4ki_h14). They are about 3% stiffer than the design runs above, because the design runs use the lower modulus across the layers. Agreed marks for the Fusion run, set before any result: a difference over 3% from these is explained before use, and over 9% fails (the model allowance DH-2's margin already carries).
+
 ## 4. Interference and fit check
 
 Cloud check of the reference build placed in Stuart's model (`detail/interference.py`, output `detail/interference_output.txt`), then Fusion's Inspect > Interference on the design "Gripper rig v2 fit check" (Cracker v57 and the gripper as linked components, Dial Mount hidden in that design only, 25 bodies). In Fusion the gripper overlaps nothing, with the same nearest gaps as below. Fusion's only overlap, 0.15 mm³, is the encoder bracket's designed pin grip in the AS5600 board's holes, which has nothing to do with the gripper.
@@ -196,10 +198,12 @@ Test plate: `cad/trial/gripper-rig-v2/print/test_plate.3mf` on Stuart's Mac (2,0
 | Speeds | Every speed above 150 mm/s set to 150 mm/s: outer wall (profile 200), inner wall (300), internal solid infill (250), top surface (200), gap infill (250), sparse infill (270) |
 | Walls; top and bottom layers | 2; 5 top, 3 bottom (profile) |
 | Elephant foot compensation | 0.15 mm (profile) |
-| Seam | Aligned (profile) |
+| Seam | Back, in place of the profile's Aligned (below) |
 | X-Y hole and contour compensation | 0 (profile) |
 | Supports | Off |
 | Brim | Auto (profile) |
+
+**Seam position.** A seam is the start and end of each wall loop; it leaves a line on the surface ([Bambu Lab wiki, Seam](https://wiki.bambulab.com/en/software/bambu-studio/Seam)). Layout item 15's premortem (item 3) expected the profile's Aligned setting to put it on the tooth roots, which sit outside the knob. The G-code says otherwise. On the ring-only piece, Aligned started every toothed layer's inner loop at the corner where one tooth's tip meets its flank, the face that bears on the knob, on the same tooth all the way up (`detail/seam_check_aligned.txt`, 25 of 40 layers on the tip, 5 climbing a ramp). With Back, all 40 start on the root circle, about 2 mm from the nearest tooth's centre, halfway between two teeth (`detail/seam_check_back.txt`). The root circle is 0.14 to 0.33 mm outside the knob (`layout_fea.py` `r_knob` against the 25.70 mm root), and no tooth face bears there. So Back is set for every part on the plate, and the gripper's slice gets the same check. Stuart's Mac kept the first slice as `test_plate_seam_aligned.3mf`; the new `test_plate.3mf` differs from it in `seam_position` only (2,050,163 bytes, 2 h 36 min, 87.06 g).
 
 Profile values: [0.20mm Standard @BBL X1C](https://github.com/bambulab/BambuStudio/blob/58a36385bf78ae1583071c22d962dd5bc1c915c7/resources/profiles/BBL/process/0.20mm%20Standard%20%40BBL%20X1C.json) inherits `fdm_process_single_0.20` (5 top layers, elephant foot compensation 0.15 mm), which inherits, through `fdm_process_single_common` (speeds only), the [process base profile](https://github.com/bambulab/BambuStudio/blob/58a36385bf78ae1583071c22d962dd5bc1c915c7/resources/profiles/BBL/process/fdm_process_common.json) (2 walls, 3 bottom layers, aligned seam).
 
@@ -232,6 +236,7 @@ Instrument check (rule 3, one third of the tolerance): the beam's band is ±1.53
 - Layout item 14 left the motor in or out of Cracker for pressing. Stuart's model shows the press can be done with the motor left in Cracker (item 9).
 - Layout item 14 said step 5 designs the supports for pressing the gripper off. That holder waits until a replacement is needed (item 9).
 - Layout item 14 called for a fresh magnet cap. The old cap goes back on unless it turns on the shaft, because it carries almost no torque and its magnet is glued in (item 9).
+- Layout item 15's premortem (item 3) expected the Aligned seam to land on the tooth roots. The sliced G-code put it on a tooth's bearing flank, so the seam is set to Back, which puts it on the root circle (item 10).
 
 ## Reproducing
 
@@ -239,4 +244,5 @@ From `detail/`, after `pip install -r cad/requirements.txt` at the repository ro
 
 1. `python3 detail_reference.py <out folder> [bore mm]` builds every part.
 2. `python3 interference.py <path to prototype.step> <out folder>` places the gripper and pusher in Stuart's model.
-3. From `../layout/`, with `LAYOUT_WORK` set: `python3 layout_fea.py <out>/gripper_bore5.00.step 1.4 ortho 440 d5_h14 2.65 all`, and `KNOB_R=1 python3 layout_fea.py <out>/gripper_bore5.00.step 1.4 ortho 440 d5c4k_h14 2.65 flanks4`.
+3. From `../layout/`, with `LAYOUT_WORK` set: `python3 layout_fea.py <out>/gripper_bore5.00.step 1.4 ortho 440 d5_h14 2.65 all`, and `KNOB_R=1 python3 layout_fea.py <out>/gripper_bore5.00.step 1.4 ortho 440 d5c4k_h14 2.65 flanks4`. The isotropic runs: the same with `1460` in place of `ortho`, tags d5i_h14 and d5c4ki_h14.
+4. `python3 -I seam_check.py <sliced .3mf> [object name]` lists where each wall loop starts on the toothed inner contour.

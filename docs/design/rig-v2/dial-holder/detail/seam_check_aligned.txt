@@ -1,0 +1,42 @@
+test_plate_seam_aligned.3mf: object ring_piece.stl (G-code label 193), axis at x 180.77, y 169.98, 36 teeth found
+layer z (mm)  seam radius (mm)  along contour from nearest tooth centre (mm)  where
+  0.20    26.103    -0.108  root circle
+  0.40    25.912    -0.099  root circle
+  0.60    25.916    -0.084  root circle
+  0.80    25.918    -0.069  root circle
+  1.00    25.918    -0.067  root circle
+  1.20    25.912    -0.042  root circle
+  1.40    25.912    -0.027  root circle
+  1.60    25.919    -0.019  root circle
+  1.80    25.919    -0.004  root circle
+  2.00    25.862     0.011  root circle
+  2.20    25.661    -0.006  tooth flank or ramp
+  2.40    25.623    -0.284  tooth flank or ramp
+  2.60    25.422     0.346  tooth flank or ramp
+  2.80    25.222     0.346  tooth flank or ramp
+  3.00    25.023     0.345  tooth flank or ramp
+  3.20    24.763     0.345  tooth tip
+  3.40    24.763     0.345  tooth tip
+  3.60    24.763     0.345  tooth tip
+  3.80    24.763     0.345  tooth tip
+  4.00    24.763     0.345  tooth tip
+  4.20    24.763     0.345  tooth tip
+  4.40    24.763     0.345  tooth tip
+  4.60    24.763     0.345  tooth tip
+  4.80    24.763     0.345  tooth tip
+  5.00    24.763     0.345  tooth tip
+  5.20    24.763     0.345  tooth tip
+  5.40    24.763     0.345  tooth tip
+  5.60    24.763     0.345  tooth tip
+  5.80    24.763     0.345  tooth tip
+  6.00    24.763     0.345  tooth tip
+  6.20    24.763     0.345  tooth tip
+  6.40    24.763     0.345  tooth tip
+  6.60    24.763     0.345  tooth tip
+  6.80    24.763     0.345  tooth tip
+  7.00    24.763     0.345  tooth tip
+  7.20    24.763     0.345  tooth tip
+  7.40    24.763     0.345  tooth tip
+  7.60    24.763     0.345  tooth tip
+  7.80    24.763     0.345  tooth tip
+  8.00    24.763     0.345  tooth tip
