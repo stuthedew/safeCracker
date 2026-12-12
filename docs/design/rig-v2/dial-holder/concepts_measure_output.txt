@@ -1,0 +1,14 @@
+Dial Mount: 61.9 x 61.9 mm across, 30.0 mm tall, volume 10378 mm3
+Ring: outside 61.4 mm, inside 51.4 mm, 5.0 mm tall
+Teeth: 36, tips on a 49.1 mm circle, 1.16 mm deep, 1.06 mm wide at the tip, 1.04 mm at half depth, 1.05 mm at the root
+Arms: 4, each 7.6 mm around the dial x 5.1 mm radially (38 mm2)
+Plate spokes at 15 mm from the axis: 5.3 mm wide x 4.7 mm thick
+Bore: 5.30 mm, 5.0 mm long; its lower end is 25.0 mm above the ring's bottom face
+Knob top (highest point of the vault): 15.0 mm above the ring's bottom face, 10.0 mm below the bore
+Motor mounting face to knob top: 34.0 mm; front shaft 24.0 mm long from that face
+Shaft tip is 0.0 mm from the bore's lower end
+Front bearing's lower face 24.0 mm above the knob; front mount's lower face 24.0 mm above the knob
+Shaft between its tip and the front mount: 14.0 mm (the bore uses 5.0 mm today)
+Motor shaft centre: x +0.000 mm, y +0.000 mm
+Dial centre: x +0.000 mm, y +0.000 mm
+Gripper centre: x +0.000 mm, y +0.000 mm
