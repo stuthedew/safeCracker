@@ -35,7 +35,7 @@ Sources: [NASA SE Handbook 5.3](https://www.nasa.gov/seh/5-3-product-verificatio
 
    This costs nothing unless a result sits near a limit. Because step 5 picks instruments with an expanded uncertainty of at most a third of the tolerance, it should rarely trigger.
 4. **Model check, using only measurements the matrix already takes.** Where a matrix row measures something step 4 predicted, the difference updates the material model and the expected error for the next design ([NAFEMS R0098](https://www.nafems.org/publications/resource_center/r0098/) 10.4, correlation to test). No extra tests: step 4's calibration beam is the dedicated model check.
-5. **Validation on the Sparrows vault.** The plain-words "done" items from brief item 7, demonstrated in real use by Stuart, the intended user (NASA 5.4: in the intended environment, by "anticipated operators and/or users whenever possible"). Validation runs again after any fix to a part in the torque path.
+5. **Validation on the Sparrows vault.** The plain-words "done" items from brief item 7, demonstrated in real use by Stuart, the intended user (NASA 5.4: in the intended environment, by "anticipated operators and/or users whenever possible"). Validation runs again after any fix to a part in the torque path. In a part upgrade, the rig with the new part is validated, and Stuart's first real run with it serves (README, "Part upgrades").
 6. **Life.** No life test and no scheduled inspection: parts are one-offs, reprinted if they fail in use (Stuart, 11 Dec 00:12Z and 00:14Z; step 2, item 8). A failure that would go unseen is caught by the normal-use step that step 2 names for it.
 7. **Discrepancies.**
    - Stop and record.
@@ -61,7 +61,7 @@ Sources: [NASA SE Handbook 5.3](https://www.nasa.gov/seh/5-3-product-verificatio
 
 **Scaling (Claude's proposal, labelled):**
 - Every part gets matrix rows for its own requirements.
-- Validation on the vault runs once per version, and again after a torque-path fix.
+- Validation on the vault runs once per version, again after a torque-path fix, and after each part upgrade.
 - A debrief runs once per print batch and after any discrepancy.
 
 ## People vs AI check (Stuart 9 Dec 23:06Z)

@@ -5,10 +5,10 @@ Purpose: agree in writing on the problem before anyone proposes a solution. Outp
 Contents. Every item names its source (Stuart's message, a repo file, memory) or is marked Assumed or Open:
 1. Mission statement: one sentence, names no solution, measurable.
 2. Version: which rig version (rig v1 original prototype, rig v2 polished prototype, rig v3 finalish design; [versions.md](versions.md)); what is in it; what waits for later versions.
-3. Place in the rig: neighbouring parts and what crosses each joint (torque, position, signal). No shapes.
+3. Place in the rig: neighbouring parts and what crosses each joint (torque, position, signal). No shapes for the part being designed. In a part upgrade the neighbours are as built: each joint's interface (such as the motor's 5 mm round shaft) goes into item 6 as a constraint with its source, and the neighbours themselves are not reopened (README, "Part upgrades").
 4. Use through its life: build, mount on each safe, run, adjust, remove, store, repair, and known faults. For each event give how often, over what period, and what must still be true afterwards (the failure definition); step 2 turns these into life requirements (NASA 4.1 operation timelines and duration; Pugh service life "against what criteria"; ReliaSoft). A usage target Stuart gives, such as on and off "3 times a week for 2 years", goes here in his words, labelled Objective: it guides the requirements but is not one (NASA 4.1: "objectives are not requirements"). Stuart is the only user, so this replaces a stakeholder list.
 5. Resources: Stuart's time, parts on hand, X1C and filaments, Fusion, budget.
-6. Constraints, each with its reason; layers 1 and 2 cited, not copied. For a printed part, layer 1 is one line pointing to the `printable-part-design` skill and `cad/README.md`; the brief does not restate printing rules or pick a filament, which step 4 does through that skill (Stuart, 11 Dec: "these will always be the constraints for printing parts. Why do we need to spell this out each time instead of pointing it to a single set of directions or skill"). Question any constraint with no stated reason.
+6. Constraints, each with its reason; layers 1 and 2 cited, not copied. In a part upgrade, layer 2 is the existing rig as built. For a printed part, layer 1 is one line pointing to the `printable-part-design` skill and `cad/README.md`; the brief does not restate printing rules or pick a filament, which step 4 does through that skill (Stuart, 11 Dec: "these will always be the constraints for printing parts. Why do we need to spell this out each time instead of pointing it to a single set of directions or skill"). Question any constraint with no stated reason.
 7. What "done" means, in plain words; step 2 turns each into a number with a verification method.
 8. Lessons from earlier builds, written as problems seen (e.g. Cracker "kind of wobbly", Stuart 9 Dec 02:10Z per project memory), never as their geometry.
 9. Stuart's ideas in the request, quoted with his qualifiers: candidate concepts for step 3 unless he marks one binding.
@@ -20,7 +20,7 @@ How it runs:
 3. Stuart reads the brief (about one phone screen) and approves on a decision card.
 4. Claude saves it to the repo.
 
-Scale: the rig gets one full brief; each part's brief cites it and adds what differs. Every part gets all 10 items. Stuart 16:19Z: 'No cut down brief. Should be standard approach for all'.
+Scale: in a new rig, the rig gets one full brief and each part's brief cites it and adds what differs. A part upgrade needs no rig brief: the part's brief cites the existing build, or a rig brief where one already records it. Every part gets all 10 items. Stuart 16:19Z: 'No cut down brief. Should be standard approach for all'.
 
 Approval: the step-1 definition above is Claude's proposal. Stuart asked 'is this best practice?' (16:17Z), changed the brief size (16:19Z), then answered the card 'Approve step 1: when may it look at other robots?' in words: 'Agree with fixation work and waiting till step 3' (16:19Z).
 
