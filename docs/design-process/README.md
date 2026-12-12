@@ -4,12 +4,14 @@ This is how a part, or the whole rig, goes from Stuart's request to a verified p
 
 | Step | Output | Definition |
 |---|---|---|
-| 1. Frame the task | `docs/design/<subject>/brief.md` | [step-1-frame.md](step-1-frame.md) |
+| 1. Frame the task | `docs/design/rig-vN/<subject>/brief.md` | [step-1-frame.md](step-1-frame.md) |
 | 2. Requirements from first principles | `requirements.md` plus calculation scripts | [step-2-requirements.md](step-2-requirements.md) |
 | 3. Concepts | `concepts.md`, sketches, scripts | [step-3-concepts.md](step-3-concepts.md) |
 | 4. Layout and sizing | `layout.md`, scripts, simulation files and picture summaries | [step-4-layout.md](step-4-layout.md) |
 | 5. Detail and print prep | Fusion design, STEP file, print package, `detail.md` | [step-5-detail.md](step-5-detail.md) |
 | 6. Verify and learn | `verification.md`, lessons in the working files | [step-6-verify.md](step-6-verify.md) |
+
+Every output lives in the folder of its rig version (rig v1 original prototype, rig v2 polished prototype, rig v3 finalish design) and opens with a status line; [versions.md](versions.md) has the rules and the automatic check.
 
 Steps 1, 2 and 5 end with Stuart's OK on a decision card: the brief and requirements state his intent and scope, and printing spends his time and filament. Steps 3 and 4 end with a short report, because concept choice and sizing are engineering questions (Stuart, 10 Dec 21:34Z and 11 Dec 01:55Z; step 3, "Ends with"). Since 10 Dec 01:41Z he has asked to see only what is critical: "If there is anything critical you need me to review give me clear concise message her with approriate context and specfic questions(follow best practice technical writing guidelines)".
 
@@ -46,8 +48,8 @@ C, Claude's proposals he accepted:
 - The three constraint layers and where each lives.
 - The step-4 loop details (orientation, walls and infill, Z-strength check); Strecs3D is only a candidate.
 - Each version as its own pass; clean interfaces only at gripper-to-shaft and rig-to-safe (16:00Z "sounds good").
-- Step 1's ten items, how it runs, and saving the brief at docs/design/<subject>/brief.md.
-- Step 2's contents, how it runs, and saving the list at docs/design/<subject>/requirements.md (Stuart tapped "Approve revised step 2", 22:38Z; see Step 2 as agreed).
+- Step 1's ten items, how it runs, and saving the brief at docs/design/<subject>/brief.md (since 12 Dec under the rig version folder; see [versions.md](versions.md)).
+- Step 2's contents, how it runs, and saving the list at docs/design/<subject>/requirements.md (now under the rig version folder) (Stuart tapped "Approve revised step 2", 22:38Z; see Step 2 as agreed).
 - Full step 2 for every part, no light pass (Claude extended his step-1 ruling; labelled as Claude's idea).
 - Writing the agreed flow into the skills after all six steps.
 - Step 3's contents and how it runs (Stuart 10 Dec 00:43Z, answering the step-3 card: "whatever is researched best practice"). This includes the per-part gate (option A, the researched Pahl & Beitz option); Claude picked it under his delegation, so it is C, not S.

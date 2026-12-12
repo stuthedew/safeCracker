@@ -4,6 +4,7 @@ Hobby robot that opens Stuart's own combination safes by manipulation. The proje
 
 - The firmware is in `firmware/` and implements `docs/firmware-architecture.md`. It was written from scratch. Stuart's 2023 Arduino sketch was removed on 28 Nov 2026; `git show 679401d:safeCracker/safeCracker.ino` prints it.
 - Printed parts and the printability check are in `cad/`; `cad/README.md` has the X1C facts and design rules with sources.
+- Design files are kept per rig version (rig v1 original prototype, v2 polished prototype, v3 finalish design): `docs/design/rig-vN/` and `cad/rig-vN/`, with older versions in `docs/archive/` and `cad/archive/`, which are not read unless a brief names the file. Rules: `docs/design-process/versions.md`; check: `python docs/tools/check_versions.py --base origin/main`.
 - The design documents linked from `docs/README.md` are the source of truth for requirements, hardware choices and bench tests.
 - Threads run a claim check before each message they send: `.claude/hooks/thread_hooks.py` installs it at thread start (Stuart's cloud environment runs that file), and it holds a message whose claims no tool result in the thread supports.
 - `docs/project-instructions.md` is the version-controlled copy of the project instructions. Change it only through the `rule-change` skill.

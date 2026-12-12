@@ -1,6 +1,6 @@
 # Step 2, Requirements from first principles (agreed 9 Dec 2026)
 
-Purpose: turn the brief's plain-words "done" (item 7) into numbered requirements, each with a number derived from physics and a way to check it, before any concept exists. Output: `docs/design/<subject>/requirements.md` next to the brief; each calculation saved as a script in the same folder so it can be rerun. Ends with Stuart's OK on a decision card; then it is the baseline.
+Purpose: turn the brief's plain-words "done" (item 7) into numbered requirements, each with a number derived from physics and a way to check it, before any concept exists. Output: `docs/design/rig-vN/<subject>/requirements.md` next to the brief; each calculation saved as a script in the same folder so it can be rerun. Ends with Stuart's OK on a decision card; then it is the baseline.
 
 Approval: Claude's proposal (C). Draft posted ~17:00Z; tested against Stuart's null-hypothesis rule by a fresh-context reviewer (null rejected for 10 of 14 elements; 4 fixed); Stuart tapped "Approve revised step 2" 22:38Z.
 

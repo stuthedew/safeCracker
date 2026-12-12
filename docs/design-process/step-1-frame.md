@@ -1,10 +1,10 @@
 # Step 1, Frame the task (agreed 9 Dec 2026)
 
-Purpose: agree in writing on the problem before anyone proposes a solution. Output: a "task brief" (textbook name: project definition), saved as `docs/design/<subject>/brief.md`, linked from `docs/README.md`. Ends with Stuart's OK on a decision card (his tap, or his words quoted in the brief); after that the brief is the baseline and any change goes back to him.
+Purpose: agree in writing on the problem before anyone proposes a solution. Output: a "task brief" (textbook name: project definition), saved as `docs/design/rig-vN/<subject>/brief.md` with its status line ([versions.md](versions.md)), linked from `docs/README.md`. Ends with Stuart's OK on a decision card (his tap, or his words quoted in the brief); after that the brief is the baseline and any change goes back to him.
 
 Contents. Every item names its source (Stuart's message, a repo file, memory) or is marked Assumed or Open:
 1. Mission statement: one sentence, names no solution, measurable.
-2. Version: which version; what is in it; what waits for later versions.
+2. Version: which rig version (rig v1 original prototype, rig v2 polished prototype, rig v3 finalish design; [versions.md](versions.md)); what is in it; what waits for later versions.
 3. Place in the rig: neighbouring parts and what crosses each joint (torque, position, signal). No shapes.
 4. Use through its life: build, mount on each safe, run, adjust, remove, store, repair, and known faults. For each event give how often, over what period, and what must still be true afterwards (the failure definition); step 2 turns these into life requirements (NASA 4.1 operation timelines and duration; Pugh service life "against what criteria"; ReliaSoft). A usage target Stuart gives, such as on and off "3 times a week for 2 years", goes here in his words, labelled Objective: it guides the requirements but is not one (NASA 4.1: "objectives are not requirements"). Stuart is the only user, so this replaces a stakeholder list.
 5. Resources: Stuart's time, parts on hand, X1C and filaments, Fusion, budget.

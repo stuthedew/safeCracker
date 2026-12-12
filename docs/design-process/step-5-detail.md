@@ -5,9 +5,9 @@ Status: Agreed 10 Dec 2026 01:41Z: Stuart, "didn't really read them but agree to
 **Purpose.** Turn the agreed layout into a part Stuart can print in one action, with every feature finished, checked and traceable. Textbook name: detail design (Pahl & Beitz phase 4; [Slocum Topic 1](https://ocw.mit.edu/courses/2-75-precision-machine-design-fall-2001/fde22c3c1be52641434edbadc992dc84_topic1designisaprocess.pdf) steps 7-8: "detailed engineering & manufacturing review", detailed drawings).
 **Output.**
 - The Fusion design: parametric, every dimension a user parameter with its source.
-- Draft STEP exports in `cad/trial/<part>/` for checks (skill step 4); the released STEP committed at `cad/<subject>/<part>/`.
+- Draft STEP exports in `cad/trial/<part>/` for checks (skill step 4); the released STEP committed at `cad/rig-vN/<part>/`.
 - A print package.
-- `docs/design/<subject>/detail.md`: check results, review, fit table, parts list, assembly steps, print record.
+- `docs/design/rig-vN/<subject>/detail.md`: check results, review, fit table, parts list, assembly steps, print record.
 
 **Ends with** Stuart's go-ahead to print, on a decision card, because it spends his time and filament.
 

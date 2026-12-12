@@ -1,0 +1,51 @@
+# Rig-version check: the rules in docs/design-process/versions.md.
+#
+# Runs on every pull request because it is fast and needs only the standard
+# library: it checks the design folders and, for a pull request, that the
+# archive gained files only by moves from the matching version folder.
+#
+# No secret is used.
+name: Rig-version check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: design-versions-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: Rig-version check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Tests of the check
+        run: |
+          pip install pytest
+          python -m pytest -q docs/tests
+      - name: Check the design folders
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            python docs/tools/check_versions.py --base "origin/$BASE_REF"
+          else
+            python docs/tools/check_versions.py
+          fi
