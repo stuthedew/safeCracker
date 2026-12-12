@@ -1,0 +1,55 @@
+=== print_gripper
+File: /tmp/s5/ref/print_gripper.stl
+Closed solid (watertight): yes
+Volume: 43563 mm3, 3550 triangles
+Walls under 1.0 mm: about 0 mm2 of 19512 mm2 surface (thinnest 1.05 mm)
+
+as exported: build up = part direction [0.0, 0.0, 1.0]
+  size 61.4 x 61.4 x 37.0 mm: fits
+  on the bed: 2838 mm2
+  overhang 45-60 deg: 30 mm2; over 60 deg, flat roofs included (Bambu Studio may add support): 0 mm2
+  stretched direction meets the layers at 0.0 deg (0 = along the layers, 90 = pulls layers apart)
+=== print_ring_piece
+File: /tmp/s5/ref/print_ring_piece.stl
+Closed solid (watertight): yes
+Volume: 7329 mm3, 1786 triangles
+Walls under 1.0 mm: about 0 mm2 of 5134 mm2 surface (thinnest 1.05 mm)
+
+as exported: build up = part direction [0.0, 0.0, 1.0]
+  size 61.4 x 61.4 x 8.0 mm: fits
+  on the bed: 886 mm2
+  overhang 45-60 deg: 28 mm2; over 60 deg, flat roofs included (Bambu Studio may add support): 0 mm2
+  stretched direction meets the layers at 0.0 deg (0 = along the layers, 90 = pulls layers apart)
+=== print_pusher
+File: /tmp/s5/ref/print_pusher.stl
+Closed solid (watertight): yes
+Volume: 22739 mm3, 1256 triangles
+Walls under 1.0 mm: about 0 mm2 of 6255 mm2 surface (thinnest 9.01 mm)
+
+as exported: build up = part direction [0.0, 0.0, 1.0]
+  size 48.5 x 48.5 x 30.0 mm: fits
+  on the bed: 1771 mm2
+  overhang 45-60 deg: 0 mm2; over 60 deg, flat roofs included (Bambu Studio may add support): 0 mm2
+  stretched direction meets the layers at 90.0 deg (0 = along the layers, 90 = pulls layers apart)
+=== test_hub_4.85
+File: /tmp/s5/ref/test_hub_4.85.stl
+Closed solid (watertight): yes
+Volume: 12529 mm3, 2292 triangles
+Walls under 1.0 mm: about 0 mm2 of 5456 mm2 surface (thinnest 3.5 mm)
+
+as exported: build up = part direction [0.0, 0.0, 1.0]
+  size 116.0 x 20.0 x 12.0 mm: fits
+  on the bed: 1410 mm2
+  overhang 45-60 deg: 2 mm2; over 60 deg, flat roofs included (Bambu Studio may add support): 0 mm2
+  stretched direction meets the layers at 0.0 deg (0 = along the layers, 90 = pulls layers apart)
+=== beam
+File: /tmp/s5/ref/beam.stl
+Closed solid (watertight): yes
+Volume: 3096 mm3, 536 triangles
+Walls under 1.0 mm: about 0 mm2 of 2786 mm2 surface (thinnest 2.6 mm)
+
+as exported: build up = part direction [0.0, 0.0, 1.0]
+  size 104.0 x 10.0 x 3.0 mm: fits
+  on the bed: 1033 mm2
+  overhang 45-60 deg: 0 mm2; over 60 deg, flat roofs included (Bambu Studio may add support): 0 mm2
+  stretched direction meets the layers at 0.0 deg (0 = along the layers, 90 = pulls layers apart)

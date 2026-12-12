@@ -186,7 +186,8 @@ Picture summaries, each showing the shape cut in half, the twist drawn many time
 | Bed | 70 °C | Data-sheet specimens at 70 °C | Same |
 | Layer height | 0.20 mm | The data sheet gives none; maker's standard profile | Bambu Studio 0.20 mm Standard |
 | Line width | 0.42 mm (inner walls 0.45 mm) | Maker's profile | Same |
-| Walls; top and bottom layers | 2 walls; 3 top and 3 bottom layers | Maker's profile; with 100% infill the rest is solid infill, so the part is solid either way | Process profile |
+| Walls; top and bottom layers | 2 walls; 5 top and 3 bottom layers (corrected in step 5 from "3 top") | Maker's profile; with 100% infill the rest is solid infill, so the part is solid either way | Process profile |
+| Elephant foot compensation | 0.15 mm (added in step 5) | Maker's profile, `fdm_process_single_0.20` | Process profile |
 | Speed, walls and solid infill | 150 mm/s or less | Data-sheet specimens at 150 mm/s | Data sheet |
 | Cooling | Maker's profile | The data sheet gives none | Bambu Studio |
 | Infill | 100% | The press fit needs a solid hub to match the equations and the test piece; the simulation and the data-sheet specimens are solid; no mass or print-time wish exists (item 12d) | Calc §3; S1 |

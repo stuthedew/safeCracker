@@ -1,0 +1,62 @@
+pusher placed at absolute z 14.80..44.80
+gripper vs Case: overlap 0.0000 mm3, nearest gap 15.000 mm
+gripper vs Dial: overlap 0.0000 mm3, nearest gap 0.075 mm
+gripper vs Shaft: overlap 0.0000 mm3, nearest gap 0.025 mm
+gripper vs Motor body: overlap 0.0000 mm3, nearest gap 10.000 mm
+gripper vs Load cell: overlap 0.0000 mm3, nearest gap 8.000 mm
+gripper vs 123 block: overlap 0.0000 mm3, nearest gap 11.938 mm
+gripper vs Shim base: overlap 0.0000 mm3, nearest gap 32.277 mm
+gripper vs Front bearing outer ring: overlap 0.0000 mm3, nearest gap 2.000 mm
+gripper vs Front bearing inner ring: overlap 0.0000 mm3, nearest gap 2.000 mm
+gripper vs Front bearing shield: overlap 0.0000 mm3, nearest gap 5.712 mm
+gripper vs Front bearing shield: overlap 0.0000 mm3, nearest gap 2.125 mm
+gripper vs Rear bearing outer ring: overlap 0.0000 mm3, nearest gap 62.000 mm
+gripper vs Rear bearing inner ring: overlap 0.0000 mm3, nearest gap 62.000 mm
+gripper vs Rear bearing shield: overlap 0.0000 mm3, nearest gap 65.712 mm
+gripper vs Rear bearing shield: overlap 0.0000 mm3, nearest gap 62.125 mm
+gripper vs Rear Mount: overlap 0.0000 mm3, nearest gap 62.125 mm
+gripper vs Stepper load interface: overlap 0.0000 mm3, nearest gap 8.000 mm
+gripper vs Front Mount: overlap 0.0000 mm3, nearest gap 2.000 mm
+Stuart's Dial Mount vs Case: overlap 0.0000 mm3, nearest gap 15.000 mm
+Stuart's Dial Mount vs Dial: overlap 0.0000 mm3, nearest gap 0.075 mm
+Stuart's Dial Mount vs Shaft: overlap 0.0000 mm3, nearest gap 0.150 mm
+Stuart's Dial Mount vs Motor body: overlap 0.0000 mm3, nearest gap 17.000 mm
+Stuart's Dial Mount vs Load cell: overlap 0.0000 mm3, nearest gap 17.540 mm
+Stuart's Dial Mount vs 123 block: overlap 0.0000 mm3, nearest gap 24.612 mm
+Stuart's Dial Mount vs Shim base: overlap 0.0000 mm3, nearest gap 43.156 mm
+Stuart's Dial Mount vs Front bearing outer ring: overlap 0.0000 mm3, nearest gap 9.000 mm
+Stuart's Dial Mount vs Front bearing inner ring: overlap 0.0000 mm3, nearest gap 9.000 mm
+Stuart's Dial Mount vs Front bearing shield: overlap 0.0000 mm3, nearest gap 12.712 mm
+Stuart's Dial Mount vs Front bearing shield: overlap 0.0000 mm3, nearest gap 9.125 mm
+Stuart's Dial Mount vs Rear bearing outer ring: overlap 0.0000 mm3, nearest gap 69.000 mm
+Stuart's Dial Mount vs Rear bearing inner ring: overlap 0.0000 mm3, nearest gap 69.000 mm
+Stuart's Dial Mount vs Rear bearing shield: overlap 0.0000 mm3, nearest gap 72.712 mm
+Stuart's Dial Mount vs Rear bearing shield: overlap 0.0000 mm3, nearest gap 69.125 mm
+Stuart's Dial Mount vs Rear Mount: overlap 0.0000 mm3, nearest gap 69.125 mm
+Stuart's Dial Mount vs Stepper load interface: overlap 0.0000 mm3, nearest gap 15.034 mm
+Stuart's Dial Mount vs Front Mount: overlap 0.0000 mm3, nearest gap 9.000 mm
+ramps (volume 20.8 mm3 inside r 25.6) to dial: 0.075 mm
+teeth z 0-5 to dial: 0.075 mm
+pusher vs gripper: overlap 0.0000 mm3, gap 0.000 mm
+pusher vs ring, teeth and ramps (z 0-7): gap 0.300 mm
+pusher vs shaft: overlap 0.0000 mm3, gap 0.000 mm
+rear shaft tip at absolute z 128.8; rear bearing back face 123.8
+within 10 mm of the axis, 30 mm behind the rear tip: clear
+within 15 mm of the axis, 30 mm behind the rear tip: clear
+within 20 mm of the axis, 30 mm behind the rear tip: ['Rear Mount']
+  Shaft: reaches y 2.5 above the axis, x -2.5..2.5
+  Motor body: reaches y 21.0 above the axis, x -21.0..21.0
+  Load cell: reaches y -23.7 above the axis, x -6.3..6.4
+  123 block: reaches y -40.0 above the axis, x -25.4..25.4
+  Shim base: reaches y -57.9 above the axis, x -25.4..25.4
+  Front bearing outer ring: reaches y 8.0 above the axis, x -8.0..8.0
+  Front bearing inner ring: reaches y 4.8 above the axis, x -4.8..4.8
+  Front bearing shield: reaches y 5.7 above the axis, x -5.7..5.7
+  Front bearing shield: reaches y 5.7 above the axis, x -5.7..5.7
+  Rear bearing outer ring: reaches y 8.0 above the axis, x -8.0..8.0
+  Rear bearing inner ring: reaches y 4.8 above the axis, x -4.8..4.8
+  Rear bearing shield: reaches y 5.7 above the axis, x -5.7..5.7
+  Rear bearing shield: reaches y 5.7 above the axis, x -5.7..5.7
+  Rear Mount: reaches y 15.3 above the axis, x -25.4..25.4
+  Stepper load interface: reaches y 21.0 above the axis, x -21.0..21.0
+  Front Mount: reaches y 15.2 above the axis, x -25.4..25.4

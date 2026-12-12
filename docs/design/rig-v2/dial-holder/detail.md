@@ -1,0 +1,204 @@
+# Detail design: rig v2 dial holder (gripper)
+
+Rig v2 · Status: Draft
+
+Design process step 5 (`docs/design-process/step-5-detail.md`) for the dial holder, the part Stuart calls the gripper. The baseline is the step-4 layout (`layout.md`) with the closed cup, which Stuart chose on 12 Dec 2026 at 13:30Z ("No, use the closed cup": the windows in his gripper had no job). Part-upgrade mode: only the gripper changes; the rest of Cracker is fixed context.
+
+The Fusion design is the part's definition. `detail/detail_reference.py` builds the same parameters independently in the cloud, so that the checks can run before and after the Fusion model and the Fusion export can be compared with it. "Run x" is a CalculiX run by `layout/layout_fea.py`; results are in `detail/fea_results.json`.
+
+## Report for Stuart (one screen)
+
+To be written when the checks, the test prints and the review are done.
+
+## 1. Model specification
+
+Gripper coordinates as in `layout.md` item 1: z = 0 at the ring's dial-side face, +z toward the motor. Each row is one Fusion user parameter.
+
+**Table P. Gripper**
+
+| Parameter | Value | Source |
+|---|---|---|
+| `ring_od` | 61.425 mm | Stuart's gripper, read from his model (cylinder face radius 30.7125 mm) |
+| `tooth_root_d` | 51.425 mm | Same (radius 25.7125 mm) |
+| `ring_h` | 5.0 mm | Same |
+| `tooth_n` | 36 | Same |
+| `tooth_w` | 1.05 mm | Same (flank to flank); straight sides |
+| `tooth_tip_d` | 49.1 mm | Same; tips are flat faces 24.55 mm from the axis |
+| `wall` | 5.0 mm, = (`ring_od` − `tooth_root_d`) / 2 | Layout item 10 |
+| `cup_h` | 37.0 mm | Layout item 1: plate face 2.0 mm below the front mount |
+| `plate_t` | 4.0 mm | Layout item 10 |
+| `hub_od` | 20.0 mm | Layout item 10 |
+| `bore_z0` | 25.0 mm | Layout item 1: shaft tip flush with the bore's lower end |
+| `bore_len` | 12.0 mm, = `cup_h` − `bore_z0` | Layout item 10 |
+| `bore_d` | Set by the fit test piece; 5.05 mm until then | Layout items 6 and 15 |
+| `ramp_angle` | 45° from vertical, under each tooth's motor-side end, from z 5.0 to 6.16 mm | `cad/README.md` overhang rule; layout item 9 |
+| `bore_chamfer` | 0.5 mm × 45° at the bore mouth (bed side) | `cad/README.md` bed edges; layout "Left for step 5". Size: my choice (below) |
+| `bed_chamfer` | 0.5 mm × 45° on the plate's outer edge | Same |
+
+The chamfer size is my choice: the sources (`cad/README.md`, [University of Melbourne Next Lab](https://ms-kb.msd.unimelb.edu.au/next-lab/3d-printing/key-techniques/fillets-and-chamfers-from-design-consideration), [Tom's Hardware](https://www.tomshardware.com/3d-printing/how-to-fix-elephant-foot-issues-in-3d-prints), [Bambu Lab wiki](https://wiki.bambulab.com/en/software/bambu-studio/parameter/elephant-foot)) recommend a bed-edge chamfer but give no size. 0.5 mm is more than the 0.2 mm first layer and the profile's 0.15 mm elephant foot compensation, and it shortens the press fit's contact by only 0.5 mm (item 3).
+
+**Table P2. Pusher** (a printed tool for pressing the gripper on; item 9)
+
+| Parameter | Value | Why |
+|---|---|---|
+| Stem | 18.0 mm across, flat end | Pushes on the hub's 20 mm end face, never the ring; 1 mm per side for centring error. The flat end stops on the shaft tip, so the tip ends flush |
+| Head | 48.5 mm across | 0.3 mm per side inside the teeth tips (49.1 mm), the starting clearance for sliding parts (`cad/README.md`), so the head centres the pusher in the gripper |
+| Head position | From 4.5 mm inside the ring face to 5.0 mm beyond it | Stays below the ramps (z 5); a clamp pad or vise jaw cannot reach the ring |
+| Length | 30.0 mm | Hub face (z 25) to 5 mm beyond the ring face |
+
+**Table P3. Test pieces** (layout item 15; item 7 below)
+
+| Piece | Geometry |
+|---|---|
+| Fit test piece, five hubs | The gripper's hub: 20 mm across, 12 mm tall, bore drawn 4.85, 4.90, 4.95, 5.00 and 5.05 mm with the same 0.5 mm mouth chamfer, mouth on the bed. Lever 12 mm wide × 8 mm tall, 5 mm hole 100 mm from the bore axis. Bore size engraved on the lever's top face (or 1 to 5 notches if text is awkward) |
+| Ring-only piece | The gripper cut at z = 8 mm: ring, teeth, ramps and 3 mm of wall. Printed with the cut face on the bed, as the gripper prints |
+| Calibration beam | 104 × 10 × 3 mm, printed flat. A 0.4 mm deep line across the top 20 mm from one end marks the clamp edge; a 3 mm hole 80 mm beyond the line takes the weight |
+
+## 2. Design rules
+
+| Rule (`cad/README.md`) | Gripper | Test pieces and pusher |
+|---|---|---|
+| Overhangs at most 45° | Ramps at 45° replace the teeth's flat ends | None |
+| Walls at least 1 mm | Thinnest 1.05 mm (the teeth, as Stuart drew them) | Thinnest 2.6 mm |
+| Bed edges chamfered | Plate edge and bore mouth, 0.5 mm | Hub bore mouths; pusher head edge |
+| Vertical holes print small | The fit test piece picks `bore_d` | |
+| No supports | None needed (item 5) | None needed |
+
+## 3. Change control
+
+The step-4 layout is the baseline. Three features added here sit in the load path:
+
+| Change | Step-4 check touched | Result |
+|---|---|---|
+| Ramps under the teeth ends | Stiffness; fit on the knob | Adds material only and leaves the bearing faces (z 0 to 5) unchanged, so it cannot lower stiffness. Clearance to the knob: item 4 |
+| Bore mouth chamfer: contact 12.0 → 11.5 mm | Press fit; stiffness | The same grip needs 4% more stretch (0.86 → 0.90%). The fit test hubs carry the same chamfer, so the test's pass level still applies |
+| Ring sizes read exactly (61.425 / 51.425 mm, in place of 61.4 / 51.4) | None | Step 4's simulations already used Stuart's drawn ring |
+
+Stiffness runs on the detailed gripper (bore 5.00 mm, all three changes), against the step-4 runs:
+
+| Case | Step 4 | Step 5 |
+|---|---|---|
+| Every tooth bearing, mesh 1.4 mm | 6.69 N·m per degree (w5_h14) | Running |
+| Four teeth bearing (design case), mesh 1.4 mm | 5.97 N·m per degree (w5c4k_h14) | Running |
+
+## 4. Interference and fit check
+
+Cloud check of the reference build placed in Stuart's model (`detail/interference.py`, output `detail/interference_output.txt`); the Fusion Inspect > Interference check follows on the Fusion model.
+
+| Pair | Overlap | Nearest gap | Note |
+|---|---|---|---|
+| Gripper and dial | None | 0.075 mm | The teeth's side play, as Stuart's gripper has today (also 0.075 mm). The ramps come no closer |
+| Gripper and shaft (bore drawn 5.05 mm) | None | 0.025 mm | The press fit comes from the printed bore coming out small (fit table) |
+| Gripper and front mount, front bearing | None | 2.000 mm | Layout item 6 |
+| Gripper and motor body, load cell, load interface | None | 8.0 mm or more | |
+| Pusher and gripper | None | Touching the hub's end face only | Head 0.300 mm from the teeth |
+| Pusher and shaft | None | Touching the shaft tip | The depth stop |
+
+The parametric ring and teeth match Stuart's drawn ring: both measure 4650.984 mm³, and offset by 0.002 mm they differ by 2.8 mm³, what the offset alone gives.
+
+## 5. Printability check
+
+`cad/tools/print_check.py`, as exported in the print orientation (`detail/print_check_output.txt`, pictures `detail/print_check_*.png`).
+
+| Part | Size (mm) | On the bed | Overhang 45-60° | Over 60° | Thinnest wall |
+|---|---|---|---|---|---|
+| Gripper, plate down | 61.4 × 61.4 × 37.0 | 2838 mm² | 30 mm² (ramps and chamfers at 45°) | 0 (step 4: 46 mm²) | 1.05 mm |
+| Ring-only piece | 61.4 × 61.4 × 8.0 | 886 mm² | 28 mm² | 0 | 1.05 mm |
+| Pusher, head down | 48.5 × 48.5 × 30.0 | 1771 mm² | 0 | 0 | 9.0 mm |
+| Fit test hub, each | 116 × 20 × 12 | 1410 mm² | 2 mm² | 0 | 3.5 mm |
+| Calibration beam | 104 × 10 × 3 | 1033 mm² | 0 | 0 | 2.6 mm |
+
+## 6. Fit table
+
+| Feature | Drawn | Intended fit | Acceptable | How step 6 checks it |
+|---|---|---|---|---|
+| Bore on the 5 mm motor shaft | From the fit test piece | Press fit | The fit test's pass: after 24 h on the test shank, the hub holds a full 1.5 L bottle 100 mm out (1.47 N·m; pass level 1.35 N·m) for 2 minutes without turning or cracking | Fit test piece; then the firmware's dial slip check |
+| Teeth in the knob's grooves | As Stuart drew them | Sliding, 0.075 mm a side | Slides on and off by hand, no play felt | Ring-only piece |
+| Plate to front mount | 2.0 mm gap | Clearance | 1.0 to 3.0 mm (shaft length 24 ± 1 mm) | Look at the gap after pressing |
+| Pusher head in the teeth | 0.3 mm a side | Sliding | Goes in by hand | At assembly |
+
+## 7. Test prints
+
+One plate, in Bambu PETG Basic with the item 10 settings: the five fit test hubs, the ring-only piece and the calibration beam. Each answers one question (layout item 15):
+
+| Piece | The one question |
+|---|---|
+| Fit test piece | Which drawn bore holds the design grip on a 5 mm shaft without cracking? |
+| Ring-only piece | Do the printed teeth slide onto the knob by hand with no play you can feel? |
+| Calibration beam | Does the simulation's stiffness match a real print? |
+
+How to run each and its pass level are in layout item 15. Results go into `cad/README.md`, "Measured on Stuart's X1C".
+
+## 8. Engineering and manufacturing review
+
+To follow.
+
+## 9. Parts list and assembly
+
+| Item | Qty | How it is made |
+|---|---|---|
+| Gripper | 1 | Printed, PETG Basic |
+| Pusher | 1 | Printed, PETG Basic |
+| Encoder magnet cap | 1 | Printed from Stuart's existing design (a re-pressed fit holds less; layout item 14) |
+| Clamp | 1 | A 6 in C-clamp, or any clamp or vise that opens at least 130 mm and reaches around Cracker. Example: [Wilton 140 series](https://wiltontools.com/41408), 0 to 6 in opening, 3-1/4 in throat, rated 1,400 lb against the press's 270 lb (1200 N) |
+| Isopropyl alcohol and a cloth | | |
+
+No bought parts go into the gripper.
+
+**Pressing access, checked on Stuart's model.** The rear shaft tip stands 5 mm behind the rear bearing, and nothing of Cracker lies within 15 mm of the axis for 30 mm behind it once the encoder bracket is off. So the press can be done with the motor left in Cracker: the clamp's fixed jaw on the rear tip, its pad on the pusher. At the start the span is 126 mm. Above the axis Cracker reaches 21 mm (the motor), well inside the clamp's throat. REV Robotics presses motor pinions the same way: the encoder cover comes off and the shaft's far end rests on the press plate ([REV pinion pressing guide](https://docs.revrobotics.com/duo-build/motion/motors/hd-hex-motor/pinion-pressing-guide); [NEO pinion pressing](https://docs.revrobotics.com/brushless/neo/v1.1/pinion-pressing)).
+
+**Assembly**
+
+1. Lift Cracker off the vault.
+2. Take the encoder bracket off the rear bearing and pull the magnet cap off the rear shaft.
+3. Take your current gripper off: loosen the set screw in its metal collar and pull it off the shaft.
+4. Wipe the front shaft and the new gripper's bore with isopropyl alcohol and let them dry.
+5. Start the gripper square on the shaft tip (the bore's chamfer is the lead-in) and set the pusher in the cup.
+6. Put the clamp's fixed jaw on the rear shaft tip and its pad on the pusher's head. Tighten steadily. Stop when the pusher meets the shaft tip: the force rises sharply.
+7. Check the gap between the gripper's back face and the front mount: about 2 mm (1 to 3 mm is fine).
+8. Move the magnet into a fresh magnet cap and press the cap onto the rear shaft. If it needs more than a push by hand, use the clamp again: fixed jaw on the pusher, still in the gripper, and pad on the cap, so the front shaft tip takes the force. Refit the encoder bracket.
+9. Set zero in the dashboard, because the gripper sits at a new angle on the shaft.
+
+**Taking it off again** (only if it ever has to be replaced): keep the force out of the bearings, as for pressing on. Hold the gripper's plate from the motor side and push the front shaft tip out of the bore with a steel pin. The holder for this is designed if the need arises (Stuart, 12 Dec 02:06Z: "If it wears out we can address then").
+
+## 10. Print package
+
+To follow, after the Fusion model. Settings, from layout item 12 (corrected below):
+
+| Setting | Value |
+|---|---|
+| Printer, nozzle | X1C, 0.4 mm |
+| Filament profile | Bambu PETG Basic @BBL X1C |
+| Process profile | 0.20mm Standard @BBL X1C, with the changes below |
+| Infill | 100% |
+| Speeds | Every speed above 150 mm/s set to 150 mm/s: outer wall (profile 200), inner wall (300), internal solid infill (250), top surface (200), gap infill (250) |
+| Walls; top and bottom layers | 2; 5 top, 3 bottom (profile) |
+| Elephant foot compensation | 0.15 mm (profile) |
+| Seam | Aligned (profile) |
+| X-Y hole compensation | 0 (profile) |
+| Supports | Off |
+
+Profile values: [0.20mm Standard @BBL X1C](https://github.com/bambulab/BambuStudio/blob/58a36385bf78ae1583071c22d962dd5bc1c915c7/resources/profiles/BBL/process/0.20mm%20Standard%20%40BBL%20X1C.json) inherits `fdm_process_single_0.20` (5 top layers, elephant foot compensation 0.15 mm), which inherits, through `fdm_process_single_common` (speeds only), the [process base profile](https://github.com/bambulab/BambuStudio/blob/58a36385bf78ae1583071c22d962dd5bc1c915c7/resources/profiles/BBL/process/fdm_process_common.json) (2 walls, 3 bottom layers, aligned seam).
+
+## 11. Print record
+
+To be filled at printing: filament (brand, type, colour), settings file, Bambu Studio version, nozzle, printer, date, part revision, STEP git commit, Fusion version.
+
+## 12. Verification plan
+
+To follow, before printing.
+
+## Changes from step 4
+
+- Layout item 12 said "3 top and 3 bottom layers". The profile chain gives 5 top layers, and it also sets elephant foot compensation to 0.15 mm (item 10).
+- The ring sizes are read exactly: 61.425 and 51.425 mm, in place of 61.4 and 51.4 mm (item 1).
+- Layout item 14 left the motor in or out of Cracker for pressing. Stuart's model shows the press can be done with the motor left in Cracker (item 9).
+- Layout item 14 said step 5 designs the supports for pressing the gripper off. That holder waits until a replacement is needed (item 9).
+
+## Reproducing
+
+From `detail/`, after `pip install -r cad/requirements.txt` at the repository root:
+
+1. `python3 detail_reference.py <out folder> [bore mm]` builds every part.
+2. `python3 interference.py <path to prototype.step> <out folder>` places the gripper and pusher in Stuart's model.
+3. From `../layout/`, with `LAYOUT_WORK` set: `python3 layout_fea.py <out>/gripper_bore5.00.step 1.4 ortho 440 d5_h14 2.65 all`, and `KNOB_R=1 python3 layout_fea.py <out>/gripper_bore5.00.step 1.4 ortho 440 d5c4k_h14 2.65 flanks4`.
