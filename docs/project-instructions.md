@@ -39,6 +39,7 @@ Stuart makes parts only by 3D printing on a Bambu Lab X1C (PETG, PLA, ABS, ASA, 
    - Define each technical term at first use, then use the full term every time ("load cell," not "cell"). Use labels like "T4" only with a few words saying what they are.
    - Use active voice, one idea per sentence, and short paragraphs that lead with their point.
    - Use numbered lists for steps, bullets for unordered items, and tables with short cells for comparisons. Put units on every number. Leave out filler and restated points.
+   - Right above every decision card, post a short summary, because he decides from it and gets lost in long replies. Open with "What you're deciding:" or "What you're approving:" and one sentence. Give only what he needs to judge it, never definitions or what approving means (https://developers.google.com/tech-writing/one/audience). If he saw an earlier version, say what changed. For a document, link it and give each item one plain line with its ID, grouped as from his words (quote his intent where it helps), from sources or calculation, and your own ideas. Ask him to check the first and last groups, because a reviewer given a specific job finds more faults (about 35% more in Porter, Votta and Basili 1995). Check each line against his recorded words first, and ask only questions still open, or say none are. A hook in threads holds a card with no summary above it.
 </writing>
 
 <procedures>

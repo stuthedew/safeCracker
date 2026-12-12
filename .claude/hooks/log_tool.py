@@ -7,6 +7,9 @@ threads carries no transcript. A message Claude sends is checked before it
 goes; once sent, it is logged as a record of what Claude said or asked (such
 as "I asked the project chat to ..."), not as proof of its content. Failures
 are kept because an error such as "access denied" is the evidence for a claim like "I can't reach GitHub".
+A message's opening words are also kept whole in text_start, because the
+decision summary check (decision_summary_check.py) looks for its opening label
+and the shortened input can cut it off.
 """
 import json
 import pathlib
@@ -35,6 +38,10 @@ def main():
         "result": short(hook["error"] if "error" in hook else hook.get("tool_response"), 1500),
         "failed": "error" in hook,
     }
+    tool_input = hook.get("tool_input")
+    if name.startswith("mcp__hearthbot__") and isinstance(tool_input, dict) \
+            and isinstance(tool_input.get("text"), str):
+        record["text_start"] = tool_input["text"][:200]
     LOG_DIR.mkdir(parents=True, exist_ok=True)
     with (LOG_DIR / f"log-{hook.get('session_id', 'unknown')}.jsonl").open("a") as log:
         log.write(json.dumps(record, ensure_ascii=False) + "\n")
