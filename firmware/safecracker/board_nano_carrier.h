@@ -3,6 +3,12 @@
 // circuit board document, section 3, and its drawings of 28 Nov 2026. The
 // board is not built yet, so this is not final. Pins are added here with the
 // driver that uses them.
+//
+// Circuit v2, the breadboard circuit in docs/breadboard-wiring.md, is wired
+// to this pin map (docs/design-process/versions.md, "Circuit versions"). The
+// circuit board design cited below, its drawings v6 and v8 among them, is
+// the parked November 2026 board design: where it differs from
+// docs/breadboard-wiring.md, that document is the circuit.
 #pragma once
 #include <Arduino.h>
 #include <SafecrackerCore.h>
