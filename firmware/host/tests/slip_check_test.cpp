@@ -93,8 +93,7 @@ TEST(SlipCheck, AGateNarrowsTheRegionAndIsNotASlip) {
 }
 
 TEST(SlipCheck, AWiderRegionIsNotASlip) {
-  // Both contact points moving apart, as more holder twist would make them,
-  // is not a slip.
+  // Both contact points moving apart is not a slip.
   SlipRun run(5);
   run.reference();
   EXPECT_FALSE(run.add(-500, -500).slipped);

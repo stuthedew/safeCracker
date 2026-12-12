@@ -11,9 +11,8 @@ A run, three wheels: phase 2 (1 position), wheel 1 Mapping (40), Narrowing
 Wheel identification (2): 108 positions. Phase 8 reads no positions.
 
 Lock model (all angles in dial degrees):
-  - read-to-read scatter of one contact point, `sigma`: 0.09 from the
-    twist-check simulation (load cell noise alone, so a lower bound), and
-    0.27 (three times that) as a stand-in until the vault's runs give it;
+  - read-to-read scatter of one contact point, `sigma`: 0.09 and 0.27
+    (three times that), stand-ins until the vault's runs give it;
   - a gate narrows the region by up to 1.35 degrees (the simulator's model:
     7 numbers wide, 6.25 at the gate), on both sides (Sparrows p. 5) or on
     the left alone (Blaze p. 26: some locks show no change on the right);
