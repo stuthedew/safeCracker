@@ -48,7 +48,7 @@ Status: Agreed 10 Dec 2026 00:54Z (Stuart tapped "Approve, pilot both tools"); t
 | Ansys Student / Discovery | Industry standard | Windows only ([Ansys](https://ansys.synopsys.com/academic/students/ansys-student)) |
 | SimScale | Browser-based | Free plan: 10 full simulations a year ([pricing](https://www.simscale.com/product/pricing/)) |
 | Onshape Simulation | Browser-based | Listed for the Educator plan; Student plan not confirmed |
-| Physical test print | The real answer | Stuart's time; used only as the calibration test in item 11 |
+| Physical test print | The real answer | Stuart's time. As a check on simulation, it is item 11's calibration test; other test prints follow printable-part-design step 8 |
 
 **Decided (Stuart, 10 Dec 00:57Z): "Calculix only."** Claude runs every simulation in CalculiX. Before each new kind of analysis, Claude runs the setup on a published known-answer problem: NAFEMS-style benchmarks, a plate with a hole for stress concentrations, a textbook contact problem for contact. Plain bending is already checked (cantilever within 1.6% of beam theory). Fusion stays as a fallback for a case no known-answer problem covers. Hand calculations still come first, and Stuart's calibration beam test still checks the model against reality.
 
