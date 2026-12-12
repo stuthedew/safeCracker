@@ -1,0 +1,60 @@
+=== gripper (Fusion export, print orientation)
+Closed solid (watertight): yes
+Volume: 43549 mm3, 2030 triangles
+Walls under 1.0 mm: about 0 mm2 of 19510 mm2 surface (thinnest 1.05 mm)
+
+as exported: build up = part direction [0.0, 0.0, 1.0]
+  size 61.4 x 61.4 x 37.0 mm: fits
+  on the bed: 2837 mm2
+  overhang 45-60 deg: 123 mm2; over 60 deg, flat roofs included (Bambu Studio may add support): 0 mm2
+  stretched direction meets the layers at 0.0 deg (0 = along the layers, 90 = pulls layers apart)
+=== ring_piece (Fusion export, print orientation)
+Closed solid (watertight): yes
+Volume: 7330 mm3, 1332 triangles
+Walls under 1.0 mm: about 0 mm2 of 5134 mm2 surface (thinnest 1.05 mm)
+
+as exported: build up = part direction [0.0, 0.0, 1.0]
+  size 61.4 x 61.4 x 8.0 mm: fits
+  on the bed: 886 mm2
+  overhang 45-60 deg: 41 mm2; over 60 deg, flat roofs included (Bambu Studio may add support): 0 mm2
+  stretched direction meets the layers at 0.0 deg (0 = along the layers, 90 = pulls layers apart)
+=== pusher (Fusion export, print orientation)
+Closed solid (watertight): yes
+Volume: 22728 mm3, 848 triangles
+Walls under 1.0 mm: about 0 mm2 of 6254 mm2 surface (thinnest 9.03 mm)
+
+as exported: build up = part direction [0.0, 0.0, 1.0]
+  size 48.5 x 48.5 x 30.0 mm: fits
+  on the bed: 1771 mm2
+  overhang 45-60 deg: 53 mm2; over 60 deg, flat roofs included (Bambu Studio may add support): 0 mm2
+  stretched direction meets the layers at 90.0 deg (0 = along the layers, 90 = pulls layers apart)
+=== test_hub_4.85 (Fusion export, print orientation)
+Closed solid (watertight): yes
+Volume: 12502 mm3, 2016 triangles
+Walls under 1.0 mm: about 0 mm2 of 5477 mm2 surface (thinnest 1.18 mm)
+
+as exported: build up = part direction [0.0, 0.0, 1.0]
+  size 116.0 x 20.0 x 12.0 mm: fits
+  on the bed: 1411 mm2
+  overhang 45-60 deg: 0 mm2; over 60 deg, flat roofs included (Bambu Studio may add support): 0 mm2
+  stretched direction meets the layers at 0.0 deg (0 = along the layers, 90 = pulls layers apart)
+=== test_hub_5.05 (Fusion export, print orientation)
+Closed solid (watertight): yes
+Volume: 12483 mm3, 2028 triangles
+Walls under 1.0 mm: about 0 mm2 of 5482 mm2 surface (thinnest 1.27 mm)
+
+as exported: build up = part direction [0.0, 0.0, 1.0]
+  size 116.0 x 20.0 x 12.0 mm: fits
+  on the bed: 1409 mm2
+  overhang 45-60 deg: 0 mm2; over 60 deg, flat roofs included (Bambu Studio may add support): 0 mm2
+  stretched direction meets the layers at 0.0 deg (0 = along the layers, 90 = pulls layers apart)
+=== beam (Fusion export, print orientation)
+Closed solid (watertight): yes
+Volume: 3096 mm3, 176 triangles
+Walls under 1.0 mm: about 0 mm2 of 2786 mm2 surface (thinnest 2.53 mm)
+
+as exported: build up = part direction [0.0, 0.0, 1.0]
+  size 104.0 x 10.0 x 3.0 mm: fits
+  on the bed: 1033 mm2
+  overhang 45-60 deg: 0 mm2; over 60 deg, flat roofs included (Bambu Studio may add support): 0 mm2
+  stretched direction meets the layers at 0.0 deg (0 = along the layers, 90 = pulls layers apart)

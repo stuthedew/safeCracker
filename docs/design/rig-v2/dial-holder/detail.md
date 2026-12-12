@@ -44,7 +44,7 @@ The chamfer size is my choice: the sources (`cad/README.md`, [University of Melb
 | Parameter | Value | Why |
 |---|---|---|
 | Stem | 18.0 mm across, flat end | Pushes on the hub's 20 mm end face, never the ring; 1 mm per side for centring error. The flat end stops on the shaft tip, so the tip ends flush |
-| Head | 48.5 mm across | 0.3 mm per side inside the teeth tips (49.1 mm), the starting clearance for sliding parts (`cad/README.md`), so the head centres the pusher in the gripper |
+| Head | 48.5 mm across, 0.5 mm chamfer on its bed edge | 0.3 mm per side inside the teeth tips (49.1 mm), the starting clearance for sliding parts (`cad/README.md`), so the head centres the pusher in the gripper |
 | Head position | From 4.5 mm inside the ring face to 5.0 mm beyond it | Stays below the ramps (z 5); a clamp pad or vise jaw cannot reach the ring |
 | Length | 30.0 mm | Hub face (z 25) to 5 mm beyond the ring face |
 
@@ -115,15 +115,17 @@ The parametric ring and teeth match Stuart's drawn ring: both measure 4650.984 m
 
 ## 5. Printability check
 
-`cad/tools/print_check.py`, as exported in the print orientation (`detail/print_check_output.txt`, pictures `detail/print_check_*.png`).
+`cad/tools/print_check.py` on the files that go to the printer: Fusion's exports in the print orientation (`detail/print_check_fusion_output.txt`). The reference build gives the same results (`detail/print_check_output.txt`, pictures `detail/print_check_*.png`) except the 45-60° area, because those faces sit right on the 45° line and the two exports facet them differently.
 
 | Part | Size (mm) | On the bed | Overhang 45-60° | Over 60° | Thinnest wall |
 |---|---|---|---|---|---|
-| Gripper, plate down | 61.4 × 61.4 × 37.0 | 2838 mm² | 30 mm² (ramps and chamfers at 45°) | 0 (step 4: 46 mm²) | 1.05 mm |
-| Ring-only piece | 61.4 × 61.4 × 8.0 | 886 mm² | 28 mm² | 0 | 1.05 mm |
-| Pusher, head down | 48.5 × 48.5 × 30.0 | 1771 mm² | 0 | 0 | 9.0 mm |
-| Fit test hub, each | 116 × 20 × 12 | 1410 mm² | 2 mm² | 0 | 3.5 mm |
-| Calibration beam | 104 × 10 × 3 | 1033 mm² | 0 | 0 | 2.6 mm |
+| Gripper, plate down | 61.4 × 61.4 × 37.0 | 2837 mm² | 123 mm², all at 45.0 to 45.8° (ramps and chamfers) | 0 (step 4: 46 mm²) | 1.05 mm |
+| Ring-only piece | 61.4 × 61.4 × 8.0 | 886 mm² | 41 mm², all at 45.0° | 0 | 1.05 mm |
+| Pusher, head down | 48.5 × 48.5 × 30.0 | 1771 mm² | 53 mm², the head's 0.5 mm bed-edge chamfer | 0 | 9.0 mm |
+| Fit test hub, each | 116 × 20 × 12 | 1409 to 1411 mm² | 0 | 0 | 1.18 mm (engraved label) |
+| Calibration beam | 104 × 10 × 3 | 1033 mm² | 0 | 0 | 2.5 mm |
+
+All parts are closed solids and fit the bed. The check's default load direction runs along each part's build axis. For the pusher it reads "pulls layers apart", but the pusher is only ever squeezed along that axis while pressing, so no layer is pulled apart (`cad/README.md`, "Strength across layers"). The bores print with 5° facets; a flat sits 2.4 µm inside the drawn circle, too small to matter against the 0.05 mm steps of the fit test.
 
 ## 6. Fit table
 
@@ -182,20 +184,22 @@ No bought parts go into the gripper.
 
 ## 10. Print package
 
-To follow, after the Fusion model. Settings, from layout item 12 (corrected below):
+Test plate: `cad/trial/gripper-rig-v2/print/test_plate.3mf` on Stuart's Mac (2,061,363 bytes), sliced from the command line with Bambu Studio 02.09.02.65: five fit test hubs, the ring-only piece and the beam, 2 h 36 min, 87.06 g. The settings below were read back from the file's own `Metadata/project_settings.config` and `slice_info.config`. The gripper's own package follows once the fit test sets the bore.
 
 | Setting | Value |
 |---|---|
-| Printer, nozzle | X1C, 0.4 mm |
-| Filament profile | Bambu PETG Basic @BBL X1C |
+| Printer, nozzle | Bambu Lab X1 Carbon, 0.4 mm |
+| Build plate | Textured PEI (Stuart, 12 Dec 14:48Z); bed 70 °C (profile) |
+| Filament profile | Bambu PETG Basic @BBL X1C; nozzle 255 °C, first layer 245 °C (profile) |
 | Process profile | 0.20mm Standard @BBL X1C, with the changes below |
-| Infill | 100% |
-| Speeds | Every speed above 150 mm/s set to 150 mm/s: outer wall (profile 200), inner wall (300), internal solid infill (250), top surface (200), gap infill (250) |
+| Infill | 100%, rectilinear (zig-zag). The profile's grid pattern cannot run at 100%: Bambu Studio allows only its top-surface patterns there ([ConfigManipulation.cpp, line 629](https://github.com/bambulab/BambuStudio/blob/58a36385bf78ae1583071c22d962dd5bc1c915c7/src/slic3r/GUI/ConfigManipulation.cpp#L629)) |
+| Speeds | Every speed above 150 mm/s set to 150 mm/s: outer wall (profile 200), inner wall (300), internal solid infill (250), top surface (200), gap infill (250), sparse infill (270) |
 | Walls; top and bottom layers | 2; 5 top, 3 bottom (profile) |
 | Elephant foot compensation | 0.15 mm (profile) |
 | Seam | Aligned (profile) |
-| X-Y hole compensation | 0 (profile) |
+| X-Y hole and contour compensation | 0 (profile) |
 | Supports | Off |
+| Brim | Auto (profile) |
 
 Profile values: [0.20mm Standard @BBL X1C](https://github.com/bambulab/BambuStudio/blob/58a36385bf78ae1583071c22d962dd5bc1c915c7/resources/profiles/BBL/process/0.20mm%20Standard%20%40BBL%20X1C.json) inherits `fdm_process_single_0.20` (5 top layers, elephant foot compensation 0.15 mm), which inherits, through `fdm_process_single_common` (speeds only), the [process base profile](https://github.com/bambulab/BambuStudio/blob/58a36385bf78ae1583071c22d962dd5bc1c915c7/resources/profiles/BBL/process/fdm_process_common.json) (2 walls, 3 bottom layers, aligned seam).
 
