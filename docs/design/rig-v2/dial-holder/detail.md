@@ -188,7 +188,21 @@ To be filled at printing: filament (brand, type, colour), settings file, Bambu S
 
 ## 12. Verification plan
 
-To follow, before printing.
+Written before printing, so the pass marks are fixed before any result exists. Requirements met by analysis alone (DH-2, DH-8, DH-9, DH-13) are in `layout.md`; the calibration beam checks the model behind DH-2.
+
+| Requirement | Method | Instrument | Steps | Repeats | Pass |
+|---|---|---|---|---|---|
+| DH-3, DH-8 (press fit grips) | Test: fit test piece | Full 1.5 L bottle hung 100 mm out (1.47 N·m); pen line across hub and shank end | Layout item 15 | One hang per hub; the chosen hub again at 1 week and 1 month | Line unbroken after 2 minutes; no crack. Use the loosest passing size |
+| DH-10 (teeth fit the knob) | Demonstration: ring-only piece | Hand | Push onto the knob, turn back and forth, pull off | 3 times | Slides on and off by hand; no play felt |
+| DH-2 (model check) | Test: calibration beam | Steel ruler read to 0.5 mm; 200 g weight | Clamp at the line, read the tip height, hang the weight at the hole, read again | 3 | Tip drop 8.7 to 11.7 mm (10.2 mm ± 15%) |
+| DH-11 (gripper sits right on the shaft) | Inspection after pressing | 1 mm and 3 mm drill bits as gauges | Slide each into the gap between the gripper's back face and the front mount | 1 | 1 mm bit goes in, 3 mm bit does not |
+| DH-6 (on and off the dial by hand, stays on the shaft) | Demonstration after assembly | Hand; pen line across the hub and shaft tip | Put the rig on the dial and take it off | 3 times | No tools needed; line unbroken |
+| DH-7 (no marks on the dial) | Inspection | Eye | Look at the dial and its ring after each set-up | Each set-up | No new mark |
+| DH-12 (fits between motor and vault) | Inspection | Eye | Seat the rig on the vault with the new gripper | 1 | Seats as today; nothing touches but the teeth on the knob |
+| DH-14 (number readable) | Inspection | Eye, from in front | Read the number at the opening index line | 1 | Readable to a quarter graduation |
+| DH-1, DH-4 | Robot tests | Test T3 (contact-point repeatability, R6) and opening the vault | As written in the robot's test plan | As written | As written |
+
+Instrument check (rule 3, one third of the tolerance): the beam's band is ±1.53 mm. Reading a ruler to 0.5 mm gives a standard uncertainty of 0.14 mm per reading (0.5/√12); two readings give 0.20 mm, or 0.41 mm expanded (k = 2), under the 0.51 mm limit. The load's place along the beam (±0.5 mm of 80 mm) moves the drop by about 2%, because the drop grows with the cube of the length. The fit test's bottle gives 1.47 N·m against the 1.35 N·m pass level, 9% above it; a 1 mm error in the 100 mm lever moves it by 1%.
 
 ## Changes from step 4
 
