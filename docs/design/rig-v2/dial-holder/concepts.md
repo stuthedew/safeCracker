@@ -64,8 +64,9 @@ None chosen ahead of time. If the slip check flags drift, Stuart's plan is to "g
 3. **The tooth clearance adds play** (DH-4). Countermeasure: step 4 sets the clearance, using fits measured on his X1C where they exist (`cad/README.md`, "Measured on Stuart's X1C").
 4. **A longer hub rubs on Cracker's front mount** (DH-12). Countermeasure: step 4 keeps a clearance below the front mount, inside the 14.0 mm of shaft.
 5. **The gripper comes off the shaft when Stuart pulls it off the knob** (DH-6). Countermeasure: step 4 sizes the press fit for the pull as well as the torque.
-6. **The hub splits, because a press fit stretches the plastic around the bore,** more so with a tighter fit (DH-3, DH-8, DH-9). Countermeasure: step 4 checks the stress around the bore and its margin.
-7. **The motor's axis and the dial's are offset, so a stiff gripper turns the dial unevenly** (DH-4: "An uneven coupling at joint B would turn the dial unevenly"). Countermeasure: step 4 checks how much offset the ring's fit on the knob takes up.
+6. **The motor's axis and the dial's are offset, so a stiff gripper turns the dial unevenly** (DH-4: "An uneven coupling at joint B would turn the dial unevenly"). Countermeasure: step 4 checks how much offset the ring's fit on the knob takes up.
+
+Checked and dropped: the hub splitting along a layer line from the press fit. The `printable-part-design` skill (steps 1 to 3) shows why it is not a risk. The press fit stretches the plastic around the bore. The bore is a fit-critical hole, so it prints with its axis vertical (skill, step 3), as the 5 mm shaft bore Stuart has already printed did (`cad/README.md`, "Measured on Stuart's X1C"). The stretch then runs along the layers, not across them. Stuart raised this on 12 Dec 05:11Z: "It didn't do the 3d printer skill and see won't print in an orientation that would all a layer line split at hub".
 
 ## 6. Requirement changes
 
