@@ -2,7 +2,7 @@
 
 Rig v2 · Status: Approved by Stuart 12 Dec 2026
 
-Design process step 1 (frame the task). Stuart approved it on a decision card on 12 Dec 2026 at 02:12Z. The dial holder joins the stepper motor's front shaft to the Sparrows vault's dial; Stuart calls it the "gripper" (design-decision skill line 12). This brief cites the rig v2 brief (`docs/design/rig-v2/rig/brief.md`) and adds what differs. No designs here.
+Design process step 1 (frame the task). Stuart approved it on a decision card on 12 Dec 2026 at 02:12Z. The dial holder joins the stepper motor's front shaft to the Sparrows vault's dial; Stuart calls it the "gripper" (design-decision skill line 12). This brief cites the rig v2 brief (`docs/design/rig-v2/rig/brief.md`) and adds what differs. No designs here. On 12 Dec, after that approval, the two lock items in item 6 were brought into line with his 11 Dec decision on lock damage.
 
 Order: the design-decision skill (line 12) runs steps 1 to 3 for the rig before any part, so this brief is written with the rig's, and the holder's step 2 waits for the rig's steps 2 and 3.
 
@@ -61,9 +61,9 @@ As the rig brief, plus Stuart's own holder in his Fusion export `cad/trial/proto
 
 - **Layer 1, every printed part:** the `printable-part-design` skill and `cad/README.md`. **Layer 2, the rig:** rig brief, item 6.
 - **The shaft is plain round 5 mm and cannot change** (11 Dec 05:53Z). Reason: it is the bought motor's shaft (rig brief, item 10).
-- **Plastic-only press fit on the shaft** (11 Dec 12:08Z, item 9), and "Best guest plus some margin since we don't care if it's "too tight" since the motor can't overpower or hurt be safe" (11 Dec 12:09Z). Step 2 checks "can't overpower", because an impact can exceed the holding torque (firmware line 1118).
+- **Plastic-only press fit on the shaft** (11 Dec 12:08Z, item 9), and "Best guest plus some margin since we don't care if it's "too tight" since the motor can't overpower or hurt be safe" (11 Dec 12:09Z). The lock side of this is settled (next item). An impact can still load the holder above the motor's holding torque (firmware line 1118), so step 2 counts impacts among the holder's own load cases.
 - **Comes on and off the dial** (10 Dec 21:13Z).
-- **Must not damage the lock** (11 Dec 05:34Z). Stuart: "We will not damage a safe with our little robot overpowering. We will at most break some plastics stuff on our rig" (05:20Z). Step 2 checks it with numbers.
+- **Must not damage the lock** (11 Dec 05:34Z), **and the robot cannot** (Stuart's decision, 05:20Z): "We will not damage a safe with our little robot overpowering. We will at most break some plastics stuff on our rig". Step 2 cites this and does not re-check it (rig brief, item 6; evidence in `docs/lock-torque.md`).
 - **Fits the dial in Stuart's model** (`prototype.step`, component "Dial", measured from his vault; item 10):
   - knob 20 mm tall, 51.5 mm across at its base, tapering to about 50.0 mm at its flat top (2.15° per side);
   - 36 grooves round the knob, 1.2 mm wide, open at the top, 18 mm long, about 1.4 mm deep at the bottom and 0.8 mm at the top;

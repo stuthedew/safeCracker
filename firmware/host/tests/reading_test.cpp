@@ -55,7 +55,7 @@ TEST(Reading, TheBaselineIsTheFirstDegreeOfThisReadingNotAFixedValue) {
 
 TEST(Reading, NoStopBeforeTheBaselineIsKnown) {
   // A rise inside the first degree becomes part of the baseline: the torque
-  // limit, not the reading, protects the lock there.
+  // limit, not the reading, is the safety stop there.
   safecracker::Reading r;
   r.begin(500);
   EXPECT_FALSE(r.sample(at(0, 100000)));
