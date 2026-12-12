@@ -4,7 +4,7 @@ Rig v2 · Status: Approved by Stuart 12 Dec 2026
 
 Design process step 1 (frame the task). Stuart approved it on a decision card on 12 Dec 2026 at 02:12Z. The dial holder joins the stepper motor's front shaft to the Sparrows vault's dial; Stuart calls it the "gripper" (design-decision skill line 12). This brief cites the rig v2 brief (`docs/design/rig-v2/rig/brief.md`) and adds what differs. No designs here. On 12 Dec, after that approval, the two lock items in item 6 were brought into line with his 11 Dec decision on lock damage, and at his request (04:04Z) his 12 Dec 03:59Z intent replaced an 11 Dec 12:09Z quote about how tight the press fit is.
 
-Order: the design-decision skill (line 12) runs steps 1 to 3 for the rig before any part, so this brief is written with the rig's, and the holder's step 2 waits for the rig's steps 2 and 3.
+Order: the holder is a part upgrade (design-decision skill, "Around every step"). It runs the design steps on its own, with the rest of Cracker as fixed context, and its step 2 does not wait for rig-wide steps. Stuart, 12 Dec 03:47Z: "Why does this scope the whole rig? I said just the gripper? I imagine I will make this finished prototype will be replacing parts on my current prototype to make them better." This line changed on those words after his approval of the brief.
 
 ## 10. Open items and assumptions
 
