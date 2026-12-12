@@ -9,7 +9,7 @@ Status: Agreed 10 Dec 2026 01:41Z: Stuart, "didn't really read them but agree to
 
 Sources: [NASA SE Handbook 5.3](https://www.nasa.gov/seh/5-3-product-verification), [5.4](https://www.nasa.gov/reference/5-4-product-validation).
 
-**Output.** `docs/design/<subject>/verification.md`, holding the verification matrix, the discrepancy reports and the debrief. Lessons also update cad/README, the skills (through rule-change) and the next version's brief and requirements.
+**Output.** `docs/design/rig-vN/<subject>/verification.md`, holding the verification matrix, the discrepancy reports and the debrief. Lessons also update cad/README, the skills (through rule-change) and the next version's brief and requirements.
 
 **Ends with** Stuart's OK on a card that the part is done. The step closes only when every discrepancy report is closed (NASA 5.3: "closure of all discrepancy and nonconformance reports").
 
