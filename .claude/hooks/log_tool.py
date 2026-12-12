@@ -3,9 +3,10 @@
 copy of its result or error.
 
 The claim check (claim_check.md) reads this log, because hook input in cloud
-threads carries no transcript. Messages Claude sends are left out: they are
-what the check reviews, not evidence. Failures are kept because an error such as
-"access denied" is the evidence for a claim like "I can't reach GitHub".
+threads carries no transcript. A message Claude sends is checked before it
+goes; once sent, it is logged as a record of what Claude said or asked (such
+as "I asked the project chat to ..."), not as proof of its content. Failures
+are kept because an error such as "access denied" is the evidence for a claim like "I can't reach GitHub".
 """
 import json
 import pathlib
@@ -13,8 +14,7 @@ import sys
 import time
 
 LOG_DIR = pathlib.Path("/tmp/claimcheck")
-OUTGOING = {"post_message", "request_decision", "message_coordinator", "message_thread",
-            "edit_message", "update_progress_checklist", "react", "unreact"}
+SKIP = {"update_progress_checklist", "react", "unreact"}
 
 
 def short(value, limit):
@@ -25,7 +25,7 @@ def short(value, limit):
 def main():
     hook = json.load(sys.stdin)
     name = hook.get("tool_name", "")
-    if name.startswith("mcp__hearthbot__") and name.split("__")[-1] in OUTGOING:
+    if name.startswith("mcp__hearthbot__") and name.split("__")[-1] in SKIP:
         return
     record = {
         "time": time.strftime("%H:%M:%S"),
