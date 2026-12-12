@@ -2,7 +2,7 @@
 
 Rig v2 · Status: Approved by Stuart 12 Dec 2026
 
-Design process step 1 (frame the task) for rig v2, the polished prototype. Stuart approved it on a decision card on 12 Dec 2026 at 02:12Z. No designs here. Stuart's words carry the day and UTC time of his message. Repository files are at main, commit 0bb4858.
+Design process step 1 (frame the task) for rig v2, the polished prototype. Stuart approved it on a decision card on 12 Dec 2026 at 02:12Z. No designs here. Stuart's words carry the day and UTC time of his message. Repository files are at main, commit 0bb4858. On 12 Dec, after that approval, item 6 gained his 11 Dec decision on lock damage, which the approved draft left out.
 
 Terms: a **contact point** is the dial number where the lever meets the drive cam's slope, felt as a rise in torque (Sparrows manual p. 2). The **hard stop** is where the dial stops once the bolt has retracted, the end of every opening (manual p. 1, step 5). **Cracker** is Stuart's current rig, rig v1.
 
@@ -69,6 +69,7 @@ Turn the Sparrows vault's dial and sense its torque and angle well enough to rea
 - **Sparrows vault only, on a desk** (9 Dec 15:58Z, 16:39Z). Reason: the generic safe is for the "final" device (10 Dec 21:04Z).
 - **Vault geometry from Stuart's model** (`prototype.step`, 8 Dec; measured from his vault, item 10): the dial's axis is at the centre of the vault's 149.5 mm wide by 152.5 mm tall front, 76.25 mm above the desk; rig and vault rest on the same desk plane. Reason: "we have the info from first prototype and can remeasure if needed" (9 Dec 16:39Z).
 - **No adjustability unless a requirement shows a need.** Not "a hard prohibition", but "I really don't want to go down an unnecessary rabbit hole of making it adjustable" (9 Dec 16:39Z).
+- **The robot cannot damage the lock** (Stuart's decision, 11 Dec 05:20Z): "We will not damage a safe with our little robot overpowering. We will at most break some plastics stuff on our rig". So no requirement caps the torque on the lock, and the rig's own parts set the torque limit. Later steps cite this and do not re-check it. The evidence, and why a lock specification's test torque is a floor and not a damage limit, are in `docs/lock-torque.md`.
 - **One-off build:** no life tests and no scheduled inspections (11 Dec 00:12Z: "We aren't doing life cycle testing. This isn't a production part. It's a one off"; README line 41).
 
 ## 7. What "done" means
