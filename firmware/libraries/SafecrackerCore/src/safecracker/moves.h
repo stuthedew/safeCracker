@@ -126,7 +126,7 @@ class DialSequence {
 //    with the current reading" when a move starts and measures its trigger
 //    force "from that tare value", with a separate safety limit from the
 //    reference tare value. Until the baseline is known, and always, the
-//    torque limit protects the lock.
+//    torque limit is the safety stop.
 //  - The stop rise is the run setting fin_stop_unm. Not set, it is half the
 //    room between the baseline and the torque limit. That half has no
 //    source and is preliminary: the first logged opening sets fin_stop_unm

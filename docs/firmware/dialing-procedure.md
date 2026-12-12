@@ -109,7 +109,7 @@ A is coded (`FinalTurn` in `moves.h`). The first code measured the rise from the
 - Klipper's load cell probe: "When a homing move starts the endstop tares itself with the current reading from the load cell. `trigger_force` is measured from that tare value." Its safety limit is separate and fixed: "the maximum absolute force, relative to `reference_tare_counts`" ([Klipper, Load Cell](https://www.klipper3d.org/Load_Cell.html)). The firmware's torque limit is that second value.
 - Atlas Copco's tightening controller and the atomic force microscope's relative trigger do the same (quotes in "What ends a reading").
 
-The baseline is the mean load over the first degree of watched travel past the reversal zone, the same rule as a reading (`kBaselineMdeg`). Until it is known, and always, the torque limit protects the lock. On the wheel-pack model the watched travel runs at 30 mN·m, the drive cam alone, where a Reset that carries three wheels runs at 150 mN·m.
+The baseline is the mean load over the first degree of watched travel past the reversal zone, the same rule as a reading (`kBaselineMdeg`). Until it is known, and always, the torque limit is the safety stop. On the wheel-pack model the watched travel runs at 30 mN·m, the drive cam alone, where a Reset that carries three wheels runs at 150 mN·m.
 
 **How large the rise is: the run setting `fin_stop_unm`.** No source gives a number, and none gives a rule such as halfway. What the sources say:
 

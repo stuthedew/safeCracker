@@ -65,7 +65,7 @@ class Reading {
   // Samples up to the one that reaches the stop rise go to the fit; later
   // ones are the confirmation travel. True when the move must stop now: at
   // the stop rise, or at the end of the confirmation travel. Until the
-  // baseline is known, and always, the torque limit protects the lock.
+  // baseline is known, and always, the torque limit is the safety stop.
   bool sample(const Sample& s);
   // The load rose by the stop setting: a contact point was met.
   bool triggered() const { return triggered_; }
