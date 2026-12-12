@@ -8,6 +8,8 @@ Stuart versions whole rigs, not single parts (12 Dec 2026, his words: "Versions 
 | rig v2 | polished prototype | Current: being designed |
 | rig v3 | finalish design | Later |
 
+Stuart expects rig v2 to be Cracker with parts replaced one at a time (12 Dec 2026 03:47Z: "I imagine I will make this finished prototype will be replacing parts on my current prototype to make them better"). Each replacement runs the design process's part-upgrade mode, and parts not yet replaced stay as Cracker built them.
+
 ## Rules
 
 1. **Say the rig version.** Name parts and files with it, for example "rig v2 dial holder". FarmBot's naming rule is the reason: while a new version is being developed, leaving the version out lets one name mean two parts ([FarmBot part naming convention](https://meta.farm.bot/v2022/technology/hardware/part-naming-convention)).

@@ -43,7 +43,7 @@ Status: Agreed 10 Dec 2026 00:43Z: Stuart, answering the approval card, "whateve
 
 ## Open question for Stuart: does every part get its own step 3?
 
-- **A. Gate (recommended).** After the rig's concept, each part's step 3 opens with one question: is a concept choice still open, or does the rig concept already fix how this part works? If fixed (a spacer, say), step 3 is a one-line record with the reason, shown on that part's card so Stuart can overrule it. Otherwise, full step 3. Source: Pahl & Beitz decide before conceptual design whether "a conceptual elaboration is really needed", and skip it when known solutions allow going straight to embodiment; also "never systematic for its own sake".
+- **A. Gate (recommended).** After the rig's concept, each part's step 3 opens with one question: is a concept choice still open, or does the rig concept already fix how this part works? In a part upgrade, the existing rig takes the rig concept's place. If fixed (a spacer, say), step 3 is a one-line record with the reason, shown on that part's card so Stuart can overrule it. Otherwise, full step 3. Source: Pahl & Beitz decide before conceptual design whether "a conceptual elaboration is really needed", and skip it when known solutions allow going straight to embodiment; also "never systematic for its own sake".
 - **B. Full step 3 for every part,** like steps 1 and 2. Costs Stuart a concept card for every part, including parts with only one sensible way to work.
 
 ## People vs AI: does research on people apply here?
