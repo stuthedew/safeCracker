@@ -1,0 +1,39 @@
+# Clean-base check: a pull request's branch must contain the dial holder
+# clean-out (PR 226, squash commit 64833c5, 12 Dec 2026).
+#
+# Why: a branch cut from main before that commit still holds, in its whole
+# tree, the dial holder text Stuart dropped on 11 Dec. A squash merge would not
+# bring that text back, but the branch itself and the clone that made it would
+# keep it readable. Updating the branch from main removes it.
+#
+# The check reads the pull request's own head commit, not the merge commit
+# that actions/checkout makes, because the merge commit always contains main.
+#
+# No secret is used.
+name: Clean-base check
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Clean-base check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Branch contains the clean-out commit
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if git merge-base --is-ancestor 64833c5 "$HEAD_SHA"; then
+            echo "Branch contains 64833c5 (dial holder clean-out)."
+          else
+            echo "::error::This branch was cut before the dial holder clean-out (64833c5). Run: git fetch origin main && git merge origin/main (or rebase onto it), then push."
+            exit 1
+          fi
