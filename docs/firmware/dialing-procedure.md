@@ -132,7 +132,7 @@ The sources agree on the direction and on where the number comes from. They leav
 **Calculation: how fast the load rises at the stop (my arithmetic).** The torque limit is checked on every sample before anything else, so an opening would end as a fault if the load passed the limit in the same sample as the stop rise. At the feed rate it cannot, because the stepper motor is itself a spring between the commanded angle and the dial.
 
 - The motor's torque follows "T = - h sin ( ((π / 2) / S) θ )", with h the holding torque and S the step angle ([Jones, Stepping Motor Physics](https://homepage.cs.uiowa.edu/~dwjones/step/physics.html)). At small angles that is a stiffness of (π/2)(h/S). With h = 0.44 N·m at the rated current (motor data sheet, `motor_model.h`) and S = 1.8°: 22 N·m/rad, or 0.38 N·m/°. The design document uses the same formula.
-- The motor is in series with the coupling, so the chain is never stiffer than the motor. With the design's assumed coupling stiffness of 63 to 1,000 N·m/rad the chain is 16 to 22 N·m/rad.
+- The motor is in series with the coupling, so the chain is never stiffer than the motor. With stand-in holder stiffnesses of 63 to 1,000 N·m/rad (design document, R3 row), the chain is 16 to 22 N·m/rad. The rig v2 dial holder's calculated stiffness replaces the stand-ins.
 - At 0.75 number/s the commanded angle advances 2.7°/s × 12.5 ms = 0.034° per sample. The load at the stop rises at most 0.38 N·m/° × 0.034° = 13 mN·m per sample. A lower run current lowers it in proportion.
 - With the model's baseline of 30 mN·m and torque limit of 300 mN·m, a stop rise of half the room leaves 135 mN·m: 10 samples between the stop rise and the limit. A stop rise of 20 mN·m leaves 250 mN·m: 19 samples.
 
