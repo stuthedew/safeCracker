@@ -37,7 +37,8 @@ struct MotorModel {
 //  - Usable supply 0.737: the script's fit to that curve at 600 RPM.
 //  - Driver: 170 mOhm high side + 170 mOhm low side (TMC2209 datasheet
 //    rev 1.09, p. 1).
-//  - Supply: about 11.5 V at the driver (circuit board document).
+//  - Supply: about 11.5 V at the driver, a 12 V adapter less the supply
+//    module's diode drop (docs/breadboard-wiring.md, circuit v2).
 constexpr MotorModel kMotor17Hs19OnTmc2209{1650, 2800, 1680,  440000, 370000,
                                            50,   737,  11500, 340};
 

@@ -13,7 +13,7 @@ This note belongs to the Sensors work package (`firmware/README.md`, "Working in
 | Tillaart AS5600 | Rob Tillaart's Arduino AS5600 library, the most used AS5600 driver for Arduino ([AS5600.cpp](https://github.com/RobTillaart/AS5600/blob/master/AS5600.cpp)) |
 | HX711 datasheet | Avia Semiconductor, HX711 datasheet V2.0 ([PDF](https://pcbparts.dev/mcp/datasheet/C43656), the copy linked from the JLCPCB part C43656 that the board uses). The design links a SparkFun copy of the same chip's datasheet ([PDF](https://cdn.sparkfun.com/datasheets/Sensors/ForceFlex/hx711_english.pdf)). The PDF prints µs as "s" in its timing tables; the units below are µs |
 | Klipper HX71x | Klipper's HX711 and HX717 driver, the design's model for this one ([sensor\_hx71x.c](https://github.com/Klipper3d/klipper/blob/master/src/sensor_hx71x.c)) |
-| Board drawings | Controller circuit board drawings v6, 28 Nov 2026 ([drawings](https://claude.ai/artifact/3LPdN7GAFh5cxTuj32mKk3), source `/mnt/project-files/pcb/drawings/gen.py`) |
+| Board drawings | Controller circuit board drawings v6, 28 Nov 2026 ([drawings](https://claude.ai/artifact/3LPdN7GAFh5cxTuj32mKk3), source `/mnt/project-files/pcb/drawings/gen.py`). Parked: where they differ, circuit v2 in [breadboard-wiring.md](../breadboard-wiring.md) is the circuit ([versions.md](../design-process/versions.md), "Circuit versions") |
 
 ## AS5600 dial angle sensor
 
@@ -46,7 +46,7 @@ Files: `firmware/libraries/SafecrackerDevices/src/safecracker/devices/as5600.h` 
 
 ### On-target checks
 
-Each needs the carrier board, or a bare Nano ESP32 with an AS5600 breakout on A4 and A5, and a diametric magnet over the chip.
+Each needs the circuit v2 breadboard ([breadboard-wiring.md](../breadboard-wiring.md)) or a bare Nano ESP32 with an AS5600 breakout on A4 and A5, and a diametric magnet over the chip.
 
 1. **Presence and magnet.** `selfTest()` returns Ok with the magnet in place. Remove the magnet: `Invalid` and `magnet()` Missing. Bring a strong magnet very close: TooStrong.
 2. **The 3-byte read.** With the dial still, compare the angle from `read()` with a plain 2-byte read of 0x0C. They must agree within the noise (a few counts). The datasheet treats the angle registers specially when the address pointer is set to their high byte (p. 13, "Automatic Increment of the Address Pointer"). This driver sets it to 0x0B, where ordinary increment applies, but no analog driver reads this way, so it needs this check. If the two disagree, read STATUS and RAW ANGLE in two transfers.
@@ -98,7 +98,7 @@ These follow from the datasheet's interface and are pinned by tests, so a change
 
 ### On-target checks
 
-Each needs the carrier board with the HX711 and a load cell connected.
+Each needs the circuit v2 breadboard ([breadboard-wiring.md](../breadboard-wiring.md)) with the HX711 and a load cell connected.
 
 1. **Sample rate.** Count data-ready interrupts for 10 s. Expect about 800, 80 samples/s with the internal oscillator (p. 4, "typically ... 80SPS"). Record the measured rate: the design's timing numbers use 80.
 2. **Read time.** Time 1,000 reads with `esp_timer_get_time()`. Expect about 50 to 70 µs. Check on a logic analyser that PD\_SCK is never high for more than 50 µs, with Wi-Fi and USB traffic running.
