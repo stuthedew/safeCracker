@@ -2,6 +2,8 @@
 
 28 Nov 2026. Design document, no code yet. The readable page, with the two diagrams, is the [Firmware architecture](https://claude.ai/artifact/YcKEYFyJ2TpSfynVkuuHb6) Claude Doc. This file is its version-controlled copy.
 
+**Circuit.** Every "circuit board document" or "circuit board" cited below is the November 2026 carrier board design, which is parked. Circuit v2, the breadboard circuit in [breadboard-wiring.md](breadboard-wiring.md), is the current circuit: where the two differ, the breadboard document is the circuit ([versions.md](design-process/versions.md), "Circuit versions").
+
 ## Summary
 
 This document sets the architecture of the robot's firmware before any code is written. Every choice cites its source. The one trade-off, the build tool, is decided: you chose Arduino CLI on 27 Nov.
@@ -1854,7 +1856,7 @@ Some values are not known yet. Each stays a setting with no default, and the fir
 
 | Input | Kept as | Where the value comes from |
 | --- | --- | --- |
-| Pin map | Board header file | The pin table in the [circuit board document](https://claude.ai/artifact/TYr7gVWuGocac9M3DFAktv), once the board is built |
+| Pin map | Board header file | The pin table in the [circuit board document](https://claude.ai/artifact/TYr7gVWuGocac9M3DFAktv), which is parked. Circuit v2, the breadboard in [breadboard-wiring.md](breadboard-wiring.md), is wired to the pin map in `firmware/safecracker/board_nano_carrier.h` |
 | Load cell capacity and calibration factor | Robot settings | Calculated from the load cell's label (capacity and rated output in mV/V), the amplifier gain and the arm length (my reasoning) |
 | Reference tare value | Robot setting | Read at calibration, with no load on the arm |
 | Load cell latency | Robot setting, default 0 | The reversal log, test T9 in the [design document](https://claude.ai/artifact/9Q9X86SykJi6WSMuqWM3oy) |
@@ -2009,7 +2011,7 @@ Every link used in this document, by group. The Sparrows practice vault manual i
 - [Controller document](https://claude.ai/artifact/XL92GzR8sSubD2mMXdHnvf)
 - [Dashboard document](https://claude.ai/artifact/VrA8VVpLCVSadChkMRLEP4)
 - [Control-screen review](https://claude.ai/artifact/6HyeS3oPJsQHrruJ18SEAC)
-- [Circuit board document](https://claude.ai/artifact/TYr7gVWuGocac9M3DFAktv)
+- [Circuit board document](https://claude.ai/artifact/TYr7gVWuGocac9M3DFAktv), parked (see "Circuit" at the top)
 - [One-load-cell review](https://claude.ai/artifact/G86qf3kXFi3g3Z5kmbzMKD)
 
 ### Standards and specifications

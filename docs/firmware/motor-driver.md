@@ -17,7 +17,7 @@ This note belongs to the Motor driver work package (`firmware/README.md`, "Worki
 | FAS | FastAccelStepper 2.0.1, the version `sketch.yaml` pins: `src/FastAccelStepper.h`, `src/pd_esp32/pd_config_idf5.h`, `src/fas_ramp/RampGenerator.cpp` ([GitHub](https://github.com/gin66/FastAccelStepper)) |
 | ESP32-S3 DS | Espressif, ESP32-S3 Series Datasheet v2.2 ([PDF](https://www.espressif.com/sites/default/files/documentation/esp32-s3_datasheet_en.pdf)) |
 | ESP-IDF PCNT | ESP-IDF v5.5 pulse counter guide ([pcnt.html](https://docs.espressif.com/projects/esp-idf/en/v5.5/esp32s3/api-reference/peripherals/pcnt.html)) and driver ([pulse\_cnt.c](https://github.com/espressif/esp-idf/blob/release/v5.5/components/esp_driver_pcnt/src/pulse_cnt.c)) |
-| Board drawings | Controller circuit board drawings v6, 28 Nov 2026 ([drawings](https://claude.ai/artifact/3LPdN7GAFh5cxTuj32mKk3), source `/mnt/project-files/pcb/drawings/gen.py`) |
+| Board drawings | Controller circuit board drawings v6, 28 Nov 2026 ([drawings](https://claude.ai/artifact/3LPdN7GAFh5cxTuj32mKk3), source `/mnt/project-files/pcb/drawings/gen.py`). Parked: where they differ, circuit v2 in [breadboard-wiring.md](../breadboard-wiring.md) is the circuit ([versions.md](../design-process/versions.md), "Circuit versions") |
 
 ## Files
 
