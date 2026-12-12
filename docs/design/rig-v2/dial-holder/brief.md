@@ -2,7 +2,7 @@
 
 Rig v2 · Status: Approved by Stuart 12 Dec 2026
 
-Design process step 1 (frame the task). Stuart approved it on a decision card on 12 Dec 2026 at 02:12Z. The dial holder joins the stepper motor's front shaft to the Sparrows vault's dial; Stuart calls it the "gripper" (design-decision skill line 12). This brief cites the rig v2 brief (`docs/design/rig-v2/rig/brief.md`) and adds what differs. No designs here. On 12 Dec, after that approval, the two lock items in item 6 were brought into line with his 11 Dec decision on lock damage.
+Design process step 1 (frame the task). Stuart approved it on a decision card on 12 Dec 2026 at 02:12Z. The dial holder joins the stepper motor's front shaft to the Sparrows vault's dial; Stuart calls it the "gripper" (design-decision skill line 12). This brief cites the rig v2 brief (`docs/design/rig-v2/rig/brief.md`) and adds what differs. No designs here. On 12 Dec, after that approval, the two lock items in item 6 were brought into line with his 11 Dec decision on lock damage, and at his request (04:04Z) his 12 Dec 03:59Z intent replaced an 11 Dec 12:09Z quote about how tight the press fit is.
 
 Order: the design-decision skill (line 12) runs steps 1 to 3 for the rig before any part, so this brief is written with the rig's, and the holder's step 2 waits for the rig's steps 2 and 3.
 
@@ -61,7 +61,7 @@ As the rig brief, plus Stuart's own holder in his Fusion export `cad/trial/proto
 
 - **Layer 1, every printed part:** the `printable-part-design` skill and `cad/README.md`. **Layer 2, the rig:** rig brief, item 6.
 - **The shaft is plain round 5 mm and cannot change** (11 Dec 05:53Z). Reason: it is the bought motor's shaft (rig brief, item 10).
-- **Plastic-only press fit on the shaft** (11 Dec 12:08Z, item 9), and "Best guest plus some margin since we don't care if it's "too tight" since the motor can't overpower or hurt be safe" (11 Dec 12:09Z). The lock side of this is settled (next item). An impact can still load the holder above the motor's holding torque (firmware line 1118), so step 2 counts impacts among the holder's own load cases.
+- **Plastic-only press fit on the shaft** (11 Dec 12:08Z, item 9). Stuart's intent for how tight: "it just has to go on and not slip. Not the exact correct tightness" (12 Dec 03:59Z). The lock side is settled (next item). An impact can still load the holder above the motor's holding torque (firmware line 1118), so step 2 counts impacts among the holder's own load cases.
 - **Comes on and off the dial** (10 Dec 21:13Z).
 - **Must not damage the lock** (11 Dec 05:34Z), **and the robot cannot** (Stuart's decision, 05:20Z): "We will not damage a safe with our little robot overpowering. We will at most break some plastics stuff on our rig". Step 2 cites this and does not re-check it (rig brief, item 6; evidence in `docs/lock-torque.md`).
 - **Fits the dial in Stuart's model** (`prototype.step`, component "Dial", measured from his vault; item 10):
@@ -85,7 +85,7 @@ As the rig brief, plus Stuart's own holder in his Fusion export `cad/trial/proto
 
 - **Decision:** "Let's us my gripper as a starting point then. Executive decision." **Information, meaning not clear:** "It's more than a tight fit." (11 Dec 11:38Z)
 - **Decision:** "so let's do our best guess on the press fit plastic only connection to the shaft. Put put something in software to catch drift and flagging error and if that starts happening, then we will go back and redesign. But I don't want to get into paralysis by analysis by printing a bunch of test pieces to make sure that never happens. Just catch it and we will revisit it if it becomes an issue." (11 Dec 12:08Z)
-- **Decision:** "Best guest plus some margin" (12:09Z, item 6).
+- **Intent, how tight:** "It still has to be able to be put on the shaft ... it just has to go on and not slip. Not the exact correct tightness" (12 Dec 03:59Z, item 6).
 - **Hunch (information):** "i feel like if I had made the press fit tighter and lengthed the hole length so more contact area with shaft it would work just as well if not better" (11 Dec 05:57Z). A candidate for step 3, inside the press-fit decision.
 
 So the holder's step 3 starts from his holder "as a starting point" and a plastic press fit on the shaft, instead of open concepts (design-decision skill line 26: a part first asks whether a concept choice is still open).
