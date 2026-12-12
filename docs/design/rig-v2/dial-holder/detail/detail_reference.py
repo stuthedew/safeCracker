@@ -59,7 +59,7 @@ def test_hub(d):   # print coordinates: bore mouth on the bed (z = 0), as the gr
         revolve(axis=Axis.Z)
     hub = bp.part
     arm, w, t = P["lever_arm"], P["lever_w"], P["lever_t"]
-    lever = Box(arm - hr + 1, w, t, align=(Align.MIN, Align.CENTER, Align.MIN)).moved(Location((hr - 1, 0, 0)))
+    lever = Box(arm, w, t, align=(Align.MIN, Align.CENTER, Align.MIN))   # from the axis, so no notch at the lever root
     lever = lever + Cylinder(w / 2, t, align=(Align.CENTER, Align.CENTER, Align.MIN)).moved(Location((arm, 0, 0)))
     lever = lever - Cylinder(P["lever_hole_d"] / 2, t, align=(Align.CENTER, Align.CENTER, Align.MIN)).moved(Location((arm, 0, 0)))
     lever = lever - Cylinder(hr - 0.01, t, align=(Align.CENTER, Align.CENTER, Align.MIN))   # keep the hub's bore clear

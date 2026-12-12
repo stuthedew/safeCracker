@@ -35,6 +35,8 @@ Gripper coordinates as in `layout.md` item 1: z = 0 at the ring's dial-side face
 | `bore_chamfer` | 0.5 mm × 45° at the bore mouth (bed side) | `cad/README.md` bed edges; layout "Left for step 5". Size: my choice (below) |
 | `bed_chamfer` | 0.5 mm × 45° on the plate's outer edge | Same |
 
+Fusion adds one modelling parameter, `tooth_overlap` 0.2 mm: each tooth runs 0.2 mm into the wall so the solids join, as in the reference build; it adds no material outside the wall.
+
 The chamfer size is my choice: the sources (`cad/README.md`, [University of Melbourne Next Lab](https://ms-kb.msd.unimelb.edu.au/next-lab/3d-printing/key-techniques/fillets-and-chamfers-from-design-consideration), [Tom's Hardware](https://www.tomshardware.com/3d-printing/how-to-fix-elephant-foot-issues-in-3d-prints), [Bambu Lab wiki](https://wiki.bambulab.com/en/software/bambu-studio/parameter/elephant-foot)) recommend a bed-edge chamfer but give no size. 0.5 mm is more than the 0.2 mm first layer and the profile's 0.15 mm elephant foot compensation, and it shortens the press fit's contact by only 0.5 mm (item 3).
 
 **Table P2. Pusher** (a printed tool for pressing the gripper on; item 9)
@@ -53,6 +55,19 @@ The chamfer size is my choice: the sources (`cad/README.md`, [University of Melb
 | Fit test piece, five hubs | The gripper's hub: 20 mm across, 12 mm tall, bore drawn 4.85, 4.90, 4.95, 5.00 and 5.05 mm with the same 0.5 mm mouth chamfer, mouth on the bed. Lever 12 mm wide × 8 mm tall, 5 mm hole 100 mm from the bore axis. Bore size engraved on the lever's top face (or 1 to 5 notches if text is awkward) |
 | Ring-only piece | The gripper cut at z = 8 mm: ring, teeth, ramps and 3 mm of wall. Printed with the cut face on the bed, as the gripper prints |
 | Calibration beam | 104 × 10 × 3 mm, printed flat. A 0.4 mm deep line across the top 20 mm from one end marks the clamp edge; a 3 mm hole 80 mm beyond the line takes the weight |
+
+**Fusion designs** (Stuart's Fusion, folder Safe Cracker > rig v2; drafts exported to `cad/trial/gripper-rig-v2/` on his Mac). Volumes from Fusion against the reference build:
+
+| Design | Version | Fusion | Reference build |
+|---|---|---|---|
+| Gripper rig v2 (bore 5.05 mm) | v2 | 43,593.6 mm³ | 43,594 mm³ |
+| Gripper, bore 5.00 mm | v2 | 43,598.4 mm³ | 43,598 mm³ |
+| Gripper pusher rig v2 | v1 | 22,748.5 mm³ | 22,749 mm³ |
+| Gripper ring piece rig v2 (linked to the gripper) | v1 | 7,335.4 mm³ | 7,335 mm³ |
+| Calibration beam rig v2 | v1 | 3,096.4 mm³ | 3,096 mm³ |
+| Gripper fit test hub rig v2, bore 5.05 mm | v2 | 12,488.8 mm³ | 12,524 mm³ without the label |
+
+The engraved bore size (bold Arial, 7 mm tall, 0.6 mm deep, strokes about 1.2 mm) removes 31 to 35 mm³ per hub, which the reference build leaves out. Every sketch is fully constrained except the label sketch, where Fusion counts the text as unconstrained.
 
 ## 2. Design rules
 
@@ -85,7 +100,7 @@ The small drop comes from the bore chamfer, which shortens the fixed length of t
 
 ## 4. Interference and fit check
 
-Cloud check of the reference build placed in Stuart's model (`detail/interference.py`, output `detail/interference_output.txt`); the Fusion Inspect > Interference check follows on the Fusion model.
+Cloud check of the reference build placed in Stuart's model (`detail/interference.py`, output `detail/interference_output.txt`), then Fusion's Inspect > Interference on the design "Gripper rig v2 fit check" (Cracker v57 and the gripper as linked components, Dial Mount hidden in that design only, 25 bodies). In Fusion the gripper overlaps nothing, with the same nearest gaps as below. Fusion's only overlap, 0.15 mm³, is the encoder bracket's designed pin grip in the AS5600 board's holes, which has nothing to do with the gripper.
 
 | Pair | Overlap | Nearest gap | Note |
 |---|---|---|---|
@@ -141,7 +156,7 @@ To follow.
 |---|---|---|
 | Gripper | 1 | Printed, PETG Basic |
 | Pusher | 1 | Printed, PETG Basic |
-| Encoder magnet cap | 1 | Printed from Stuart's existing design (a re-pressed fit holds less; layout item 14) |
+| Encoder magnet cap | 1 | Stuart's existing cap, pressed back on. A fresh one, printed from his design, only if the old one turns on the shaft (below) |
 | Clamp | 1 | A 6 in C-clamp, or any clamp or vise that opens at least 130 mm and reaches around Cracker. Example: [Wilton 140 series](https://wiltontools.com/41408), 0 to 6 in opening, 3-1/4 in throat, rated 1,400 lb against the press's 270 lb (1200 N) |
 | Isopropyl alcohol and a cloth | | |
 
@@ -152,14 +167,16 @@ No bought parts go into the gripper.
 **Assembly**
 
 1. Lift Cracker off the vault.
-2. Take the encoder bracket off the rear bearing and pull the magnet cap off the rear shaft.
+2. Loosen the encoder bracket's one M3 clamp screw and lift the bracket off upward; the board stays on it. Pull the magnet cap off the rear shaft.
 3. Take your current gripper off: loosen the set screw in its metal collar and pull it off the shaft.
 4. Wipe the front shaft and the new gripper's bore with isopropyl alcohol and let them dry.
 5. Start the gripper square on the shaft tip (the bore's chamfer is the lead-in) and set the pusher in the cup.
 6. Put the clamp's fixed jaw on the rear shaft tip and its pad on the pusher's head. Tighten steadily. Stop when the pusher meets the shaft tip: the force rises sharply.
 7. Check the gap between the gripper's back face and the front mount: about 2 mm (1 to 3 mm is fine).
-8. Move the magnet into a fresh magnet cap and press the cap onto the rear shaft. If it needs more than a push by hand, use the clamp again: fixed jaw on the pusher, still in the gripper, and pad on the cap, so the front shaft tip takes the force. Refit the encoder bracket.
+8. Press the magnet cap back onto the rear shaft until it stops on the shaft tip, which sets the magnet's gap to the sensor. If it needs more than a push by hand, use the clamp again: fixed jaw on the pusher, still in the gripper, and pad on the cap, so the front shaft tip takes the force. Twist the cap with your fingers: if it does not turn, it is done. If it turns, print a fresh cap; the old one has to be broken to free the magnet, which is glued into a blind pocket. Refit the encoder bracket and tighten its screw.
 9. Set zero in the dashboard, because the gripper sits at a new angle on the shaft.
+
+**Why the old magnet cap can go back on.** Layout item 14 called for a fresh cap, because a second press on a printed PETG fit held about 17% less (Jovanović Pešić). The cap carries almost no torque: the cap (9 mm across, 6.3 mm long, PETG at 1.25 g/cm³, about 0.40 g) and magnet (4 × 2 mm, NdFeB at 7.5 g/cm³, about 0.19 g) make about 0.6 g, or 6 × 10⁻⁹ kg·m² at most (½ m r², r = 4.5 mm). Even reaching the 2.4 rev/s rapid speed in 15 ms (1000 rad/s²) needs only 6 µN·m. A fit you cannot turn with your fingers holds far more than that. Stuart's cap design (v5) holds the magnet with a slip fit and a drop of glue in a blind pocket with a solid 1.5 mm floor behind it, so moving the magnet would mean breaking the old cap.
 
 **Taking it off again** (only if it ever has to be replaced): keep the force out of the bearings, as for pressing on. Hold the gripper's plate from the motor side and push the front shaft tip out of the bore with a steel pin. The holder for this is designed if the need arises (Stuart, 12 Dec 02:06Z: "If it wears out we can address then").
 
@@ -210,6 +227,7 @@ Instrument check (rule 3, one third of the tolerance): the beam's band is ±1.53
 - The ring sizes are read exactly: 61.425 and 51.425 mm, in place of 61.4 and 51.4 mm (item 1).
 - Layout item 14 left the motor in or out of Cracker for pressing. Stuart's model shows the press can be done with the motor left in Cracker (item 9).
 - Layout item 14 said step 5 designs the supports for pressing the gripper off. That holder waits until a replacement is needed (item 9).
+- Layout item 14 called for a fresh magnet cap. The old cap goes back on unless it turns on the shaft, because it carries almost no torque and its magnet is glued in (item 9).
 
 ## Reproducing
 
