@@ -12,7 +12,8 @@ judge does not apply (https://code.claude.com/docs/en/best-practices,
 
 The check reads the tool log that log_tool.py writes. It passes only when the
 last message posted in the thread is a post_message that went through and
-opens with "What you're deciding:". A card or another post since that summary
+opens with "What you're deciding:" or "What you're approving:" (the second
+fits a card that approves a document). A card or another post since that summary
 means the summary is missing or no longer sits above this card. The log is
 written in the background after each call, so a failing check waits up to
 2 seconds for a summary sent just before the card to land.
@@ -27,7 +28,7 @@ import sys
 import time
 
 LOG_DIR = pathlib.Path("/tmp/claimcheck")
-LABEL = "what you're deciding:"
+LABELS = ("what you're deciding:", "what you're approving:")
 # Calls that put something new in the thread, so between a summary and its card.
 VISIBLE = {"post_message", "request_decision", "post_widget"}
 
@@ -35,7 +36,7 @@ VISIBLE = {"post_message", "request_decision", "post_widget"}
 def opens_with_label(text):
     text = text.replace("’", "'")
     text = re.sub(r"^[\s*_#>]+", "", text)
-    return text.lower().startswith(LABEL)
+    return text.lower().startswith(LABELS)
 
 
 def last_visible(log_path):
@@ -64,7 +65,7 @@ def problem(log_path):
     if record.get("failed"):
         return "the last summary did not go through"
     if not opens_with_label(record.get("text_start", "")):
-        return "the last message posted does not open with \"What you're deciding:\""
+        return "the last message posted does not open with \"What you're deciding:\" or \"What you're approving:\""
     return None
 
 
@@ -82,7 +83,8 @@ def main():
     sys.stderr.write(
         f"Card held by the decision summary check: {found}. Stuart asked for a plain "
         "summary immediately above every decision card (project rule 9). Post it first "
-        "with post_message, opening with \"What you're deciding:\", then post the card "
+        "with post_message, opening with \"What you're deciding:\" (or \"What you're approving:\" "
+        "for a document), then post the card "
         "with nothing in between.\n")
     return 2
 

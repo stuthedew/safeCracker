@@ -77,6 +77,12 @@ def test_card_with_no_message_is_held(session):
     assert "no message has been posted" in result.stderr
 
 
+def test_approving_label_for_a_document_passes(session):
+    post(session, "**What you're approving:** the gripper's 14 requirements. Check that the "
+                  "ones from your words say what you meant.")
+    assert card(session).returncode == 0
+
+
 def test_card_after_a_report_without_the_label_is_held(session):
     post(session, "Requirements are corrected. Three numbers changed after the recheck.")
     result = card(session)
