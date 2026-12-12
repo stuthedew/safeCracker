@@ -8,6 +8,7 @@ Terms: a **contact point** is the dial number where the lever meets the drive ca
 
 ## 10. Open items and assumptions
 
+- **Changed after approval:** item 3 no longer asks for a clean interface at the vault for a later safe mount. Stuart: "No swappable joint. This is designed only for sparrows vault proof of concept. Will start over for final" (12 Dec 04:12Z).
 - **Settled (question 2): service life is not a major design criterion.** Stuart: "I think if we design it to be sturdy as it needs to be to solidly connect to everything and transmit the torque accuretely it will take care of itself. I wouldn't use life as a major design criteria either way. If it wears out we can address then" (12 Dec 02:06Z).
 - **Settled (question 3):** the vault in Stuart's model `prototype.step` (named "Challenge Vault" there) is measured from his Sparrows vault. Stuart: "1. dial, 3.Yes." (12 Dec 02:09Z)
 - **Settled, with his hedges (question 4):** the electronics stay on a breadboard, and the controller board is "maybe" left out of rig v2. Stuart: "the board I'm less sure how to answer. It will be semi-agnostic to rig. Once we get to the final design that is semi-proffesional-ish, I'd probably clean it up, but honestly, will be bread boarding. So maybe leave out controller board, but maybe version circuit itself because that's where we would tweak on breadboard. I don't want to be ordering multiple versions of the board to prototype. All that will be on breadboard. Ideally, any custom circuit board would be one and done" (12 Dec 02:09Z). My reading: rig v2 holds the motor, load cell and angle sensor, and cables join them to the breadboard beside it.
@@ -31,7 +32,7 @@ Turn the Sparrows vault's dial and sense its torque and angle well enough to rea
 | Neighbour | What crosses |
 |---|---|
 | The vault's dial | Torque both ways and the dial's angle, through the dial holder (`docs/design/rig-v2/dial-holder/brief.md`) |
-| The vault body and the desk | The motor's reaction torque goes to ground; the motor must stay in line with the dial. How: steps 2 and 3. A clean interface here, for a later safe mount (`docs/design-process/README.md` line 48) |
+| The vault body and the desk | The motor's reaction torque goes to ground; the motor must stay in line with the dial. How: steps 2 and 3 |
 | The electronics, on a breadboard beside the rig (item 10) | Motor power; load cell and angle sensor signals, by cable (firmware lines 13, 229, 241) |
 | The laptop | Commands and data over Wi-Fi or USB; no mechanical joint (requirement F11, host communication, line 83) |
 
