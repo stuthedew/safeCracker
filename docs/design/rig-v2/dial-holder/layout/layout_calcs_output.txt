@@ -1,0 +1,76 @@
+
+§1 Bore length the room allows
+shaft from tip (25.0) to front mount (39.0): 14.0 mm; bore length with a 2.0 mm gap: 12.0 mm (today 5.0 mm)
+
+§2 Shaft twist and the stiffness the gripper needs (DH-2)
+J = 61.36 mm^4; free shaft between bore and motor face 12.0 mm; bore length 12.0 mm counted in full (conservative)
+  shaft inside motor  0.0 mm: shaft 3.35 N*m/deg; the gripper needs 2.02 N*m/deg (2.22 if the model is 9 % too stiff, 2.69 if 25 %)
+  shaft inside motor 10.0 mm: shaft 2.36 N*m/deg; the gripper needs 2.70 N*m/deg (2.97 if the model is 9 % too stiff, 3.60 if 25 %)
+  shaft inside motor 23.0 mm: shaft 1.71 N*m/deg; the gripper needs 4.80 N*m/deg (5.27 if the model is 9 % too stiff, 6.40 if 25 %)
+
+§3 Press fit: strain cap, pressure, holding torque, press force (hub OD 20 mm)
+geometry factor Gamma = 1.1333 (Ticona Fig. 7.11, D/d = 4.0)
+heat: interference change over 23 K = 4.7 um (PETG 51e-6 vs steel 9.9e-6 /K)
+  yield strain 3.3 %: cap 0.66 % -> interference 33 um, pressure 6.4 MPa, hoop stress 7.4 MPa (15 % of X-Y strength); holding torque new 0.81 N*m, hot and relaxed 0.65 N*m (target 0.88); press force 324 N
+  yield strain 4.0 %: cap 0.80 % -> interference 40 um, pressure 7.7 MPa, hoop stress 8.9 MPa (19 % of X-Y strength); holding torque new 0.98 N*m, hot and relaxed 0.81 N*m (target 0.88); press force 393 N
+  strain needed to hold 0.88 N*m hot and relaxed with a 5 mm bore: 1.92 % (interference 96 um; hoop stress 21.5 MPa)
+  strain needed to hold 0.88 N*m hot and relaxed with a 12 mm bore: 0.86 % (interference 43 um; hoop stress 9.6 MPa)
+press force for any fit holding T: F = 2T/d = 400 N per N*m (independent of friction and length)
+  0.88 N*m fit: 352 N; a comparable 42 mm stepper permits 15 N axial load on its shaft (Oriental PKP catalog p. 43)
+shaft tolerance band 12 um = 0.24 % strain spread from shaft size alone
+
+§4 Teeth: how many bear, the whole path against DH-2, and DH-4
+side play 0.15 mm at the tooth tips (r 24.55 mm): backlash 0.35 deg; only the teeth that touch first carry torque
+whole path, knob to motor, N*m/deg, with 0 / 10 / 23 mm of shaft twisting inside the motor (DH-2 needs 1.26):
+  closed cup, 5 mm wall, 1 tooth bearing: body 1.16; path 0.86 / 0.78 / 0.69; shaft inside the motor: DH-2 never met (never met if the model is 9 % too stiff, never met if 25 %)
+  closed cup, 5 mm wall, 2 teeth bearing: body 3.75; path 1.77 / 1.45 / 1.17; shaft inside the motor: DH-2 met up to 18 mm (met up to 16 mm if the model is 9 % too stiff, met up to 11 mm if 25 %)
+  closed cup, 5 mm wall, 4 teeth bearing: body 5.96; path 2.14 / 1.69 / 1.33; shaft inside the motor: DH-2 met up to 26 mm (met up to 25 mm if the model is 9 % too stiff, met up to 22 mm if 25 %)
+  closed cup, 5 mm wall, all teeth bearing: body 6.69; path 2.23 / 1.75 / 1.36; shaft inside the motor: DH-2 met up to 28 mm (met up to 27 mm if the model is 9 % too stiff, met up to 24 mm if 25 %)
+  closed cup, 3 mm wall, 2 teeth bearing: body 2.80; path 1.52 / 1.28 / 1.06; shaft inside the motor: DH-2 met up to 11 mm (met up to 8 mm if the model is 9 % too stiff, met up to 1 mm if 25 %)
+  closed cup, 3 mm wall, 4 teeth bearing: body 5.73; path 2.11 / 1.67 / 1.32; shaft inside the motor: DH-2 met up to 26 mm (met up to 24 mm if the model is 9 % too stiff, met up to 21 mm if 25 %)
+  closed cup, 3 mm wall, all teeth bearing: body 6.54; path 2.21 / 1.74 / 1.35; shaft inside the motor: DH-2 met up to 27 mm (met up to 26 mm if the model is 9 % too stiff, met up to 23 mm if 25 %)
+  arms and windows kept, 2 teeth bearing: body 2.05; path 1.27 / 1.10 / 0.93; shaft inside the motor: DH-2 met up to 0 mm (never met if the model is 9 % too stiff, never met if 25 %)
+  arms and windows kept, 4 teeth bearing: body 3.86; path 1.79 / 1.47 / 1.18; shaft inside the motor: DH-2 met up to 19 mm (met up to 17 mm if the model is 9 % too stiff, met up to 12 mm if 25 %)
+  arms and windows kept, all teeth bearing: body 4.57; path 1.93 / 1.56 / 1.24; shaft inside the motor: DH-2 met up to 22 mm (met up to 20 mm if the model is 9 % too stiff, met up to 16 mm if 25 %)
+  Stuart's gripper as drawn, 2 teeth bearing: body 0.66; path 0.55 / 0.51 / 0.47; shaft inside the motor: DH-2 never met (never met if the model is 9 % too stiff, never met if 25 %)
+  Stuart's gripper as drawn, all teeth bearing: body 0.97; path 0.75 / 0.69 / 0.62; shaft inside the motor: DH-2 never met (never met if the model is 9 % too stiff, never met if 25 %)
+How many teeth bear. Practice: metal splines are sized as if half the teeth carry load because of spacing errors,
+  a third when accuracy is poor (Dudley 1957, 'When splines need stress control', Product Engineering, p. 318).
+  at 0.113 N*m one tooth alone (5 mm wall cup) would move 42 um along the circle; printed teeth vary over 30 to 40 um
+  at 0.169 N*m one tooth alone (5 mm wall cup) would move 63 um along the circle; printed teeth vary over 30 to 40 um
+  my estimate, gaps spread over 30 um: 0.113 N*m: about 10 teeth, body 6.27; 0.169 N*m: about 14 teeth, body 6.38
+  my estimate, gaps spread over 40 um: 0.113 N*m: about 8 teeth, body 6.19; 0.169 N*m: about 11 teeth, body 6.30
+  my estimate, gaps spread over 80 um: 0.113 N*m: about 5 teeth, body 6.01; 0.169 N*m: about 6 teeth, body 6.11
+DH-4 fixed offset: backlash plus the running twist both ways, 5 mm wall cup:
+  4 teeth bearing: 0.35 + 0.16 to 0.25 = 0.51 to 0.60 deg vs demand 0.87 / wish 0.57
+  2 teeth bearing: 0.35 + 0.19 to 0.29 = 0.54 to 0.64 deg vs demand 0.87 / wish 0.57
+  bearing at 0.44 N*m on 2 teeth: 9.0 N per tooth on 0.92 x 5 mm = 2.0 MPa; root bending 11.3 MPa
+  bearing at 0.44 N*m on 4 teeth: 4.5 N per tooth on 0.92 x 5 mm = 1.0 MPa; root bending 5.7 MPa
+impact 2.7 N*m on one tooth alone: 110 N; root bending 139 MPa vs X-Y 48.0 (along layers); on 4 teeth 35 MPa; at 0.44 N*m on 4 teeth 5.7 MPa
+  ring at z 0 mm: knob 51.12 mm -> ring clearance 0.14 mm radial; groove bottom 48.62 mm -> tooth-tip clearance 0.24 mm radial
+  ring at z 5 mm: knob 50.75 mm -> ring clearance 0.32 mm radial; groove bottom 48.55 mm -> tooth-tip clearance 0.28 mm radial
+
+§5 Hub torsion across the layers (plate-down print: torque runs along z)
+  0.44 N*m: hub shear on layer planes 0.28 MPa vs estimated layer shear strength 22.5 MPa
+  2.7 N*m: hub shear on layer planes 1.73 MPa vs estimated layer shear strength 22.5 MPa
+
+§6 Fit test piece: pass level, lever and weight (printable-part-design step 8)
+target 0.88 N*m hot and relaxed; needs 43 um new and cold (0.86 % strain), which holds 1.05 N*m new on the smallest motor shaft
+on a test shank up to 12 um bigger the same hub holds 1.35 N*m -> pass level: holds at least 1.35 N*m
+lever 100 mm with a full 1.5 L water bottle (1.5 kg): 1.47 N*m
+lever arm 12 x 8 mm printed flat: bending 11.5 MPa at the hub vs X-Y 48.0 MPa (along the layers)
+  just-passing test, shank 12 um big, hot, relaxation 0.94 (Cui 2022 equilibrium): 0.88 N*m = x2.00 of 0.44
+  just-passing test, shank 12 um big, hot, relaxation 0.64 (Weyhe 2023, 28 h at 30 C): 0.60 N*m = x1.37 of 0.44
+  DH-3 (0.44 N*m) holds in that case while the fit keeps at least 47 % of its grip
+pressing force: friction alone 421 N for the design fit new, 589 N for a fit holding the test weight; printed PETG fits took about twice their pull-out force to press in (about 600 vs 300 N, Jovanovic Pesic 2025), so plan for up to 842 to 1177 N
+feasibility: 1.47 N*m signal vs reading a pen line across hub and shank; any slip of 0.5 mm at r 2.5 mm is 11 deg, easy to see
+
+§7 Calibration beam (step-4 item 11): one per filament and settings
+cantilever 80 x 10 x 3 mm printed flat, 200 g at 80 mm: deflection 10.2 mm (data sheet X-Y 1460 MPa); stress 10.5 MPa (22 % of strength, linear range)
+  reading a ruler to 0.5 mm: 5 % of the signal, against the 15 % comparison band
+
+§8 Hand estimate of the closed cup's stiffness (step-4 item 11)
+3 mm wall, (a) hub as a tube: hub 18.7, plate 54.1, wall 120.8 N*m/deg in series -> 12.48 N*m/deg; simulation, all teeth tied, 6.54 (-48 %)
+3 mm wall, (b) hub sheared radially: hub 9.4, plate 54.1, wall 120.8 N*m/deg in series -> 7.52 N*m/deg; simulation, all teeth tied, 6.54 (-13 %)
+5 mm wall, (a) hub as a tube: hub 18.7, plate 55.5, wall 182.2 N*m/deg in series -> 13.01 N*m/deg; simulation, all teeth tied, 6.69 (-49 %)
+5 mm wall, (b) hub sheared radially: hub 9.4, plate 55.5, wall 182.2 N*m/deg in series -> 7.71 N*m/deg; simulation, all teeth tied, 6.69 (-13 %)

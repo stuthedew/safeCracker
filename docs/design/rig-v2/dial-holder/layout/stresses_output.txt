@@ -1,0 +1,24 @@
+c_h10: per 1 N*m: max SZZ tension 0.23 MPa, max layer-plane shear 0.77 MPa, max in-plane principal 2.58 MPa, max Tsai-Hill index 0.0012 (failure at 1)
+  at 0.44 N*m: SZZ 0.10 MPa, layer shear 0.34 MPa, in-plane 1.14 MPa, Tsai-Hill 0.0002, reserve factor 66.8
+  at 2.7 N*m: SZZ 0.61 MPa, layer shear 2.07 MPa, in-plane 6.98 MPa, Tsai-Hill 0.0084, reserve factor 10.9
+open_a20_s16_h10: per 1 N*m: max SZZ tension 1.54 MPa, max layer-plane shear 0.80 MPa, max in-plane principal 2.59 MPa, max Tsai-Hill index 0.0020 (failure at 1)
+  at 0.44 N*m: SZZ 0.68 MPa, layer shear 0.35 MPa, in-plane 1.14 MPa, Tsai-Hill 0.0004, reserve factor 50.4
+  at 2.7 N*m: SZZ 4.15 MPa, layer shear 2.16 MPa, in-plane 7.01 MPa, Tsai-Hill 0.0148, reserve factor 8.2
+g_h07: per 1 N*m: max SZZ tension 4.01 MPa, max layer-plane shear 1.61 MPa, max in-plane principal 8.71 MPa, max Tsai-Hill index 0.0120 (failure at 1)
+  at 0.44 N*m: SZZ 1.77 MPa, layer shear 0.71 MPa, in-plane 3.83 MPa, Tsai-Hill 0.0023, reserve factor 20.7
+  at 2.7 N*m: SZZ 10.84 MPa, layer shear 4.34 MPa, in-plane 23.50 MPa, Tsai-Hill 0.0877, reserve factor 3.4
+c_h14: per 1 N*m: max SZZ tension 0.31 MPa, max layer-plane shear 0.68 MPa, max in-plane principal 2.69 MPa, max Tsai-Hill index 0.0009 (failure at 1)
+  at 0.44 N*m: SZZ 0.14 MPa, layer shear 0.30 MPa, in-plane 1.18 MPa, Tsai-Hill 0.0002, reserve factor 75.6
+  at 2.7 N*m: SZZ 0.83 MPa, layer shear 1.83 MPa, in-plane 7.25 MPa, Tsai-Hill 0.0066, reserve factor 12.3
+w5_h14: per 1 N*m: max SZZ tension 0.26 MPa, max layer-plane shear 0.68 MPa, max in-plane principal 2.62 MPa, max Tsai-Hill index 0.0009 (failure at 1)
+  at 0.44 N*m: SZZ 0.11 MPa, layer shear 0.30 MPa, in-plane 1.15 MPa, Tsai-Hill 0.0002, reserve factor 75.6
+  at 2.7 N*m: SZZ 0.69 MPa, layer shear 1.83 MPa, in-plane 7.08 MPa, Tsai-Hill 0.0066, reserve factor 12.3
+w5c2k_h14: per 1 N*m: max SZZ tension 21.44 MPa, max layer-plane shear 8.18 MPa, max in-plane principal 53.93 MPa, max Tsai-Hill index 0.3097 (failure at 1)
+  at 0.44 N*m: SZZ 9.43 MPa, layer shear 3.60 MPa, in-plane 23.73 MPa, Tsai-Hill 0.0600, reserve factor 4.1
+  at 2.7 N*m: SZZ 57.88 MPa, layer shear 22.08 MPa, in-plane 145.61 MPa, Tsai-Hill 2.2575, reserve factor 0.7
+w5c2ki_h20: per 1 N*m: max SZZ tension 22.26 MPa, max layer-plane shear 6.75 MPa, max in-plane principal 52.81 MPa, max Tsai-Hill index 0.3715 (failure at 1)
+  at 0.44 N*m: SZZ 9.79 MPa, layer shear 2.97 MPa, in-plane 23.24 MPa, Tsai-Hill 0.0719, reserve factor 3.7
+  at 2.7 N*m: SZZ 60.09 MPa, layer shear 18.21 MPa, in-plane 142.60 MPa, Tsai-Hill 2.7080, reserve factor 0.6
+w5c2ki_h20_f15: per 1 N*m: max SZZ tension 23.17 MPa, max layer-plane shear 18.15 MPa, max in-plane principal 62.14 MPa, max Tsai-Hill index 0.9754 (failure at 1)
+  at 0.44 N*m: SZZ 10.20 MPa, layer shear 7.98 MPa, in-plane 27.34 MPa, Tsai-Hill 0.1888, reserve factor 2.3
+  at 2.7 N*m: SZZ 62.57 MPa, layer shear 49.00 MPa, in-plane 167.79 MPa, Tsai-Hill 7.1108, reserve factor 0.4

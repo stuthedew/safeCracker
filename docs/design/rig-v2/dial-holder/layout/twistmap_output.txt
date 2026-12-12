@@ -1,0 +1,30 @@
+ring mean rotation 0.4538 deg (at 0.44 N*m)
+z   0.0- 1.0 mm: mean rotation 0.4539 deg (100.0% of ring), r 24.5-30.7
+z   2.5- 3.5 mm: mean rotation 0.4538 deg (100.0% of ring), r 24.5-30.7
+z   5.0- 6.0 mm: mean rotation 0.4537 deg (100.0% of ring), r 24.5-30.8
+z   7.5- 8.5 mm: mean rotation 0.4495 deg ( 99.0% of ring), r 25.8-30.9
+z  10.0-11.0 mm: mean rotation 0.4415 deg ( 97.3% of ring), r 25.9-31.1
+z  12.5-13.5 mm: mean rotation 0.4291 deg ( 94.6% of ring), r 25.8-31.1
+z  15.0-16.0 mm: mean rotation 0.4139 deg ( 91.2% of ring), r 25.7-31.0
+z  17.5-18.5 mm: mean rotation 0.3936 deg ( 86.7% of ring), r 25.1-30.5
+z  20.0-21.0 mm: mean rotation 0.3644 deg ( 80.3% of ring), r 23.5-29.3
+z  22.0-23.0 mm: mean rotation 0.3296 deg ( 72.6% of ring), r 20.8-27.8
+z  23.0-24.0 mm: mean rotation 0.3008 deg ( 66.3% of ring), r 18.2-26.8
+z  24.0-25.0 mm: mean rotation 0.1735 deg ( 38.2% of ring), r 2.6-25.7
+z  25.0-26.0 mm: mean rotation 0.1550 deg ( 34.1% of ring), r 2.6-24.4
+z  26.0-27.0 mm: mean rotation 0.1412 deg ( 31.1% of ring), r 2.6-22.9
+z  27.0-28.0 mm: mean rotation 0.1264 deg ( 27.9% of ring), r 2.6-21.2
+z  28.0-29.0 mm: mean rotation 0.1102 deg ( 24.3% of ring), r 2.6-19.0
+z  29.0-30.0 mm: mean rotation 0.0935 deg ( 20.6% of ring), r 2.6-16.3
+plate z>=24, r 2.5-4.5: 0.0397 deg (  8.7%)
+plate z>=24, r 4-6: 0.0778 deg ( 17.1%)
+plate z>=24, r 6-8: 0.0925 deg ( 20.4%)
+plate z>=24, r 8-10: 0.0988 deg ( 21.8%)
+plate z>=24, r 10-12: 0.1097 deg ( 24.2%)
+plate z>=24, r 12-14: 0.1339 deg ( 29.5%)
+plate z>=24, r 14-16: 0.1640 deg ( 36.1%)
+plate z>=24, r 16-18: 0.1970 deg ( 43.4%)
+plate z>=24, r 18-20: 0.2274 deg ( 50.1%)
+plate z>=24, r 20-22: 0.2572 deg ( 56.7%)
+plate z>=24, r 22-24: 0.2870 deg ( 63.2%)
+plate z>=24, r 24-26: 0.3131 deg ( 69.0%)

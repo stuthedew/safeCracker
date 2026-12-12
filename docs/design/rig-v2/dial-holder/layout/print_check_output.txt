@@ -1,0 +1,50 @@
+== closed cup, 5 mm wall (recommended), plate down
+File: /tmp/fea2/cup_w5_platedown.stl
+Closed solid (watertight): yes
+Volume: 43545 mm3, 4002 triangles
+Walls under 1.0 mm: about 0 mm2 of 19544 mm2 surface (thinnest 1.05 mm)
+
+as exported: build up = part direction [0.0, 0.0, 1.0]
+  size 61.4 x 61.4 x 37.0 mm: fits
+  on the bed: 2940 mm2
+  overhang 45-60 deg: 0 mm2; over 60 deg, flat roofs included (Bambu Studio may add support): 46 mm2
+  flat downward area 2 mm2, 61.4 x 61.4 mm, 32.0 mm up: any bridge here spans over 5 mm: expect sag or support marks
+  flat downward area 1 mm2, 1.0 x 1.2 mm, 32.0 mm up: a bridge across the 1.0 mm side prints clean if both long edges are held
+  flat downward area 1 mm2, 1.1 x 1.1 mm, 32.0 mm up: a bridge across the 1.1 mm side prints clean if both long edges are held
+  flat downward area 1 mm2, 1.1 x 1.1 mm, 32.0 mm up: a bridge across the 1.1 mm side prints clean if both long edges are held
+  flat downward area 1 mm2, 1.1 x 1.1 mm, 32.0 mm up: a bridge across the 1.1 mm side prints clean if both long edges are held
+  stretched direction meets the layers at 0.0 deg (0 = along the layers, 90 = pulls layers apart)
+
+== closed cup, 3 mm wall (first sizing), plate down
+File: /tmp/fea2/cup_platedown.stl
+Closed solid (watertight): yes
+Volume: 34507 mm3, 4396 triangles
+Walls under 1.0 mm: about 5 mm2 of 20357 mm2 surface (thinnest 0.0 mm)
+
+as exported: build up = part direction [0.0, 0.0, 1.0]
+  size 61.4 x 61.4 x 37.0 mm: fits
+  on the bed: 2940 mm2
+  overhang 45-60 deg: 202 mm2; over 60 deg, flat roofs included (Bambu Studio may add support): 46 mm2
+  flat downward area 2 mm2, 61.4 x 61.4 mm, 32.0 mm up: any bridge here spans over 5 mm: expect sag or support marks
+  flat downward area 1 mm2, 1.0 x 1.2 mm, 32.0 mm up: a bridge across the 1.0 mm side prints clean if both long edges are held
+  flat downward area 1 mm2, 1.1 x 1.1 mm, 32.0 mm up: a bridge across the 1.1 mm side prints clean if both long edges are held
+  flat downward area 1 mm2, 1.1 x 1.1 mm, 32.0 mm up: a bridge across the 1.1 mm side prints clean if both long edges are held
+  flat downward area 1 mm2, 1.1 x 1.1 mm, 32.0 mm up: a bridge across the 1.1 mm side prints clean if both long edges are held
+  stretched direction meets the layers at 0.0 deg (0 = along the layers, 90 = pulls layers apart)
+
+== open form, plate down
+File: /tmp/fea2/open_platedown.stl
+Closed solid (watertight): yes
+Volume: 24511 mm3, 5248 triangles
+Walls under 1.0 mm: about 161 mm2 of 16469 mm2 surface (thinnest 0.02 mm)
+
+as exported: build up = part direction [0.0, 0.0, 1.0]
+  size 61.4 x 61.4 x 37.0 mm: fits
+  on the bed: 2061 mm2
+  overhang 45-60 deg: 467 mm2; over 60 deg, flat roofs included (Bambu Studio may add support): 46 mm2
+  flat downward area 2 mm2, 61.4 x 61.4 mm, 32.0 mm up: any bridge here spans over 5 mm: expect sag or support marks
+  flat downward area 1 mm2, 1.1 x 1.1 mm, 32.0 mm up: a bridge across the 1.1 mm side prints clean if both long edges are held
+  flat downward area 1 mm2, 1.1 x 1.1 mm, 32.0 mm up: a bridge across the 1.1 mm side prints clean if both long edges are held
+  flat downward area 1 mm2, 1.1 x 1.1 mm, 32.0 mm up: a bridge across the 1.1 mm side prints clean if both long edges are held
+  flat downward area 1 mm2, 1.1 x 1.1 mm, 32.0 mm up: a bridge across the 1.1 mm side prints clean if both long edges are held
+  stretched direction meets the layers at 0.0 deg (0 = along the layers, 90 = pulls layers apart)
