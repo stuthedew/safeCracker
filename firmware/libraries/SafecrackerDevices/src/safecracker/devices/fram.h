@@ -1,5 +1,6 @@
 // FRAM chip driver: RAMXEED (formerly Fujitsu) MB85RS SPI FRAM with 24-bit
-// addresses, the MB85RS2MTA (2 Mbit, 256 KB) on the robot's carrier board.
+// addresses, such as the MB85RS2MTA (2 Mbit, 256 KB). On circuit v2 the FRAM
+// board is optional (docs/breadboard-wiring.md, "FRAM (optional)").
 // Every command is from datasheet DS501-00032-6v1-E (MB85RS2MTA), pp. 5-9.
 // Decisions and on-target checks: docs/firmware/sample-log.md.
 #pragma once

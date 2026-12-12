@@ -18,7 +18,7 @@ This note belongs to the Sample log work package (`firmware/README.md`, "Working
 | --- | --- |
 | FRAM datasheet | RAMXEED (formerly Fujitsu), MB85RS2MTA datasheet DS501-00032-6v1-E, 2025.07 ([PDF](https://www.ramxeed.com/assets/images/products/datasheet/FeRAM/s3/MB85RS2MTA-DS6v1-E.pdf), the copy the controller and circuit board documents link) |
 | Controller document | [Controller, host link and dashboard](https://claude.ai/artifact/XL92GzR8sSubD2mMXdHnvf), black box section (decided 24 Nov 2026) |
-| Circuit board document | [Controller PCB: preliminary design](https://claude.ai/artifact/TYr7gVWuGocac9M3DFAktv), section 2 (FRAM) and the pin table |
+| Circuit board document | [Controller PCB: preliminary design](https://claude.ai/artifact/TYr7gVWuGocac9M3DFAktv), section 2 (FRAM) and the pin table. Parked: on circuit v2 the FRAM board is optional and wired as in [breadboard-wiring.md](../breadboard-wiring.md), "FRAM (optional)" |
 | Adafruit FRAM SPI | Adafruit's Arduino library for the same chip family, which the Adafruit 4718 breakout uses ([Adafruit\_FRAM\_SPI.cpp](https://github.com/adafruit/Adafruit_FRAM_SPI/blob/master/Adafruit_FRAM_SPI.cpp)) |
 | littlefs design | littlefs, the file system the robot saves to, [DESIGN.md](https://github.com/littlefs-project/littlefs/blob/master/DESIGN.md) and its CRC in [lfs\_util.c](https://github.com/littlefs-project/littlefs/blob/master/lfs_util.c) |
 | Koopman CRC zoo | Philip Koopman, Carnegie Mellon University, [32-bit CRC zoo](https://users.ece.cmu.edu/~koopman/crc/crc32.html) and its [notes page](https://users.ece.cmu.edu/~koopman/crc/notes.html) |
@@ -68,7 +68,7 @@ A line holds one protocol line of at most 256 bytes (`firmware/README.md`, "Host
 | Stop when full: `Status::Full` instead of overwriting an unsaved record | "The ring never overwrites unsaved samples, the stop-when-full default of data loggers" (controller document, quoting Onset). Saved records are overwritten oldest first, so the ring always holds the newest records: the black box |
 | Every write is read back and compared | The Core's `Fault::SampleLog` is "FRAM write failed its check" (`faults.h`). The read-back catches a chip that ignores writes (block protect set, write enable latch lost) and a chip that does not answer. Cost at 8 MHz: 36 more bytes, about 36 µs a sample (my arithmetic) |
 | WREN before every WRITE | The write enable latch is reset "after power ON" (FRAM datasheet p. 5). The latch would otherwise stay set: "after WRITE command" the device "can be programmed continually" (p. 5). Sending WREN each time covers a chip that restarted on its own. It costs 1 byte per write |
-| Clear block protect at start-up | BP1 and BP0 are non-volatile and make WRITE skip part of the array (p. 11). A chip set by an earlier owner would ignore writes there. WRSR is allowed with WEL set and WP high (p. 11, Writing Protect table); WP is tied to 3.3 V (circuit board document) |
+| Clear block protect at start-up | BP1 and BP0 are non-volatile and make WRITE skip part of the array (p. 11). A chip set by an earlier owner would ignore writes there. WRSR is allowed with WEL set and WP high (p. 11, Writing Protect table); WP is tied to 3.3 V (circuit board document, parked; circuit v2 does the same: [breadboard-wiring.md](../breadboard-wiring.md), "FRAM (optional)") |
 | A valid header of another format version or size is refused, not wiped | Its records may not be saved yet. SQLite rejects a file of an unknown format rather than rewriting it, and a LevelDB reader may "skip record types they do not understand" ([LevelDB log format](https://github.com/google/leveldb/blob/main/doc/log_format.md)). `open()` returns `Status::Refused` with `otherLayout`, the robot uses the ring in RAM, and `erase()` wipes on request. The Integration thread is asked to refuse a firmware update while the ring holds unsaved records, so a format change normally meets an empty ring |
 | A ring id in the layout header, new at every format and erase | Record numbers start again at 1 after a format, so a record number alone does not tell Run storage whether it has copied a record. SQLite's write-ahead log carries two salts for the same job: salt-1 is a "random integer incremented with each checkpoint" and salt-2 is "a different random number for each checkpoint" ([SQLite file format](https://www.sqlite.org/fileformat2.html), WAL header). The ring id is the old header's id plus one when the old header can be read (any version; version 1 counts as 0), otherwise a new random value from `esp_random()` (`target::ringId`). The checkpoint keeps the ring id with the last record number copied; another id means a new ring. Version 1 chips are refused and need `erase()`; none is in use |
 | Batch read for the copy to flash | `readRecords()` reads up to 16 slots per SPI transfer, as the start-up scan does, instead of one transfer per slot. It stops before any record `readRecord()` would not return Ok for, so the caller handles that one record as before |
@@ -92,7 +92,7 @@ What this changes against the controller document (which assumed 8-byte records)
 - The black box (newest 60 s): samples that are stored are in the ring, the others in the fault window.
 - A dial position of about 1 minute (controller document) takes about 4,900 slots, 97% of the ring, so it pauses once to save at 75% (60% of the ring before the fault window).
 - The 75% backstop (hold, save, carry on) now comes after about 47 s of unsaved data instead of about 5.1 minutes. The controller document's slowest case, 8 minutes at one position, would pause about 10 times instead of once.
-- The 4 Mbit chip would more than double the length, once `kFramRingBytes` follows the chip's size. The circuit board document priced it at $14 more per board.
+- The 4 Mbit chip would more than double the length, once `kFramRingBytes` follows the chip's size. The parked circuit board document priced it at $14 more per board.
 
 The Integration thread owns the design document's numbers and has this table.
 
@@ -174,7 +174,7 @@ Three deliberate faults were each caught by the power-cut tests: no clearing of 
 
 ## On-target checks
 
-Each needs the carrier board, or a bare Nano ESP32 with the Adafruit 4718 breakout on D10 to D13.
+Each needs a Nano ESP32 with an SPI FRAM board, such as the Adafruit 4718 breakout, on D10 to D13 ([breadboard-wiring.md](../breadboard-wiring.md), "FRAM (optional)").
 
 1. **Device ID.** `FramChip::begin()` returns Ok, `id()` is 04 7F 48 03, `sizeBytes()` is 262,144.
 2. **Start-up time.** Time the first `open()` and the next one. The first formats the chip, writing and reading back 256 KB (about 0.5 s at 8 MHz), then scans it. A later one reads the chip about twice: once in 512-byte blocks to find the newest record, once slot by slot to find the oldest. Expect under 1 s and under 2 s for the first (my arithmetic, without the time between transactions). Record both: they add to the boot time.

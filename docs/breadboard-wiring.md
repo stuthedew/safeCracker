@@ -1,5 +1,9 @@
 # Breadboard wiring for the first vault trial
 
+Circuit v2 · Status: Draft
+
+This note is circuit v2, the current circuit: tweaks happen here, on the breadboard ([versions.md](design-process/versions.md), "Circuit versions"). The carrier board design of November 2026 is parked; where it differs from this note, this note is the circuit.
+
 This note wires a breadboard so that the robot firmware runs on it unchanged. The breadboard follows the carrier board's pin map (`firmware/safecracker/board_nano_carrier.h`) and copies the few board circuits the firmware relies on. It is for the known-combination test on the Sparrows vault: Manual mode, `goto` and `read` at about 13 dial positions near a known gate, then a trial of the known combination.
 
 Parts: Arduino Nano ESP32, BTT TMC2209 V1.3, the XFW-HX711 load cell amplifier board, an AS5600 board with its magnet, an SPI FRAM board if you have one, the STEPPERONLINE 17HS19-1684D motor, the load cell, and a regulated 12 V adapter. No Stop button yet: see "Stopping the motor".

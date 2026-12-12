@@ -30,6 +30,8 @@ def repo(tmp_path: Path) -> Path:
     write(tmp_path, "docs/design/rig-v2/dial-holder/brief.md",
           "# Brief\n\nRig v2 · Status: Draft\n\nBody.\n")
     write(tmp_path, "cad/README.md", "# cad\n")
+    write(tmp_path, "docs/breadboard-wiring.md",
+          "# Breadboard\n\nCircuit v2 · Status: Draft\n\nBody.\n")
     git(tmp_path, "add", "-A")
     git(tmp_path, "commit", "-q", "-m", "base")
     return tmp_path
@@ -152,3 +154,104 @@ def test_main_exit_codes(repo: Path) -> None:
     assert cv.main(["--repo", str(repo)]) == 0
     write(repo, "docs/design/rig-v2/rig/brief.md", "# Rig\n")
     assert cv.main(["--repo", str(repo)]) == 1
+
+
+# ---- Circuit versions (versions.md, "Circuit versions")
+
+
+def test_circuit_doc_without_status_line_fails(repo: Path) -> None:
+    write(repo, "docs/breadboard-wiring.md", "# Breadboard\n\nBody.\n")
+    assert any("no circuit status line" in p for p in cv.check_tree(repo))
+
+
+def test_circuit_doc_with_rig_status_line_fails(repo: Path) -> None:
+    write(repo, "docs/breadboard-wiring.md", "# Breadboard\nRig v2 · Status: Draft\n")
+    assert any("no circuit status line" in p for p in cv.check_tree(repo))
+
+
+def test_circuit_doc_approved_passes(repo: Path) -> None:
+    write(repo, "docs/breadboard-wiring.md",
+          "# Breadboard\nCircuit v2 · Status: Approved by Stuart 1 Jan 2027\n")
+    assert cv.check_tree(repo) == []
+
+
+def test_circuit_doc_naming_other_version_fails(repo: Path) -> None:
+    write(repo, "docs/breadboard-wiring.md", "# Breadboard\nCircuit v3 · Status: Draft\n")
+    assert any("says circuit v3" in p for p in cv.check_tree(repo))
+
+
+def test_replaced_circuit_doc_left_live_fails(repo: Path) -> None:
+    write(repo, "docs/breadboard-wiring.md",
+          "# Breadboard\nCircuit v2 · Status: Replaced by circuit v3\n")
+    assert any("still a current circuit document" in p for p in cv.check_tree(repo))
+
+
+def test_missing_circuit_doc_fails(repo: Path) -> None:
+    (repo / "docs/breadboard-wiring.md").unlink()
+    assert any("listed in CIRCUIT_DOCS but missing" in p for p in cv.check_tree(repo))
+
+
+def test_circuit_archive_needs_replaced_status(repo: Path) -> None:
+    write(repo, "docs/archive/circuit-v2/breadboard-wiring.md",
+          "# Old\nCircuit v2 · Status: Draft\n")
+    assert any("archived circuit file needs" in p for p in cv.check_tree(repo))
+
+
+def test_circuit_archive_replaced_by_earlier_version_fails(repo: Path) -> None:
+    write(repo, "docs/archive/circuit-v2/breadboard-wiring.md",
+          "# Old\nCircuit v2 · Status: Replaced by circuit v1\n")
+    assert any("not later than circuit v2" in p for p in cv.check_tree(repo))
+
+
+def test_starting_circuit_v3_passes(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    body = "".join(f"Wire {i} goes from one row to another.\n" for i in range(40))
+    write(repo, "docs/breadboard-wiring.md",
+          "# Breadboard\n\nCircuit v2 · Status: Draft\n\n" + body)
+    write(repo, "docs/breadboard/layout.svg", "<svg/>")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "drawing")
+    git(repo, "checkout", "-q", "-b", "v3")
+    # One pull request marks the old version replaced and moves it.
+    write(repo, "docs/breadboard-wiring.md",
+          "# Breadboard\n\nCircuit v2 · Status: Replaced by circuit v3\n\n" + body)
+    (repo / "docs/archive/circuit-v2").mkdir(parents=True)
+    git(repo, "mv", "docs/breadboard-wiring.md",
+        "docs/archive/circuit-v2/breadboard-wiring.md")
+    git(repo, "mv", "docs/breadboard", "docs/archive/circuit-v2/breadboard")
+    write(repo, "docs/circuit-v3.md", "# Circuit\nCircuit v3 · Status: Draft\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "start circuit v3")
+    monkeypatch.setattr(cv, "CURRENT_CIRCUIT", 3)
+    monkeypatch.setattr(cv, "CIRCUIT_DOCS", ("docs/circuit-v3.md",))
+    assert cv.check_tree(repo) == []
+    assert cv.check_changes(repo, "main") == []
+
+
+def test_editing_circuit_archive_fails(repo: Path) -> None:
+    write(repo, "docs/archive/circuit-v1/notes.md",
+          "# Old\nCircuit v1 · Status: Replaced by circuit v2\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "archive")
+    git(repo, "checkout", "-q", "-b", "edit")
+    write(repo, "docs/archive/circuit-v1/notes.md",
+          "# Old\nCircuit v1 · Status: Replaced by circuit v2\n\nNew text.\n")
+    git(repo, "commit", "-q", "-am", "edit archive")
+    assert any("never edit it" in p for p in cv.check_changes(repo, "main"))
+
+
+def test_adding_new_file_to_circuit_archive_fails(repo: Path) -> None:
+    git(repo, "checkout", "-q", "-b", "add")
+    write(repo, "docs/archive/circuit-v1/new.md",
+          "# New\nCircuit v1 · Status: Replaced by circuit v2\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "add to archive")
+    assert any("never edit it" in p for p in cv.check_changes(repo, "main"))
+
+
+def test_editing_live_circuit_doc_is_ignored_by_change_check(repo: Path) -> None:
+    git(repo, "checkout", "-q", "-b", "tweak")
+    write(repo, "docs/breadboard-wiring.md",
+          "# Breadboard\n\nCircuit v2 · Status: Draft\n\nAdded a capacitor.\n")
+    git(repo, "commit", "-q", "-am", "tweak")
+    assert cv.check_tree(repo) == []
+    assert cv.check_changes(repo, "main") == []

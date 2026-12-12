@@ -321,7 +321,7 @@ Each fault record names the first fault's single cause in `why` when the robot c
 | Skipped-step test | `following_error` | `stall_test`: the motor skipped steps during the test, which is the result the test looks for | `machine_stall.cpp` |
 | All three sensors | `self_test` | each failed part with its cause after a colon: `driver:supply_off,encoder:no_magnet,load_cell:no_samples` | the causes above |
 
-Left out on purpose: DRV_STATUS `ola`/`olb` (open load), which the datasheet calls "just an informative flag ... False detection may occur in fast motion and standstill" (p. 34), and which Klipper also leaves out of its error flags (`err_fields = ["ot", "s2ga", "s2gb", "s2vsa", "s2vsb"]`, [tmc.py](https://github.com/Klipper3d/klipper/blob/master/klippy/extras/tmc.py)); and the temperature comparators t120 to t157, which only grade the temperature that `otpw` and `ot` already act on. The TMUX1101 switch and the HT7550 regulator on the carrier board report nothing the firmware can read.
+Left out on purpose: DRV_STATUS `ola`/`olb` (open load), which the datasheet calls "just an informative flag ... False detection may occur in fast motion and standstill" (p. 34), and which Klipper also leaves out of its error flags (`err_fields = ["ot", "s2ga", "s2gb", "s2vsa", "s2vsb"]`, [tmc.py](https://github.com/Klipper3d/klipper/blob/master/klippy/extras/tmc.py)); and the temperature comparators t120 to t157, which only grade the temperature that `otpw` and `ot` already act on. The TMUX1101 switch and the HT7550 regulator of the parked November 2026 carrier board design report nothing the firmware can read; circuit v2, the breadboard, has neither.
 
 `stop_button` `supply_off` is the one cause the robot cannot narrow: the button opens the motor supply, so a pressed button and a 12 V supply that is off read the same on A0.
 
@@ -464,7 +464,7 @@ The skipped-step test needs the motor, the driver, the AS5600, the load cell and
 6. Repeat at two more run currents (`run_cur_ma`, set in Idle). Expect `model` `ok` at each. With `over`, set `motor_kv_pm` to `kv_pm`, run the test again and expect `ok`.
 7. Set `max_speed_mrps` to `max_mrps`, then run the torque-limited rapid speed checks above again.
 
-The hardware Stop button needs the carrier board, the driver and the button (design, "Hardware Stop button"):
+The hardware Stop button needs the driver and the button, wired into circuit v2 as in `docs/breadboard-wiring.md`, "Stopping the motor" (design, "Hardware Stop button"):
 
 1. Press during a jog. Expect the motor to drop out at once, `evt` `fault` with `"fault":"stop_button"`, and state Aborted.
 2. Clear while it is pressed. Expect the same fault record again and state Aborted.
@@ -496,7 +496,7 @@ The FreeRTOS tasks have not run on a board. With the same bare Nano ESP32, build
 4. Leave the board connected over Wi-Fi for 10 minutes. No restart: `hello` still reports the same `"reset"` value, and no task watchdog message appears in the log. The task watchdog watches the Procedure, Encoder and Load cell tasks with the build's 5 s timeout, and the log has no line `the task watchdog does not watch`. Its reaction to a stuck task (enable line to disabled, panic, restart with `"reset":"watchdog"`) has no check yet: that needs a build that stops a task on purpose.
 5. Update while the tasks run: `firmware/tools/update.sh` installs as in the update checks above, and `evt` `update` lines arrive during the transfer, which shows that the Procedure task runs while the Communication task receives the image.
 
-The Encoder and Load cell tasks have not run on a board. Use the same build with the task report switched on. Checks 1 and 2 need only the bare Nano ESP32; the others need the sensors, on the carrier board or on a breadboard wired to the board's pins (`safecracker/board_nano_carrier.h`).
+The Encoder and Load cell tasks have not run on a board. Use the same build with the task report switched on. Checks 1 and 2 need only the bare Nano ESP32; the others need the sensors on the circuit v2 breadboard (`docs/breadboard-wiring.md`), which is wired to the pins in `safecracker/board_nano_carrier.h`.
 
 1. Bare board: no `d` lines arrive, because the DOUT pin's pull-up reads as "not ready" with no HX711 connected. The task report shows `data-ready interrupt on core -1`, and the robot answers `hello` as before. This shows that the two sensor tasks leave the Procedure task its time with no sensor connected.
 2. Sample ring with no FRAM chip: the start-up log shows `sample ring ram: 5038 slots` and `fault window: 4800 samples`, and `hello` reports the log as `ram`. A line `no PSRAM block` means the ring fell back to 512 slots with no fault window (`fault window: 0 samples`), which a Nano ESP32 should never show.
@@ -509,7 +509,7 @@ The Encoder and Load cell tasks have not run on a board. Use the same build with
 9. Unplug the HX711's DOUT wire while the samples run: the samples stop and nothing else changes. Plug it back in: the samples resume, the first ones after it discarded as settling if the chip lost power.
 10. New image: after an update over Wi-Fi the image is confirmed, which now also needs one pass of the Encoder task and of the Load cell task.
 
-The motor driver in the sketch has not run on a board. Use the same build with the task report switched on. Check 1 needs only the bare Nano ESP32. The others need the driver module, the motor and 12 V, on the carrier board or on a breadboard wired to the board's pins. A breadboard needs the motor supply divider on A0 (100 kΩ from the driver's motor supply, 10 kΩ and 100 nF to ground) and the driver's enable pin wired to D8 as well as to D4, because the firmware reads the Stop button from those two inputs.
+The motor driver in the sketch has not run on a board. Use the same build with the task report switched on. Check 1 needs only the bare Nano ESP32. The others need the driver module, the motor and 12 V on the circuit v2 breadboard (`docs/breadboard-wiring.md`), which includes the motor supply divider on A0 (100 kΩ from the driver's motor supply, 10 kΩ and 100 nF to ground) and the driver's enable pin wired to D8 as well as to D4, because the firmware reads the Stop button from those two inputs.
 
 1. Bare board: `hello` reports state Aborted. With nothing on A0 the pin floats: the first board showed `motor supply 20537 mV` and the fault `self_test`, not `stop_button`. With a 10 kΩ resistor from A0 to GND, the divider's lower half, expect the fault `stop_button` and `motor supply 0 mV` or a few tens of mV, and the start-up log has no line `Pin is not configured as analog channel` and no line `the step pulse generator did not start`.
 2. With the driver and 12 V: the task report shows `motor supply` between 11,500 and 12,000 mV. Clear, then Reset: `evt` `self_test` shows `"driver":true`, and the state goes to Idle.
