@@ -9,3 +9,6 @@ Motor mounting face to knob top: 34.0 mm; front shaft 24.0 mm long from that fac
 Shaft tip is 0.0 mm from the bore's lower end
 Front bearing's lower face 24.0 mm above the knob; front mount's lower face 24.0 mm above the knob
 Shaft between its tip and the front mount: 14.0 mm (the bore uses 5.0 mm today)
+Motor shaft centre: x +0.000 mm, y +0.000 mm
+Dial centre: x +0.000 mm, y +0.000 mm
+Gripper centre: x +0.000 mm, y +0.000 mm

@@ -114,6 +114,14 @@ def main(path):
     print(f"Shaft between its tip and the front mount: {mount_low - shaft_tip:.1f} mm "
           f"(the bore uses {bb.max.Z - min(hub):.1f} mm today)")
 
+    # Centre lines of the motor shaft, the dial and the gripper.
+    dial = [c for c in vault.children if c.label == "Dial"][0].moved(vault.location)
+    for name, part in [("Motor shaft", parts["Shaft"]), ("Dial", dial),
+                       ("Gripper", body)]:
+        b = part.bounding_box()
+        print(f"{name} centre: x {(b.min.X + b.max.X) / 2:+.3f} mm, "
+              f"y {(b.min.Y + b.max.Y) / 2:+.3f} mm")
+
 
 if __name__ == "__main__":
     main(sys.argv[1])
