@@ -66,7 +66,7 @@ Status: Agreed 10 Dec 2026 01:41Z: Stuart, "didn't really read them but agree to
 ## How it runs
 1. Claude models in Fusion through a Remote Control session on Stuart's Mac (Fusion open). Stuart can watch and edit.
 2. Checks 3-6, then fixes.
-3. Coupons, only for fit-critical features with no measured clearance. Stuart prints the one plate and reports the fit.
+3. Coupons for fit-critical features with no measured clearance, and any other test print skill step 8 calls for. Stuart prints the one plate and reports the result.
 4. Fresh-context review.
 5. Print package and record. Stuart approves printing on a card.
 
