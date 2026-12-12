@@ -70,7 +70,7 @@ The step-4 layout is the baseline. Three features added here sit in the load pat
 
 | Change | Step-4 check touched | Result |
 |---|---|---|
-| Ramps under the teeth ends | Stiffness; fit on the knob | Adds material only and leaves the bearing faces (z 0 to 5) unchanged, so it cannot lower stiffness. Clearance to the knob: item 4 |
+| Ramps under the teeth ends | Stiffness; fit on the knob | Adds material and leaves the bearing faces (z 0 to 5) unchanged. Stiffness: runs below. Clearance to the knob: item 4 |
 | Bore mouth chamfer: contact 12.0 → 11.5 mm | Press fit; stiffness | The same grip needs 4% more stretch (0.86 → 0.90%). The fit test hubs carry the same chamfer, so the test's pass level still applies |
 | Ring sizes read exactly (61.425 / 51.425 mm, in place of 61.4 / 51.4) | None | Step 4's simulations already used Stuart's drawn ring |
 
@@ -78,8 +78,10 @@ Stiffness runs on the detailed gripper (bore 5.00 mm, all three changes), agains
 
 | Case | Step 4 | Step 5 |
 |---|---|---|
-| Every tooth bearing, mesh 1.4 mm | 6.69 N·m per degree (w5_h14) | Running |
-| Four teeth bearing (design case), mesh 1.4 mm | 5.97 N·m per degree (w5c4k_h14) | Running |
+| Every tooth bearing, mesh 1.4 mm | 6.69 N·m per degree (w5_h14) | 6.65 (d5_h14), −0.6% |
+| Four teeth bearing (design case), mesh 1.4 mm | 5.97 N·m per degree (w5c4k_h14) | 5.96 (d5c4k_h14), −0.1% |
+
+The small drop comes from the bore chamfer, which shortens the fixed length of the bore, and the plate-edge chamfer. With four teeth bearing, the whole path still meets DH-2 unless more than 26 mm of shaft twists inside the motor (25 mm if the model is 9% too stiff, 22 mm if 25%), the same as step 4 (`layout_calcs.py` `inside_max`).
 
 ## 4. Interference and fit check
 

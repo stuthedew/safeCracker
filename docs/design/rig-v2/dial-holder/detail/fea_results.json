@@ -1,0 +1,30 @@
+[
+ {
+  "tag": "d5_h14",
+  "h": 1.4,
+  "mat": "ortho",
+  "knob": "all",
+  "elements": 91675,
+  "nodes": 149486,
+  "bore_nodes": 556,
+  "teeth_nodes": 7976,
+  "T_Nmm": 440.0,
+  "rot_rad": 0.00115474,
+  "k_Nm_per_deg": 6.6504,
+  "reaction_Mz_Nmm": -440.0
+ },
+ {
+  "tag": "d5c4k_h14",
+  "h": 1.4,
+  "mat": "ortho",
+  "knob": "flanks4 knob_r",
+  "elements": 230947,
+  "nodes": 347575,
+  "bore_nodes": 556,
+  "teeth_nodes": 2456,
+  "T_Nmm": 440.0,
+  "rot_rad": 0.001288524,
+  "k_Nm_per_deg": 5.9599,
+  "reaction_Mz_Nmm": -440.0
+ }
+]
