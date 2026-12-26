@@ -108,9 +108,7 @@ void FinalTurn::begin(int32_t riseCounts, int32_t refTareCounts,
   rise_ = riseCounts;
   refTare_ = refTareCounts;
   limit_ = limitCounts;
-  watching_ = true;
-  stopped_ = false;
-  baseSet_ = false;
+  phase_ = Phase::Baseline;
   baseN_ = 0;
   baseSum_ = 0;
   peak_ = 0;
@@ -118,7 +116,7 @@ void FinalTurn::begin(int32_t riseCounts, int32_t refTareCounts,
 }
 
 int32_t FinalTurn::baseOffsetCounts() const {
-  if (!baseSet_) {
+  if (!baseKnown()) {
     return 0;
   }
   const int64_t d = iabs(static_cast<int64_t>(base_) - refTare_);
@@ -126,29 +124,40 @@ int32_t FinalTurn::baseOffsetCounts() const {
 }
 
 bool FinalTurn::sample(const Sample& s) {
-  if (!watching_) {
-    return false;
-  }
-  if (!baseSet_) {
-    if (baseN_ == 0) {
-      baseStartMdeg_ = s.angleMdeg;
-    }
-    baseSum_ += s.raw;
-    ++baseN_;
-    if (iabs(static_cast<int64_t>(s.angleMdeg) - baseStartMdeg_) <
-        kBaselineMdeg) {
+  switch (phase_) {
+    case Phase::Baseline:
+      baselineSample(s);
       return false;
-    }
-    base_ = static_cast<int32_t>(baseSum_ / baseN_);
-    baseSet_ = true;
-    if (rise_ == 0) {
-      // Half the room between the baseline and the torque limit.
-      const int64_t room =
-          limit_ - iabs(static_cast<int64_t>(base_) - refTare_);
-      rise_ = room > 2 ? static_cast<int32_t>(room / 2) : 1;
-    }
-    return false;
+    case Phase::Watch:
+      return watchSample(s);
+    case Phase::Idle:
+    case Phase::Stopped:
+      return false;  // samples while the dial slows down after the stop
   }
+  SAFECRACKER_ASSERT(false);
+  return true;  // the safe answer: the move stops
+}
+
+void FinalTurn::baselineSample(const Sample& s) {
+  if (baseN_ == 0) {
+    baseStartMdeg_ = s.angleMdeg;
+  }
+  baseSum_ += s.raw;
+  ++baseN_;
+  if (iabs(static_cast<int64_t>(s.angleMdeg) - baseStartMdeg_) <
+      kBaselineMdeg) {
+    return;
+  }
+  base_ = static_cast<int32_t>(baseSum_ / baseN_);
+  phase_ = Phase::Watch;
+  if (rise_ == 0) {
+    // Half the room between the baseline and the torque limit.
+    const int64_t room = limit_ - iabs(static_cast<int64_t>(base_) - refTare_);
+    rise_ = room > 2 ? static_cast<int32_t>(room / 2) : 1;
+  }
+}
+
+bool FinalTurn::watchSample(const Sample& s) {
   // Either way from the baseline, as in a reading: one load cell carries
   // both directions (docs/firmware-architecture.md, "Torque limit").
   const int64_t d = iabs(static_cast<int64_t>(s.raw) - base_);
@@ -158,8 +167,7 @@ bool FinalTurn::sample(const Sample& s) {
   if (d < rise_) {
     return false;
   }
-  watching_ = false;
-  stopped_ = true;
+  phase_ = Phase::Stopped;
   stopMdeg_ = s.angleMdeg;
   return true;
 }

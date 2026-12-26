@@ -39,10 +39,8 @@ void Reading::begin(int32_t stopCounts, int32_t confirmMdeg) {
   confirmMdeg_ = confirmMdeg;
   triggerMdeg_ = 0;
   triggerSeq_ = 0;
-  collecting_ = true;
+  phase_ = Phase::Baseline;
   overflow_ = false;
-  triggered_ = false;
-  baseSet_ = false;
   baseStartMdeg_ = 0;
   baseN_ = 0;
   baseSum_ = 0;
@@ -50,47 +48,59 @@ void Reading::begin(int32_t stopCounts, int32_t confirmMdeg) {
 }
 
 bool Reading::sample(const Sample& s) {
-  SAFECRACKER_ASSERT(collecting_);
+  SAFECRACKER_ASSERT(collecting());
   SAFECRACKER_ASSERT(stopCounts_ > 0);
   if (n_ < kFitMaxPoints) {
     points_[n_++] = {s.angleMdeg, s.raw};
-  } else if (!triggered_) {
+  } else if (!triggered()) {
     overflow_ = true;  // a confirmation travel that does not fit is shorter
   }
-  if (triggered_) {
-    // The confirmation travel: on past the stop rise, so that the samples
-    // after it can be held against the rising line (procedure.h, "False
-    // contact points").
-    if (iabs(static_cast<int64_t>(s.angleMdeg) - triggerMdeg_) < confirmMdeg_) {
+  switch (phase_) {
+    case Phase::Baseline:
+      baselineSample(s);
       return false;
-    }
-    collecting_ = false;
-    return true;
+    case Phase::Rise:
+      return riseSample(s);
+    case Phase::Confirm:
+      // The confirmation travel: on past the stop rise, so that the samples
+      // after it can be held against the rising line (procedure.h, "False
+      // contact points").
+      if (iabs(static_cast<int64_t>(s.angleMdeg) - triggerMdeg_) <
+          confirmMdeg_) {
+        return false;
+      }
+      phase_ = Phase::Contact;
+      return true;
+    case Phase::Ended:
+    case Phase::Contact:
+      break;  // refused by the first assertion
   }
-  if (!baseSet_) {
-    if (baseN_ == 0) {
-      baseStartMdeg_ = s.angleMdeg;
-    }
-    baseSum_ += s.raw;
-    ++baseN_;
-    if (iabs(static_cast<int64_t>(s.angleMdeg) - baseStartMdeg_) >=
-        kBaselineMdeg) {
-      baseCounts_ = static_cast<int32_t>(baseSum_ / baseN_);
-      baseSet_ = true;
-    }
+  SAFECRACKER_ASSERT(false);
+  return true;  // the safe answer: the move stops
+}
+
+void Reading::baselineSample(const Sample& s) {
+  if (baseN_ == 0) {
+    baseStartMdeg_ = s.angleMdeg;
+  }
+  baseSum_ += s.raw;
+  ++baseN_;
+  if (iabs(static_cast<int64_t>(s.angleMdeg) - baseStartMdeg_) >=
+      kBaselineMdeg) {
+    baseCounts_ = static_cast<int32_t>(baseSum_ / baseN_);
+    phase_ = Phase::Rise;
+  }
+}
+
+bool Reading::riseSample(const Sample& s) {
+  if (iabs(static_cast<int64_t>(s.raw) - baseCounts_) < stopCounts_) {
     return false;
   }
-  if (iabs(static_cast<int64_t>(s.raw) - baseCounts_) >= stopCounts_) {
-    triggered_ = true;
-    nFit_ = n_;
-    triggerMdeg_ = s.angleMdeg;
-    triggerSeq_ = s.seq;
-    if (confirmMdeg_ == 0) {
-      collecting_ = false;
-      return true;
-    }
-  }
-  return false;
+  nFit_ = n_;
+  triggerMdeg_ = s.angleMdeg;
+  triggerSeq_ = s.seq;
+  phase_ = confirmMdeg_ == 0 ? Phase::Contact : Phase::Confirm;
+  return phase_ == Phase::Contact;
 }
 
 // A reading that reached the end of its travel without the load rising found
@@ -102,11 +112,11 @@ const char* Reading::result(FitResult& r, bool& ok, ReadingShape* shape) const {
   ok = false;
   if (shape != nullptr) {
     *shape = ReadingShape{};
-    shape->contact = triggered_;
+    shape->contact = triggered();
     shape->triggerSeq = triggerSeq_;
     shape->baseCounts = baseCounts_;
   }
-  if (!triggered_) {
+  if (!triggered()) {
     return "no_contact";
   }
   if (overflow_) {

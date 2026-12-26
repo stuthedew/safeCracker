@@ -142,13 +142,15 @@ class FinalTurn {
   // stop now.
   bool sample(const Sample& s);
   // The turn met the hard stop.
-  bool stopped() const { return stopped_; }
+  bool stopped() const { return phase_ == Phase::Stopped; }
   // The dial angle of the sample that ended the turn.
   int32_t stopMdeg() const { return stopMdeg_; }
   // The stop rise in use, once the baseline is known; 0 before.
-  int32_t riseCounts() const { return baseSet_ ? rise_ : 0; }
+  int32_t riseCounts() const { return baseKnown() ? rise_ : 0; }
   // Whether the baseline is known.
-  bool baseKnown() const { return baseSet_; }
+  bool baseKnown() const {
+    return phase_ == Phase::Watch || phase_ == Phase::Stopped;
+  }
   // The highest rise above the baseline, either way, of the samples after
   // it: the load of a turn that met no stop, which fin_stop_unm must stay
   // above (dialing-procedure.md, "How large the rise is"). 0 before.
@@ -159,12 +161,19 @@ class FinalTurn {
   int32_t baseOffsetCounts() const;
 
  private:
+  enum class Phase : uint8_t {
+    Idle,      // no watched part has started
+    Baseline,  // the first degree: the mean load is the baseline
+    Watch,     // waits for the load to rise by the stop rise
+    Stopped    // it has: the turn met the hard stop
+  };
+  void baselineSample(const Sample& s);
+  bool watchSample(const Sample& s);
+
   int32_t rise_ = 0;
   int32_t refTare_ = 0;
   int32_t limit_ = 0;
-  bool watching_ = false;
-  bool stopped_ = false;
-  bool baseSet_ = false;
+  Phase phase_ = Phase::Idle;
   int32_t baseStartMdeg_ = 0;
   int32_t baseN_ = 0;
   int64_t baseSum_ = 0;
