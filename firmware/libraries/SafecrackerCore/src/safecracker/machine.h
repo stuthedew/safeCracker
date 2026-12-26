@@ -277,6 +277,10 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   void cmdMode(const Message& m);
   void cmdSetting(const Message& m);
   void reportUpdateStatus();
+  // Execute in Manual mode is busy: a move, a save between two moves, or a
+  // Manual cycle or the skipped-step test, which make them. Every Manual
+  // command that moves the dial or writes the driver waits for this.
+  bool manualBusy() const;
   void cmdManual(const Message& m);
   void cmdTrial(const Message& m);
   void cmdUnholdWheels(const Message& m);

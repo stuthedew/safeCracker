@@ -213,6 +213,43 @@ TEST(ManualCycle, OtherManualCommandsAreBusyDuringACycle) {
   EXPECT_EQ(r.lastWhy, "busy");
 }
 
+// The DIAG wire check writes driver registers, so it waits for the whole
+// cycle, as the other Manual commands do, not only for the move under way.
+// It is asked at once and then every 50 ms: often enough to meet the passes
+// between the cycle's moves, and seldom enough that the stored command
+// lines do not fill the sample ring.
+TEST(ManualCycle, TheDiagWireSwitchWaitsForTheWholeCycle) {
+  const sim::LockParams p = wheelPack();
+  Rig r(p);
+  toManual(r);
+  ASSERT_TRUE(r.cmd("\"op\":\"try\",\"n\":[35,80,53]")) << r.lastWhy;
+  int asked = 0;
+  int accepted = 0;
+  bool ended = false;
+  size_t seen = r.w().capture.lines.size();
+  for (int i = 0; i < 200000 && !ended; ++i) {
+    if (i % 125 == 0) r.w().send("{\"t\":\"ping\",\"n\":1}");
+    if (i % 50 == 0) {
+      ++asked;
+      if (r.cmd("\"op\":\"diag_test\",\"on\":true")) {
+        ++accepted;
+      } else {
+        EXPECT_EQ(r.lastWhy, "busy");
+      }
+    }
+    r.w().step();
+    for (; seen < r.w().capture.lines.size(); ++seen) {
+      ended = ended || r.w().capture.lines[seen].find("\"code\":\"cycle\"") !=
+                           std::string::npos;
+    }
+  }
+  ASSERT_TRUE(ended);
+  EXPECT_GT(asked, 100);
+  EXPECT_EQ(accepted, 0);
+  ASSERT_EQ(r.m().state(), State::Execute);
+  EXPECT_TRUE(r.cmd("\"op\":\"diag_test\",\"on\":true")) << r.lastWhy;
+}
+
 TEST(ManualCycle, TheCommandsAreRefusedWhereTheyCannotRun) {
   const sim::LockParams p = wheelPack();
   Rig r(p);
