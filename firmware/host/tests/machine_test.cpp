@@ -786,6 +786,13 @@ void expectSetZeroNeeded(Rig& r) {
   EXPECT_FALSE(d["am"].isNull());
   EXPECT_TRUE(d["why"].isNull());
   EXPECT_TRUE(r.cmd("\"op\":\"goto\",\"to\":40,\"dir\":-1")) << r.lastWhy;
+  // A host that connects now is told the same: the position is set, and
+  // the cause of the loss has gone with it.
+  r.w().capture.lines.clear();
+  r.w().send("{\"t\":\"hello\",\"proto\":1}");
+  ASSERT_TRUE(r.last("evt", "dial_zero", d));
+  EXPECT_FALSE(d["am"].isNull());
+  EXPECT_TRUE(d["why"].isNull());
 }
 }  // namespace
 

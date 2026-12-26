@@ -40,7 +40,7 @@ const char* Machine::cmdCycle(const Message& m) {
   SAFECRACKER_ASSERT(m.op == Op::Try || m.op == Op::Position ||
                      m.op == Op::WheelCount);
   SAFECRACKER_ASSERT(state_ == State::Execute && mode_ == UnitMode::Manual);
-  if (!zeroSet_) {
+  if (!dialPositionKnown()) {
     return positionRefusal();
   }
   StartRefusal r{};

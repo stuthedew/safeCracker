@@ -261,7 +261,7 @@ int32_t Machine::mdegToMnum(int32_t mdeg) const {
 }
 
 int32_t Machine::dialMnum() const {
-  if (!zeroSet_ || !settings_.isSet(Key::Graduations) ||
+  if (!dialPositionKnown() || !settings_.isSet(Key::Graduations) ||
       !settings_.isSet(Key::DialSign)) {
     return 0;
   }
@@ -358,7 +358,7 @@ void Machine::abortWith(uint32_t bits) {
   if (!inCleared(state_)) {
     if (zeroLostDue_) {
       zeroLostDue_ = false;  // the fault record has gone out already
-      out_.dialZero(lastSeq_, false, 0, zeroLostBy_);
+      out_.dialZero(lastSeq_, false, 0, lostBy());
     }
     return;  // already Aborting or Aborted: the first fault stays on record
   }
@@ -398,15 +398,21 @@ void Machine::abortWith(uint32_t bits) {
 // a hard stop".
 void Machine::loseDialPosition(const char* why) {
   SAFECRACKER_ASSERT(why != nullptr);
-  zeroSet_ = false;
+  position_ = DialPosition::Lost;
   zeroLostBy_ = why;
   zeroLostDue_ = true;
 }
 
+const char* Machine::lostBy() const {
+  SAFECRACKER_ASSERT((position_ == DialPosition::Lost) ==
+                     (zeroLostBy_ != nullptr));
+  return zeroLostBy_;
+}
+
 // Why a command that needs the dial position is refused without it.
 const char* Machine::positionRefusal() const {
-  return zeroLostBy_ != nullptr ? "dial_position_lost"
-                                : "dial_position_not_set";
+  return position_ == DialPosition::Lost ? "dial_position_lost"
+                                         : "dial_position_not_set";
 }
 
 // A fault detected in the Procedure task: fault reaction here, then Abort.
@@ -591,7 +597,7 @@ bool Machine::startAllowed(StartRefusal& r) const {
     return false;
   }
   if (mode_ == UnitMode::Production) {
-    if (!zeroSet_) {
+    if (!dialPositionKnown()) {
       r.why = positionRefusal();
       return false;
     }
@@ -628,7 +634,7 @@ const char* Machine::startRefusalText(const StartRefusal& r, char* text,
 // Stop, Set zero, then resume.
 const char* Machine::commandRefusal(Command c, char* text, size_t size) const {
   if (c == Command::Unhold && mode_ == UnitMode::Production &&
-      zeroLostBy_ != nullptr) {
+      position_ == DialPosition::Lost) {
     return positionRefusal();
   }
   if (c == Command::Start) {
@@ -1042,7 +1048,7 @@ void Machine::resetStorage(int64_t now) {
     const uint32_t cpr = d_.angle.countsPerRev();
     n.encCpr = cpr <= UINT16_MAX ? static_cast<uint16_t>(cpr) : 0;
     n.tolMdeg = settings_.get(Key::ResumeTolMdeg);
-    n.zeroSet = zeroSet_;
+    n.zeroSet = dialPositionKnown();
     n.zeroMdeg = zeroMdeg_;
     d_.storage.setResume(n, proc_);
     saveT0_ = now;
@@ -1221,7 +1227,7 @@ void Machine::procEnd(const ProcStep& st) {
       // (Procedure::slipped): the dial position is lost, as after a stall.
       loseDialPosition(kHoldDialSlip);
       zeroLostDue_ = false;
-      out_.dialZero(lastSeq_, false, 0, zeroLostBy_);
+      out_.dialZero(lastSeq_, false, 0, lostBy());
     }
     holdWhy_ = st.why;
     command(Command::Hold, 0, false);
@@ -1453,7 +1459,7 @@ void Machine::tickAborting(int64_t now) {
              d_.sampler.angleMdeg(), d_.sampler.lastRaw(), faultWhy_);
   if (zeroLostDue_) {
     zeroLostDue_ = false;
-    out_.dialZero(lastSeq_, false, 0, zeroLostBy_);
+    out_.dialZero(lastSeq_, false, 0, lostBy());
   }
   // The run's records up to the fault, and the fault record itself, go to
   // flash once the motor stands: the ring alone keeps them only until newer
@@ -1762,7 +1768,7 @@ void Machine::answerHello() {
   out_.setStoring(false);
   sendHello();
   out_.state(state_, mode_, lastSeq_, holdWhy());
-  out_.dialZero(lastSeq_, zeroSet_, zeroMdeg_, zeroLostBy_);
+  out_.dialZero(lastSeq_, dialPositionKnown(), zeroMdeg_, lostBy());
   if (faultBits_ != 0) {
     out_.fault(fault_, faultBits_, faultState_, lastSeq_, lastHostUs_,
                d_.sampler.angleMdeg(), d_.sampler.lastRaw(), faultWhy_);
@@ -2133,7 +2139,7 @@ const char* Machine::cmdDial(const Message& m) {
   }
   zeroMdeg_ = d_.sampler.angleMdeg() -
               settings_.get(Key::DialSign) * mnumToMdeg(m.toMnum);
-  zeroSet_ = true;
+  position_ = DialPosition::Set;
   zeroLostBy_ = nullptr;
   return nullptr;
 }
@@ -2154,7 +2160,7 @@ const char* Machine::cmdJog(const Message& m, int64_t now, Status& s) {
 
 const char* Machine::cmdGotoOrRead(const Message& m, Status& s) {
   SAFECRACKER_ASSERT(m.op == Op::Goto || m.op == Op::Read);
-  if (!zeroSet_) {
+  if (!dialPositionKnown()) {
     return positionRefusal();
   }
   if (m.toMnum >= static_cast<int64_t>(grad()) * 1000) {
@@ -2247,7 +2253,7 @@ void Machine::cmdManual(const Message& m) {
   } else {
     out_.ack(m.id, true, nullptr);
     if (m.op == Op::Dial) {
-      out_.dialZero(lastSeq_, zeroSet_, zeroMdeg_);
+      out_.dialZero(lastSeq_, dialPositionKnown(), zeroMdeg_);
     }
   }
 }
@@ -2589,11 +2595,12 @@ const char* Machine::resumeRefusal() const {
   // A fault since the last Set zero may have let the dial holder slip.
   // The checkpoint of a run says so too, but a Manual session while the run
   // waits saves none.
-  if (zeroLostBy_ != nullptr) {
+  if (position_ == DialPosition::Lost) {
     return positionRefusal();
   }
-  const ResumeWhy w = checkResumeRecord(
-      d_.storage.checkpoint(), d_.storage.checkpointReport(), zeroSet_);
+  const ResumeWhy w =
+      checkResumeRecord(d_.storage.checkpoint(), d_.storage.checkpointReport(),
+                        dialPositionKnown());
   if (w != ResumeWhy::Ok) {
     return resumeWhyName(w);
   }
@@ -2604,7 +2611,7 @@ const char* Machine::resumeRefusal() const {
   // start-up and cannot say where the dial stands (design, "Angle from the
   // step count"). Without a dial position set since, there is nothing to
   // compare with the checkpoint.
-  if (d_.angle.fromSteps() && !zeroSet_) {
+  if (d_.angle.fromSteps() && !dialPositionKnown()) {
     return positionRefusal();
   }
   return nullptr;
@@ -2688,7 +2695,7 @@ void Machine::resumePlanned() {
     resumeRefused(resumeWhyName(why));
     return;
   }
-  zeroSet_ = true;
+  position_ = DialPosition::Set;
   zeroLostBy_ = nullptr;
   zeroMdeg_ = plan.zeroMdeg;
   savedCrc_ = blockCrc(cp.procedure);
@@ -3066,7 +3073,7 @@ size_t Machine::runHeader(char* out, size_t size) const {
                    d_.log.survivesPowerLoss() ? 1 : 0) &&
       headerNumber(out, size, len, "sim", cfg_.simulated ? 1 : 0) &&
       headerNumber(out, size, len, "steps_rev", cfg_.stepsPerRev);
-  if (zeroSet_) {
+  if (dialPositionKnown()) {
     ok = ok && headerNumber(out, size, len, "zero_mdeg", zeroMdeg_);
   }
   // Every setting, the robot's and the run's: `set.name=value`, and no
@@ -3093,7 +3100,7 @@ void Machine::fillCheckpoint(Checkpoint& cp, SaveKind kind) const {
   const bool resumable = mode_ == UnitMode::Production && kind != SaveKind::End;
   cp.status = resumable ? RunStatus::InProgress : RunStatus::Ended;
   cp.runId = d_.storage.openRunId();
-  cp.zeroSet = zeroSet_;
+  cp.zeroSet = dialPositionKnown();
   cp.zeroMdeg = zeroMdeg_;
   cp.angleMdeg = d_.sampler.angleMdeg();
   cp.encCounts = d_.sampler.encCounts();

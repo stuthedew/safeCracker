@@ -142,7 +142,7 @@ void Machine::stallAtRest() {
     // stall: the dial holder may have slipped (Machine::loseDialPosition).
     loseDialPosition("stall_test");
     zeroLostDue_ = false;
-    out_.dialZero(lastSeq_, false, 0, zeroLostBy_);
+    out_.dialZero(lastSeq_, false, 0, lostBy());
     stallFinish(StallEnd::Lost, stall_.mrps);
     return;
   }

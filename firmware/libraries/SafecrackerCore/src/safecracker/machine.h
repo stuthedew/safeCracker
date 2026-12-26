@@ -228,7 +228,7 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   UnitMode mode() const { return mode_; }
   Fault fault() const { return fault_; }
   Settings& settings() { return settings_; }
-  bool dialPositionKnown() const { return zeroSet_; }
+  bool dialPositionKnown() const { return position_ == DialPosition::Set; }
   // Dial number at the opening index, in thousandths of a number.
   int32_t dialMnum() const;
   uint32_t badLines() const { return badLines_; }
@@ -563,13 +563,16 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   UpdateResult updateResult_ = UpdateResult::None;
   const char* updateKeyId_ = nullptr;
 
-  // Dial position
-  bool zeroSet_ = false;
-  // Why the dial position was cleared since the last Set zero: the fault
-  // code of a fault that can have let the dial holder slip, or "stall_test"
-  // for a loss the skipped-step test found at rest. nullptr: not cleared.
+  // The dial position: not set since start-up; set, by Set zero or a
+  // resume; or lost since the last Set zero (loseDialPosition).
+  enum class DialPosition : uint8_t { NotSet, Set, Lost };
+  DialPosition position_ = DialPosition::NotSet;
+  // While Lost: why, as the fault code of a fault that can have let the
+  // dial holder slip, or "stall_test" for a loss the skipped-step test
+  // found at rest. nullptr otherwise.
   const char* zeroLostBy_ = nullptr;
-  bool zeroLostDue_ = false;  // its dial_zero event follows the fault record
+  const char* lostBy() const;  // zeroLostBy_, checked against position_
+  bool zeroLostDue_ = false;   // its dial_zero event follows the fault record
   // The DIAG wire check (cmdDiagTest): the stall output test is off; on,
   // with the wire not yet high on a pass since it was switched on; or on,
   // with the wire seen high since.
