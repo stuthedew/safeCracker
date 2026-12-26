@@ -22,6 +22,28 @@ constexpr int kStartWait = 1;
 constexpr int kStartEnable = 2;
 constexpr int kStartTare = 3;
 
+// Steps of Resetting (Machine::tickResetting): the driver is disabled, the
+// self-test takes load cell samples for kSelfTestUs, then the storage job
+// that this Reset needs (resetStorage).
+constexpr int kResetDisable = 0;
+constexpr int kResetSelfTest = 1;
+constexpr int kResetStorage = 2;
+
+// Steps of Holding and Stopping (Machine::tickControlledStop): the move is
+// told to stop, the motor comes to a stand, then the save ends.
+constexpr int kStopMove = 0;
+constexpr int kStopStand = 1;
+constexpr int kStopSave = 2;
+
+// Steps of Completing (Machine::tickCompleting): the driver is disabled and
+// the run's last save asked for, then the save ends.
+constexpr int kCompleteDisable = 0;
+constexpr int kCompleteSave = 1;
+
+// enter() starts every state at its first step.
+static_assert(kStartFile == 0 && kResetDisable == 0 && kStopMove == 0 &&
+              kCompleteDisable == 0);
+
 // One line of the run header, `key=value`. False when it does not fit.
 bool headerText(char* out, size_t size, size_t& len, const char* key,
                 const char* value) {
@@ -239,7 +261,7 @@ int32_t Machine::mdegToMnum(int32_t mdeg) const {
 }
 
 int32_t Machine::dialMnum() const {
-  if (!zeroSet_ || !settings_.isSet(Key::Graduations) ||
+  if (!dialPositionKnown() || !settings_.isSet(Key::Graduations) ||
       !settings_.isSet(Key::DialSign)) {
     return 0;
   }
@@ -299,7 +321,7 @@ int32_t Machine::countsToUnm(int64_t counts) const {
 void Machine::enter(State s) {
   healthRunState(s);
   state_ = s;
-  step_ = 0;
+  step_ = 0;  // the first step of every state
   stateT0_ = d_.clock.nowUs();
   out_.state(s, mode_, lastSeq_, holdWhy());
 }
@@ -336,7 +358,7 @@ void Machine::abortWith(uint32_t bits) {
   if (!inCleared(state_)) {
     if (zeroLostDue_) {
       zeroLostDue_ = false;  // the fault record has gone out already
-      out_.dialZero(lastSeq_, false, 0, zeroLostBy_);
+      out_.dialZero(lastSeq_, false, 0, lostBy());
     }
     return;  // already Aborting or Aborted: the first fault stays on record
   }
@@ -376,15 +398,21 @@ void Machine::abortWith(uint32_t bits) {
 // a hard stop".
 void Machine::loseDialPosition(const char* why) {
   SAFECRACKER_ASSERT(why != nullptr);
-  zeroSet_ = false;
+  position_ = DialPosition::Lost;
   zeroLostBy_ = why;
   zeroLostDue_ = true;
 }
 
+const char* Machine::lostBy() const {
+  SAFECRACKER_ASSERT((position_ == DialPosition::Lost) ==
+                     (zeroLostBy_ != nullptr));
+  return zeroLostBy_;
+}
+
 // Why a command that needs the dial position is refused without it.
 const char* Machine::positionRefusal() const {
-  return zeroLostBy_ != nullptr ? "dial_position_lost"
-                                : "dial_position_not_set";
+  return position_ == DialPosition::Lost ? "dial_position_lost"
+                                         : "dial_position_not_set";
 }
 
 // A fault detected in the Procedure task: fault reaction here, then Abort.
@@ -412,7 +440,7 @@ const char* Machine::whyFor(Fault f) const {
       return d_.stepper.stopCause();
     case Fault::FollowingError:
       // In the skipped-step test a stall is what the test looks for.
-      return stall_.active ? "stall_test" : nullptr;
+      return owner_ == ExecuteOwner::StallTest ? "stall_test" : nullptr;
     default:
       return nullptr;
   }
@@ -534,8 +562,8 @@ const char* Machine::storageRefusal() const {
 
 bool Machine::startAllowed(StartRefusal& r) const {
   r = StartRefusal{};
-  if (startHold_ != nullptr) {
-    r.why = startHold_;  // an update is being written or awaits confirmation
+  r.why = updateRefusal();
+  if (r.why != nullptr) {
     return false;
   }
   r.why = storageRefusal();
@@ -569,7 +597,7 @@ bool Machine::startAllowed(StartRefusal& r) const {
     return false;
   }
   if (mode_ == UnitMode::Production) {
-    if (!zeroSet_) {
+    if (!dialPositionKnown()) {
       r.why = positionRefusal();
       return false;
     }
@@ -606,7 +634,7 @@ const char* Machine::startRefusalText(const StartRefusal& r, char* text,
 // Stop, Set zero, then resume.
 const char* Machine::commandRefusal(Command c, char* text, size_t size) const {
   if (c == Command::Unhold && mode_ == UnitMode::Production &&
-      zeroLostBy_ != nullptr) {
+      position_ == DialPosition::Lost) {
     return positionRefusal();
   }
   if (c == Command::Start) {
@@ -953,8 +981,7 @@ Fault Machine::enableDriver() {
   // The registers are written before every enable, as Klipper does
   // (tmc.py, _do_enable): the driver may have lost its supply since.
   const Status configured = d_.stepper.configure(dc);
-  diagTest_ = false;  // configure() writes the stall output off
-  diagSeen_ = false;
+  diag_ = DiagCheck::Off;  // configure() writes the stall output off
   if (configured != Status::Ok) {
     return configureFault(configured);
   }
@@ -977,14 +1004,14 @@ Fault Machine::enableDriver() {
 }
 
 void Machine::tickResetting(int64_t now) {
-  SAFECRACKER_ASSERT(step_ >= 0 && step_ <= 2);
-  if (step_ == 0) {
+  SAFECRACKER_ASSERT(step_ >= kResetDisable && step_ <= kResetStorage);
+  if (step_ == kResetDisable) {
     d_.stepper.disable();  // no hazardous motion in this state
     stCount_ = 0;
-    step_ = 1;
+    step_ = kResetSelfTest;
     return;
   }
-  if (step_ == 2) {
+  if (step_ == kResetStorage) {
     resetStorage(now);
     return;
   }
@@ -996,7 +1023,7 @@ void Machine::tickResetting(int64_t now) {
   lc = lc && stCount_ > 0;  // load cell samples arrived
   out_.selfTest(drv, enc, lc, stCount_ > 0 ? stMax_ - stMin_ : 0, lastSeq_);
   if (drv && enc && lc) {
-    step_ = 2;
+    step_ = kResetStorage;
     resetStorage(now);
   } else {
     fail(Fault::SelfTest, selfTestWhy(drv, enc, lc, false));
@@ -1009,7 +1036,7 @@ void Machine::tickResetting(int64_t now) {
 // with the checkpoint", design, "Checkpoints and resume"). End run asks for
 // the run to be ended. Any other Reset has none and goes on to Idle.
 void Machine::resetStorage(int64_t now) {
-  SAFECRACKER_ASSERT(state_ == State::Resetting && step_ == 2);
+  SAFECRACKER_ASSERT(state_ == State::Resetting && step_ == kResetStorage);
   if (resetAsked_ || d_.storage.busy() || save_ != SaveStep::None) {
     return;  // storageService() goes on, or an earlier job ends first
   }
@@ -1021,7 +1048,7 @@ void Machine::resetStorage(int64_t now) {
     const uint32_t cpr = d_.angle.countsPerRev();
     n.encCpr = cpr <= UINT16_MAX ? static_cast<uint16_t>(cpr) : 0;
     n.tolMdeg = settings_.get(Key::ResumeTolMdeg);
-    n.zeroSet = zeroSet_;
+    n.zeroSet = dialPositionKnown();
     n.zeroMdeg = zeroMdeg_;
     d_.storage.setResume(n, proc_);
     saveT0_ = now;
@@ -1133,7 +1160,7 @@ void Machine::tickStarting() {
 }
 
 void Machine::tickManual(int64_t now) {
-  if (cycle_.active) {
+  if (owner_ == ExecuteOwner::Cycle) {
     return;  // cycleService carries out the cycle's moves
   }
   if (move_.kind != MoveKind::None && moveFinished(now) &&
@@ -1189,7 +1216,7 @@ void Machine::procFinishReading() {
 
 // A step that is not a move: hold and ask on the dashboard, or complete.
 void Machine::procEnd(const ProcStep& st) {
-  if (cycle_.active) {
+  if (owner_ == ExecuteOwner::Cycle) {
     return;  // a Manual cycle ends where a run would hold (cycleStep)
   }
   if (st.kind == ProcStep::Kind::Hold) {
@@ -1200,7 +1227,7 @@ void Machine::procEnd(const ProcStep& st) {
       // (Procedure::slipped): the dial position is lost, as after a stall.
       loseDialPosition(kHoldDialSlip);
       zeroLostDue_ = false;
-      out_.dialZero(lastSeq_, false, 0, zeroLostBy_);
+      out_.dialZero(lastSeq_, false, 0, lostBy());
     }
     holdWhy_ = st.why;
     command(Command::Hold, 0, false);
@@ -1297,8 +1324,7 @@ Status Machine::rewriteDriver() {
   dc.tbl = settings_.get(Key::ScTbl);
   dc.hstrt = settings_.get(Key::ScHstrt);
   dc.hend = settings_.get(Key::ScHend);
-  diagTest_ = false;  // configure() writes the stall output off
-  diagSeen_ = false;
+  diag_ = DiagCheck::Off;  // configure() writes the stall output off
   return d_.stepper.configure(dc);
 }
 
@@ -1338,10 +1364,11 @@ void Machine::tickSupervision(int64_t now) {
 // result: a stop is never kept waiting by flash that cannot be written.
 void Machine::tickControlledStop(bool disable) {
   SAFECRACKER_ASSERT(state_ == State::Holding || state_ == State::Stopping);
-  if (step_ == 0) {
+  SAFECRACKER_ASSERT(step_ >= kStopMove && step_ <= kStopSave);
+  if (step_ == kStopMove) {
     d_.stepper.stopMove();
-    step_ = 1;
-  } else if (step_ == 1) {
+    step_ = kStopStand;
+  } else if (step_ == kStopStand) {
     // A run's file that is being opened, or an earlier save, ends first.
     if (d_.stepper.isRunning() || openAsked_ || save_ != SaveStep::None) {
       return;
@@ -1357,7 +1384,7 @@ void Machine::tickControlledStop(bool disable) {
     if (storing_ && (disable || !saveFailed_)) {
       wantSave(disable ? SaveKind::Last : SaveKind::Progress);
     }
-    step_ = 2;
+    step_ = kStopSave;
   } else if (save_ == SaveStep::None) {
     complete();
   }
@@ -1413,12 +1440,13 @@ void Machine::releaseLog() {
 // "Disables the driver, then writes the result and copies FRAM to flash"
 // (design, "States"). The run's file is finished with it.
 void Machine::tickCompleting() {
-  if (step_ == 0) {
+  SAFECRACKER_ASSERT(step_ == kCompleteDisable || step_ == kCompleteSave);
+  if (step_ == kCompleteDisable) {
     d_.stepper.disable();
     if (storing_) {
       wantSave(SaveKind::End);
     }
-    step_ = 1;
+    step_ = kCompleteSave;
   } else if (save_ == SaveStep::None) {
     complete();
   }
@@ -1431,7 +1459,7 @@ void Machine::tickAborting(int64_t now) {
              d_.sampler.angleMdeg(), d_.sampler.lastRaw(), faultWhy_);
   if (zeroLostDue_) {
     zeroLostDue_ = false;
-    out_.dialZero(lastSeq_, false, 0, zeroLostBy_);
+    out_.dialZero(lastSeq_, false, 0, lostBy());
   }
   // The run's records up to the fault, and the fault record itself, go to
   // flash once the motor stands: the ring alone keeps them only until newer
@@ -1527,7 +1555,7 @@ void Machine::onSample(const Sample& s) {
   if ((s.flags & kFlagBad) != 0) {
     return;
   }
-  if (state_ == State::Resetting && step_ == 1) {
+  if (state_ == State::Resetting && step_ == kResetSelfTest) {
     if (stCount_ == 0 || s.raw < stMin_) stMin_ = s.raw;
     if (stCount_ == 0 || s.raw > stMax_) stMax_ = s.raw;
     ++stCount_;
@@ -1731,9 +1759,8 @@ void Machine::resendService() {
 // A host has connected or connected again: it is told who the robot is and
 // how it stands.
 void Machine::answerHello() {
-  resending_ = false;  // a resend belongs to the session that asked
-  listAsked_ = false;  // and so does a list of runs
-  listSending_ = false;
+  resending_ = false;      // a resend belongs to the session that asked
+  list_ = ListStep::None;  // and so does a list of runs
   read_ = ReadStep::None;  // and a run's file that is being sent
   // The lines below repeat the robot's status for a host that has just
   // connected. Nothing happened on the robot, so they are not stored;
@@ -1741,7 +1768,7 @@ void Machine::answerHello() {
   out_.setStoring(false);
   sendHello();
   out_.state(state_, mode_, lastSeq_, holdWhy());
-  out_.dialZero(lastSeq_, zeroSet_, zeroMdeg_, zeroLostBy_);
+  out_.dialZero(lastSeq_, dialPositionKnown(), zeroMdeg_, lostBy());
   if (faultBits_ != 0) {
     out_.fault(fault_, faultBits_, faultState_, lastSeq_, lastHostUs_,
                d_.sampler.angleMdeg(), d_.sampler.lastRaw(), faultWhy_);
@@ -1890,7 +1917,7 @@ const char* Machine::settingRefusal(bool robot) const {
   // While an update image is written the flash mutex is held from
   // updateBegin() to updateEnd(), and a robot setting is saved under the
   // same mutex. The setting waits for the update to end.
-  if (robot && updating_) {
+  if (robot && updatePhase_ == UpdatePhase::Writing) {
     return "updating";
   }
   // A storage job holds the flash mutex for each of its writes, and a robot
@@ -1953,15 +1980,37 @@ void Machine::cmdSetting(const Message& m) {
   }
 }
 
-void Machine::holdStart(const char* why) {
-  SAFECRACKER_ASSERT(!updating_);  // an update in course keeps its own hold
-  startHold_ = why;
+void Machine::onImageUnconfirmed() {
+  SAFECRACKER_ASSERT(updatePhase_ == UpdatePhase::None);
+  updatePhase_ = UpdatePhase::Unconfirmed;
+}
+
+void Machine::onImageConfirmed() {
+  SAFECRACKER_ASSERT(updatePhase_ == UpdatePhase::Unconfirmed);
+  updatePhase_ = UpdatePhase::None;
+}
+
+// Why Start, a restart and an update are refused, or nullptr.
+const char* Machine::updateRefusal() const {
+  switch (updatePhase_) {
+    case UpdatePhase::None:
+      return nullptr;
+    case UpdatePhase::Unconfirmed:
+      return "update_pending";
+    case UpdatePhase::Writing:
+    case UpdatePhase::Written:
+      return "updating";
+    case UpdatePhase::Restarting:
+      return kRestarting;
+  }
+  SAFECRACKER_ASSERT(false);
+  return kRestarting;
 }
 
 bool Machine::updateAllowed() const {
   return (state_ == State::Idle || state_ == State::Stopped ||
           state_ == State::Aborted) &&
-         !d_.stepper.enabled() && startHold_ == nullptr &&
+         !d_.stepper.enabled() && updatePhase_ == UpdatePhase::None &&
          !d_.storage.busy() &&  // a flash job ends before the image is written
          save_ == SaveStep::None && !unsaved_;
 }
@@ -1975,8 +2024,9 @@ bool Machine::updateAllowed() const {
 // be rolled back by a restart, so the hold of an update refuses it too.
 void Machine::cmdRestart(const Message& m) {
   SAFECRACKER_ASSERT(m.op == Op::Restart);
-  if (startHold_ != nullptr) {
-    out_.ack(m.id, false, startHold_);
+  const char* refusal = updateRefusal();
+  if (refusal != nullptr) {
+    out_.ack(m.id, false, refusal);
     return;
   }
   if (d_.storage.busy() || save_ != SaveStep::None) {
@@ -1997,18 +2047,15 @@ void Machine::cmdRestart(const Message& m) {
   // ("send ack before we reboot"). From here on Start and an update are
   // refused: the Target layer restarts the chip within a few passes.
   out_.ack(m.id, true, nullptr);
-  startHold_ = kRestarting;
-  restartRequested_ = true;
+  updatePhase_ = UpdatePhase::Restarting;
 }
 
 bool Machine::updateBegin() {
   if (!updateAllowed()) {
     return false;
   }
-  SAFECRACKER_ASSERT(!updating_);  // an update in course holds Start
   d_.flashMutex.lock();  // flash is written only under the flash mutex
-  updating_ = true;
-  startHold_ = "updating";
+  updatePhase_ = UpdatePhase::Writing;
   updatePct_ = -1;
   out_.update(lastSeq_, "start", -1, nullptr);
   return true;
@@ -2016,7 +2063,7 @@ bool Machine::updateBegin() {
 
 // One event for each 10% of the image.
 void Machine::updateProgress(uint32_t done, uint32_t total) {
-  if (!updating_ || total == 0 || done > total) {
+  if (updatePhase_ != UpdatePhase::Writing || total == 0 || done > total) {
     return;
   }
   const int32_t pct =
@@ -2028,7 +2075,7 @@ void Machine::updateProgress(uint32_t done, uint32_t total) {
 }
 
 void Machine::updateEnd(bool ok, const char* why) {
-  if (!updating_) {
+  if (updatePhase_ != UpdatePhase::Writing) {
     // The attempt ended before updateBegin(): nothing is locked and
     // nothing was written. The host still hears of it.
     if (!ok) {
@@ -2036,14 +2083,13 @@ void Machine::updateEnd(bool ok, const char* why) {
     }
     return;
   }
-  SAFECRACKER_ASSERT(startHold_ != nullptr);  // set by updateBegin
-  updating_ = false;
   d_.flashMutex.unlock();
   if (ok) {
     // Start stays refused: the restart into the new firmware follows.
+    updatePhase_ = UpdatePhase::Written;
     out_.update(lastSeq_, "written", -1, nullptr);
   } else {
-    startHold_ = nullptr;
+    updatePhase_ = UpdatePhase::None;
     out_.update(lastSeq_, "failed", -1, why != nullptr ? why : "unknown");
   }
 }
@@ -2112,7 +2158,7 @@ const char* Machine::cmdDial(const Message& m) {
   }
   zeroMdeg_ = d_.sampler.angleMdeg() -
               settings_.get(Key::DialSign) * mnumToMdeg(m.toMnum);
-  zeroSet_ = true;
+  position_ = DialPosition::Set;
   zeroLostBy_ = nullptr;
   return nullptr;
 }
@@ -2133,7 +2179,7 @@ const char* Machine::cmdJog(const Message& m, int64_t now, Status& s) {
 
 const char* Machine::cmdGotoOrRead(const Message& m, Status& s) {
   SAFECRACKER_ASSERT(m.op == Op::Goto || m.op == Op::Read);
-  if (!zeroSet_) {
+  if (!dialPositionKnown()) {
     return positionRefusal();
   }
   if (m.toMnum >= static_cast<int64_t>(grad()) * 1000) {
@@ -2184,7 +2230,7 @@ const char* Machine::manualAction(const Message& m, int64_t now, Status& s) {
 
 bool Machine::manualBusy() const {
   return move_.kind != MoveKind::None || save_ != SaveStep::None ||
-         cycle_.active || stall_.active;
+         owner_ != ExecuteOwner::Commands;
 }
 
 // Jog, dial position, go to number, reading and the Manual cycles are the
@@ -2226,7 +2272,7 @@ void Machine::cmdManual(const Message& m) {
   } else {
     out_.ack(m.id, true, nullptr);
     if (m.op == Op::Dial) {
-      out_.dialZero(lastSeq_, zeroSet_, zeroMdeg_);
+      out_.dialZero(lastSeq_, dialPositionKnown(), zeroMdeg_);
     }
   }
 }
@@ -2320,10 +2366,9 @@ void Machine::cmdDiagTest(const Message& m) {
     out_.ack(m.id, false, why);
     return;
   }
-  diagTest_ = m.on;
-  diagSeen_ = false;
+  diag_ = m.on ? DiagCheck::On : DiagCheck::Off;
   out_.ack(m.id, true, nullptr);
-  out_.diag(lastSeq_, diagTest_, d_.stepper.diagHigh(), diagSeen_);
+  out_.diag(lastSeq_, m.on, d_.stepper.diagHigh(), false);
 }
 
 // The DIAG wire's level, in every state, as driver_reg is. `seen` keeps a
@@ -2333,15 +2378,17 @@ void Machine::cmdDiagTest(const Message& m) {
 void Machine::cmdDiag(const Message& m) {
   SAFECRACKER_ASSERT(m.op == Op::Diag);
   const bool high = d_.stepper.diagHigh();
-  diagSeen_ = diagSeen_ || (diagTest_ && high);
+  if (diag_ == DiagCheck::On && high) {
+    diag_ = DiagCheck::Seen;
+  }
   out_.ack(m.id, true, nullptr);
-  out_.diag(lastSeq_, diagTest_, high, diagSeen_);
+  out_.diag(lastSeq_, diag_ != DiagCheck::Off, high, diag_ == DiagCheck::Seen);
 }
 
 // Each pass while the test is on: remember a high level.
 void Machine::diagService() {
-  if (diagTest_ && !diagSeen_ && d_.stepper.diagHigh()) {
-    diagSeen_ = true;
+  if (diag_ == DiagCheck::On && d_.stepper.diagHigh()) {
+    diag_ = DiagCheck::Seen;
   }
 }
 
@@ -2365,7 +2412,7 @@ void Machine::reportStorage() {
 bool Machine::storageAtRest() const {
   return (state_ == State::Idle || state_ == State::Stopped ||
           state_ == State::Aborted || state_ == State::Complete) &&
-         !d_.stepper.enabled() && !updating_;
+         !d_.stepper.enabled() && updatePhase_ != UpdatePhase::Writing;
 }
 
 // The run files in flash, for the laptop's copy. The answer is one `run`
@@ -2394,7 +2441,8 @@ void Machine::cmdRuns(const Message& m) {
     out_.ack(m.id, false, why);
     return;
   }
-  listAsked_ = true;
+  SAFECRACKER_ASSERT(list_ == ListStep::None);  // runCopyRefusal's check
+  list_ = ListStep::Asked;
   copyFlagged_ = d_.stepper.enabled();
   d_.sampler.setFlashBusy(copyFlagged_);
   copyJob_ = true;
@@ -2409,11 +2457,10 @@ void Machine::listDone(Status status) {
     d_.sampler.setFlashBusy(false);
     copyFlagged_ = false;
   }
-  if (!listAsked_) {
+  if (list_ != ListStep::Asked) {
     return;  // a `hello` came since: nobody waits for the list
   }
-  listAsked_ = false;
-  listSending_ = true;
+  list_ = ListStep::Sending;
   listOk_ = status == Status::Ok;
   listNext_ = 0;
 }
@@ -2431,8 +2478,8 @@ void Machine::cmdStorageFormat(const Message& m) {
     out_.ack(m.id, false, kNoStorage);  // no memory for the run store
   } else if (!storageAtRest()) {
     out_.ack(m.id, false, "wrong_state");
-  } else if (listSending_ || save_ != SaveStep::None || copyBusy() ||
-             !d_.storage.request(Storage::Job::Format)) {
+  } else if (list_ == ListStep::Sending || save_ != SaveStep::None ||
+             copyBusy() || !d_.storage.request(Storage::Job::Format)) {
     out_.ack(m.id, false, kBusy);
   } else {
     out_.ack(m.id, true, nullptr);
@@ -2487,7 +2534,7 @@ void Machine::storageService() {
 // "get_free_tx_buf() > MAVLINK_PACKET_SIZE" (mavlink_log_handler.cpp,
 // state_listing).
 void Machine::listService() {
-  if (!listSending_) {
+  if (list_ != ListStep::Sending) {
     return;
   }
   const size_t count = listOk_ ? d_.storage.runCount() : 0;
@@ -2504,7 +2551,7 @@ void Machine::listService() {
       out_.runs(lastSeq_, listOk_, static_cast<uint32_t>(count),
                 listOk_ && d_.storage.moreRuns(),
                 listOk_ ? d_.storage.freeBytes() : 0);
-      listSending_ = false;
+      list_ = ListStep::None;
       break;
     }
     const RunEntry& e = d_.storage.run(listNext_);
@@ -2555,8 +2602,9 @@ const char* Machine::resumeRefusal() const {
   if (state_ != State::Stopped || mode_ != UnitMode::Production) {
     return "wrong_state";
   }
-  if (startHold_ != nullptr) {
-    return startHold_;  // an update, or a restart that was asked for
+  const char* update = updateRefusal();
+  if (update != nullptr) {
+    return update;
   }
   if (d_.storage.busy() || save_ != SaveStep::None || tailDue_ || copyBusy()) {
     return kBusy;
@@ -2567,11 +2615,12 @@ const char* Machine::resumeRefusal() const {
   // A fault since the last Set zero may have let the dial holder slip.
   // The checkpoint of a run says so too, but a Manual session while the run
   // waits saves none.
-  if (zeroLostBy_ != nullptr) {
+  if (position_ == DialPosition::Lost) {
     return positionRefusal();
   }
-  const ResumeWhy w = checkResumeRecord(
-      d_.storage.checkpoint(), d_.storage.checkpointReport(), zeroSet_);
+  const ResumeWhy w =
+      checkResumeRecord(d_.storage.checkpoint(), d_.storage.checkpointReport(),
+                        dialPositionKnown());
   if (w != ResumeWhy::Ok) {
     return resumeWhyName(w);
   }
@@ -2582,7 +2631,7 @@ const char* Machine::resumeRefusal() const {
   // start-up and cannot say where the dial stands (design, "Angle from the
   // step count"). Without a dial position set since, there is nothing to
   // compare with the checkpoint.
-  if (d_.angle.fromSteps() && !zeroSet_) {
+  if (d_.angle.fromSteps() && !dialPositionKnown()) {
     return positionRefusal();
   }
   return nullptr;
@@ -2640,10 +2689,12 @@ void Machine::resumeService() {
       resumeRefused(startRefusalText(r, text, sizeof(text)));
       return;
     }
-    resume_ = ResumeStep::None;
-    resumedStart_ = true;
+    // The step still says "resume" while Start is checked again: a run that
+    // goes on needs no room for a new file (storageRefusal).
     command(Command::Start, 0, false);
     SAFECRACKER_ASSERT(state_ == State::Starting);  // startAllowed() said so
+    resume_ = ResumeStep::None;
+    resumedStart_ = true;
   }
 }
 
@@ -2666,7 +2717,7 @@ void Machine::resumePlanned() {
     resumeRefused(resumeWhyName(why));
     return;
   }
-  zeroSet_ = true;
+  position_ = DialPosition::Set;
   zeroLostBy_ = nullptr;
   zeroMdeg_ = plan.zeroMdeg;
   savedCrc_ = blockCrc(cp.procedure);
@@ -2723,7 +2774,7 @@ void Machine::runEnded(Status status) {
   }
   // Idle follows whatever the result: a run that could not be ended is
   // ended by the next Start (Storage::openRun).
-  if (state_ == State::Resetting && step_ == 2) {
+  if (state_ == State::Resetting && step_ == kResetStorage) {
     complete();
   }
 }
@@ -2759,8 +2810,9 @@ void Machine::tailSaved(Status status) {
 // downloads"). The end of a position is served by savedForNextMove(): one
 // part of the file after each save between two moves.
 bool Machine::copyAtStandstill() const {
-  return storageAtRest() || (state_ == State::Held && !d_.stepper.isRunning() &&
-                             move_.kind == MoveKind::None && !updating_);
+  return storageAtRest() ||
+         (state_ == State::Held && !d_.stepper.isRunning() &&
+          move_.kind == MoveKind::None && updatePhase_ != UpdatePhase::Writing);
 }
 
 const char* Machine::runCopyRefusal() const {
@@ -2773,8 +2825,8 @@ const char* Machine::runCopyRefusal() const {
   // One at a time. ArduPilot drops a second request the same way: "Log
   // download in progress" (AP_Logger_MAVLinkLogTransfer.cpp,
   // handle_log_request_data).
-  if (d_.storage.busy() || save_ != SaveStep::None || listAsked_ ||
-      listSending_ || copyBusy() || tailDue_ || tailAsked_) {
+  if (d_.storage.busy() || save_ != SaveStep::None || list_ != ListStep::None ||
+      copyBusy() || tailDue_ || tailAsked_) {
     return kBusy;
   }
   return nullptr;
@@ -2790,7 +2842,7 @@ const char* Machine::runReadRefusal() const {
   if (!d_.storage.ready()) {
     return kNoStorage;
   }
-  if (listAsked_ || listSending_ || copyBusy()) {
+  if (list_ != ListStep::None || copyBusy()) {
     return kBusy;  // one at a time, as in runCopyRefusal()
   }
   return nullptr;
@@ -3044,7 +3096,7 @@ size_t Machine::runHeader(char* out, size_t size) const {
                    d_.log.survivesPowerLoss() ? 1 : 0) &&
       headerNumber(out, size, len, "sim", cfg_.simulated ? 1 : 0) &&
       headerNumber(out, size, len, "steps_rev", cfg_.stepsPerRev);
-  if (zeroSet_) {
+  if (dialPositionKnown()) {
     ok = ok && headerNumber(out, size, len, "zero_mdeg", zeroMdeg_);
   }
   // Every setting, the robot's and the run's: `set.name=value`, and no
@@ -3071,7 +3123,7 @@ void Machine::fillCheckpoint(Checkpoint& cp, SaveKind kind) const {
   const bool resumable = mode_ == UnitMode::Production && kind != SaveKind::End;
   cp.status = resumable ? RunStatus::InProgress : RunStatus::Ended;
   cp.runId = d_.storage.openRunId();
-  cp.zeroSet = zeroSet_;
+  cp.zeroSet = dialPositionKnown();
   cp.zeroMdeg = zeroMdeg_;
   cp.angleMdeg = d_.sampler.angleMdeg();
   cp.encCounts = d_.sampler.encCounts();

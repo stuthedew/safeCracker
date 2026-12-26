@@ -83,7 +83,7 @@ class OtaUpdate {
     guard_.begin(imagePendingVerify(), otherImageInvalid());
     if (guard_.pending()) {
       // Confirming writes flash, so the driver stays disabled until then.
-      machine_.holdStart("update_pending");
+      machine_.onImageUnconfirmed();
     }
     machine_.onUpdateResult(guard_.result());
     // Only the firmware's own code announces the robot on the network.
@@ -188,7 +188,7 @@ class OtaUpdate {
       }
       flashMutex_.unlock();
       if (err == ESP_OK) {
-        machine_.holdStart(nullptr);
+        machine_.onImageConfirmed();
         machine_.onUpdateResult(guard_.result());
         setDiscoveryUpdate(resultName());
       }

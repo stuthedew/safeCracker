@@ -130,6 +130,18 @@ TEST(DialSequence, AFinalTurnFromTheFarContactPointIsWatchedFromThere) {
   EXPECT_FALSE(plan.rapid);
 }
 
+// An opening stop position inside the contact region ends the zone before
+// the region does. A last number at the very end of the zone leaves nothing
+// of it to watch; the plan still watches one thousandth of a number, as a
+// rapid plan does, so that it always holds exactly one watched part.
+TEST(DialSequence, ALastNumberAtTheEndOfTheZoneIsStillWatched) {
+  const DialSequence seq(3, -1, kFull);
+  const FinalTurnPlan plan = seq.finalTurn(6000, 15000, 9000, 9000);
+  EXPECT_EQ(plan.firstMnum, -1);
+  EXPECT_FALSE(plan.rapid);
+  EXPECT_EQ(plan.travelMnum, 0);
+}
+
 TEST(DialSequence, AWholeTurnWatchZoneEndsBeforeTheLastWheelIsPickedUp) {
   // No opening stop position is known: the zone is one turn less 0.001
   // number. From a last number of 60 the dial goes to 15, and the watch

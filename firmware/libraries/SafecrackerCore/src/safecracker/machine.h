@@ -176,16 +176,19 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   // Firmware update (design, "Firmware update"). The Target layer receives
   // the image; these calls keep the state machine and the host informed.
   //
-  // While `why` is not nullptr, Start is refused with it and no update may
-  // begin. Set to "update_pending" until a new image is confirmed, because
+  // The image that runs is new and not confirmed yet. Until it is, Start is
+  // refused with "update_pending" and no update may begin, because
   // confirming writes flash.
-  void holdStart(const char* why);
+  void onImageUnconfirmed();
+  void onImageConfirmed();
   // An update may begin: Idle, Stopped or Aborted, driver disabled, nothing
   // held. Aborted is included because the update may be the repair.
   bool updateAllowed() const;
   // The host asked for a restart and has its acknowledgement. The Target
   // layer sends what waits in its queue and restarts the chip.
-  bool restartRequested() const { return restartRequested_; }
+  bool restartRequested() const {
+    return updatePhase_ == UpdatePhase::Restarting;
+  }
   // The image's flash writes begin. Takes the flash mutex and refuses Start.
   // False, with nothing changed, if an update is not allowed.
   bool updateBegin();
@@ -228,7 +231,7 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   UnitMode mode() const { return mode_; }
   Fault fault() const { return fault_; }
   Settings& settings() { return settings_; }
-  bool dialPositionKnown() const { return zeroSet_; }
+  bool dialPositionKnown() const { return position_ == DialPosition::Set; }
   // Dial number at the opening index, in thousandths of a number.
   int32_t dialMnum() const;
   uint32_t badLines() const { return badLines_; }
@@ -276,6 +279,7 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   void resendService();
   void cmdMode(const Message& m);
   void cmdSetting(const Message& m);
+  const char* updateRefusal() const;
   void reportUpdateStatus();
   // Execute in Manual mode is busy: a move, a save between two moves, or a
   // Manual cycle or the skipped-step test, which make them. Every Manual
@@ -293,12 +297,15 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   // Execute in Manual mode: a lead-in that picks up every wheel, then one
   // move of two turns at each test speed, each judged at standstill.
   struct StallRun {
-    bool active = false;
-    bool lead = false;         // the move under way is the lead-in
-    bool moving = false;       // a test move is under way
-    int64_t restSinceUs = -1;  // at standstill since; -1: not yet
-    StallEnd endWanted = StallEnd::Stopped;  // why a stop was asked for
-    bool stopWanted = false;  // the test stops after the move under way
+    enum class Step : uint8_t {
+      StartMove,  // the next move starts as soon as no save is in course
+      Moving,     // a test move is under way
+      Settling    // at standstill since restSinceUs, then judged
+    };
+    Step step = Step::StartMove;
+    bool lead = true;         // the move under way or next is the lead-in
+    int64_t restSinceUs = 0;  // Settling
+    bool hostQuiet = false;   // the test ends after the move under way
     int32_t dir = 0;          // +1 rising dial numbers, -1 falling
     int32_t mrps = 0;         // speed of the move under way or next
     int32_t topMrps = 0;
@@ -323,7 +330,6 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   // the procedure that a Manual-mode command runs on its own, with the moves
   // the run would make for it.
   struct CycleRun {
-    bool active = false;
     const char* op = nullptr;   // the command that started it
     bool stopWanted = false;    // the host went quiet: stop and end
     const char* end = nullptr;  // how it ends once the move has stopped
@@ -557,25 +563,35 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   NetworkInfo net_{false, "", "", 0};
   char netHost_[kHostNameMax + 1] = {};  // the name net_.host points to
 
-  // Firmware update
-  const char* startHold_ = nullptr;
-  bool restartRequested_ = false;
-  bool updating_ = false;
-  int32_t updatePct_ = -1;
+  // Firmware update. In every phase but None, Start, a restart and an
+  // update are refused with updateRefusal().
+  enum class UpdatePhase : uint8_t {
+    None,
+    Unconfirmed,  // the image that runs is new and may still be rolled back
+    Writing,      // from updateBegin() to updateEnd(): the flash mutex is held
+    Written,      // the restart into the new image follows
+    Restarting    // the host asked for a restart
+  };
+  UpdatePhase updatePhase_ = UpdatePhase::None;
+  int32_t updatePct_ = -1;  // Writing: the percentage last reported
   UpdateResult updateResult_ = UpdateResult::None;
   const char* updateKeyId_ = nullptr;
 
-  // Dial position
-  bool zeroSet_ = false;
-  // Why the dial position was cleared since the last Set zero: the fault
-  // code of a fault that can have let the dial holder slip, or "stall_test"
-  // for a loss the skipped-step test found at rest. nullptr: not cleared.
+  // The dial position: not set since start-up; set, by Set zero or a
+  // resume; or lost since the last Set zero (loseDialPosition).
+  enum class DialPosition : uint8_t { NotSet, Set, Lost };
+  DialPosition position_ = DialPosition::NotSet;
+  // While Lost: why, as the fault code of a fault that can have let the
+  // dial holder slip, or "stall_test" for a loss the skipped-step test
+  // found at rest. nullptr otherwise.
   const char* zeroLostBy_ = nullptr;
-  bool zeroLostDue_ = false;  // its dial_zero event follows the fault record
-  // The DIAG wire check (cmdDiagTest): the stall output test is on, and
-  // the wire was high on a pass since it was switched on.
-  bool diagTest_ = false;
-  bool diagSeen_ = false;
+  const char* lostBy() const;  // zeroLostBy_, checked against position_
+  bool zeroLostDue_ = false;   // its dial_zero event follows the fault record
+  // The DIAG wire check (cmdDiagTest): the stall output test is off; on,
+  // with the wire not yet high on a pass since it was switched on; or on,
+  // with the wire seen high since.
+  enum class DiagCheck : uint8_t { Off, On, Seen };
+  DiagCheck diag_ = DiagCheck::Off;
   int32_t zeroMdeg_ = 0;
 
   // Move and reading
@@ -601,9 +617,15 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   // What the run does next
   Procedure proc_;
 
-  // The skipped-step test in course, if any.
+  // What owns Execute in Manual mode: single commands, each with its own
+  // move, or a Manual cycle or the skipped-step test, which make their own
+  // moves until they end. Each is refused while another owns Execute
+  // (manualBusy).
+  enum class ExecuteOwner : uint8_t { Commands, Cycle, StallTest };
+  ExecuteOwner owner_ = ExecuteOwner::Commands;
+  // The skipped-step test while it owns Execute.
   StallRun stall_;
-  // The Manual cycle in course, if any, and the text of a refusal that
+  // The Manual cycle while it owns Execute, and the text of a refusal that
   // names a setting.
   CycleRun cycle_;
   char cycleWhy_[kStartRefusalMax] = {};
@@ -621,10 +643,12 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   // The `storage` event is owed: a `hello` came while a storage job was in
   // course, or a format has ended.
   bool storageReportDue_ = false;
-  bool listAsked_ = false;    // the list job is in course for the host
-  bool listSending_ = false;  // its result is being sent
-  bool listOk_ = false;
-  size_t listNext_ = 0;  // the next run of the list to send
+  // The list of runs for the host (cmdRuns): none; the Storage task makes
+  // it; or its lines go out as the link has room.
+  enum class ListStep : uint8_t { None, Asked, Sending };
+  ListStep list_ = ListStep::None;
+  bool listOk_ = false;  // while Sending: the list job's result
+  size_t listNext_ = 0;  // while Sending: the next run of the list to send
 
   // The answer to `run_read`: read part by part by the Storage task and
   // sent in portions.

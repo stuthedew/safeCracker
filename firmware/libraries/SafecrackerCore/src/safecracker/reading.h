@@ -59,8 +59,11 @@ class Reading {
   void begin(int32_t stopCounts, int32_t confirmMdeg = 0);
   // The move is being stopped for another reason: later samples are not part
   // of the reading.
-  void cancel() { collecting_ = false; }
-  bool collecting() const { return collecting_; }
+  void cancel() { phase_ = triggered() ? Phase::Contact : Phase::Ended; }
+  bool collecting() const {
+    return phase_ == Phase::Baseline || phase_ == Phase::Rise ||
+           phase_ == Phase::Confirm;
+  }
   // One sample of the move, past the reversal zone, while collecting().
   // Samples up to the one that reaches the stop rise go to the fit; later
   // ones are the confirmation travel. True when the move must stop now: at
@@ -68,7 +71,9 @@ class Reading {
   // baseline is known, and always, the torque limit is the safety stop.
   bool sample(const Sample& s);
   // The load rose by the stop setting: a contact point was met.
-  bool triggered() const { return triggered_; }
+  bool triggered() const {
+    return phase_ == Phase::Confirm || phase_ == Phase::Contact;
+  }
   // The outcome, once the move has ended: the fit's status name,
   // "no_contact" or "too_long". `ok` is true when `r` holds a contact point.
   // `shape`, when given, gets what the checks and the debug view need.
@@ -76,6 +81,15 @@ class Reading {
                      ReadingShape* shape = nullptr) const;
 
  private:
+  enum class Phase : uint8_t {
+    Ended,     // takes no samples, and the stop rise was not reached
+    Baseline,  // the first degree: the mean load is the baseline
+    Rise,      // waits for the load to rise by the stop setting
+    Confirm,   // the confirmation travel, past the stop rise
+    Contact    // takes no samples, and the stop rise was reached
+  };
+  void baselineSample(const Sample& s);
+  bool riseSample(const Sample& s);
   void shapeOf(const FitResult& r, ReadingShape& shape) const;
 
   // The samples of the fit, then those of the confirmation travel.
@@ -86,10 +100,8 @@ class Reading {
   int32_t confirmMdeg_ = 0;
   int32_t triggerMdeg_ = 0;
   uint32_t triggerSeq_ = 0;
-  bool collecting_ = false;
-  bool overflow_ = false;   // more samples than the fit can hold
-  bool triggered_ = false;  // the load rose by the stop setting
-  bool baseSet_ = false;    // the baseline is known
+  Phase phase_ = Phase::Ended;
+  bool overflow_ = false;  // more samples than the fit can hold
   int32_t baseStartMdeg_ = 0;
   int32_t baseN_ = 0;
   int64_t baseSum_ = 0;

@@ -74,19 +74,25 @@ class SampleWindow : public FaultWindow {
   // window holds no record that must be kept), reads the state and finds
   // the newest record. Status::IoError when the store cannot be read.
   Status open();
-  bool isOpen() const { return open_; }
+  bool isOpen() const { return phase_ != Phase::Closed; }
 
   bool survivesPowerLoss() const override { return survives_; }
   uint32_t capacity() const override { return cap_; }
   Status add(const Sample& s) override;
   Status freeze() override;
-  bool frozen() const override { return frozen_; }
+  bool frozen() const override { return phase_ == Phase::Frozen; }
   uint32_t count() const override { return count_; }
   Status read(uint32_t index, Sample& out) const override;
   uint32_t nextSeq() const override { return hasSeq_ ? newestSeq_ + 1 : 0; }
   Status release() override;
 
  private:
+  enum class Phase : uint8_t {
+    Closed,  // open() has not succeeded: nothing is kept or changed
+    Open,    // takes samples
+    Frozen   // holds them until release()
+  };
+  // The state as the store keeps it.
   struct State {
     uint32_t gen;
     bool frozen;
@@ -107,10 +113,9 @@ class SampleWindow : public FaultWindow {
   RingStore& store_;
   Lockable& lock_;
   bool survives_;
-  bool open_ = false;
+  Phase phase_ = Phase::Closed;
   uint32_t cap_ = 0;
   State state_{};
-  bool frozen_ = false;
   uint32_t head_ = 0;   // index the next record goes to
   uint32_t count_ = 0;  // records held, up to cap_
   bool hasSeq_ = false;

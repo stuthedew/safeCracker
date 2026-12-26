@@ -382,8 +382,11 @@ class MachineCalls {
   void onNetwork(const safecracker::NetworkInfo& n) {
     run([&] { machine_.onNetwork(n); });
   }
-  void holdStart(const char* why) {
-    run([&] { machine_.holdStart(why); });
+  void onImageUnconfirmed() {
+    run([&] { machine_.onImageUnconfirmed(); });
+  }
+  void onImageConfirmed() {
+    run([&] { machine_.onImageConfirmed(); });
   }
   bool updateAllowed() {
     bool allowed = false;

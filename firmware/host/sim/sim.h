@@ -181,12 +181,12 @@ class CaptureLink : public safecracker::HostLink {
 class SimStepper : public safecracker::StepperDriver {
  public:
   void update(double dt) {
-    if (!running_) return;
+    if (mode_ == Mode::AtRest) return;
     const double a = accel_ * dt;
     if (mode_ == Mode::Stop) {
       if (fabs(v_) <= a) {
         v_ = 0;
-        running_ = false;
+        mode_ = Mode::AtRest;
         return;
       }
       v_ -= copysign(a, v_);
@@ -208,7 +208,7 @@ class SimStepper : public safecracker::StepperDriver {
          (v_ == 0 && fabs(target_ - pos_) < 1.0))) {
       next = target_;
       v_ = 0;
-      running_ = false;
+      mode_ = Mode::AtRest;
     }
     pos_ = next;
   }
@@ -226,7 +226,7 @@ class SimStepper : public safecracker::StepperDriver {
   // answer, and it comes back with its registers at their reset values.
   void pressStopButton() {
     stopButton_ = true;
-    running_ = false;  // the motor has no supply
+    mode_ = Mode::AtRest;  // the motor has no supply
     v_ = 0;
   }
   void releaseStopButton() {
@@ -260,7 +260,7 @@ class SimStepper : public safecracker::StepperDriver {
     }
     const auto it = registers.find(reg);
     value = it == registers.end() ? 0 : it->second;
-    if (reg == 0x6F && !running_) value |= 0x80000000u;
+    if (reg == 0x6F && mode_ == Mode::AtRest) value |= 0x80000000u;
     return safecracker::Status::Ok;
   }
 
@@ -275,7 +275,7 @@ class SimStepper : public safecracker::StepperDriver {
     return safecracker::Status::Ok;
   }
   bool diagHigh() override {
-    return diagWired && stallTest_ && running_ && !stopButton_ &&
+    return diagWired && stallTest_ && mode_ != Mode::AtRest && !stopButton_ &&
            lastConfig.chopper == 0;
   }
 
@@ -300,7 +300,7 @@ class SimStepper : public safecracker::StepperDriver {
   }
   safecracker::Status doEnable() override { return enableResult; }
   void doDisable() override {
-    running_ = false;
+    mode_ = Mode::AtRest;
     v_ = 0;
   }
   safecracker::Status doSetSpeed(uint32_t mHz) override {
@@ -318,23 +318,21 @@ class SimStepper : public safecracker::StepperDriver {
     target_ = round(pos_) + steps;
     dir_ = steps > 0 ? 1 : -1;
     mode_ = Mode::Move;
-    running_ = true;
     return safecracker::Status::Ok;
   }
   safecracker::Status doRun(bool forward) override {
     dir_ = forward ? 1 : -1;
     mode_ = Mode::Run;
-    running_ = true;
     return safecracker::Status::Ok;
   }
   void doStopMove() override {
-    if (running_) mode_ = Mode::Stop;
+    if (mode_ != Mode::AtRest) mode_ = Mode::Stop;
   }
   void doForceStop() override {
-    running_ = false;
+    mode_ = Mode::AtRest;
     v_ = 0;
   }
-  bool doIsRunning() const override { return running_; }
+  bool doIsRunning() const override { return mode_ != Mode::AtRest; }
   int32_t doPulsePosition() const override {
     return static_cast<int32_t>(lround(pos_));
   }
@@ -352,9 +350,8 @@ class SimStepper : public safecracker::StepperDriver {
   }
 
  private:
-  enum class Mode : uint8_t { Move, Run, Stop };
-  Mode mode_ = Mode::Move;
-  bool running_ = false;
+  enum class Mode : uint8_t { AtRest, Move, Run, Stop };
+  Mode mode_ = Mode::AtRest;
   bool stallTest_ = false;
   bool stopButton_ = false;
   double pos_ = 0, v_ = 0, target_ = 0, speed_ = 0, accel_ = 1000;

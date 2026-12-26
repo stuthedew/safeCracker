@@ -424,6 +424,23 @@ TEST(Procedure, AKnownOpeningStopPositionShortensTheWatchZone) {
   EXPECT_EQ(st.speedMnps, 500);      // the profile's watch speed
 }
 
+TEST(Procedure, ALastNumberAtTheEndOfAShortWatchZoneMakesNoOtherMove) {
+  // An opening stop position of 15, inside the contact region 5 to 25: the
+  // zone runs from 26 down to 14, 1 number past the stop. A last number of
+  // 14 leaves none of it to watch. The trial ends there, not opened; the dial
+  // is not sent to another number first.
+  ProcRig r;
+  r.set(Key::OpenStopMnum, 15000);
+  r.trial(45000, 23000, 14000);
+  r.proc.start();
+  for (int i = 0; i < 3; ++i) (void)r.move();
+  const ProcStep st = r.proc.step();
+  ASSERT_EQ(st.kind, ProcStep::Kind::Watch);
+  EXPECT_EQ(st.travelMnum, -1);
+  r.watch(-1);
+  EXPECT_TRUE(r.sent(R"("n":[45,23,14],"opened":false)"));
+}
+
 TEST(Procedure, WithNoWatchZoneSettingTheTurnIsWatchedRoundToTheLastNumber) {
   // No opening stop position and no fin_past_mnum: the stop can be anywhere
   // in the turn. The watch goes from 26 round to 80, 2 numbers before the

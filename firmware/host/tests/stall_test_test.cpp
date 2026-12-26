@@ -389,6 +389,31 @@ TEST(StallTest, RefusedOutsideManualExecuteAndWithoutTheAngleSensor) {
   }
 }
 
+// Each move is judged at rest, so the dial stands for the settling time
+// before the next one starts.
+TEST(StallTest, TheDialRestsForTheSettlingTimeBetweenMoves) {
+  StallRig s(100.0, 7200);
+  s.r.toManualExecute();
+  ASSERT_TRUE(s.r.cmd("\"op\":\"stall_test\",\"dir\":1"));
+  int rests = 0;
+  int64_t restSince = -1;
+  for (int i = 0; i < 400000 && rests < 3; ++i) {
+    if (i % 125 == 0) s.r.w().send("{\"t\":\"ping\",\"n\":1}");
+    s.r.w().step();
+    const int64_t now = s.r.w().clock.nowUs();
+    if (!s.r.w().stepper.isRunning()) {
+      restSince = restSince < 0 ? now : restSince;
+    } else if (restSince >= 0) {
+      if (s.r.count("evt", "stall_step") > 0) {  // after the lead-in
+        EXPECT_GE(now - restSince, safecracker::kStallSettleUs);
+        ++rests;
+      }
+      restSince = -1;
+    }
+  }
+  EXPECT_EQ(rests, 3);
+}
+
 TEST(StallTest, AStopOrAQuietHostEndsItWithoutAResult) {
   {
     StallRig s(180.0, 7200);

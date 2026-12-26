@@ -786,6 +786,13 @@ void expectSetZeroNeeded(Rig& r) {
   EXPECT_FALSE(d["am"].isNull());
   EXPECT_TRUE(d["why"].isNull());
   EXPECT_TRUE(r.cmd("\"op\":\"goto\",\"to\":40,\"dir\":-1")) << r.lastWhy;
+  // A host that connects now is told the same: the position is set, and
+  // the cause of the loss has gone with it.
+  r.w().capture.lines.clear();
+  r.w().send("{\"t\":\"hello\",\"proto\":1}");
+  ASSERT_TRUE(r.last("evt", "dial_zero", d));
+  EXPECT_FALSE(d["am"].isNull());
+  EXPECT_TRUE(d["why"].isNull());
 }
 }  // namespace
 
@@ -1980,6 +1987,22 @@ TEST(DiagWire, TheTestMakesTheWireGoHighWhileTheDialTurns) {
   ASSERT_TRUE(r.last("evt", "diag", doc));
   EXPECT_FALSE(doc["test"].as<bool>());
   EXPECT_FALSE(doc["seen"].as<bool>());
+}
+
+// The robot watches the wire on every pass while the test is on, so a high
+// level that came and went between two asks is still reported.
+TEST(DiagWire, AHighLevelBetweenTwoAsksIsSeen) {
+  Rig r;
+  r.toManualExecute();
+  ASSERT_TRUE(r.cmd("\"op\":\"diag_test\",\"on\":true")) << r.lastWhy;
+  ASSERT_TRUE(r.cmd("\"op\":\"goto\",\"to\":50,\"dir\":1,\"turns\":0"));
+  ASSERT_TRUE(moveEnds(r));
+  JsonDocument doc;
+  ASSERT_TRUE(r.cmd("\"op\":\"diag\""));
+  ASSERT_TRUE(r.last("evt", "diag", doc));
+  EXPECT_TRUE(doc["test"].as<bool>());
+  EXPECT_FALSE(doc["high"].as<bool>());
+  EXPECT_TRUE(doc["seen"].as<bool>());
 }
 
 // A board whose pin A2 is not on the driver's DIAG output: the answer the

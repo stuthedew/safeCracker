@@ -135,6 +135,25 @@ TEST(RunResume, AStoppedRunGoesOnFromItsCheckpoint) {
   EXPECT_EQ(r.w().fs.files.count("/run_00000003.scr"), 0u);
 }
 
+// A run that goes on has its file already, so it needs no room for a whole
+// new run (Machine::storageRefusal).
+TEST(RunResume, ARunGoesOnWhenFlashHasNoRoomForANewOne) {
+  Rig r(wheelPack());
+  toFirstSave(r);
+  size_t used = 0;
+  for (const auto& [name, bytes] : r.w().fs.files) used += bytes.size();
+  r.w().fs.capacity = used + safecracker::kFlashMarginBytes + 1000000;
+  ASSERT_TRUE(r.cmd("\"op\":\"stop\""));
+  ASSERT_TRUE(r.w().runUntil(State::Stopped, 5000));
+  ASSERT_FALSE(r.w().storage.roomForRun());
+  ASSERT_TRUE(r.cmd("\"op\":\"run_resume\"")) << r.lastWhy;
+  ASSERT_TRUE(r.w().runUntil(State::Execute, 5000));
+  ASSERT_TRUE(r.w().runUntil(State::Complete, 400000));
+  EXPECT_EQ(r.count("evt", "fault"), 0);
+  EXPECT_EQ(stored(r).runId, 2u);
+  expectWhole(fileOf(r, kRun2));
+}
+
 // The same lock, the same list: a run cut by a power loss between two
 // combinations ends as the run that was not cut does.
 TEST(RunResume, AfterAPowerCutTheRunEndsAsTheUncutRunDoes) {

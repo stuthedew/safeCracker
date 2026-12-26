@@ -214,4 +214,25 @@ TEST(Reading, ACancelledReadingTakesNoMoreSamples) {
   EXPECT_FALSE(r.triggered());
 }
 
+// A move that is stopped in the confirmation travel has met the contact
+// point: the samples up to the stop rise are fitted as usual.
+TEST(Reading, AReadingCancelledPastTheStopRiseKeepsItsContactPoint) {
+  safecracker::Reading whole;
+  whole.begin(500);
+  (void)feed(whole, 100000, 5000, 100, 20000);
+  safecracker::Reading cut;
+  cut.begin(500, 500);
+  EXPECT_EQ(feed(cut, 100000, 5000, 100, 5400), -1);  // stop rise at 5.220
+  ASSERT_TRUE(cut.collecting());
+  cut.cancel();
+  EXPECT_FALSE(cut.collecting());
+  EXPECT_TRUE(cut.triggered());
+  safecracker::FitResult a{};
+  safecracker::FitResult b{};
+  bool ok = false;
+  EXPECT_STREQ(whole.result(a, ok), "ok");
+  EXPECT_STREQ(cut.result(b, ok), "ok");
+  EXPECT_EQ(a.breakpointMdeg, b.breakpointMdeg);
+}
+
 }  // namespace

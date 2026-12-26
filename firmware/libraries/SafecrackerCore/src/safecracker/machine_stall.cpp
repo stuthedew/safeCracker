@@ -64,9 +64,9 @@ void Machine::cmdStallTest(const Message& m) {
     out_.ack(m.id, false, why);
     return;
   }
+  SAFECRACKER_ASSERT(owner_ == ExecuteOwner::Commands);  // stallRefusal's
+  owner_ = ExecuteOwner::StallTest;
   stall_ = StallRun{};
-  stall_.active = true;
-  stall_.lead = true;
   stall_.dir = m.dir;
   stall_.mrps = kStallStartMrps;
   stall_.topMrps = top;
@@ -77,7 +77,7 @@ void Machine::cmdStallTest(const Message& m) {
 // Every pass. The test moves on when its move has ended and the dial has
 // been at rest for kStallSettleUs.
 void Machine::stallService(int64_t now) {
-  if (!stall_.active) {
+  if (owner_ != ExecuteOwner::StallTest) {
     return;
   }
   if (state_ != State::Execute) {
@@ -86,36 +86,44 @@ void Machine::stallService(int64_t now) {
   }
   // The host commanded the test, so it stops when the host goes quiet, as a
   // move the host commands does.
-  if (!stall_.stopWanted && now - lastHostUs_ > kHeartbeatTimeoutUs) {
-    stall_.stopWanted = true;
-    stall_.endWanted = StallEnd::Heartbeat;
+  if (!stall_.hostQuiet && now - lastHostUs_ > kHeartbeatTimeoutUs) {
+    stall_.hostQuiet = true;
     if (move_.kind == MoveKind::Test && !move_.stopping) {
       move_.stopping = true;
       move_.why = "heartbeat";
       d_.stepper.stopMove();
     }
   }
-  if (stall_.moving) {
-    stallMoved(now);
-  } else if (stall_.stopWanted) {
-    stallFinish(stall_.endWanted, 0);
-  } else if (stall_.restSinceUs < 0) {
-    stallNextMove();
-  } else if (now - stall_.restSinceUs >= kStallSettleUs) {
-    stall_.restSinceUs = -1;
-    stallAtRest();
+  if (stall_.hostQuiet && stall_.step != StallRun::Step::Moving) {
+    stallFinish(StallEnd::Heartbeat, 0);
+    return;
   }
+  switch (stall_.step) {
+    case StallRun::Step::StartMove:
+      stallNextMove();
+      return;
+    case StallRun::Step::Moving:
+      stallMoved(now);
+      return;
+    case StallRun::Step::Settling:
+      if (now - stall_.restSinceUs >= kStallSettleUs) {
+        stall_.step = StallRun::Step::StartMove;
+        stallAtRest();
+      }
+      return;
+  }
+  SAFECRACKER_ASSERT(false);
 }
 
 // A test move is under way: the lowest motor supply, and the move's end.
 void Machine::stallMoved(int64_t now) {
-  SAFECRACKER_ASSERT(stall_.moving);
+  SAFECRACKER_ASSERT(stall_.step == StallRun::Step::Moving);
   const int32_t mv = d_.stepper.supplyMv();
   if (mv >= 0 && (stall_.minSupplyMv < 0 || mv < stall_.minSupplyMv)) {
     stall_.minSupplyMv = mv;
   }
   if (move_.kind == MoveKind::None) {  // tickManual ended it
-    stall_.moving = false;
+    stall_.step = StallRun::Step::Settling;
     stall_.restSinceUs = now;
   }
 }
@@ -141,7 +149,7 @@ void Machine::stallAtRest() {
     // stall: the dial holder may have slipped (Machine::loseDialPosition).
     loseDialPosition("stall_test");
     zeroLostDue_ = false;
-    out_.dialZero(lastSeq_, false, 0, zeroLostBy_);
+    out_.dialZero(lastSeq_, false, 0, lostBy());
     stallFinish(StallEnd::Lost, stall_.mrps);
     return;
   }
@@ -161,7 +169,8 @@ void Machine::stallAtRest() {
 // The next move: the lead-in, or two turns at the next test speed. A save
 // to flash comes first, because no move starts during one.
 void Machine::stallNextMove() {
-  SAFECRACKER_ASSERT(stall_.active && !stall_.moving);
+  SAFECRACKER_ASSERT(owner_ == ExecuteOwner::StallTest);
+  SAFECRACKER_ASSERT(stall_.step == StallRun::Step::StartMove);
   SAFECRACKER_ASSERT(stall_.mrps >= kStallStartMrps);
   if (save_ != SaveStep::None) {
     return;
@@ -180,14 +189,14 @@ void Machine::stallNextMove() {
       beginMove(MoveKind::Test, 0, static_cast<int32_t>(mdeg),
                 speed > UINT32_MAX ? UINT32_MAX : static_cast<uint32_t>(speed),
                 accel < 1 ? 1 : static_cast<uint32_t>(accel));
-  if (!stall_.active) {
+  if (owner_ != ExecuteOwner::StallTest) {
     return;  // the driver check before the move found a fault
   }
   if (s != Status::Ok) {
     stallFinish(StallEnd::Refused, 0);
     return;
   }
-  stall_.moving = true;
+  stall_.step = StallRun::Step::Moving;
 }
 
 // A sample of a test move: the highest torque of the move, in both
@@ -204,10 +213,11 @@ void Machine::stallSample(const Sample& s) {
 // A fault ends the test. The following error during a test move is the
 // stall the test looks for, at the speed of that move.
 void Machine::stallAborted() {
-  if (!stall_.active) {
+  if (owner_ != ExecuteOwner::StallTest) {
     return;
   }
-  const bool stalled = fault_ == Fault::FollowingError && stall_.moving;
+  const bool stalled =
+      fault_ == Fault::FollowingError && stall_.step == StallRun::Step::Moving;
   stallFinish(stalled ? StallEnd::Ferr : StallEnd::Fault,
               stalled ? stall_.mrps : 0);
 }
@@ -217,7 +227,7 @@ void Machine::stallAborted() {
 // speed uses, and for the lowest supply measured during the moves, so that
 // a supply below the assumed one can be told from a model that is wrong.
 void Machine::stallFinish(StallEnd end, int32_t skipMrps) {
-  SAFECRACKER_ASSERT(stall_.active);
+  SAFECRACKER_ASSERT(owner_ == ExecuteOwner::StallTest);
   const MotorModel model = runModel();
   const StallInputs in{end,
                        skipMrps,
@@ -248,6 +258,7 @@ void Machine::stallFinish(StallEnd end, int32_t skipMrps) {
   r.maxMrps = result ? stallMaxMrps(stall_.cleanMrps) : 0;
   r.kvPermille = v.fittedPermille;
   stall_ = StallRun{};
+  owner_ = ExecuteOwner::Commands;
   out_.stallTest(lastSeq_, r);
 }
 

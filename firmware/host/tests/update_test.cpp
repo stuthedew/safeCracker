@@ -166,12 +166,12 @@ TEST(Update, AllowedInIdleStoppedAndAbortedWithTheDriverDisabled) {
 TEST(Update, StartIsRefusedUntilANewImageIsConfirmed) {
   Rig r;
   r.toProductionIdle();
-  r.m().holdStart("update_pending");
+  r.m().onImageUnconfirmed();
   EXPECT_FALSE(r.m().updateAllowed());
   EXPECT_FALSE(r.cmd("\"op\":\"start\""));
   EXPECT_EQ(r.lastWhy, "update_pending");
   EXPECT_EQ(r.m().state(), State::Idle);
-  r.m().holdStart(nullptr);
+  r.m().onImageConfirmed();
   EXPECT_TRUE(r.cmd("\"op\":\"start\"")) << r.lastWhy;
 }
 
@@ -188,6 +188,9 @@ TEST(Update, AFailedUpdateLeavesTheRobotAsItWas) {
   EXPECT_FALSE(r.m().updateBegin());  // one at a time
   EXPECT_FALSE(r.cmd("\"op\":\"start\""));
   EXPECT_EQ(r.lastWhy, "updating");
+  // A format writes flash too.
+  EXPECT_FALSE(r.cmd("\"op\":\"storage_format\""));
+  EXPECT_EQ(r.lastWhy, "wrong_state");
 
   r.m().updateEnd(false, "receive");
   EXPECT_EQ(r.w().flash.depth, 0);

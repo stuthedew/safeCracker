@@ -40,7 +40,7 @@ const char* Machine::cmdCycle(const Message& m) {
   SAFECRACKER_ASSERT(m.op == Op::Try || m.op == Op::Position ||
                      m.op == Op::WheelCount);
   SAFECRACKER_ASSERT(state_ == State::Execute && mode_ == UnitMode::Manual);
-  if (!zeroSet_) {
+  if (!dialPositionKnown()) {
     return positionRefusal();
   }
   StartRefusal r{};
@@ -60,15 +60,16 @@ const char* Machine::cmdCycle(const Message& m) {
     return why;
   }
   proc_.startCycle(c, m.numbers, count);
+  SAFECRACKER_ASSERT(owner_ == ExecuteOwner::Commands);  // cmdManual's check
+  owner_ = ExecuteOwner::Cycle;
   cycle_ = CycleRun{};
-  cycle_.active = true;
   cycle_.op = opName(m.op);
   return nullptr;  // the first move starts on the next pass
 }
 
 // Every pass, after the state's own activity.
 void Machine::cycleService(int64_t now) {
-  if (!cycle_.active) {
+  if (owner_ != ExecuteOwner::Cycle) {
     return;
   }
   if (state_ != State::Execute) {
@@ -113,7 +114,8 @@ void Machine::cycleService(int64_t now) {
 // The dial is at rest: the procedure's next step. No move starts during a
 // save, as in cmdManual.
 void Machine::cycleStep() {
-  SAFECRACKER_ASSERT(cycle_.active && move_.kind == MoveKind::None);
+  SAFECRACKER_ASSERT(owner_ == ExecuteOwner::Cycle &&
+                     move_.kind == MoveKind::None);
   if (save_ != SaveStep::None) {
     return;
   }
@@ -147,16 +149,17 @@ void Machine::cycleStep() {
 
 // A fault ends the cycle with its result.
 void Machine::cycleAborted() {
-  if (cycle_.active) {
+  if (owner_ == ExecuteOwner::Cycle) {
     cycleFinish("fault");
   }
 }
 
 void Machine::cycleFinish(const char* end) {
-  SAFECRACKER_ASSERT(cycle_.active && end != nullptr);
+  SAFECRACKER_ASSERT(owner_ == ExecuteOwner::Cycle && end != nullptr);
   out_.cycle(lastSeq_, cycle_.op, end);
   proc_.endCycle();
   cycle_ = CycleRun{};
+  owner_ = ExecuteOwner::Commands;
 }
 
 }  // namespace safecracker
