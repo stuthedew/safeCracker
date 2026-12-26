@@ -315,6 +315,8 @@ void Procedure::beginTrial() {
   int32_t zone = 0;
   watchZone(seq, start, region, zone);
   plan_ = seq.finalTurn(combo_[n - 1], start, region, zone);
+  SAFECRACKER_ASSERT(plan_.rapid ? plan_.firstMnum == 0 && plan_.travelMnum != 0
+                                 : plan_.firstMnum != 0);
   trialStep_ = TrialStep::Dial;
   dialed_ = 0;
   trialPeak_ = -1;
@@ -647,7 +649,7 @@ void Procedure::trialMoveDone() {
       if (++dialed_ < wheels_) {
         return;
       }
-      if (plan_.firstMnum == 0) {
+      if (plan_.rapid) {
         // The last number lies before the watch zone.
         trialStep_ = TrialStep::ToZone;
         return;
@@ -704,8 +706,6 @@ void Procedure::watchDone(uint32_t seq) {
   // the watch zone without one.
   if (final_.stopped()) {
     endTrial(true, seq);
-  } else if (trialStep_ == TrialStep::WatchLast && plan_.rapid) {
-    trialStep_ = TrialStep::ToZone;
   } else {
     endTrial(false, seq);
   }

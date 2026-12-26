@@ -71,9 +71,12 @@ FinalTurnPlan DialSequence::finalTurn(int32_t lastMnum, int32_t startMnum,
   const int32_t tol = full_ / 100 * kPickupTolCturn;
   FinalTurnPlan plan{};
   if (inZone <= regionMnum) {
-    // In the watch margin or the contact region: watched from here.
+    // In the watch margin or the contact region: watched from here. At
+    // least 0.001 number, as below, so that the plan always has one
+    // watched part.
     const int32_t rest = zoneMnum - inZone;
-    plan.firstMnum = openDir_ * (rest < full_ - tol ? rest : full_ - tol);
+    const int32_t watched = rest < full_ - tol ? rest : full_ - tol;
+    plan.firstMnum = openDir_ * (watched < 1 ? 1 : watched);
   } else {
     // The dial has yet to reach the region. The watch ends the pickup
     // tolerance before the dial is back at the last number.

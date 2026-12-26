@@ -49,6 +49,7 @@ struct DialMove {
 // the last number out of the "forbidden zone", the part of the dial past the
 // contact region (Blaze 2004 p. 15; Sparrows manual p. 11: "Never select
 // 0 - 20 for the final number").
+// Exactly one part is watched: firstMnum, or, with `rapid`, travelMnum.
 struct FinalTurnPlan {
   int32_t firstMnum = 0;   // watched travel from the last number; 0: none
   bool rapid = false;      // otherwise toStart
