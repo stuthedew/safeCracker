@@ -223,22 +223,26 @@ void Procedure::endCycle() {
 
 void Procedure::resume() {
   hold_ = nullptr;
-  if (phase_ == Phase::Trials || phase_ == Phase::LastNumber ||
-      phase_ == Phase::WheelCount) {
-    // Where the wheels stand after a stop in the middle of a move is not
-    // known for sure. A combination is dialed again from its Reset, and the
-    // wheel count parks the wheels again and starts its turns over.
-    stage_ = 0;
+  // Where the wheels stand after a stop in the middle of a move is not
+  // known for sure. A combination is dialed again from its Reset, and the
+  // wheel count parks the wheels again and starts its turns over.
+  if (phase_ == Phase::Trials || phase_ == Phase::LastNumber) {
+    trialStep_ = TrialStep::Dial;
+    dialed_ = 0;
+  } else if (phase_ == Phase::WheelCount) {
+    countStep_ = CountStep::Park;
   } else if (atPositions()) {
     // The wheels are dialed again unless the dial was already in the
     // contact region, where no reading moves a wheel. The interrupted side
     // starts again from the middle of the region, with a locating reading
     // when the back-off is short: where the dial and the load stood during
     // the hold is not known. The readings the side already has are kept.
-    if (!entered_) {
-      stage_ = 0;
+    if (posStep_ == PositionStep::Dial || posStep_ == PositionStep::Enter) {
+      posStep_ = PositionStep::Dial;
+      dialed_ = 0;
+    } else {
+      posStep_ = PositionStep::ToStart;
     }
-    atStart_ = false;
     expectKnown_[0] = false;
     expectKnown_[1] = false;
     locating_ = backoffMdeg() > 0;
@@ -272,7 +276,7 @@ void Procedure::enter(Phase p) {
     redo_ = false;
     beginPosition();
   } else if (p == Phase::WheelCount) {
-    stage_ = 0;
+    countStep_ = CountStep::Park;
   }
 }
 
@@ -311,7 +315,8 @@ void Procedure::beginTrial() {
   int32_t zone = 0;
   watchZone(seq, start, region, zone);
   plan_ = seq.finalTurn(combo_[n - 1], start, region, zone);
-  stage_ = 0;
+  trialStep_ = TrialStep::Dial;
+  dialed_ = 0;
   trialPeak_ = -1;
   trialBase_ = -1;
 }
@@ -360,19 +365,27 @@ void Procedure::watchZone(const DialSequence& seq, int32_t& startMnum,
 }
 
 ProcStep Procedure::trialStep() const {
-  const int n = wheels_;
-  SAFECRACKER_ASSERT(stage_ >= 0 && stage_ <= n + 2);
-  if (stage_ < n) {
-    return goTo(moves_[stage_]);
+  switch (trialStep_) {
+    case TrialStep::Dial:
+      SAFECRACKER_ASSERT(dialed_ >= 0 && dialed_ < wheels_);
+      return goTo(moves_[dialed_]);
+    case TrialStep::WatchLast:
+      return watchStep(plan_.firstMnum);
+    case TrialStep::ToZone:
+      return goTo(plan_.toStart);
+    case TrialStep::WatchZone:
+      return watchStep(plan_.travelMnum);
   }
-  if (stage_ == n + 1) {
-    return goTo(plan_.toStart);
-  }
+  SAFECRACKER_ASSERT(false);  // a value outside TrialStep
+  return watchStep(0);
+}
+
+// A watched part of the Final turn. The watch speed is the measurement feed
+// rate unless the lock profile sets one (dial speeds document, stage 6).
+ProcStep Procedure::watchStep(int32_t travelMnum) const {
   ProcStep st{};
   st.kind = ProcStep::Kind::Watch;
-  st.travelMnum = stage_ == n ? plan_.firstMnum : plan_.travelMnum;
-  // The watch speed is the measurement feed rate unless the lock profile
-  // sets one (dial speeds document, stage 6).
+  st.travelMnum = travelMnum;
   st.speedMnps = settings_.isSet(Key::FinalMnps) ? settings_.get(Key::FinalMnps)
                                                  : settings_.get(Key::FeedMnps);
   return st;
@@ -459,9 +472,8 @@ void Procedure::beginPosition() {
     seq.combination(combo_, moves_);
     moveCount_ = n;
   }
-  stage_ = 0;
-  entered_ = false;
-  atStart_ = false;
+  posStep_ = PositionStep::Dial;
+  dialed_ = 0;
   side_ = 0;
   index_ = 0;
   repeats_ = 0;
@@ -534,24 +546,25 @@ int32_t Procedure::readingStart(const DialSequence& seq,
 // region (dialing-procedure.md, "The four moves" and "Short back-off").
 ProcStep Procedure::positionStep() const {
   SAFECRACKER_ASSERT(side_ >= 0 && side_ <= 1);
-  SAFECRACKER_ASSERT(stage_ >= 0 && stage_ <= moveCount_);
   const DialSequence seq = sequence();
-  const int32_t mid = middle(seq);
-  if (stage_ < moveCount_) {
-    return goTo(moves_[stage_]);
-  }
-  if (!entered_) {
-    // The first turn into the region goes the opening way.
-    return goTo(seq.toContactRegion(mid));
-  }
   ProcStep st{};
-  const int32_t start = readingStart(seq, st.travelMnum);
-  if (!atStart_) {
-    // Shorter than the reading's travel: the shorter way.
-    return goTo(DialMove{start, 0, 0});
+  switch (posStep_) {
+    case PositionStep::Dial:
+      SAFECRACKER_ASSERT(dialed_ >= 0 && dialed_ < moveCount_);
+      return goTo(moves_[dialed_]);
+    case PositionStep::Enter:
+      // The first turn into the region goes the opening way.
+      return goTo(seq.toContactRegion(middle(seq)));
+    case PositionStep::ToStart:
+      // Shorter than the reading's travel: the shorter way.
+      return goTo(DialMove{readingStart(seq, st.travelMnum), 0, 0});
+    case PositionStep::Read:
+      (void)readingStart(seq, st.travelMnum);
+      st.kind = ProcStep::Kind::Reading;
+      st.side = side_;
+      return st;
   }
-  st.kind = ProcStep::Kind::Reading;
-  st.side = side_;
+  SAFECRACKER_ASSERT(false);  // a value outside PositionStep
   return st;
 }
 
@@ -583,39 +596,74 @@ ProcStep Procedure::step() const {
 void Procedure::moveDone() {
   SAFECRACKER_ASSERT(phase_ != Phase::Done && hold_ == nullptr);
   if (atPositions()) {
-    SAFECRACKER_ASSERT(!atStart_);
-    if (stage_ < moveCount_) {
-      ++stage_;
-    } else if (!entered_) {
+    positionMoveDone();
+    return;
+  }
+  if (phase_ == Phase::WheelCount) {
+    SAFECRACKER_ASSERT(countStep_ == CountStep::Park);
+    countStep_ = CountStep::TurnStart;
+    int32_t rise = torque_.unmToCounts(settings_.get(Key::CountRiseUnm));
+    rise = rise < 1 ? 1 : rise;
+    counter_.begin(static_cast<int32_t>(settings_.get(Key::LcRefTare)), rise);
+    return;
+  }
+  trialMoveDone();
+}
+
+// A move of a position has ended.
+void Procedure::positionMoveDone() {
+  switch (posStep_) {
+    case PositionStep::Dial:
+      SAFECRACKER_ASSERT(dialed_ >= 0 && dialed_ < moveCount_);
+      if (++dialed_ == moveCount_) {
+        posStep_ = PositionStep::Enter;
+      }
+      return;
+    case PositionStep::Enter: {
       // At the middle of the region, which is where a reading starts unless
       // the back-off is short and the contact point is known.
       const DialSequence seq = sequence();
       int32_t travel = 0;
-      entered_ = true;
-      atStart_ = readingStart(seq, travel) == middle(seq);
-    } else {
-      atStart_ = true;
+      posStep_ = readingStart(seq, travel) == middle(seq)
+                     ? PositionStep::Read
+                     : PositionStep::ToStart;
+      return;
     }
-    return;
+    case PositionStep::ToStart:
+      posStep_ = PositionStep::Read;
+      return;
+    case PositionStep::Read:
+      break;  // a reading ends in readingDone()
   }
-  if (phase_ == Phase::WheelCount) {
-    SAFECRACKER_ASSERT(stage_ == 0);
-    stage_ = 1;
-    int32_t rise = torque_.unmToCounts(settings_.get(Key::CountRiseUnm));
-    rise = rise < 1 ? 1 : rise;
-    counter_.begin(static_cast<int32_t>(settings_.get(Key::LcRefTare)), rise);
-    countStarted_ = false;
-    return;
+  SAFECRACKER_ASSERT(false);
+}
+
+// A Go to number of a trial combination, or the move to the watch zone, has
+// ended.
+void Procedure::trialMoveDone() {
+  switch (trialStep_) {
+    case TrialStep::Dial:
+      SAFECRACKER_ASSERT(dialed_ >= 0 && dialed_ < wheels_);
+      if (++dialed_ < wheels_) {
+        return;
+      }
+      if (plan_.firstMnum == 0) {
+        // The last number lies before the watch zone.
+        trialStep_ = TrialStep::ToZone;
+        return;
+      }
+      trialStep_ = TrialStep::WatchLast;
+      beginWatch();
+      return;
+    case TrialStep::ToZone:
+      trialStep_ = TrialStep::WatchZone;
+      beginWatch();
+      return;
+    case TrialStep::WatchLast:
+    case TrialStep::WatchZone:
+      break;  // a watched part ends in watchDone()
   }
-  const int n = wheels_;
-  SAFECRACKER_ASSERT(stage_ < n || stage_ == n + 1);
-  ++stage_;
-  if (stage_ == n && plan_.firstMnum == 0) {
-    ++stage_;  // the last number lies before the watch zone
-  }
-  if (stage_ == n || stage_ == n + 2) {
-    beginWatch();
-  }
+  SAFECRACKER_ASSERT(false);
 }
 
 // A watched part of the Final turn starts. It ends when the load has risen
@@ -643,9 +691,9 @@ void Procedure::watchDone(uint32_t seq) {
     endCount(seq);
     return;
   }
-  const int n = wheels_;
   SAFECRACKER_ASSERT(phase_ == Phase::Trials || phase_ == Phase::LastNumber);
-  SAFECRACKER_ASSERT(stage_ == n || stage_ == n + 2);
+  SAFECRACKER_ASSERT(trialStep_ == TrialStep::WatchLast ||
+                     trialStep_ == TrialStep::WatchZone);
   if (final_.baseKnown() && final_.peakCounts() > trialPeak_) {
     trialPeak_ = final_.peakCounts();
   }
@@ -656,8 +704,8 @@ void Procedure::watchDone(uint32_t seq) {
   // the watch zone without one.
   if (final_.stopped()) {
     endTrial(true, seq);
-  } else if (stage_ == n && plan_.rapid) {
-    ++stage_;  // on to the start of the zone
+  } else if (trialStep_ == TrialStep::WatchLast && plan_.rapid) {
+    trialStep_ = TrialStep::ToZone;
   } else {
     endTrial(false, seq);
   }
@@ -771,7 +819,7 @@ const char* Procedure::checkShape(const ReadingOutcome& o,
 
 void Procedure::readingDone(const ReadingOutcome& o) {
   const int n = settings_.get(Key::ReadingsPerPoint);
-  SAFECRACKER_ASSERT(atPositions() && atStart_);
+  SAFECRACKER_ASSERT(atPositions() && posStep_ == PositionStep::Read);
   SAFECRACKER_ASSERT(side_ == 0 || side_ == 1);
   SAFECRACKER_ASSERT(index_ >= 0 && index_ < kMaxReadings);
   SAFECRACKER_ASSERT(n >= 1 && n <= kMaxReadings);
@@ -784,7 +832,7 @@ void Procedure::readingDone(const ReadingOutcome& o) {
   if (o.shape.contact) {
     out_.fitDetail(report, o.seq);
   }
-  atStart_ = false;
+  posStep_ = PositionStep::ToStart;
   if (ok && slopeRef_[side_] == 0) {
     slopeRef_[side_] = o.shape.slopeRise;
   }
@@ -1162,9 +1210,8 @@ int32_t Procedure::countParkMnum(const DialSequence& seq) const {
 }
 
 ProcStep Procedure::countStep() const {
-  SAFECRACKER_ASSERT(stage_ == 0 || stage_ == 1);
   const DialSequence seq = sequence();
-  if (stage_ == 0) {
+  if (countStep_ == CountStep::Park) {
     return goTo({countParkMnum(seq), seq.openDir(), kCountTurns});
   }
   ProcStep st{};
@@ -1183,8 +1230,9 @@ ProcStep Procedure::countStep() const {
 // sample comes after the reversal zone, so its own distance from the parked
 // number is added to the travel the encoder shows from there.
 void Procedure::countSample(const Sample& s) {
-  SAFECRACKER_ASSERT(phase_ == Phase::WheelCount && stage_ == 1);
-  if (!countStarted_) {
+  SAFECRACKER_ASSERT(phase_ == Phase::WheelCount &&
+                     countStep_ != CountStep::Park);
+  if (countStep_ == CountStep::TurnStart) {
     const DialSequence seq = sequence();
     const int32_t full = seq.fullMnum();
     const int64_t past = static_cast<int64_t>(units_.mdegToMnum(s.angleMdeg)) -
@@ -1196,7 +1244,7 @@ void Procedure::countSample(const Sample& s) {
             ? 0
             : static_cast<int32_t>(static_cast<int64_t>(lead) * 360000 / full);
     countFromMdeg_ = s.angleMdeg;
-    countStarted_ = true;
+    countStep_ = CountStep::Turns;
   }
   const int64_t moved = static_cast<int64_t>(s.angleMdeg) - countFromMdeg_;
   counter_.sample(
@@ -1208,7 +1256,8 @@ void Procedure::countSample(const Sample& s) {
 // with the lock profile's when the turns gave no clear count or the run is
 // set to use the profile's (count_wheels 0).
 void Procedure::endCount(uint32_t seq) {
-  SAFECRACKER_ASSERT(phase_ == Phase::WheelCount && stage_ == 1);
+  SAFECRACKER_ASSERT(phase_ == Phase::WheelCount &&
+                     countStep_ != CountStep::Park);
   const DialSequence dial = sequence();
   const WheelCountResult r = counter_.result();
   const bool measure = settings_.get(Key::CountWheels) != 0;

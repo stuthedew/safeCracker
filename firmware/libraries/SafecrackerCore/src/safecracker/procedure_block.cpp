@@ -607,7 +607,7 @@ bool Procedure::restore(const ProcedureBlock& b) {
   } else if (atPositions()) {
     beginPosition();
   } else {
-    stage_ = 0;
+    countStep_ = CountStep::Park;
   }
   return true;
 }

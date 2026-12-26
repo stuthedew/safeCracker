@@ -335,6 +335,30 @@ class Procedure : public ProcedureCheck {
     LastNumber = 6,
     Done = 7
   };
+  // The steps of a trial combination (phases 1 and 8): the Go to number of
+  // each wheel, then the parts of the Final turn (moves.h, FinalTurnPlan).
+  enum class TrialStep : uint8_t {
+    Dial,       // the Go to number of the wheel `dialed_`
+    WatchLast,  // the watched travel from the last number
+    ToZone,     // the rapid move to the start of the watch zone
+    WatchZone   // the watched travel of the zone
+  };
+  // The steps of a position (phases 2, 4, 5 and 6): the wheels are dialed,
+  // the dial turns into the middle of the contact region, and each reading
+  // then turns from its start toward one side of the region
+  // (dialing-procedure.md, "The four moves" and "Short back-off").
+  enum class PositionStep : uint8_t {
+    Dial,     // the move `dialed_` of the moveCount_ that dial the wheels
+    Enter,    // the first turn into the region, the opening way
+    ToStart,  // the move to where the next reading starts
+    Read      // the reading
+  };
+  // The steps of the wheel count (phase 3).
+  enum class CountStep : uint8_t {
+    Park,       // the wheels are parked
+    TurnStart,  // the six turns have begun; their first sample has not come
+    Turns       // the samples of the turns are counted
+  };
 
   DialSequence sequence() const;
   const char* combinationRefusal(const int32_t* mnum, int count) const;
@@ -354,6 +378,8 @@ class Procedure : public ProcedureCheck {
   void watchZone(const DialSequence& seq, int32_t& startMnum,
                  int32_t& regionMnum, int32_t& zoneMnum) const;
   ProcStep trialStep() const;
+  ProcStep watchStep(int32_t travelMnum) const;
+  void trialMoveDone();
   // A position: the wheels dialed to their numbers, the turn into the
   // contact region, and the readings of both contact points. Phases 2, 4
   // and 5 are made of positions.
@@ -362,6 +388,7 @@ class Procedure : public ProcedureCheck {
   int32_t positionMnum(const DialSequence& seq) const;
   void beginPosition();
   ProcStep positionStep() const;
+  void positionMoveDone();
   int32_t backoffMdeg() const;
   const char* checkShape(const ReadingOutcome& o, FitReport& report) const;
   void afterReading(uint32_t seq);
@@ -407,11 +434,10 @@ class Procedure : public ProcedureCheck {
   int32_t combo_[kMaxCombination] = {};
   DialMove moves_[kMaxCombination];
   FinalTurnPlan plan_;
-  // 0 to wheels - 1: the Go to number for that wheel. Then the parts of
-  // the Final turn (moves.h, FinalTurnPlan): wheels, the watched travel from
-  // the last number; wheels + 1, the rapid move to the start of the watch
-  // zone; wheels + 2, the watched travel of the zone.
-  int stage_ = 0;
+  TrialStep trialStep_ = TrialStep::Dial;
+  // The moves of moves_ carried out while a trial combination or a
+  // position dials the wheels.
+  int dialed_ = 0;
   FinalTurn final_;
   // The highest rise above its baseline of the watched parts of this
   // trial's Final turn, in load cell counts; -1 while no baseline is known.
@@ -421,11 +447,10 @@ class Procedure : public ProcedureCheck {
   int32_t trialBase_ = -1;
 
   // The position being read (phases 2, 4, 5 and 6). Its moves are in moves_,
-  // and stage_ counts those carried out.
-  int posIndex_ = 0;      // which position of the phase
-  int moveCount_ = 0;     // moves that dial the wheels to their numbers
-  bool entered_ = false;  // the dial has turned into the region since
-  bool atStart_ = false;  // the dial is where the next reading starts
+  // and dialed_ counts those carried out.
+  PositionStep posStep_ = PositionStep::Dial;
+  int posIndex_ = 0;   // which position of the phase
+  int moveCount_ = 0;  // moves that dial the wheels to their numbers
   int side_ = 0;
   int index_ = 0;
   int repeats_ = 0;
@@ -480,8 +505,8 @@ class Procedure : public ProcedureCheck {
   int32_t testMnum_ = 0;
   int32_t otherMnum_ = 0;
 
-  // The wheel count (phase 3). stage_ 0: the wheels are being parked; 1: the
-  // six turns.
+  // The wheel count (phase 3).
+  CountStep countStep_ = CountStep::Park;
   WheelCount counter_;
   // What the last wheel count gave, for the event chooseCount() sends.
   int measuredWheels_ = 0;  // 0: no clear count
@@ -489,8 +514,7 @@ class Procedure : public ProcedureCheck {
   int32_t countUnm_[kCountTurns] = {};
   int32_t countPickMnum_[kMaxWheels] = {};
   bool countPickFound_[kMaxWheels] = {};
-  bool countStarted_ = false;  // the first sample of the turns has come
-  int32_t countFromMdeg_ = 0;  // its dial angle
+  int32_t countFromMdeg_ = 0;  // the dial angle of the turns' first sample
   int32_t countLeadMdeg_ = 0;  // and its travel from the parked number
 
   // Numbers found so far, by wheel.
