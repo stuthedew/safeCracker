@@ -22,6 +22,28 @@ constexpr int kStartWait = 1;
 constexpr int kStartEnable = 2;
 constexpr int kStartTare = 3;
 
+// Steps of Resetting (Machine::tickResetting): the driver is disabled, the
+// self-test takes load cell samples for kSelfTestUs, then the storage job
+// that this Reset needs (resetStorage).
+constexpr int kResetDisable = 0;
+constexpr int kResetSelfTest = 1;
+constexpr int kResetStorage = 2;
+
+// Steps of Holding and Stopping (Machine::tickControlledStop): the move is
+// told to stop, the motor comes to a stand, then the save ends.
+constexpr int kStopMove = 0;
+constexpr int kStopStand = 1;
+constexpr int kStopSave = 2;
+
+// Steps of Completing (Machine::tickCompleting): the driver is disabled and
+// the run's last save asked for, then the save ends.
+constexpr int kCompleteDisable = 0;
+constexpr int kCompleteSave = 1;
+
+// enter() starts every state at its first step.
+static_assert(kStartFile == 0 && kResetDisable == 0 && kStopMove == 0 &&
+              kCompleteDisable == 0);
+
 // One line of the run header, `key=value`. False when it does not fit.
 bool headerText(char* out, size_t size, size_t& len, const char* key,
                 const char* value) {
@@ -299,7 +321,7 @@ int32_t Machine::countsToUnm(int64_t counts) const {
 void Machine::enter(State s) {
   healthRunState(s);
   state_ = s;
-  step_ = 0;
+  step_ = 0;  // the first step of every state
   stateT0_ = d_.clock.nowUs();
   out_.state(s, mode_, lastSeq_, holdWhy());
 }
@@ -977,14 +999,14 @@ Fault Machine::enableDriver() {
 }
 
 void Machine::tickResetting(int64_t now) {
-  SAFECRACKER_ASSERT(step_ >= 0 && step_ <= 2);
-  if (step_ == 0) {
+  SAFECRACKER_ASSERT(step_ >= kResetDisable && step_ <= kResetStorage);
+  if (step_ == kResetDisable) {
     d_.stepper.disable();  // no hazardous motion in this state
     stCount_ = 0;
-    step_ = 1;
+    step_ = kResetSelfTest;
     return;
   }
-  if (step_ == 2) {
+  if (step_ == kResetStorage) {
     resetStorage(now);
     return;
   }
@@ -996,7 +1018,7 @@ void Machine::tickResetting(int64_t now) {
   lc = lc && stCount_ > 0;  // load cell samples arrived
   out_.selfTest(drv, enc, lc, stCount_ > 0 ? stMax_ - stMin_ : 0, lastSeq_);
   if (drv && enc && lc) {
-    step_ = 2;
+    step_ = kResetStorage;
     resetStorage(now);
   } else {
     fail(Fault::SelfTest, selfTestWhy(drv, enc, lc, false));
@@ -1009,7 +1031,7 @@ void Machine::tickResetting(int64_t now) {
 // with the checkpoint", design, "Checkpoints and resume"). End run asks for
 // the run to be ended. Any other Reset has none and goes on to Idle.
 void Machine::resetStorage(int64_t now) {
-  SAFECRACKER_ASSERT(state_ == State::Resetting && step_ == 2);
+  SAFECRACKER_ASSERT(state_ == State::Resetting && step_ == kResetStorage);
   if (resetAsked_ || d_.storage.busy() || save_ != SaveStep::None) {
     return;  // storageService() goes on, or an earlier job ends first
   }
@@ -1338,10 +1360,11 @@ void Machine::tickSupervision(int64_t now) {
 // result: a stop is never kept waiting by flash that cannot be written.
 void Machine::tickControlledStop(bool disable) {
   SAFECRACKER_ASSERT(state_ == State::Holding || state_ == State::Stopping);
-  if (step_ == 0) {
+  SAFECRACKER_ASSERT(step_ >= kStopMove && step_ <= kStopSave);
+  if (step_ == kStopMove) {
     d_.stepper.stopMove();
-    step_ = 1;
-  } else if (step_ == 1) {
+    step_ = kStopStand;
+  } else if (step_ == kStopStand) {
     // A run's file that is being opened, or an earlier save, ends first.
     if (d_.stepper.isRunning() || openAsked_ || save_ != SaveStep::None) {
       return;
@@ -1357,7 +1380,7 @@ void Machine::tickControlledStop(bool disable) {
     if (storing_ && (disable || !saveFailed_)) {
       wantSave(disable ? SaveKind::Last : SaveKind::Progress);
     }
-    step_ = 2;
+    step_ = kStopSave;
   } else if (save_ == SaveStep::None) {
     complete();
   }
@@ -1413,12 +1436,13 @@ void Machine::releaseLog() {
 // "Disables the driver, then writes the result and copies FRAM to flash"
 // (design, "States"). The run's file is finished with it.
 void Machine::tickCompleting() {
-  if (step_ == 0) {
+  SAFECRACKER_ASSERT(step_ == kCompleteDisable || step_ == kCompleteSave);
+  if (step_ == kCompleteDisable) {
     d_.stepper.disable();
     if (storing_) {
       wantSave(SaveKind::End);
     }
-    step_ = 1;
+    step_ = kCompleteSave;
   } else if (save_ == SaveStep::None) {
     complete();
   }
@@ -1527,7 +1551,7 @@ void Machine::onSample(const Sample& s) {
   if ((s.flags & kFlagBad) != 0) {
     return;
   }
-  if (state_ == State::Resetting && step_ == 1) {
+  if (state_ == State::Resetting && step_ == kResetSelfTest) {
     if (stCount_ == 0 || s.raw < stMin_) stMin_ = s.raw;
     if (stCount_ == 0 || s.raw > stMax_) stMax_ = s.raw;
     ++stCount_;
@@ -2723,7 +2747,7 @@ void Machine::runEnded(Status status) {
   }
   // Idle follows whatever the result: a run that could not be ended is
   // ended by the next Start (Storage::openRun).
-  if (state_ == State::Resetting && step_ == 2) {
+  if (state_ == State::Resetting && step_ == kResetStorage) {
     complete();
   }
 }
