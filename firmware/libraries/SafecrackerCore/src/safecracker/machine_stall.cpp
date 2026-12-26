@@ -67,7 +67,6 @@ void Machine::cmdStallTest(const Message& m) {
   SAFECRACKER_ASSERT(owner_ == ExecuteOwner::Commands);  // stallRefusal's
   owner_ = ExecuteOwner::StallTest;
   stall_ = StallRun{};
-  stall_.lead = true;
   stall_.dir = m.dir;
   stall_.mrps = kStallStartMrps;
   stall_.topMrps = top;
@@ -87,36 +86,44 @@ void Machine::stallService(int64_t now) {
   }
   // The host commanded the test, so it stops when the host goes quiet, as a
   // move the host commands does.
-  if (!stall_.stopWanted && now - lastHostUs_ > kHeartbeatTimeoutUs) {
-    stall_.stopWanted = true;
-    stall_.endWanted = StallEnd::Heartbeat;
+  if (!stall_.hostQuiet && now - lastHostUs_ > kHeartbeatTimeoutUs) {
+    stall_.hostQuiet = true;
     if (move_.kind == MoveKind::Test && !move_.stopping) {
       move_.stopping = true;
       move_.why = "heartbeat";
       d_.stepper.stopMove();
     }
   }
-  if (stall_.moving) {
-    stallMoved(now);
-  } else if (stall_.stopWanted) {
-    stallFinish(stall_.endWanted, 0);
-  } else if (stall_.restSinceUs < 0) {
-    stallNextMove();
-  } else if (now - stall_.restSinceUs >= kStallSettleUs) {
-    stall_.restSinceUs = -1;
-    stallAtRest();
+  if (stall_.hostQuiet && stall_.step != StallRun::Step::Moving) {
+    stallFinish(StallEnd::Heartbeat, 0);
+    return;
   }
+  switch (stall_.step) {
+    case StallRun::Step::StartMove:
+      stallNextMove();
+      return;
+    case StallRun::Step::Moving:
+      stallMoved(now);
+      return;
+    case StallRun::Step::Settling:
+      if (now - stall_.restSinceUs >= kStallSettleUs) {
+        stall_.step = StallRun::Step::StartMove;
+        stallAtRest();
+      }
+      return;
+  }
+  SAFECRACKER_ASSERT(false);
 }
 
 // A test move is under way: the lowest motor supply, and the move's end.
 void Machine::stallMoved(int64_t now) {
-  SAFECRACKER_ASSERT(stall_.moving);
+  SAFECRACKER_ASSERT(stall_.step == StallRun::Step::Moving);
   const int32_t mv = d_.stepper.supplyMv();
   if (mv >= 0 && (stall_.minSupplyMv < 0 || mv < stall_.minSupplyMv)) {
     stall_.minSupplyMv = mv;
   }
   if (move_.kind == MoveKind::None) {  // tickManual ended it
-    stall_.moving = false;
+    stall_.step = StallRun::Step::Settling;
     stall_.restSinceUs = now;
   }
 }
@@ -162,7 +169,8 @@ void Machine::stallAtRest() {
 // The next move: the lead-in, or two turns at the next test speed. A save
 // to flash comes first, because no move starts during one.
 void Machine::stallNextMove() {
-  SAFECRACKER_ASSERT(owner_ == ExecuteOwner::StallTest && !stall_.moving);
+  SAFECRACKER_ASSERT(owner_ == ExecuteOwner::StallTest);
+  SAFECRACKER_ASSERT(stall_.step == StallRun::Step::StartMove);
   SAFECRACKER_ASSERT(stall_.mrps >= kStallStartMrps);
   if (save_ != SaveStep::None) {
     return;
@@ -188,7 +196,7 @@ void Machine::stallNextMove() {
     stallFinish(StallEnd::Refused, 0);
     return;
   }
-  stall_.moving = true;
+  stall_.step = StallRun::Step::Moving;
 }
 
 // A sample of a test move: the highest torque of the move, in both
@@ -208,7 +216,8 @@ void Machine::stallAborted() {
   if (owner_ != ExecuteOwner::StallTest) {
     return;
   }
-  const bool stalled = fault_ == Fault::FollowingError && stall_.moving;
+  const bool stalled =
+      fault_ == Fault::FollowingError && stall_.step == StallRun::Step::Moving;
   stallFinish(stalled ? StallEnd::Ferr : StallEnd::Fault,
               stalled ? stall_.mrps : 0);
 }

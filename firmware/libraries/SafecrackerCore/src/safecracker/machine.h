@@ -297,11 +297,15 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   // Execute in Manual mode: a lead-in that picks up every wheel, then one
   // move of two turns at each test speed, each judged at standstill.
   struct StallRun {
-    bool lead = false;         // the move under way is the lead-in
-    bool moving = false;       // a test move is under way
-    int64_t restSinceUs = -1;  // at standstill since; -1: not yet
-    StallEnd endWanted = StallEnd::Stopped;  // why a stop was asked for
-    bool stopWanted = false;  // the test stops after the move under way
+    enum class Step : uint8_t {
+      StartMove,  // the next move starts as soon as no save is in course
+      Moving,     // a test move is under way
+      Settling    // at standstill since restSinceUs, then judged
+    };
+    Step step = Step::StartMove;
+    bool lead = true;         // the move under way or next is the lead-in
+    int64_t restSinceUs = 0;  // Settling
+    bool hostQuiet = false;   // the test ends after the move under way
     int32_t dir = 0;          // +1 rising dial numbers, -1 falling
     int32_t mrps = 0;         // speed of the move under way or next
     int32_t topMrps = 0;
