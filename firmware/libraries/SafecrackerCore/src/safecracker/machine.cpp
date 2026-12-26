@@ -170,7 +170,7 @@ void Machine::begin(ResetReason reason, const char* assertPlace,
   // A run in progress in the checkpoint: what the ring still holds of it
   // goes into its file (resumeService), and the robot waits in Stopped.
   const bool pending = d_.storage.runPending();
-  tailDue_ = pending;
+  file_ = pending ? RunFile::TailDue : RunFile::None;
   if (reason == ResetReason::PowerOn || reason == ResetReason::Software) {
     state_ = State::Stopped;
     // Stopped, then Resetting and Idle, without a command. With a run in
@@ -1091,9 +1091,9 @@ void Machine::startFile() {
   SAFECRACKER_ASSERT(state_ == State::Starting && step_ == kStartFile);
   if (resumedStart_) {
     resumedStart_ = false;
-    storing_ = d_.storage.openRunId() != 0;
+    // The first save takes what the ring holds.
+    file_ = d_.storage.openRunId() != 0 ? RunFile::Open : RunFile::None;
     stageSpent_ = false;
-    unsaved_ = false;  // the first save takes what the ring holds
     saveFailed_ = false;
     blockCheck_ = false;
     step_ = kStartEnable;
@@ -1380,7 +1380,7 @@ void Machine::tickControlledStop(bool disable) {
     }
     // The hold after a failed save does not try the same save again:
     // Unhold does.
-    if (storing_ && (disable || !saveFailed_)) {
+    if (file_ == RunFile::Open && (disable || !saveFailed_)) {
       wantSave(disable ? SaveKind::Last : SaveKind::Progress);
     }
     step_ = kStopSave;
@@ -1423,7 +1423,7 @@ void Machine::tickUnholding() {
 // its records, for the next run's file or until a format.
 void Machine::releaseLog() {
   const Storage::Job job = d_.storage.job();
-  if (storing_ || unsaved_ || tailDue_ || job == Storage::Job::OpenRun ||
+  if (file_ != RunFile::None || job == Storage::Job::OpenRun ||
       job == Storage::Job::Tail) {
     return;
   }
@@ -1446,7 +1446,7 @@ void Machine::tickCompleting() {
   SAFECRACKER_ASSERT(step_ == kCompleteDisable || step_ == kCompleteSave);
   if (step_ == kCompleteDisable) {
     d_.stepper.disable();
-    if (storing_) {
+    if (file_ == RunFile::Open) {
       wantSave(SaveKind::End);
     }
     step_ = kCompleteSave;
@@ -1467,7 +1467,7 @@ void Machine::tickAborting(int64_t now) {
   // The run's records up to the fault, and the fault record itself, go to
   // flash once the motor stands: the ring alone keeps them only until newer
   // samples take their place. Aborted does not wait for it.
-  if (storing_) {
+  if (file_ == RunFile::Open) {
     wantSave(SaveKind::Last);
   }
   complete();
@@ -2015,7 +2015,7 @@ bool Machine::updateAllowed() const {
           state_ == State::Aborted) &&
          !d_.stepper.enabled() && updatePhase_ == UpdatePhase::None &&
          !d_.storage.busy() &&  // a flash job ends before the image is written
-         save_ == SaveStep::None && !unsaved_;
+         save_ == SaveStep::None && file_ != RunFile::LeftInRing;
 }
 
 // A restart is taken where an update is, because an update ends in one:
@@ -2036,7 +2036,7 @@ void Machine::cmdRestart(const Message& m) {
     out_.ack(m.id, false, kBusy);  // a flash job is not cut short
     return;
   }
-  if (unsaved_) {
+  if (file_ == RunFile::LeftInRing) {
     // The ring holds records of a run whose last save failed. A ring kept
     // in PSRAM loses them at a restart.
     out_.ack(m.id, false, kUpdateWhyLogUnsaved);
@@ -2521,7 +2521,9 @@ void Machine::storageService() {
       stageSpent_ = status != Status::Ok;
     } else if (job == Storage::Job::Format) {
       storageReportDue_ = true;  // the answer to storage_format
-      unsaved_ = false;          // the run's file went with the rest
+      if (file_ == RunFile::LeftInRing) {
+        file_ = RunFile::None;  // the run's file went with the rest
+      }
     } else if (job == Storage::Job::Resume) {
       resumePlanned();
     } else if (job == Storage::Job::EndRun) {
@@ -2624,7 +2626,8 @@ const char* Machine::resumeRefusal() const {
   if (update != nullptr) {
     return update;
   }
-  if (d_.storage.busy() || save_ != SaveStep::None || tailDue_ || copyBusy()) {
+  if (d_.storage.busy() || save_ != SaveStep::None ||
+      file_ == RunFile::TailDue || copyBusy()) {
     return kBusy;
   }
   if (!d_.storage.ready()) {
@@ -2677,12 +2680,12 @@ void Machine::startResume() {
 // What a resume and a restart with a run in progress do between the
 // states' own activities.
 void Machine::resumeService() {
-  if (tailDue_) {
+  if (file_ == RunFile::TailDue) {
     if (!storageAtRest() || d_.storage.busy() || save_ != SaveStep::None) {
       return;
     }
     // After a restart: the ring's records go into the run's file first.
-    tailDue_ = false;
+    file_ = RunFile::None;
     saveT0_ = d_.clock.nowUs();
     if (d_.storage.runPending()) {
       (void)d_.storage.request(Storage::Job::Tail);
@@ -2786,8 +2789,8 @@ void Machine::runEnded(Status status) {
   const bool ok = status == Status::Ok;
   out_.save(lastSeq_, d_.storage.draft().runId, ok, saveWhy(status), true,
             sinceSaveAskedMs(), ok ? d_.storage.savedBytes() : 0);
-  if (ok) {
-    unsaved_ = false;  // the ring's records went into the run's file
+  if (ok && file_ == RunFile::LeftInRing) {
+    file_ = RunFile::None;  // the ring's records went into the run's file
   }
   // Idle follows whatever the result: a run that could not be ended is
   // ended by the next Start (Storage::openRun).
@@ -2841,7 +2844,7 @@ const char* Machine::runCopyRefusal() const {
   // download in progress" (AP_Logger_MAVLinkLogTransfer.cpp,
   // handle_log_request_data).
   if (d_.storage.busy() || save_ != SaveStep::None || list_ != ListStep::None ||
-      copyBusy() || tailDue_) {
+      copyBusy() || file_ == RunFile::TailDue) {
     return kBusy;
   }
   return nullptr;
@@ -2867,7 +2870,7 @@ const char* Machine::runReadRefusal() const {
 // read, with no other flash job in course or due first.
 bool Machine::readNow() const {
   return copyAtStandstill() && !d_.storage.busy() && save_ == SaveStep::None &&
-         !tailDue_;
+         file_ != RunFile::TailDue;
 }
 
 void Machine::cmdRunRead(const Message& m) {
@@ -3057,7 +3060,7 @@ void Machine::copyDone(Status status) {
   // retry the save after each run_copied" (run-storage.md, item 8). The
   // save deletes the copied run for its room; when it goes through, the
   // robot unholds by itself (saveDone).
-  if (ok && state_ == State::Held && storing_ && saveFailed_ &&
+  if (ok && state_ == State::Held && file_ == RunFile::Open && saveFailed_ &&
       holdWhy_ != nullptr && strcmp(holdWhy_, kWhyFlashFull) == 0) {
     saveFailed_ = false;
     unholdAfterSave_ = true;
@@ -3145,7 +3148,7 @@ uint32_t Machine::blockCrc(const ProcedureBlock& b) {
 // file. The job ends the run before this one, makes room, writes the file
 // with its header and saves the first checkpoint (Storage::openRun).
 void Machine::askRunFile() {
-  SAFECRACKER_ASSERT(state_ == State::Starting && !storing_);
+  SAFECRACKER_ASSERT(state_ == State::Starting && file_ != RunFile::Open);
   // startAllowed() saw the Storage task idle, and it takes no job in
   // Starting but this one.
   SAFECRACKER_ASSERT(!d_.storage.busy() && save_ == SaveStep::None);
@@ -3181,9 +3184,8 @@ void Machine::runOpened(Status status) {
   out_.runFile(lastSeq_, ok, saveWhy(status), d_.storage.openRunId(),
                d_.storage.deletedRuns(), sinceSaveAskedMs());
   if (ok) {
-    storing_ = true;
-    stageSpent_ = false;  // a new file starts with an empty stage buffer
-    unsaved_ = false;     // what the ring held went into this file
+    file_ = RunFile::Open;  // with what the ring held
+    stageSpent_ = false;    // a new file starts with an empty stage buffer
     saveFailed_ = false;
     blockCheck_ = false;
     savedCrc_ = draftCrc_;
@@ -3205,7 +3207,7 @@ void Machine::runOpened(Status status) {
 // A save point. The save itself starts in saveService(), once the motor
 // stands and the Storage task is free.
 void Machine::wantSave(SaveKind kind) {
-  SAFECRACKER_ASSERT(storing_);
+  SAFECRACKER_ASSERT(file_ == RunFile::Open);
   if (save_ == SaveStep::Asked) {
     // A later save point during a save: one more save follows it.
     saveAgain_ = true;
@@ -3244,7 +3246,7 @@ bool Machine::savedForNextMove() {
   if (read_ == ReadStep::Asked) {
     return false;  // the part is read while the motor stands
   }
-  if (!storing_ || !blockCheck_) {
+  if (file_ != RunFile::Open || !blockCheck_) {
     return true;
   }
   if (d_.storage.busy()) {
@@ -3271,7 +3273,8 @@ bool Machine::savedForNextMove() {
 // long as the hold lasts. After a save that failed, the rule waits for
 // Unhold.
 void Machine::saveService(int64_t now) {
-  if (save_ == SaveStep::None && storing_ && !saveFailed_ && saveDue(d_.log)) {
+  if (save_ == SaveStep::None && file_ == RunFile::Open && !saveFailed_ &&
+      saveDue(d_.log)) {
     const bool running = state_ == State::Execute || state_ == State::Held;
     if (running && move_.kind == MoveKind::None) {
       wantSave(SaveKind::Progress);
@@ -3308,7 +3311,7 @@ void Machine::saveService(int64_t now) {
 // The Storage task has ended Job::Save, with every record up to the save
 // in the run's file, or with the ring still holding them.
 void Machine::saveDone(Status status) {
-  SAFECRACKER_ASSERT(save_ == SaveStep::Asked && storing_);
+  SAFECRACKER_ASSERT(save_ == SaveStep::Asked && file_ == RunFile::Open);
   const bool ok = status == Status::Ok;
   const SaveKind kind = saveKind_;
   save_ = SaveStep::None;
@@ -3329,8 +3332,7 @@ void Machine::saveDone(Status status) {
   if (kind != SaveKind::Progress) {
     // The run has stopped, ended or met a fault. Nothing more is stored
     // for it. If this save failed, the ring keeps the run's last records.
-    storing_ = false;
-    unsaved_ = !ok;
+    file_ = ok ? RunFile::None : RunFile::LeftInRing;
     saveFailed_ = false;
     return;
   }
@@ -3349,7 +3351,7 @@ void Machine::saveDone(Status status) {
   if (mode_ == UnitMode::Manual) {
     // Manual mode has no Hold. The session goes on and is not stored from
     // here: the `save` event has said so.
-    storing_ = false;
+    file_ = RunFile::None;
     saveFailed_ = false;
   } else if (state_ == State::Execute) {
     // "A save that returns Status::Full: hold with why = flash_full"

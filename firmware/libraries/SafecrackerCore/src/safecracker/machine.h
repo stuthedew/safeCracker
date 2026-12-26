@@ -680,9 +680,18 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   // Saving the run (docs/firmware/run-storage.md). Which job is in course,
   // and so what waits for one, is asked of the Storage task
   // (Storage::job).
-  bool storing_ = false;  // a run's file is open and the run is in course
-  bool unsaved_ = false;  // the run's last save failed: the ring keeps
-                          // its records
+  //
+  // The run's file. While it is None, the ring's oldest records are released
+  // without being saved (releaseLog).
+  enum class RunFile : uint8_t {
+    None,        // no run is stored
+    Open,        // the run in course is stored in it
+    LeftInRing,  // the run's last save failed: the ring keeps its last
+                 // records until the next run's file, End run or a format
+    TailDue      // after a restart with a run in progress: what the ring
+                 // still holds of it goes into its file (resumeService)
+  };
+  RunFile file_ = RunFile::None;
   SaveStep save_ = SaveStep::None;
   SaveKind saveKind_ = SaveKind::Progress;
   bool saveAgain_ = false;  // a save point came during a save
@@ -699,8 +708,6 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   ResumeStep resume_ = ResumeStep::None;
   bool resumedStart_ = false;   // this Start goes on with the stored run
   bool endRunWanted_ = false;   // this Reset is End run
-  bool tailDue_ = false;        // the ring's records of before this start
-                                // go into the run's file
   bool autoResumeDue_ = false;  // the run's auto_resume was 1 at power-up
   char hostTime_[kHostTimeMax + 1] = {};  // the host's clock at Start
 };
