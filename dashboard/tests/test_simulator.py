@@ -36,6 +36,16 @@ async def ok(robot, op, **args):
     assert ack["ok"], f"{op} refused: {ack.get('why')}"
 
 
+async def once_not_busy(ask, seconds=10):
+    """The answer (a `why`, or None) once the robot does not refuse `busy`.
+    After a stop the laptop reads the run's new bytes, and the robot refuses
+    `restart` and `run_resume` during that read (firmware/README.md)."""
+    end = asyncio.get_running_loop().time() + seconds
+    while (why := await ask()) == "busy" and asyncio.get_running_loop().time() < end:
+        await asyncio.sleep(0.02)
+    return why
+
+
 async def to_state(robot, name, seconds=10):
     await until(lambda: robot.state == name, seconds, f"state {name} (now {robot.state})")
 
@@ -513,11 +523,16 @@ def test_resume_and_end_run(simulator, tmp_path):
         await until(lambda: len(r.positions) >= 2, 60, "two positions")
         await ok(r, "stop")
         await to_state(r, "Stopped")
-        ack, _ = await r.cmd("run_resume")
-        if ack.get("why") == "bad_command":
+
+        async def resume():
+            ack, _ = await r.cmd("run_resume")
+            return None if ack["ok"] else ack["why"]
+
+        why = await once_not_busy(resume)
+        if why == "bad_command":
             await s.close()
             return None  # firmware without run storage step 3
-        assert ack["ok"], ack
+        assert why is None, why
         assert r.run_in_progress is True
         await until(lambda: r.resumes and r.resumes[-1].get("ok") is not None, 10, "the run_resume event")
         first = r.resumes[-1]
@@ -529,12 +544,12 @@ def test_resume_and_end_run(simulator, tmp_path):
         # A restart with the run in progress: Stopped, not Idle.
         await ok(r, "stop")
         await to_state(r, "Stopped")
-        assert await r.restart() is None
+        assert await once_not_busy(r.restart) is None
         await until(lambda: r.storage is not None, 5, "the storage event")
         assert r.storage["ended"] is False and r.run_in_progress is True and r.state == "Stopped"
         assert r.restarts, "the restart was not seen"
         n = len(r.resumes)
-        await ok(r, "run_resume")
+        assert await once_not_busy(resume) is None
         await until(lambda: len(r.resumes) > n, 10, "the run_resume event")
         second = r.resumes[-1]
         assert second["ok"] and second["zero_set"] is False and second["moved_mdeg"] <= 2000, second
