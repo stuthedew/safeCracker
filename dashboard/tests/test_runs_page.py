@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from safecracker_dashboard import review
+from safecracker_dashboard.review_panel import Failed, ReviewPanel, Showing
 from safecracker_dashboard.ui import app
 
 
@@ -44,9 +45,7 @@ def a_page(folder: Path) -> app.Dashboard:
     d = app.Dashboard.__new__(app.Dashboard)
     d.r = SimpleNamespace(copies=SimpleNamespace(folder=folder))
     d.sig = {}
-    d.rv = d.rv_file = d.rv_busy = d.rv_error = d.rv_sel = d.rv_tl = None
-    d.rv_marks = []
-    d.rv_t = 0.0
+    d.rv = ReviewPanel()
     d.rv_contact_panel = d.rv_read_panel = d.rv_whole_panel = Panel()
     return d
 
@@ -70,9 +69,9 @@ def test_the_run_opened_is_marked(folder, monkeypatch):
     monkeypatch.setattr(review, "load", FakeRun)
     d = a_page(folder)
     opened(d, "run-1-a.scr")
-    assert d.rv.path == folder / "run-1-a.scr"
+    assert isinstance(d.rv.now, Showing)
+    assert d.rv.shown.rv.path == folder / "run-1-a.scr"
     assert marked(d) == ["run-1-a.scr"]
-    assert d.rv_error is None
 
 
 def test_while_a_run_is_read_its_row_is_marked(folder, monkeypatch):
@@ -93,17 +92,17 @@ def test_a_run_that_cannot_be_read_leaves_the_run_shown_marked(folder, monkeypat
     monkeypatch.setattr(review, "load", FakeRun)
     d = a_page(folder)
     opened(d, "run-1-a.scr")
-    shown = d.rv
+    shown = d.rv.shown
 
     def fails(path):
         raise OSError(f"cannot read {Path(path).name}")
     monkeypatch.setattr(review, "load", fails)
     opened(d, "run-2-b.scr")
-    assert d.rv is shown
-    assert d.rv_file == "run-1-a.scr"
+    assert isinstance(d.rv.now, Failed)
+    assert d.rv.shown is shown
+    assert shown.file == "run-1-a.scr"
     assert marked(d) == ["run-1-a.scr"]
-    assert d.rv_busy is None
-    assert d.rv_error.startswith("Could not read run-2-b.scr")
+    assert d.rv.status.startswith("Could not read run-2-b.scr")
 
 
 def test_a_first_run_that_cannot_be_read_marks_nothing(folder, monkeypatch):
@@ -112,6 +111,6 @@ def test_a_first_run_that_cannot_be_read_marks_nothing(folder, monkeypatch):
     monkeypatch.setattr(review, "load", fails)
     d = a_page(folder)
     opened(d, "run-2-b.scr")
-    assert d.rv is None
+    assert d.rv.shown is None
     assert marked(d) == []
-    assert d.rv_error.startswith("Could not read run-2-b.scr")
+    assert d.rv.status.startswith("Could not read run-2-b.scr")
