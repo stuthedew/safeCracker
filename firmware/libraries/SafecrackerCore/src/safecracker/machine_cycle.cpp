@@ -116,7 +116,7 @@ void Machine::cycleService(int64_t now) {
 void Machine::cycleStep() {
   SAFECRACKER_ASSERT(owner_ == ExecuteOwner::Cycle &&
                      move_.kind == MoveKind::None);
-  if (save_ != SaveStep::None) {
+  if (save_.step != SaveStep::None) {
     return;
   }
   const ProcStep st = proc_.step();

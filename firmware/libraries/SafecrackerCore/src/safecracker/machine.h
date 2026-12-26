@@ -383,11 +383,24 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   void storageService();
   bool requestFlash(Storage::Job job);
   void flashDone();
-  // Run storage: what a save is for. Progress: the run goes on. Last: the
-  // run has stopped or met a fault, and its file stays open for a resume.
-  // End: the run is complete, and its file is finished.
-  enum class SaveKind : uint8_t { Progress, Last, End };
+  // Run storage: what a save is for, or None for no save. Where two save
+  // points meet, the later value counts (wantSave).
+  enum class SaveKind : uint8_t {
+    None,
+    Progress,  // the run goes on
+    Last,      // the run has stopped or met a fault, and its file stays open
+               // for a resume
+    End        // the run is complete, and its file is finished
+  };
   enum class SaveStep : uint8_t { None, Wanted, Asked };
+  // The save that is wanted or in course.
+  struct Save {
+    SaveStep step = SaveStep::None;
+    SaveKind kind = SaveKind::None;
+    bool endsFile = false;  // Asked: the run's file is finished with it
+    bool unholds = false;   // a copied run made room for it: when it goes
+                            // through, the robot unholds by itself
+  };
   bool storesRuns() const;
   bool storesThisStart() const;
   // Resume and End run (design, "Resume as built").
@@ -669,9 +682,7 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   // A save between two moves of a run has started: the next move waits for
   // one part of a read in course too (savedForNextMove).
   bool readAtStop_ = false;
-  uint32_t copyRun_ = 0;          // the run of the MarkCopied job in course
-  bool unholdAfterSave_ = false;  // the save a copy made room for is tried
-  bool saveEnds_ = false;         // the save in course finishes the run's file
+  uint32_t copyRun_ = 0;  // the run of the MarkCopied job in course
 
   // The storage job in course accesses flash with the driver enabled, and
   // the Sampler was told so (requestFlash).
@@ -692,10 +703,8 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
                  // still holds of it goes into its file (resumeService)
   };
   RunFile file_ = RunFile::None;
-  SaveStep save_ = SaveStep::None;
-  SaveKind saveKind_ = SaveKind::Progress;
-  bool saveAgain_ = false;  // a save point came during a save
-  SaveKind againKind_ = SaveKind::Progress;
+  Save save_;
+  SaveKind queuedSave_ = SaveKind::None;  // the save that follows this one
   bool stageSpent_ = false;  // the stage buffer is full until the next save
   bool saveFailed_ = false;  // the newest save failed; Unhold tries again
   bool blockCheck_ = false;  // the procedure ended a step since the last
