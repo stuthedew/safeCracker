@@ -562,8 +562,8 @@ const char* Machine::storageRefusal() const {
 
 bool Machine::startAllowed(StartRefusal& r) const {
   r = StartRefusal{};
-  if (startHold_ != nullptr) {
-    r.why = startHold_;  // an update is being written or awaits confirmation
+  r.why = updateRefusal();
+  if (r.why != nullptr) {
     return false;
   }
   r.why = storageRefusal();
@@ -1917,7 +1917,7 @@ const char* Machine::settingRefusal(bool robot) const {
   // While an update image is written the flash mutex is held from
   // updateBegin() to updateEnd(), and a robot setting is saved under the
   // same mutex. The setting waits for the update to end.
-  if (robot && updating_) {
+  if (robot && updatePhase_ == UpdatePhase::Writing) {
     return "updating";
   }
   // A storage job holds the flash mutex for each of its writes, and a robot
@@ -1980,15 +1980,37 @@ void Machine::cmdSetting(const Message& m) {
   }
 }
 
-void Machine::holdStart(const char* why) {
-  SAFECRACKER_ASSERT(!updating_);  // an update in course keeps its own hold
-  startHold_ = why;
+void Machine::onImageUnconfirmed() {
+  SAFECRACKER_ASSERT(updatePhase_ == UpdatePhase::None);
+  updatePhase_ = UpdatePhase::Unconfirmed;
+}
+
+void Machine::onImageConfirmed() {
+  SAFECRACKER_ASSERT(updatePhase_ == UpdatePhase::Unconfirmed);
+  updatePhase_ = UpdatePhase::None;
+}
+
+// Why Start, a restart and an update are refused, or nullptr.
+const char* Machine::updateRefusal() const {
+  switch (updatePhase_) {
+    case UpdatePhase::None:
+      return nullptr;
+    case UpdatePhase::Unconfirmed:
+      return "update_pending";
+    case UpdatePhase::Writing:
+    case UpdatePhase::Written:
+      return "updating";
+    case UpdatePhase::Restarting:
+      return kRestarting;
+  }
+  SAFECRACKER_ASSERT(false);
+  return kRestarting;
 }
 
 bool Machine::updateAllowed() const {
   return (state_ == State::Idle || state_ == State::Stopped ||
           state_ == State::Aborted) &&
-         !d_.stepper.enabled() && startHold_ == nullptr &&
+         !d_.stepper.enabled() && updatePhase_ == UpdatePhase::None &&
          !d_.storage.busy() &&  // a flash job ends before the image is written
          save_ == SaveStep::None && !unsaved_;
 }
@@ -2002,8 +2024,9 @@ bool Machine::updateAllowed() const {
 // be rolled back by a restart, so the hold of an update refuses it too.
 void Machine::cmdRestart(const Message& m) {
   SAFECRACKER_ASSERT(m.op == Op::Restart);
-  if (startHold_ != nullptr) {
-    out_.ack(m.id, false, startHold_);
+  const char* refusal = updateRefusal();
+  if (refusal != nullptr) {
+    out_.ack(m.id, false, refusal);
     return;
   }
   if (d_.storage.busy() || save_ != SaveStep::None) {
@@ -2024,18 +2047,15 @@ void Machine::cmdRestart(const Message& m) {
   // ("send ack before we reboot"). From here on Start and an update are
   // refused: the Target layer restarts the chip within a few passes.
   out_.ack(m.id, true, nullptr);
-  startHold_ = kRestarting;
-  restartRequested_ = true;
+  updatePhase_ = UpdatePhase::Restarting;
 }
 
 bool Machine::updateBegin() {
   if (!updateAllowed()) {
     return false;
   }
-  SAFECRACKER_ASSERT(!updating_);  // an update in course holds Start
   d_.flashMutex.lock();  // flash is written only under the flash mutex
-  updating_ = true;
-  startHold_ = "updating";
+  updatePhase_ = UpdatePhase::Writing;
   updatePct_ = -1;
   out_.update(lastSeq_, "start", -1, nullptr);
   return true;
@@ -2043,7 +2063,7 @@ bool Machine::updateBegin() {
 
 // One event for each 10% of the image.
 void Machine::updateProgress(uint32_t done, uint32_t total) {
-  if (!updating_ || total == 0 || done > total) {
+  if (updatePhase_ != UpdatePhase::Writing || total == 0 || done > total) {
     return;
   }
   const int32_t pct =
@@ -2055,7 +2075,7 @@ void Machine::updateProgress(uint32_t done, uint32_t total) {
 }
 
 void Machine::updateEnd(bool ok, const char* why) {
-  if (!updating_) {
+  if (updatePhase_ != UpdatePhase::Writing) {
     // The attempt ended before updateBegin(): nothing is locked and
     // nothing was written. The host still hears of it.
     if (!ok) {
@@ -2063,14 +2083,13 @@ void Machine::updateEnd(bool ok, const char* why) {
     }
     return;
   }
-  SAFECRACKER_ASSERT(startHold_ != nullptr);  // set by updateBegin
-  updating_ = false;
   d_.flashMutex.unlock();
   if (ok) {
     // Start stays refused: the restart into the new firmware follows.
+    updatePhase_ = UpdatePhase::Written;
     out_.update(lastSeq_, "written", -1, nullptr);
   } else {
-    startHold_ = nullptr;
+    updatePhase_ = UpdatePhase::None;
     out_.update(lastSeq_, "failed", -1, why != nullptr ? why : "unknown");
   }
 }
@@ -2393,7 +2412,7 @@ void Machine::reportStorage() {
 bool Machine::storageAtRest() const {
   return (state_ == State::Idle || state_ == State::Stopped ||
           state_ == State::Aborted || state_ == State::Complete) &&
-         !d_.stepper.enabled() && !updating_;
+         !d_.stepper.enabled() && updatePhase_ != UpdatePhase::Writing;
 }
 
 // The run files in flash, for the laptop's copy. The answer is one `run`
@@ -2583,8 +2602,9 @@ const char* Machine::resumeRefusal() const {
   if (state_ != State::Stopped || mode_ != UnitMode::Production) {
     return "wrong_state";
   }
-  if (startHold_ != nullptr) {
-    return startHold_;  // an update, or a restart that was asked for
+  const char* update = updateRefusal();
+  if (update != nullptr) {
+    return update;
   }
   if (d_.storage.busy() || save_ != SaveStep::None || tailDue_ || copyBusy()) {
     return kBusy;
@@ -2788,8 +2808,9 @@ void Machine::tailSaved(Status status) {
 // downloads"). The end of a position is served by savedForNextMove(): one
 // part of the file after each save between two moves.
 bool Machine::copyAtStandstill() const {
-  return storageAtRest() || (state_ == State::Held && !d_.stepper.isRunning() &&
-                             move_.kind == MoveKind::None && !updating_);
+  return storageAtRest() ||
+         (state_ == State::Held && !d_.stepper.isRunning() &&
+          move_.kind == MoveKind::None && updatePhase_ != UpdatePhase::Writing);
 }
 
 const char* Machine::runCopyRefusal() const {

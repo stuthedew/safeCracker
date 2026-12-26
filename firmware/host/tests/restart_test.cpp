@@ -50,10 +50,10 @@ TEST(Restart, IsRefusedWhileTheDriverIsEnabled) {
 TEST(Restart, IsRefusedWhileAnUpdateIsWrittenOrAwaitsConfirmation) {
   Rig r;
   r.toIdle();
-  r.m().holdStart("update_pending");  // a restart would roll the image back
+  r.m().onImageUnconfirmed();  // a restart would roll the image back
   EXPECT_FALSE(r.cmd("\"op\":\"restart\""));
   EXPECT_EQ(r.lastWhy, "update_pending");
-  r.m().holdStart(nullptr);
+  r.m().onImageConfirmed();
   ASSERT_TRUE(r.m().updateBegin());
   EXPECT_FALSE(r.cmd("\"op\":\"restart\""));
   EXPECT_EQ(r.lastWhy, "updating");

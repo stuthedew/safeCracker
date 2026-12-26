@@ -176,16 +176,19 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   // Firmware update (design, "Firmware update"). The Target layer receives
   // the image; these calls keep the state machine and the host informed.
   //
-  // While `why` is not nullptr, Start is refused with it and no update may
-  // begin. Set to "update_pending" until a new image is confirmed, because
+  // The image that runs is new and not confirmed yet. Until it is, Start is
+  // refused with "update_pending" and no update may begin, because
   // confirming writes flash.
-  void holdStart(const char* why);
+  void onImageUnconfirmed();
+  void onImageConfirmed();
   // An update may begin: Idle, Stopped or Aborted, driver disabled, nothing
   // held. Aborted is included because the update may be the repair.
   bool updateAllowed() const;
   // The host asked for a restart and has its acknowledgement. The Target
   // layer sends what waits in its queue and restarts the chip.
-  bool restartRequested() const { return restartRequested_; }
+  bool restartRequested() const {
+    return updatePhase_ == UpdatePhase::Restarting;
+  }
   // The image's flash writes begin. Takes the flash mutex and refuses Start.
   // False, with nothing changed, if an update is not allowed.
   bool updateBegin();
@@ -276,6 +279,7 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   void resendService();
   void cmdMode(const Message& m);
   void cmdSetting(const Message& m);
+  const char* updateRefusal() const;
   void reportUpdateStatus();
   // Execute in Manual mode is busy: a move, a save between two moves, or a
   // Manual cycle or the skipped-step test, which make them. Every Manual
@@ -555,11 +559,17 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   NetworkInfo net_{false, "", "", 0};
   char netHost_[kHostNameMax + 1] = {};  // the name net_.host points to
 
-  // Firmware update
-  const char* startHold_ = nullptr;
-  bool restartRequested_ = false;
-  bool updating_ = false;
-  int32_t updatePct_ = -1;
+  // Firmware update. In every phase but None, Start, a restart and an
+  // update are refused with updateRefusal().
+  enum class UpdatePhase : uint8_t {
+    None,
+    Unconfirmed,  // the image that runs is new and may still be rolled back
+    Writing,      // from updateBegin() to updateEnd(): the flash mutex is held
+    Written,      // the restart into the new image follows
+    Restarting    // the host asked for a restart
+  };
+  UpdatePhase updatePhase_ = UpdatePhase::None;
+  int32_t updatePct_ = -1;  // Writing: the percentage last reported
   UpdateResult updateResult_ = UpdateResult::None;
   const char* updateKeyId_ = nullptr;
 

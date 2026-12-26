@@ -166,12 +166,12 @@ TEST(Update, AllowedInIdleStoppedAndAbortedWithTheDriverDisabled) {
 TEST(Update, StartIsRefusedUntilANewImageIsConfirmed) {
   Rig r;
   r.toProductionIdle();
-  r.m().holdStart("update_pending");
+  r.m().onImageUnconfirmed();
   EXPECT_FALSE(r.m().updateAllowed());
   EXPECT_FALSE(r.cmd("\"op\":\"start\""));
   EXPECT_EQ(r.lastWhy, "update_pending");
   EXPECT_EQ(r.m().state(), State::Idle);
-  r.m().holdStart(nullptr);
+  r.m().onImageConfirmed();
   EXPECT_TRUE(r.cmd("\"op\":\"start\"")) << r.lastWhy;
 }
 
