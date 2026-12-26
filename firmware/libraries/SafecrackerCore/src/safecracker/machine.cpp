@@ -2689,10 +2689,12 @@ void Machine::resumeService() {
       resumeRefused(startRefusalText(r, text, sizeof(text)));
       return;
     }
-    resume_ = ResumeStep::None;
-    resumedStart_ = true;
+    // The step still says "resume" while Start is checked again: a run that
+    // goes on needs no room for a new file (storageRefusal).
     command(Command::Start, 0, false);
     SAFECRACKER_ASSERT(state_ == State::Starting);  // startAllowed() said so
+    resume_ = ResumeStep::None;
+    resumedStart_ = true;
   }
 }
 
