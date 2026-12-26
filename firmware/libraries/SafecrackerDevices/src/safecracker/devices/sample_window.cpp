@@ -170,7 +170,7 @@ bool SampleWindow::readState(uint8_t copy, State& out) const {
 }
 
 Status SampleWindow::open() {
-  open_ = false;
+  phase_ = Phase::Closed;
   const uint32_t size = store_.sizeBytes();
   if (size < windowBytes(1)) {
     return Status::Invalid;
@@ -201,9 +201,10 @@ Status SampleWindow::open() {
   } else {
     state_ = okA && (!okB || a.gen >= b.gen) ? a : b;
   }
-  frozen_ = state_.frozen;
   const Status s = scan();
-  open_ = s == Status::Ok;
+  if (s == Status::Ok) {
+    phase_ = state_.frozen ? Phase::Frozen : Phase::Open;
+  }
   return s;
 }
 
@@ -267,7 +268,7 @@ Status SampleWindow::add(const Sample& s) {
   }
   lock_.lock();
   Status st = Status::Ok;
-  if (!open_ || frozen_) {
+  if (phase_ != Phase::Open) {
     st = Status::Refused;
   } else if (hasSeq_ && s.seq <= newestSeq_) {
     st = Status::Invalid;
@@ -303,14 +304,14 @@ Status SampleWindow::add(const Sample& s) {
 Status SampleWindow::freeze() {
   lock_.lock();
   Status st = Status::Ok;
-  if (open_ && !frozen_ && count_ > 0) {
+  if (phase_ == Phase::Open && count_ > 0) {
     State next = state_;
     next.gen = nextGen(state_.gen);
     next.frozen = true;
     st = writeState(next);
     if (st == Status::Ok) {
       state_ = next;
-      frozen_ = true;
+      phase_ = Phase::Frozen;
     }
   }
   lock_.unlock();
@@ -343,7 +344,7 @@ bool SampleWindow::decode(const uint8_t* b, Sample& out) const {
 }
 
 Status SampleWindow::read(uint32_t index, Sample& out) const {
-  if (!open_ || index >= count_) {
+  if (phase_ == Phase::Closed || index >= count_) {
     return Status::Invalid;
   }
   const uint32_t at = (head_ + cap_ - count_ + index) % cap_;
@@ -358,7 +359,7 @@ Status SampleWindow::read(uint32_t index, Sample& out) const {
 Status SampleWindow::release() {
   lock_.lock();
   Status st = Status::Ok;
-  if (open_ && (frozen_ || count_ > 0)) {
+  if (phase_ == Phase::Frozen || (phase_ == Phase::Open && count_ > 0)) {
     State next = state_;
     next.gen = nextGen(state_.gen);
     next.frozen = false;
@@ -367,7 +368,7 @@ Status SampleWindow::release() {
     st = writeState(next);
     if (st == Status::Ok) {
       state_ = next;
-      frozen_ = false;
+      phase_ = Phase::Open;
       count_ = 0;
     }
   }

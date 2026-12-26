@@ -167,6 +167,15 @@ TEST(SampleWindow, AFreezeKeepsItsSamplesThroughARestart) {
   EXPECT_TRUE(same(h[0], sample(9)));
 }
 
+TEST(SampleWindow, AReleaseEmptiesAWindowThatWasNotFrozen) {
+  Fixture f;
+  f.reopen();
+  ASSERT_EQ(f.w.add(sample(0)), Status::Ok);
+  ASSERT_EQ(f.w.release(), Status::Ok);
+  EXPECT_EQ(f.w.count(), 0u);
+  EXPECT_EQ(f.w.nextSeq(), 1u);
+}
+
 TEST(SampleWindow, AnAreaOfAnotherLayoutIsStartedAfresh) {
   Fixture f;
   f.reopen();
