@@ -1753,9 +1753,8 @@ void Machine::resendService() {
 // A host has connected or connected again: it is told who the robot is and
 // how it stands.
 void Machine::answerHello() {
-  resending_ = false;  // a resend belongs to the session that asked
-  listAsked_ = false;  // and so does a list of runs
-  listSending_ = false;
+  resending_ = false;      // a resend belongs to the session that asked
+  list_ = ListStep::None;  // and so does a list of runs
   read_ = ReadStep::None;  // and a run's file that is being sent
   // The lines below repeat the robot's status for a host that has just
   // connected. Nothing happened on the robot, so they are not stored;
@@ -2417,7 +2416,8 @@ void Machine::cmdRuns(const Message& m) {
     out_.ack(m.id, false, why);
     return;
   }
-  listAsked_ = true;
+  SAFECRACKER_ASSERT(list_ == ListStep::None);  // runCopyRefusal's check
+  list_ = ListStep::Asked;
   copyFlagged_ = d_.stepper.enabled();
   d_.sampler.setFlashBusy(copyFlagged_);
   copyJob_ = true;
@@ -2432,11 +2432,10 @@ void Machine::listDone(Status status) {
     d_.sampler.setFlashBusy(false);
     copyFlagged_ = false;
   }
-  if (!listAsked_) {
+  if (list_ != ListStep::Asked) {
     return;  // a `hello` came since: nobody waits for the list
   }
-  listAsked_ = false;
-  listSending_ = true;
+  list_ = ListStep::Sending;
   listOk_ = status == Status::Ok;
   listNext_ = 0;
 }
@@ -2454,8 +2453,8 @@ void Machine::cmdStorageFormat(const Message& m) {
     out_.ack(m.id, false, kNoStorage);  // no memory for the run store
   } else if (!storageAtRest()) {
     out_.ack(m.id, false, "wrong_state");
-  } else if (listSending_ || save_ != SaveStep::None || copyBusy() ||
-             !d_.storage.request(Storage::Job::Format)) {
+  } else if (list_ == ListStep::Sending || save_ != SaveStep::None ||
+             copyBusy() || !d_.storage.request(Storage::Job::Format)) {
     out_.ack(m.id, false, kBusy);
   } else {
     out_.ack(m.id, true, nullptr);
@@ -2510,7 +2509,7 @@ void Machine::storageService() {
 // "get_free_tx_buf() > MAVLINK_PACKET_SIZE" (mavlink_log_handler.cpp,
 // state_listing).
 void Machine::listService() {
-  if (!listSending_) {
+  if (list_ != ListStep::Sending) {
     return;
   }
   const size_t count = listOk_ ? d_.storage.runCount() : 0;
@@ -2527,7 +2526,7 @@ void Machine::listService() {
       out_.runs(lastSeq_, listOk_, static_cast<uint32_t>(count),
                 listOk_ && d_.storage.moreRuns(),
                 listOk_ ? d_.storage.freeBytes() : 0);
-      listSending_ = false;
+      list_ = ListStep::None;
       break;
     }
     const RunEntry& e = d_.storage.run(listNext_);
@@ -2796,8 +2795,8 @@ const char* Machine::runCopyRefusal() const {
   // One at a time. ArduPilot drops a second request the same way: "Log
   // download in progress" (AP_Logger_MAVLinkLogTransfer.cpp,
   // handle_log_request_data).
-  if (d_.storage.busy() || save_ != SaveStep::None || listAsked_ ||
-      listSending_ || copyBusy() || tailDue_ || tailAsked_) {
+  if (d_.storage.busy() || save_ != SaveStep::None || list_ != ListStep::None ||
+      copyBusy() || tailDue_ || tailAsked_) {
     return kBusy;
   }
   return nullptr;
@@ -2813,7 +2812,7 @@ const char* Machine::runReadRefusal() const {
   if (!d_.storage.ready()) {
     return kNoStorage;
   }
-  if (listAsked_ || listSending_ || copyBusy()) {
+  if (list_ != ListStep::None || copyBusy()) {
     return kBusy;  // one at a time, as in runCopyRefusal()
   }
   return nullptr;

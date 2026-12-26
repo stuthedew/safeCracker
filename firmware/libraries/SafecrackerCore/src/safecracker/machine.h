@@ -626,10 +626,12 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   // The `storage` event is owed: a `hello` came while a storage job was in
   // course, or a format has ended.
   bool storageReportDue_ = false;
-  bool listAsked_ = false;    // the list job is in course for the host
-  bool listSending_ = false;  // its result is being sent
-  bool listOk_ = false;
-  size_t listNext_ = 0;  // the next run of the list to send
+  // The list of runs for the host (cmdRuns): none; the Storage task makes
+  // it; or its lines go out as the link has room.
+  enum class ListStep : uint8_t { None, Asked, Sending };
+  ListStep list_ = ListStep::None;
+  bool listOk_ = false;  // while Sending: the list job's result
+  size_t listNext_ = 0;  // while Sending: the next run of the list to send
 
   // The answer to `run_read`: read part by part by the Storage task and
   // sent in portions.
