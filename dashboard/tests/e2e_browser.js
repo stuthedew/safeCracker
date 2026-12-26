@@ -159,7 +159,8 @@ let failPage = null;  // for a screenshot when a step fails
   // The Manual cycles (firmware PR #168): the wheel pack opens on 35-80-53, reads 5.5 and 12.5 with
   // every wheel on 50, and counts 3 wheels.
   const cyclePanel = (h) => p.locator('.sc-panel:visible').filter({has: p.locator(`h2:text-is("${h}")`)}).last();
-  const wheelIn = async (panel, k, v) => { const f = cyclePanel(panel).locator(`ix-input.f-wheel-${k}`).first().locator('input'); await f.click(); await f.press('Control+a'); await f.type(String(v)); await f.press('Tab'); await p.waitForTimeout(200); };
+  const wheelField = {'Trial combination': (k) => `f-${['first', 'second', 'third', 'fourth'][k - 1]}-number`, 'Contact points': (k) => `f-park-wheel-${k}-at`};
+  const wheelIn = async (panel, k, v) => { const f = cyclePanel(panel).locator(`ix-input.${wheelField[panel](k)}`).first().locator('input'); await f.click(); await f.press('Control+a'); await f.type(String(v)); await f.press('Tab'); await p.waitForTimeout(200); };
   const cycleDone = async (panel, re, ms = 120000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { const t = await cyclePanel(panel).locator('.sc-sub').last().textContent(); if (re.test(t)) return t; await p.waitForTimeout(250); } throw new Error(panel + ' cycle did not end'); };
   for (const [k, v] of [[1, 35], [2, 80], [3, 53]]) await wheelIn('Trial combination', k, v);
   await btn('Try combination').click();
