@@ -2005,6 +2005,24 @@ TEST(DiagWire, AHighLevelBetweenTwoAsksIsSeen) {
   EXPECT_TRUE(doc["seen"].as<bool>());
 }
 
+// The answer agrees with itself: a level that rose since the robot's last
+// pass is reported as high now and as seen.
+TEST(DiagWire, ALevelThatHasJustRisenIsHighAndSeen) {
+  Rig r;
+  r.w().stepper.diagWired = false;
+  r.toManualExecute();
+  ASSERT_TRUE(r.cmd("\"op\":\"diag_test\",\"on\":true")) << r.lastWhy;
+  ASSERT_TRUE(r.cmd("\"op\":\"goto\",\"to\":50,\"dir\":1,\"turns\":0"));
+  r.w().runMs(200);
+  ASSERT_TRUE(r.w().stepper.isRunning());
+  r.w().stepper.diagWired = true;
+  JsonDocument doc;
+  ASSERT_TRUE(r.cmd("\"op\":\"diag\""));
+  ASSERT_TRUE(r.last("evt", "diag", doc));
+  EXPECT_TRUE(doc["high"].as<bool>());
+  EXPECT_TRUE(doc["seen"].as<bool>());
+}
+
 // A board whose pin A2 is not on the driver's DIAG output: the answer the
 // check exists to give.
 TEST(DiagWire, AWireThatIsNotConnectedNeverGoesHigh) {
