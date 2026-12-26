@@ -285,6 +285,58 @@ TEST(RunCopy, AHelloEndsARead) {
   EXPECT_EQ(got.n, 10u);
 }
 
+// The list of runs waits for room on the link. `roomBytes` here leaves room
+// for answers only, so the list stays in course: read, but not yet sent.
+void holdTheList(Rig& r) {
+  const size_t answers = safecracker::kAnswerReserveBytes +
+                         safecracker::kMaxLine +
+                         safecracker::kQueuedLineOverhead - 1;
+  ASSERT_TRUE(r.cmd("\"op\":\"runs\"")) << r.lastWhy;
+  for (int ms = 0; ms < 50; ++ms) {
+    r.w().capture.roomBytes = answers;
+    r.w().step();
+  }
+  r.w().capture.roomBytes = answers;
+  ASSERT_EQ(r.count("evt", "runs"), 0);
+}
+
+// While the list of runs is sent, a copy, a read and a second list wait:
+// one at a time, as in runCopyRefusal().
+TEST(RunCopy, WhileTheListIsSentACopyOrAReadWaits) {
+  Rig r;
+  manualSession(r);
+  holdTheList(r);
+  EXPECT_FALSE(r.cmd("\"op\":\"run_copied\",\"run\":1,\"bytes\":1,\"crc\":1"));
+  EXPECT_EQ(r.lastWhy, "busy");
+  EXPECT_FALSE(r.cmd("\"op\":\"run_read\",\"run\":1,\"at\":0,\"len\":10"));
+  EXPECT_EQ(r.lastWhy, "busy");
+  EXPECT_FALSE(r.cmd("\"op\":\"runs\""));
+  EXPECT_EQ(r.lastWhy, "busy");
+  r.w().capture.roomBytes = SIZE_MAX;
+  ASSERT_TRUE(r.runUntilEvent("runs", 100));
+  EXPECT_EQ(r.count("evt", "run"), 1);
+  const Read got = readRun(r, 1, 0, 10);  // and then the read is taken
+  ASSERT_TRUE(got.accepted) << r.lastWhy;
+  EXPECT_TRUE(got.ok) << got.why;
+}
+
+// A list belongs to the host that asked: a `hello` ends it unsent, as it
+// ends a read (AHelloEndsARead).
+TEST(RunCopy, AHelloEndsAListOfRuns) {
+  Rig r;
+  manualSession(r);
+  holdTheList(r);
+  r.w().send("{\"t\":\"hello\",\"proto\":1}");
+  r.w().runMs(5);
+  r.w().capture.roomBytes = SIZE_MAX;
+  r.w().runMs(500);
+  EXPECT_EQ(r.count("evt", "runs"), 0);  // nobody waits for it
+  EXPECT_EQ(r.count("evt", "run"), 0);
+  ASSERT_TRUE(r.cmd("\"op\":\"runs\"")) << r.lastWhy;  // the next is taken
+  ASSERT_TRUE(r.runUntilEvent("runs", 100));
+  EXPECT_EQ(r.count("evt", "run"), 1);
+}
+
 // `run_read_stop` ends a read in course: its closing line says how far it
 // went, the bytes sent before it are good, and the next read goes on from
 // there. MAVLink: LOG_REQUEST_END, "Stop log transfer and resume normal

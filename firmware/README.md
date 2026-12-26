@@ -51,6 +51,7 @@ Run from the repository root.
 | Run every host check | `firmware/tools/check.sh` |
 | Run one group of tests | `firmware/host/build/safecracker_tests --gtest_filter='Faults.*'` |
 | Run the simulator test only | `firmware/tools/check.sh -R sil_protocol` |
+| Check that a refactoring keeps every line the firmware sends | Before and after the change: `SAFECRACKER_WIRE_LOG_DIR=<empty folder> firmware/host/build/safecracker_tests`, then `cmp` the two `unit.wire` files. The file holds every line the tests' firmware sends, in order, except the sample lines and the lines of the few tests that turn them off (`CaptureLink` in `host/sim/sim.h`). Two runs of the same code give the same file |
 | Build the firmware and install it on the robot | `firmware/tools/update.sh` (over Wi-Fi; `--usb` for the cable and for the first install; `--table` once, with the board in download mode, to add the encrypted Wi-Fi partition) |
 | Build the robot firmware only | `firmware/tools/build.sh` |
 | Give the robot its Wi-Fi network over USB | `firmware/tools/wifi_setup.py scan`, then `firmware/tools/wifi_setup.py join <network name>`. It asks for the passphrase |

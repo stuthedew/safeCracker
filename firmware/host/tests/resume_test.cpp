@@ -349,6 +349,39 @@ TEST(RunResume, AutoResumeGoesOnWithoutACommand) {
   ASSERT_TRUE(e->w().runUntil(State::Execute, 5000));
 }
 
+// A fault before the automatic resume has run cancels it: after a fault,
+// Resume is the operator's command, so Clear leaves the robot in Stopped.
+// Here the Stop button is pressed as the robot powers up.
+TEST(RunResume, AFaultBeforeTheAutoResumeCancelsIt) {
+  Rig a(wheelPack());
+  quietSamples(a);
+  toRunIdle(a);
+  ASSERT_TRUE(a.cmd("\"op\":\"trial\",\"n\":[35,80,53]"));
+  ASSERT_TRUE(a.cmd("\"op\":\"set\",\"k\":\"auto_resume\",\"v\":1"));
+  ASSERT_TRUE(a.cmd("\"op\":\"start\"")) << a.lastWhy;
+  ASSERT_TRUE(a.runUntilEvent("trial", 200000));
+  ASSERT_TRUE(a.runUntilEvent("save", 100));
+
+  auto b = std::make_unique<Rig>(a, true);
+  quietSamples(*b);
+  b->w().stepper.pressStopButton();
+  b->m().begin(ResetReason::PowerOn);
+  ASSERT_TRUE(b->w().runUntil(State::Aborted, 2000));
+  JsonDocument d;
+  ASSERT_TRUE(b->last("evt", "fault", d));
+  EXPECT_EQ(d["fault"], "stop_button");
+  b->w().runMs(2000);  // the ring's records go into the run's file
+  b->w().stepper.releaseStopButton();
+  ASSERT_TRUE(b->cmd("\"op\":\"clear\"")) << b->lastWhy;
+  ASSERT_TRUE(b->w().runUntil(State::Stopped, 2000));
+  b->w().runMs(3000);
+  EXPECT_EQ(b->m().state(), State::Stopped);
+  EXPECT_EQ(b->count("evt", "run_resume"), 0);
+  // Resume is still offered.
+  ASSERT_TRUE(b->cmd("\"op\":\"run_resume\"")) << b->lastWhy;
+  ASSERT_TRUE(b->w().runUntil(State::Execute, 5000));
+}
+
 TEST(RunResume, IsRefusedWhereThereIsNothingToResume) {
   Rig r(wheelPack());
   quietSamples(r);
@@ -569,6 +602,51 @@ TEST(RunResume, EndRunAfterAPowerCutFinishesTheRunsFile) {
   // The next restart finds nothing in progress and goes to Idle by itself.
   auto c = powerCycled(*b);
   ASSERT_TRUE(c->w().runUntil(State::Idle, 2000));
+}
+
+// The Machine releases half of a ring of unsaved records so that a robot
+// left enabled keeps logging (Faults.TheRingKeepsTakingSamplesPastItsLength).
+// After a power cut those records are the end of the run's file: while the
+// Storage task copies them in, none is released.
+TEST(RunResume, TheRingIsNotReleasedWhileItsRecordsGoIntoTheRunsFile) {
+  Rig a(wheelPack());
+  toFirstSave(a);
+  // No save in the cut run's last half ring, so it is still unsaved at the
+  // cut, short of the 75% save rule.
+  a.w().storageRuns = false;
+  const uint32_t capacity = a.w().log.capacity();
+  for (int ms = 0; ms < 60000 && a.w().log.unsavedCount() < capacity / 2 + 80;
+       ms += 10) {
+    a.w().runMs(10);
+  }
+  ASSERT_EQ(a.m().state(), State::Execute);
+  ASSERT_GE(a.w().log.unsavedCount(), capacity / 2 + 80);
+  ASSERT_LT(a.w().log.unsavedCount(), capacity * 3 / 4);
+  const uint32_t lastBeforeCut = a.w().log.headNumber() - 1;
+
+  auto b = std::make_unique<Rig>(a, true);
+  quietSamples(*b);
+  b->w().storageRuns = false;  // the copy of the ring's records is asked
+  b->m().begin(ResetReason::PowerOn);
+  b->w().runMs(500);
+  ASSERT_EQ(b->m().state(), State::Stopped);
+  ASSERT_TRUE(b->w().storage.busy());
+  EXPECT_GE(b->w().log.unsavedCount(), capacity / 2);
+
+  b->w().storageRuns = true;
+  b->w().runMs(500);
+  JsonDocument d;
+  ASSERT_TRUE(b->last("evt", "save", d));
+  EXPECT_TRUE(d["ok"].as<bool>());
+  const ParsedRun f = fileOf(*b, kRun2);
+  expectWhole(f);
+  const Checkpoint cp = stored(*b);
+  EXPECT_EQ(cp.status, RunStatus::InProgress);
+  EXPECT_EQ(cp.lastRecord, f.lastRecord);
+  // The file holds every record from before the cut, and the boot record
+  // of the start after it.
+  EXPECT_GT(f.lastRecord, lastBeforeCut);
+  EXPECT_TRUE(holdsLine(f, "\"code\":\"boot\""));
 }
 
 }  // namespace
