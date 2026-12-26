@@ -378,9 +378,7 @@ void Machine::abortWith(uint32_t bits) {
   cycleAborted();      // and a Manual cycle
   autoReset_ = false;  // after a fault, Reset is the operator's command
   // A resume or an End run in course ends here; the run stays in progress.
-  resume_ = ResumeStep::None;
-  resumedStart_ = false;
-  endRunWanted_ = false;
+  runAction_ = RunAction::None;
   autoResumeDue_ = false;
   enter(State::Aborting);
 }
@@ -550,7 +548,7 @@ const char* Machine::storageRefusal() const {
   // with "Missing FMU SD Card" (sdcardCheck.cpp). The setting run_store at
   // 0 is this robot's switch.
   // A run that goes on has its file already.
-  if (!storesThisStart() || resume_ == ResumeStep::Start) {
+  if (!storesThisStart() || runAction_ == RunAction::ResumeStart) {
     return nullptr;
   }
   if (!d_.storage.ready()) {
@@ -690,17 +688,17 @@ void Machine::command(Command c, uint32_t id, bool fromHost) {
   if (c == Command::Stop || c == Command::Abort) {
     // A resume or an End run in course is given up: the run stays in
     // progress, and Stopped offers both again.
-    resume_ = ResumeStep::None;
-    resumedStart_ = false;
-    endRunWanted_ = false;
+    runAction_ = RunAction::None;
   } else if (c == Command::Reset) {
     // "End run: Reset, in Stopped or Complete: Resetting, then Idle"
     // (design, "Commands"). The host's Reset in Production mode ends a run
     // that is in progress. In Manual mode it leaves the run alone, so that
     // the dial can be jogged and its position set before a resume; and the
     // Reset that the robot issues for a resume is not End run.
-    endRunWanted_ = fromHost && mode_ == UnitMode::Production &&
-                    resume_ == ResumeStep::None;
+    if (runAction_ != RunAction::ResumeReset) {
+      runAction_ = fromHost && mode_ == UnitMode::Production ? RunAction::End
+                                                             : RunAction::None;
+    }
   }
   enter(t.next);
 }
@@ -1040,7 +1038,7 @@ void Machine::resetStorage(int64_t now) {
   if (d_.storage.busy() || save_.step != SaveStep::None) {
     return;  // storageService() goes on, or an earlier job ends first
   }
-  if (resume_ == ResumeStep::Reset) {
+  if (runAction_ == RunAction::ResumeReset) {
     ResumeNow n{};
     n.selfTestOk = true;
     n.angleMdeg = d_.sampler.angleMdeg();
@@ -1056,11 +1054,11 @@ void Machine::resetStorage(int64_t now) {
       resumeRefused(kNoStorage);
       return;
     }
-    resume_ = ResumeStep::Plan;
+    runAction_ = RunAction::ResumePlan;
     return;
   }
-  const bool end = endRunWanted_ && d_.storage.runPending();
-  endRunWanted_ = false;
+  const bool end = runAction_ == RunAction::End && d_.storage.runPending();
+  runAction_ = RunAction::None;
   saveT0_ = now;
   if (end && d_.storage.request(Storage::Job::EndRun)) {
     return;
@@ -1089,8 +1087,8 @@ void Machine::startEnable() {
 // is resumed has its procedure restored and its file open (resumePlanned).
 void Machine::startFile() {
   SAFECRACKER_ASSERT(state_ == State::Starting && step_ == kStartFile);
-  if (resumedStart_) {
-    resumedStart_ = false;
+  if (runAction_ == RunAction::Resumed) {
+    runAction_ = RunAction::None;
     // The first save takes what the ring holds.
     file_ = d_.storage.openRunId() != 0 ? RunFile::Open : RunFile::None;
     stageSpent_ = false;
@@ -2671,8 +2669,8 @@ void Machine::cmdRunResume(const Message& m) {
 }
 
 void Machine::startResume() {
-  SAFECRACKER_ASSERT(state_ == State::Stopped && resume_ == ResumeStep::None);
-  resume_ = ResumeStep::Reset;
+  SAFECRACKER_ASSERT(state_ == State::Stopped && runAction_ == RunAction::None);
+  runAction_ = RunAction::ResumeReset;
   command(Command::Reset, 0, false);
   SAFECRACKER_ASSERT(state_ == State::Resetting);  // Stopped accepts Reset
 }
@@ -2705,7 +2703,7 @@ void Machine::resumeService() {
     }
     return;
   }
-  if (resume_ == ResumeStep::Start && state_ == State::Idle) {
+  if (runAction_ == RunAction::ResumeStart && state_ == State::Idle) {
     StartRefusal r;
     if (!startAllowed(r)) {
       char text[kStartRefusalMax];
@@ -2716,8 +2714,7 @@ void Machine::resumeService() {
     // goes on needs no room for a new file (storageRefusal).
     command(Command::Start, 0, false);
     SAFECRACKER_ASSERT(state_ == State::Starting);  // startAllowed() said so
-    resume_ = ResumeStep::None;
-    resumedStart_ = true;
+    runAction_ = RunAction::Resumed;
   }
 }
 
@@ -2725,10 +2722,10 @@ void Machine::resumeService() {
 // can go on. The run's settings and the procedure are put back here, in
 // the task that owns them.
 void Machine::resumePlanned() {
-  if (resume_ != ResumeStep::Plan || state_ != State::Resetting) {
-    resume_ = ResumeStep::None;  // a Stop or a fault came meanwhile
-    return;
+  if (runAction_ != RunAction::ResumePlan) {
+    return;  // a Stop or a fault came meanwhile
   }
+  SAFECRACKER_ASSERT(state_ == State::Resetting);
   const ResumePlan& plan = d_.storage.resumePlan();
   const Checkpoint& cp = d_.storage.checkpoint();
   ResumeWhy why = plan.why;
@@ -2746,7 +2743,7 @@ void Machine::resumePlanned() {
   out_.runResume(lastSeq_, true, nullptr, cp.runId, plan.rezeroed,
                  plan.movedMdeg, plan.ringChanged);
   reportSettings();  // the run's settings are back in force
-  resume_ = ResumeStep::Start;
+  runAction_ = RunAction::ResumeStart;
   complete();  // Idle; resumeService() issues Start on the next pass
 }
 
@@ -2773,7 +2770,7 @@ ResumeWhy Machine::restoreRun(const Checkpoint& cp) {
 // Resetting or Idle the way there is PackML's Stop.
 void Machine::resumeRefused(const char* why) {
   SAFECRACKER_ASSERT(why != nullptr);
-  resume_ = ResumeStep::None;
+  runAction_ = RunAction::None;
   const bool known =
       !d_.storage.busy() &&
       d_.storage.checkpointReport().found == CheckpointFound::Valid;
@@ -2795,6 +2792,7 @@ void Machine::runEnded(Status status) {
   // Idle follows whatever the result: a run that could not be ended is
   // ended by the next Start (Storage::openRun).
   if (state_ == State::Resetting && step_ == kResetStorage) {
+    runAction_ = RunAction::None;
     complete();
   }
 }

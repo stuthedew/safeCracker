@@ -512,6 +512,31 @@ TEST(RunResume, AStopDuringTheChecksGivesTheResumeUp) {
   ASSERT_TRUE(r.w().runUntil(State::Execute, 5000));
 }
 
+// The answer of a resume that was given up comes during a later Reset. That
+// Reset is End run, and the answer does not turn it into a resume.
+TEST(RunResume, AnAnswerThatComesAfterAStopDoesNotResume) {
+  Rig r(wheelPack());
+  toFirstSave(r);
+  ASSERT_TRUE(r.cmd("\"op\":\"stop\""));
+  ASSERT_TRUE(r.w().runUntil(State::Stopped, 5000));
+  r.w().storageRuns = false;  // the Storage task is held back
+  ASSERT_TRUE(r.cmd("\"op\":\"run_resume\"")) << r.lastWhy;
+  r.w().runMs(2000);
+  ASSERT_EQ(r.m().state(), State::Resetting);
+  ASSERT_EQ(r.w().storage.job(), safecracker::Storage::Job::Resume);
+  ASSERT_TRUE(r.cmd("\"op\":\"stop\""));
+  ASSERT_TRUE(r.w().runUntil(State::Stopped, 2000));
+  ASSERT_TRUE(r.cmd("\"op\":\"reset\""));
+  r.w().runMs(2000);
+  ASSERT_EQ(r.m().state(), State::Resetting);
+  r.w().storageRuns = true;
+  ASSERT_TRUE(r.w().runUntil(State::Idle, 2000));
+  r.w().runMs(1000);
+  EXPECT_EQ(r.m().state(), State::Idle);
+  EXPECT_EQ(r.count("evt", "run_resume"), 0);
+  EXPECT_EQ(stored(r).status, RunStatus::Ended);
+}
+
 // A run that met a fault goes on after Clear ("Resume, after a stop or a
 // fault", design, "Commands").
 TEST(RunResume, ARunThatMetAFaultGoesOnAfterClear) {
@@ -621,6 +646,52 @@ TEST(RunResume, EndRunAfterAPowerCutFinishesTheRunsFile) {
   // The next restart finds nothing in progress and goes to Idle by itself.
   auto c = powerCycled(*b);
   ASSERT_TRUE(c->w().runUntil(State::Idle, 2000));
+}
+
+// End run puts the records that a failed last save left in the ring into
+// the run's file, so nothing waits in the ring any more.
+TEST(RunResume, EndRunTakesTheRecordsAFailedSaveLeftInTheRing) {
+  Rig r(wheelPack());
+  toFirstSave(r);
+  r.w().fs.failOpens = 1;
+  ASSERT_TRUE(r.cmd("\"op\":\"stop\""));
+  ASSERT_TRUE(r.w().runUntil(State::Stopped, 5000));
+  EXPECT_FALSE(r.cmd("\"op\":\"restart\""));
+  EXPECT_EQ(r.lastWhy, "log_unsaved");
+  ASSERT_TRUE(r.cmd("\"op\":\"reset\""));
+  ASSERT_TRUE(r.w().runUntil(State::Idle, 3000));
+  EXPECT_EQ(stored(r).status, RunStatus::Ended);
+  expectWhole(fileOf(r, kRun2));
+  EXPECT_TRUE(r.cmd("\"op\":\"restart\"")) << r.lastWhy;
+}
+
+// After a restart the ring's records go into the run's file before anything
+// else is asked of the Storage task: a list of runs is refused until then,
+// and the automatic resume waits.
+TEST(RunResume, TheRingsRecordsAreSavedBeforeAListOrAnAutoResume) {
+  Rig a(wheelPack());
+  quietSamples(a);
+  toRunIdle(a);
+  ASSERT_TRUE(a.cmd("\"op\":\"trial\",\"n\":[35,80,53]"));
+  ASSERT_TRUE(a.cmd("\"op\":\"set\",\"k\":\"auto_resume\",\"v\":1"));
+  ASSERT_TRUE(a.cmd("\"op\":\"start\"")) << a.lastWhy;
+  ASSERT_TRUE(a.runUntilEvent("trial", 200000));
+  ASSERT_TRUE(a.runUntilEvent("save", 100));
+
+  auto b = std::make_unique<Rig>(a, true);
+  quietSamples(*b);
+  b->w().storageRuns = false;
+  b->m().begin(ResetReason::PowerOn);
+  EXPECT_FALSE(b->cmd("\"op\":\"runs\""));
+  EXPECT_EQ(b->lastWhy, "busy");
+  b->w().runMs(500);
+  ASSERT_EQ(b->w().storage.job(), safecracker::Storage::Job::Tail);
+  EXPECT_EQ(b->count("evt", "run_resume"), 0);
+  b->w().storageRuns = true;
+  ASSERT_TRUE(b->runUntilEvent("run_resume", 3000));
+  JsonDocument d;
+  ASSERT_TRUE(b->last("evt", "run_resume", d));
+  EXPECT_TRUE(d["ok"].as<bool>()) << d["why"].as<const char*>();
 }
 
 // The Machine releases half of a ring of unsaved records so that a robot

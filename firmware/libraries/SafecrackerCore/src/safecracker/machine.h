@@ -403,12 +403,15 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   };
   bool storesRuns() const;
   bool storesThisStart() const;
-  // Resume and End run (design, "Resume as built").
-  enum class ResumeStep : uint8_t {
-    None,
-    Reset,  // Resetting runs its self-test
-    Plan,   // the Storage task runs the resume checks
-    Start,  // Idle: Start follows on the next pass
+  // Resume and End run (design, "Resume as built"): what the Reset or the
+  // Start in course is for. Stop, Abort and a fault set it back to None.
+  enum class RunAction : uint8_t {
+    None,         // a plain Reset or Start
+    End,          // this Reset is End run
+    ResumeReset,  // Resume: Resetting runs its self-test
+    ResumePlan,   // Resume: the Storage task runs the resume checks
+    ResumeStart,  // Resume: Idle, and Start follows on the next pass
+    Resumed       // Resume: this Start goes on with the stored run
   };
   const char* resumeRefusal() const;
   void startResume();
@@ -714,9 +717,7 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   int64_t saveT0_ = 0;       // when the job in course was asked for
 
   // Resume and End run.
-  ResumeStep resume_ = ResumeStep::None;
-  bool resumedStart_ = false;   // this Start goes on with the stored run
-  bool endRunWanted_ = false;   // this Reset is End run
+  RunAction runAction_ = RunAction::None;
   bool autoResumeDue_ = false;  // the run's auto_resume was 1 at power-up
   char hostTime_[kHostTimeMax + 1] = {};  // the host's clock at Start
 };
