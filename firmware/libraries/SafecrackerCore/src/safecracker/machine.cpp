@@ -1037,7 +1037,7 @@ void Machine::tickResetting(int64_t now) {
 // the run to be ended. Any other Reset has none and goes on to Idle.
 void Machine::resetStorage(int64_t now) {
   SAFECRACKER_ASSERT(state_ == State::Resetting && step_ == kResetStorage);
-  if (resetAsked_ || d_.storage.busy() || save_ != SaveStep::None) {
+  if (d_.storage.busy() || save_ != SaveStep::None) {
     return;  // storageService() goes on, or an earlier job ends first
   }
   if (resume_ == ResumeStep::Reset) {
@@ -1057,14 +1057,12 @@ void Machine::resetStorage(int64_t now) {
       return;
     }
     resume_ = ResumeStep::Plan;
-    resetAsked_ = true;
     return;
   }
   const bool end = endRunWanted_ && d_.storage.runPending();
   endRunWanted_ = false;
   saveT0_ = now;
   if (end && d_.storage.request(Storage::Job::EndRun)) {
-    resetAsked_ = true;
     return;
   }
   complete();
@@ -1370,7 +1368,8 @@ void Machine::tickControlledStop(bool disable) {
     step_ = kStopStand;
   } else if (step_ == kStopStand) {
     // A run's file that is being opened, or an earlier save, ends first.
-    if (d_.stepper.isRunning() || openAsked_ || save_ != SaveStep::None) {
+    if (d_.stepper.isRunning() || d_.storage.job() == Storage::Job::OpenRun ||
+        save_ != SaveStep::None) {
       return;
     }
     endMove(disable ? "stopped" : "held");
@@ -1392,8 +1391,10 @@ void Machine::tickControlledStop(bool disable) {
 
 void Machine::tickUnholding() {
   SAFECRACKER_ASSERT(state_ == State::Unholding);
-  if (copyJob_) {
-    return;  // a part of a run's file is being read from flash: it ends first
+  const Storage::Job job = d_.storage.job();
+  if (job == Storage::Job::ListRuns || job == Storage::Job::ReadRun ||
+      job == Storage::Job::MarkCopied) {
+    return;  // a run's file or the directory is being read: that ends first
   }
   bool drv = false, enc = false, lc = false;
   const bool moved = iabs(static_cast<int64_t>(d_.sampler.angleMdeg()) -
@@ -1421,7 +1422,9 @@ void Machine::tickUnholding() {
 // the run's file. After a run's last save has failed the ring also keeps
 // its records, for the next run's file or until a format.
 void Machine::releaseLog() {
-  if (storing_ || unsaved_ || openAsked_ || tailDue_ || tailAsked_) {
+  const Storage::Job job = d_.storage.job();
+  if (storing_ || unsaved_ || tailDue_ || job == Storage::Job::OpenRun ||
+      job == Storage::Job::Tail) {
     return;
   }
   const uint32_t capacity = d_.log.capacity();
@@ -2434,7 +2437,7 @@ bool Machine::storageAtRest() const {
 void Machine::cmdRuns(const Message& m) {
   SAFECRACKER_ASSERT(m.op == Op::Runs);
   const char* why = runCopyRefusal();
-  if (why == nullptr && !d_.storage.request(Storage::Job::ListRuns)) {
+  if (why == nullptr && !requestFlash(Storage::Job::ListRuns)) {
     why = kBusy;
   }
   if (why != nullptr) {
@@ -2443,20 +2446,11 @@ void Machine::cmdRuns(const Message& m) {
   }
   SAFECRACKER_ASSERT(list_ == ListStep::None);  // runCopyRefusal's check
   list_ = ListStep::Asked;
-  copyFlagged_ = d_.stepper.enabled();
-  d_.sampler.setFlashBusy(copyFlagged_);
-  copyJob_ = true;
   out_.ack(m.id, true, nullptr);
 }
 
 // The Storage task has ended Job::ListRuns.
 void Machine::listDone(Status status) {
-  SAFECRACKER_ASSERT(copyJob_);
-  copyJob_ = false;
-  if (copyFlagged_) {
-    d_.sampler.setFlashBusy(false);
-    copyFlagged_ = false;
-  }
   if (list_ != ListStep::Asked) {
     return;  // a `hello` came since: nobody waits for the list
   }
@@ -2486,12 +2480,37 @@ void Machine::cmdStorageFormat(const Message& m) {
   }
 }
 
+// Asks for a job that may access flash while the driver is enabled. The
+// sensor tasks miss samples while flash is accessed: the Sampler pauses its
+// checks for that time and marks the gap (design, "No flash access while
+// the motor turns", item 4). False, with nothing changed, if the Storage
+// task does not take the job.
+bool Machine::requestFlash(Storage::Job job) {
+  SAFECRACKER_ASSERT(!flashFlagged_);
+  flashFlagged_ = d_.stepper.enabled();
+  d_.sampler.setFlashBusy(flashFlagged_);
+  if (d_.storage.request(job)) {
+    return true;
+  }
+  flashDone();
+  return false;
+}
+
+// The job asked for by requestFlash() has ended.
+void Machine::flashDone() {
+  if (flashFlagged_) {
+    d_.sampler.setFlashBusy(false);
+    flashFlagged_ = false;
+  }
+}
+
 // Picks up what the Storage task has finished, then sends what a host
 // waits for: the storage report, a run's bytes, the list of runs.
 void Machine::storageService() {
   Storage::Job job = Storage::Job::None;
   Status status = Status::Ok;
   if (d_.storage.takeResult(job, status)) {
+    flashDone();
     if (job == Storage::Job::OpenRun) {
       runOpened(status);
     } else if (job == Storage::Job::Save) {
@@ -2499,7 +2518,6 @@ void Machine::storageService() {
     } else if (job == Storage::Job::Stage) {
       // Anything but Ok: the stage buffer is full, or the ring could not
       // be read. Nothing more is asked for until the next save.
-      stageAsked_ = false;
       stageSpent_ = status != Status::Ok;
     } else if (job == Storage::Job::Format) {
       storageReportDue_ = true;  // the answer to storage_format
@@ -2666,11 +2684,13 @@ void Machine::resumeService() {
     // After a restart: the ring's records go into the run's file first.
     tailDue_ = false;
     saveT0_ = d_.clock.nowUs();
-    tailAsked_ =
-        d_.storage.runPending() && d_.storage.request(Storage::Job::Tail);
+    if (d_.storage.runPending()) {
+      (void)d_.storage.request(Storage::Job::Tail);
+    }
     return;
   }
-  if (autoResumeDue_ && !tailAsked_ && state_ == State::Stopped) {
+  if (autoResumeDue_ && d_.storage.job() != Storage::Job::Tail &&
+      state_ == State::Stopped) {
     // The run's auto_resume setting: "the one case where motion starts
     // without a command" (design, "Initial state", F10).
     autoResumeDue_ = false;
@@ -2702,7 +2722,6 @@ void Machine::resumeService() {
 // can go on. The run's settings and the procedure are put back here, in
 // the task that owns them.
 void Machine::resumePlanned() {
-  resetAsked_ = false;
   if (resume_ != ResumeStep::Plan || state_ != State::Resetting) {
     resume_ = ResumeStep::None;  // a Stop or a fault came meanwhile
     return;
@@ -2752,7 +2771,6 @@ ResumeWhy Machine::restoreRun(const Checkpoint& cp) {
 void Machine::resumeRefused(const char* why) {
   SAFECRACKER_ASSERT(why != nullptr);
   resume_ = ResumeStep::None;
-  resetAsked_ = false;
   const bool known =
       !d_.storage.busy() &&
       d_.storage.checkpointReport().found == CheckpointFound::Valid;
@@ -2765,7 +2783,6 @@ void Machine::resumeRefused(const char* why) {
 
 // The Storage task has ended Job::EndRun.
 void Machine::runEnded(Status status) {
-  resetAsked_ = false;
   const bool ok = status == Status::Ok;
   out_.save(lastSeq_, d_.storage.draft().runId, ok, saveWhy(status), true,
             sinceSaveAskedMs(), ok ? d_.storage.savedBytes() : 0);
@@ -2781,8 +2798,6 @@ void Machine::runEnded(Status status) {
 
 // The Storage task has ended Job::Tail.
 void Machine::tailSaved(Status status) {
-  SAFECRACKER_ASSERT(tailAsked_);
-  tailAsked_ = false;
   out_.save(lastSeq_, d_.storage.checkpoint().runId, status == Status::Ok,
             saveWhy(status), false, sinceSaveAskedMs(),
             status == Status::Ok ? d_.storage.savedBytes() : 0);
@@ -2826,7 +2841,7 @@ const char* Machine::runCopyRefusal() const {
   // download in progress" (AP_Logger_MAVLinkLogTransfer.cpp,
   // handle_log_request_data).
   if (d_.storage.busy() || save_ != SaveStep::None || list_ != ListStep::None ||
-      copyBusy() || tailDue_ || tailAsked_) {
+      copyBusy() || tailDue_) {
     return kBusy;
   }
   return nullptr;
@@ -2851,8 +2866,8 @@ const char* Machine::runReadRefusal() const {
 // True where the next part may be read at once: where a run's file is
 // read, with no other flash job in course or due first.
 bool Machine::readNow() const {
-  return copyAtStandstill() && !d_.storage.busy() && !copyJob_ &&
-         save_ == SaveStep::None && !tailDue_ && !tailAsked_;
+  return copyAtStandstill() && !d_.storage.busy() && save_ == SaveStep::None &&
+         !tailDue_;
 }
 
 void Machine::cmdRunRead(const Message& m) {
@@ -2881,19 +2896,14 @@ void Machine::cmdRunRead(const Message& m) {
   }
 }
 
-// Asks the Storage task for the next part of the file. With the driver
-// enabled (Held) the sensor tasks miss samples while flash is read, so the
-// Sampler is told, as for a save (saveService).
+// Asks the Storage task for the next part of the file.
 void Machine::askRead() {
-  SAFECRACKER_ASSERT(!d_.storage.busy() && !copyJob_);
+  SAFECRACKER_ASSERT(!d_.storage.busy());
   d_.storage.setRead(readRun_, readNext_);
-  if (!d_.storage.request(Storage::Job::ReadRun)) {
+  if (!requestFlash(Storage::Job::ReadRun)) {
     closeRead(kNoStorage);
     return;
   }
-  copyFlagged_ = d_.stepper.enabled();
-  d_.sampler.setFlashBusy(copyFlagged_);
-  copyJob_ = true;
   read_ = ReadStep::Asked;
 }
 
@@ -2918,12 +2928,6 @@ const char* copyWhy(Status s) {
 
 // The Storage task has ended Job::ReadRun.
 void Machine::readDone(Status status) {
-  SAFECRACKER_ASSERT(copyJob_);
-  copyJob_ = false;
-  if (copyFlagged_) {
-    d_.sampler.setFlashBusy(false);
-    copyFlagged_ = false;
-  }
   if (read_ != ReadStep::Asked) {
     return;  // a `hello` came since: nobody waits for the answer
   }
@@ -3037,27 +3041,16 @@ void Machine::cmdRunCopied(const Message& m) {
   }
   const bool atRest = storageAtRest();
   d_.storage.setCopied(m.run, m.len, m.crc, atRest);
-  if (!d_.storage.request(Storage::Job::MarkCopied)) {
+  if (!requestFlash(Storage::Job::MarkCopied)) {
     out_.ack(m.id, false, kNoStorage);
     return;
   }
   out_.ack(m.id, true, nullptr);
   copyRun_ = m.run;
-  copyAsked_ = true;
-  copyJob_ = true;
-  copyFlagged_ = d_.stepper.enabled();
-  d_.sampler.setFlashBusy(copyFlagged_);
 }
 
 // The Storage task has ended Job::MarkCopied.
 void Machine::copyDone(Status status) {
-  SAFECRACKER_ASSERT(copyJob_ && copyAsked_);
-  copyJob_ = false;
-  copyAsked_ = false;
-  if (copyFlagged_) {
-    d_.sampler.setFlashBusy(false);
-    copyFlagged_ = false;
-  }
   const bool ok = status == Status::Ok;
   out_.runCopied(lastSeq_, copyRun_, ok, ok ? nullptr : copyWhy(status));
   // "A save that returns Status::Full: hold with why = flash_full, and
@@ -3152,7 +3145,7 @@ uint32_t Machine::blockCrc(const ProcedureBlock& b) {
 // file. The job ends the run before this one, makes room, writes the file
 // with its header and saves the first checkpoint (Storage::openRun).
 void Machine::askRunFile() {
-  SAFECRACKER_ASSERT(state_ == State::Starting && !storing_ && !openAsked_);
+  SAFECRACKER_ASSERT(state_ == State::Starting && !storing_);
   // startAllowed() saw the Storage task idle, and it takes no job in
   // Starting but this one.
   SAFECRACKER_ASSERT(!d_.storage.busy() && save_ == SaveStep::None);
@@ -3167,7 +3160,6 @@ void Machine::askRunFile() {
     fail(Fault::RunStore, "no_storage");
     return;
   }
-  openAsked_ = true;
   step_ = kStartWait;
 }
 
@@ -3185,8 +3177,6 @@ uint32_t Machine::sinceSaveAskedMs() const {
 
 // The Storage task has ended Job::OpenRun.
 void Machine::runOpened(Status status) {
-  SAFECRACKER_ASSERT(openAsked_);
-  openAsked_ = false;
   const bool ok = status == Status::Ok;
   out_.runFile(lastSeq_, ok, saveWhy(status), d_.storage.openRunId(),
                d_.storage.deletedRuns(), sinceSaveAskedMs());
@@ -3246,7 +3236,7 @@ bool Machine::savedForNextMove() {
   }
   if (readAtStop_) {
     readAtStop_ = false;
-    if (read_ == ReadStep::Waiting && !d_.storage.busy() && !copyJob_ &&
+    if (read_ == ReadStep::Waiting && !d_.storage.busy() &&
         !d_.stepper.isRunning()) {
       askRead();
     }
@@ -3285,12 +3275,12 @@ void Machine::saveService(int64_t now) {
     const bool running = state_ == State::Execute || state_ == State::Held;
     if (running && move_.kind == MoveKind::None) {
       wantSave(SaveKind::Progress);
-    } else if (running && !stageAsked_ && !stageSpent_ && !d_.storage.busy()) {
+    } else if (running && !stageSpent_ && !d_.storage.busy()) {
       // A move that outlasts the ring. Flash cannot be written while the
       // motor turns, so the Storage task copies the ring's records into
       // the run store's buffer in PSRAM and the ring takes new ones
       // (RunStore::stageAhead). The save after the move writes them.
-      stageAsked_ = d_.storage.request(Storage::Job::Stage);
+      (void)d_.storage.request(Storage::Job::Stage);
     }
   }
   if (save_ != SaveStep::Wanted || d_.storage.busy() ||
@@ -3300,23 +3290,17 @@ void Machine::saveService(int64_t now) {
   Checkpoint& cp = d_.storage.draft();
   fillCheckpoint(cp, saveKind_);
   draftCrc_ = blockCrc(cp.procedure);
-  // With the driver enabled the sensor tasks miss samples while flash is
-  // written: the Sampler pauses its checks for that time and marks the gap
-  // (design, "No flash access while the motor turns", item 4).
-  const bool enabled = d_.stepper.enabled();
   // The file is finished when the run is complete, and when a Manual
   // session stops: nothing resumes a session, so the laptop may copy it.
   saveEnds_ = saveKind_ == SaveKind::End ||
               (saveKind_ == SaveKind::Last && mode_ == UnitMode::Manual);
-  d_.storage.setSave(saveEnds_, !enabled);
-  d_.sampler.setFlashBusy(enabled);
-  saveFlagged_ = enabled;
+  d_.storage.setSave(saveEnds_, !d_.stepper.enabled());
   saveT0_ = now;
   save_ = SaveStep::Asked;
   // A save between two moves of a run: a read in course takes its next
   // part at the same stop (savedForNextMove).
   readAtStop_ = state_ == State::Execute && mode_ == UnitMode::Production;
-  if (!d_.storage.request(Storage::Job::Save)) {
+  if (!requestFlash(Storage::Job::Save)) {
     saveDone(Status::NotReady);  // run storage is gone
   }
 }
@@ -3325,10 +3309,6 @@ void Machine::saveService(int64_t now) {
 // in the run's file, or with the ring still holding them.
 void Machine::saveDone(Status status) {
   SAFECRACKER_ASSERT(save_ == SaveStep::Asked && storing_);
-  if (saveFlagged_) {
-    d_.sampler.setFlashBusy(false);
-    saveFlagged_ = false;
-  }
   const bool ok = status == Status::Ok;
   const SaveKind kind = saveKind_;
   save_ = SaveStep::None;

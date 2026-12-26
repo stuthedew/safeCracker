@@ -140,6 +140,8 @@ class Storage {
   bool request(Job job);
   // A job was asked for and its result has not been taken yet.
   bool busy() const { return phase_.load() != Phase::Idle; }
+  // Which one, or Job::None.
+  Job job() const { return busy() ? job_ : Job::None; }
   // True once per job, when it has ended: `job` and `status` say which and
   // how. The getters below then hold its result until the next request().
   bool takeResult(Job& job, Status& status);
