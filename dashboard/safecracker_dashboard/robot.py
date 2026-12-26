@@ -13,6 +13,7 @@ import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from enum import Enum
 
 from . import firmware_release, protocol
 from .copies import RunCopies
@@ -75,18 +76,63 @@ class Reading:
     t: float = field(default_factory=time.time)
 
 
+@dataclass(frozen=True)
+class RunUnknown:
+    """The robot has not said yet whether a run is in progress."""
+
+
+@dataclass(frozen=True)
+class NoRun:
+    """No run is in progress in the robot's checkpoint."""
+
+
+@dataclass(frozen=True)
+class RunInProgress:
+    """A run in progress in the robot's checkpoint (run storage step 3).
+    Stopped then offers Resume (`run_resume`) and End run (`reset` in
+    Production mode)."""
+    run: int  # its number, as `storage`, `run_file` and `save` give it
+
+
+@dataclass(frozen=True)
+class RunResuming(RunInProgress):
+    """A resume of that run was accepted: the Start that follows goes on with
+    it, in the same file."""
+
+
+class LinkStep(Enum):
+    """How far the hand-shake on a link has got."""
+    CLOSED = "closed"  # no link: before the first one, and after one has ended
+    HELLO_SENT = "hello sent"
+    SETTINGS = "settings"  # the robot's hello came: its settings follow, up to the first sample
+    UP = "up"
+
+
+@dataclass(eq=False)
+class LinkSession:
+    """One link, and what the robot said on it. Made new for each link, so
+    nothing here outlives a reconnect. After the link has ended it stays, with
+    the step CLOSED, until the next one: the screens show its last values."""
+    step: LinkStep = LinkStep.CLOSED
+    tasks: list[asyncio.Task] = field(default_factory=list)
+    pings: dict[int, float] = field(default_factory=dict)  # those without a pong yet: number -> when sent
+    latency_ms: float | None = None
+    zero_deg: float | None = None  # the robot's `dial_zero` event, which follows a hello
+    storage: dict | None = None  # the newest `storage` event: run storage on the robot
+    fram_why: str | None = None  # why the robot keeps its samples in RAM (`fram` event)
+    resend_from: int | None = None  # the first missing sample of a gap asked for again
+
+
 class Robot:
     def __init__(self, make_link: Callable[[], Link], recorder=None):
         self.make_link = make_link
         self.link: Link | None = None
         self.recorder = recorder
         self.listeners: list[Callable[[str, dict | None, bytes], None]] = []
-        self.connected = False
+        self.session = LinkSession()
         self.link_name = ""
         self.last_rx = 0.0
         self.hello_n = 0  # hellos since the dashboard started, over every link
-        self.storage: dict | None = None  # the newest `storage` event: run storage on the robot
-        self.fram_why: str | None = None  # why the robot keeps its samples in RAM (`fram` event)
         # The newest health record (`health` event, with the laptop's time
         # as host_t), and its loss counts added up over every record since
         # the dashboard started: each record counts only its own window
@@ -100,13 +146,8 @@ class Robot:
         self.run_file: dict | None = None
         self.save_n = 0
         self.last_save: dict | None = None
-        # A run in progress in the robot's checkpoint (run storage step 3):
-        # Stopped then offers Resume (`run_resume`) and End run (`reset` in
-        # Production mode). None until the robot has said.
-        self.run_in_progress: bool | None = None
-        self.run_in_progress_id: int | None = None  # its number, as `storage`, `run_file` and `save` give it
+        self.stored_run: RunUnknown | NoRun | RunInProgress = RunUnknown()
         self.resumes: list[dict] = []  # this run's `run_resume` events, with pos_index
-        self._resuming = False  # a resume was accepted: its Start goes on with the run
         # Robot restarts seen on the link: the robot's time or sample numbers
         # went back at the first sample after a hello, or a `restart` was sent.
         self.restarts: list[dict] = []
@@ -124,19 +165,15 @@ class Robot:
         self.copies = RunCopies(self, recorder.runs_dir / "robot-runs" if recorder else None)
         # The robot's Wi-Fi network and host name, set over USB (improv.py).
         self.wifi_setup = WifiSetup(self)
-        self._after_hello = False
-        self.latency_ms: float | None = None
-        self._pings: dict[int, float] = {}
         self._ping_n = itertools.count(1)
         self._ids = itertools.count(1)
         self._acks: dict[int, asyncio.Future] = {}
         self._dones: dict[int, asyncio.Future] = {}
-        self._tasks: list[asyncio.Task] = []
         self._runner: asyncio.Task | None = None
         self._jog: asyncio.Task | None = None
         self._background: set[asyncio.Task] = set()
         self._pending: Reading | None = None  # a run's reading waiting for its `fit` event
-        self._hello = asyncio.Event()
+        self._hello = asyncio.Event()  # wakes wait_hello(), which may be called before the link is open
         self.on_reading: list[Callable[[Reading], None]] = []
         self.on_position: list[Callable[[dict, list[Reading]], None]] = []
         self.reset_view()
@@ -157,8 +194,6 @@ class Robot:
         self.settings: dict[str, dict] = {}
         self.samples: list[tuple] = []  # (s, us, st, a, raw, f), sorted by s
         self.newest_s: int | None = None
-        self.resend_from: int | None = None
-        self.zero_deg: float | None = None
         self.tare_counts: int | None = None
         self.noise: dict | None = None
         self.self_test: dict | None = None  # the newest `self_test` event
@@ -212,24 +247,22 @@ class Robot:
         self.link = self.make_link()
         self.link_name = self.link.name
         await self.link.open()
-        self.connected = True
+        self.session = LinkSession(LinkStep.HELLO_SENT)
         self._hello.clear()
-        self.zero_deg = None  # until the robot's dial_zero, which follows the hello
-        self.storage = None  # until the robot's storage event, which follows the hello
         self._note("connected", link=self.link_name)
         reader = asyncio.create_task(self._read_loop())
         beat = asyncio.create_task(self._heartbeat())
-        self._tasks = [reader, beat]
+        self.session.tasks = [reader, beat]
         await self.send({"t": "hello", "proto": protocol.PROTO})
         await reader  # returns when the link closes
 
     async def _close_link(self) -> None:
         was = self.connected
         self._flush_pending()
-        self.connected = False
-        for t in self._tasks:
+        self.session.step = LinkStep.CLOSED
+        for t in self.session.tasks:
             t.cancel()
-        self._tasks = []
+        self.session.tasks = []
         for fut in list(self._acks.values()) + list(self._dones.values()):
             if not fut.done():
                 fut.set_exception(ConnectionError("link closed"))
@@ -293,9 +326,9 @@ class Robot:
         while True:
             await asyncio.sleep(HEARTBEAT_S / self.link.time_scale)
             n = next(self._ping_n)
-            self._pings[n] = time.monotonic()
-            if len(self._pings) > 64:
-                self._pings.pop(min(self._pings))
+            self.session.pings[n] = time.monotonic()
+            if len(self.session.pings) > 64:
+                self.session.pings.pop(min(self.session.pings))
             await self.send({"t": "ping", "n": n})
 
     async def _read_loop(self) -> None:
@@ -416,15 +449,15 @@ class Robot:
         if self._pending is not None and not (t == "evt" and m.get("code") == "fit"):
             self._flush_pending()
         if t == "d":
-            if self._after_hello:  # the settings come between hello and the samples
-                self._after_hello = False
+            if self.session.step is LinkStep.SETTINGS:
+                self.session.step = LinkStep.UP
                 self._check_restart(m)
                 self._send_run_values()
             self._sample(m)
         elif t == "pong":
-            sent = self._pings.pop(m.get("n"), None)
+            sent = self.session.pings.pop(m.get("n"), None)
             if sent is not None:
-                self.latency_ms = (time.monotonic() - sent) * 1000
+                self.session.latency_ms = (time.monotonic() - sent) * 1000
         elif t == "ack":
             fut = self._acks.get(m.get("id"))
             if fut and not fut.done():
@@ -441,16 +474,16 @@ class Robot:
             self.hello = m
             self.fw_release = firmware_release(m.get("fw"))
             self.hello_n += 1
-            self.fram_why = None  # until the `fram` event that follows a hello
-            self._after_hello = True
-            self.resend_from = None
+            self.session.step = LinkStep.SETTINGS
+            self.session.fram_why = None  # until the `fram` event that follows a hello
+            self.session.resend_from = None
             self._hello.set()
             if self.recorder:
                 self.recorder.meta(hello=m, link=self.link_name, fw_release=self.fw_release)
         elif t == "set":
             self.settings[m["k"]] = m
             k = m["k"]
-            if self._after_hello and k in self.run_values and m.get("v") != self.run_values[k]:
+            if self.session.step is LinkStep.SETTINGS and k in self.run_values and m.get("v") != self.run_values[k]:
                 self._restore[k] = self.run_values[k]
         elif t == "evt":
             self._event(m)
@@ -487,14 +520,14 @@ class Robot:
             if all(x[5] & protocol.F_NOT_STORED for x in self.samples[i:]):
                 del self.samples[i:]
                 self.newest_s = self.samples[-1][0] if self.samples else None
-                self.resend_from = None
+                self.session.resend_from = None
             else:
                 renumbered = True
         if renumbered:
             self.sample_epoch += 1
             self.samples.clear()
             self.newest_s = None
-            self.resend_from = None
+            self.session.resend_from = None
         self.last_us = None
         self.restarts.append({"reset": (self.hello or {}).get("reset"), "host_t": time.time(), "s": m["s"],
                               "pos_index": len(self.positions), "renumbered": renumbered})
@@ -505,10 +538,10 @@ class Robot:
         s = row[0]
         if self.recorder and not row[5] & protocol.F_NOT_STORED:
             self.recorder.sample(row, self.sample_epoch)
-        if self.newest_s is not None and s > self.newest_s + 1 and self.resend_from is None:
+        if self.newest_s is not None and s > self.newest_s + 1 and self.session.resend_from is None:
             # A gap: ask again from the first missing sample (`resend`).
-            self.resend_from = self.newest_s + 1
-            asyncio.get_running_loop().create_task(self._resend(self.resend_from))
+            self.session.resend_from = self.newest_s + 1
+            asyncio.get_running_loop().create_task(self._resend(self.session.resend_from))
         if self.newest_s is None or s > self.newest_s:
             self.newest_s = s
             self.last_us = row[1]
@@ -517,8 +550,8 @@ class Robot:
             i = bisect.bisect_left(self.samples, (s,))
             if i == len(self.samples) or self.samples[i][0] != s:
                 self.samples.insert(i, row)
-            if self.resend_from is not None and s >= self.newest_s - 1:
-                self.resend_from = None
+            if self.session.resend_from is not None and s >= self.newest_s - 1:
+                self.session.resend_from = None
         if len(self.samples) > KEEP_SAMPLES + 800:
             del self.samples[:800]
 
@@ -538,11 +571,15 @@ class Robot:
             self.why = m.get("why")
             if self.state not in protocol.FAULT_STATES:
                 self.fault = None
+            if isinstance(self.stored_run, RunResuming) and self.state not in ("Resetting", "Idle", "Starting"):
+                # The Start did not come: a Stop, a fault or a refusal, and the
+                # robot offers Resume and End run again.
+                self.stored_run = RunInProgress(self.stored_run.run)
             if self.state == "Starting" and prev != "Starting":
-                if self._resuming:
+                if isinstance(self.stored_run, RunResuming):
                     # A resume goes on in the same run and the same file
                     # (firmware/README.md, "Runs stored on the robot").
-                    self._resuming = False
+                    self.stored_run = RunInProgress(self.stored_run.run)
                     self._note("run_resumed")
                 elif self.mode == "Manual" and self.run_in_progress:
                     # A Manual session while a run is in progress makes no
@@ -553,7 +590,7 @@ class Robot:
                     self.run_file, self.save_n, self.last_save = None, 0, None
                     if self.mode == "Production":
                         self._new_run()
-            if self.state == "Idle" and prev != "Idle" and not self._after_hello:
+            if self.state == "Idle" and prev != "Idle" and self.session.step is not LinkStep.SETTINGS:
                 self._send_run_values()
             self.events.append({**m, "host_t": time.time()})
             if self.recorder:
@@ -626,14 +663,16 @@ class Robot:
         elif code == "driver_reg":
             self.driver_regs[m["reg"]] = {**m, "host_t": time.time()}
         elif code == "storage":
-            self.storage = m
+            self.session.storage = m
             self.storage_n += 1
-            self.run_in_progress = m.get("ck") == "valid" and m.get("ended") is False
-            self.run_in_progress_id = m.get("run") if self.run_in_progress else None
+            if m.get("ck") != "valid" or m.get("ended") is not False:
+                self.stored_run = NoRun()
+            elif self.stored_run != RunResuming(m["run"]):  # a link that came back during a resume
+                self.stored_run = RunInProgress(m["run"])
         elif code == "run_file":
             self.run_file = m
             if m.get("ok") and self.mode == "Production":
-                self.run_in_progress, self.run_in_progress_id = True, m.get("run")
+                self.stored_run = RunInProgress(m["run"])
         elif code == "save":
             self.save_n += 1
             self.last_save = m
@@ -642,17 +681,16 @@ class Robot:
             # file ends at its Stop; the run in progress ends only with its
             # own number (End run, or the run completed).
             if m.get("ok") and m.get("end") and m.get("run") == self.run_in_progress_id:
-                self.run_in_progress, self.run_in_progress_id = False, None
+                self.stored_run = NoRun()
         elif code == "run_resume":
             self.resumes.append({**m, "pos_index": len(self.positions), "host_t": time.time()})
             if m.get("ok"):
-                self._resuming = True
-                self.run_in_progress, self.run_in_progress_id = True, m.get("run")
+                self.stored_run = RunResuming(m["run"])
                 self._restore.clear()  # the robot put the run's own settings back
             elif m.get("why") in ("run_ended", "no_checkpoint"):
-                self.run_in_progress, self.run_in_progress_id = False, None
+                self.stored_run = NoRun()
         elif code == "dial_zero":
-            self.zero_deg = m.get("a")
+            self.session.zero_deg = m.get("a")
         elif code == "health":
             self.health = {**m, "host_t": time.time()}
             for k in protocol.HEALTH_LOSSES:
@@ -660,7 +698,7 @@ class Robot:
         if code == "ring" and m.get("slots"):
             self.ring_slots = m["slots"]
         if code == "fram" or (code == "ring" and m.get("fram")):
-            self.fram_why = m.get("why") or m.get("fram")
+            self.session.fram_why = m.get("why") or m.get("fram")
 
     def _place_readings(self, m: dict, ph: int, pos) -> None:
         """Names the phase of the run's readings that wait for it, newest
@@ -775,6 +813,43 @@ class Robot:
         lo = bisect.bisect_left(self.samples, (s0,))
         hi = bisect.bisect_right(self.samples, (s1, float("inf")))
         return self.samples[lo:hi]
+
+    @property
+    def connected(self) -> bool:
+        return self.session.step is not LinkStep.CLOSED
+
+    @property
+    def run_in_progress(self) -> bool | None:
+        """None until the robot has said."""
+        match self.stored_run:
+            case RunUnknown():
+                return None
+            case NoRun():
+                return False
+            case RunInProgress():
+                return True
+            case _:
+                raise AssertionError(self.stored_run)
+
+    @property
+    def run_in_progress_id(self) -> int | None:
+        return self.stored_run.run if isinstance(self.stored_run, RunInProgress) else None
+
+    @property
+    def latency_ms(self) -> float | None:
+        return self.session.latency_ms
+
+    @property
+    def zero_deg(self) -> float | None:
+        return self.session.zero_deg
+
+    @property
+    def storage(self) -> dict | None:
+        return self.session.storage
+
+    @property
+    def fram_why(self) -> str | None:
+        return self.session.fram_why
 
     @property
     def grad(self) -> int | None:

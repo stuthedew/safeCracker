@@ -169,7 +169,7 @@ def test_dial_zero_follows_dial_and_hello(simulator, tmp_path):
         await manual_execute(r)
         assert abs(r.number(r.samples[-1][3])) < 0.05 or r.number(r.samples[-1][3]) > 99.95
         zero = r.zero_deg
-        r.zero_deg = None
+        r.session.zero_deg = None
         await r.send({"t": "hello", "proto": 2})  # as a dashboard that connects later
         await until(lambda: r.zero_deg is not None, 2, "dial_zero after hello")
         await s.close()

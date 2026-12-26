@@ -18,6 +18,7 @@ from nicegui import app, ui
 from .. import firmware_text, improv, protocol, review, tmc2209
 from ..copies import HOLD_RETRY_S, CopyError
 from ..links import SimLink
+from ..review_panel import Opening, ReviewPanel
 from ..robot import RESTART_WAIT_S, Reading
 from ..session import Session
 from . import charts, ix
@@ -177,14 +178,7 @@ class Dashboard:
         self.edit_key: str | None = None
         self.reg_lines: list[str] = []
         # Runs: a run the robot stored, read back from its copy (review.py).
-        self.rv: review.RunReview | None = None
-        self.rv_file: str | None = None  # the file of rv, the run the panels show
-        self.rv_busy: str | None = None  # the file being read, while it is read
-        self.rv_error: str | None = None
-        self.rv_sel: Reading | None = None
-        self.rv_tl: dict | None = None
-        self.rv_marks: list[dict] = []
-        self.rv_t = 0.0  # middle of the 30 s shown under the overview
+        self.rv = ReviewPanel()
         self._build()
         ui.timer(0.1, self.tick)
         ui.keyboard(self.key, ignore=NO_TYPING)
@@ -726,16 +720,10 @@ class Dashboard:
     def _copies_folder(self):
         return self.r.copies.folder
 
-    def _rv_marked(self) -> str | None:
-        """The run list's marked row: the file being read while it is read,
-        else the file of the run the panels show. A file that could not be
-        read is not marked, because the panels still show the run before it."""
-        return self.rv_busy or self.rv_file
-
     def runs_table(self) -> str:
         rows = []
         for c in review.copies(self._copies_folder()):
-            on = " on" if c["file"] == self._rv_marked() else ""
+            on = " on" if c["file"] == self.rv.marked else ""
             when = c["copied"] or "–"
             with contextlib.suppress(TypeError, ValueError):
                 when = datetime.fromisoformat(c["copied"]).astimezone().strftime("%d %b %H:%M")
@@ -752,81 +740,67 @@ class Dashboard:
     async def open_run(self, e) -> None:
         name = str(e.args)
         folder = self._copies_folder()
-        if folder is None or self.rv_busy or "/" in name or "\\" in name:
+        if folder is None or "/" in name or "\\" in name:
             return
-        self.rv_busy, self.rv_error = name, None
-        self.sig.pop("runs_list", None)
-        try:
-            rv = await asyncio.to_thread(review.load, folder / name)
-            await asyncio.to_thread(rv.write_tables)
-            tl = await asyncio.to_thread(rv.timeline)
-        except (OSError, ValueError) as err:
-            self.rv_busy, self.rv_error = None, f"Could not read {name}: {err}"
+        run = await self.rv.open(folder / name)
+        if run is None:
             return
-        self.rv, self.rv_file, self.rv_tl, self.rv_sel = rv, name, tl, None
-        self.rv_marks = rv.marks(tl)
-        self.rv_t = min(review.TRACE_HALF_S, float(tl["t"][-1])) if len(tl["t"]) else 0.0
-        self.rv_busy = None
         for el in (self.rv_contact_panel, self.rv_read_panel, self.rv_whole_panel):
             el.classes(remove="sc-hidden")
         for k in ("rv_contact", "rv_list", "rv_plot", "rv_over", "rv_trace", "rv_kv"):
             self.sig.pop(k, None)
-        await rv.fit_all()
-        await asyncio.to_thread(rv.write_tables)  # readings.csv with the laptop's fits
+        await run.rv.fit_all()
+        await asyncio.to_thread(run.rv.write_tables)  # readings.csv with the laptop's fits
 
     def rv_pick(self, e) -> None:
-        if self.rv is None:
+        if self.rv.shown is None:
             return
-        n = int(e.args)
-        self.rv_sel = next((x for x in self.rv.readings if x.n == n), None)
-        if self.rv_sel is not None:
-            self.rv_note.set(self.rv_sel.note)
-            t = self.rv.t_of(self.rv_tl, self.rv_sel.epoch, self.rv_sel.s1)
-            if t is not None:
-                self.rv_t = t
+        sel = self.rv.pick(int(e.args))
+        if sel is not None:
+            self.rv_note.set(sel.note)
         for k in ("rv_list", "rv_plot"):
             self.sig.pop(k, None)
 
     def rv_seek(self, e) -> None:
+        run = self.rv.shown
         v = e.value if isinstance(e.value, list) else e.data
         if isinstance(v, dict):
             v = v.get("value")
-        if isinstance(v, list) and v and isinstance(v[0], (int, float)):
-            self.rv_t = float(v[0])
-            if isinstance(e.data, dict) and "reading" in e.data and self.rv:
-                self.rv_sel = next((x for x in self.rv.readings if x.n == e.data["reading"]), self.rv_sel)
+        if run is not None and isinstance(v, list) and v and isinstance(v[0], (int, float)):
+            run.t = float(v[0])
+            if isinstance(e.data, dict) and "reading" in e.data:
+                run.sel = next((x for x in run.rv.readings if x.n == e.data["reading"]), run.sel)
                 self.sig.pop("rv_list", None)
 
     def rv_label(self, key: str | None) -> None:
-        r = self.rv_sel
-        if self.rv is None or r is None:
+        run = self.rv.shown
+        if run is None or run.sel is None:
             ui.notify("Pick a reading first.")
             return
-        self.rv.label(r, key if key else r.label, self.rv_note.value)
+        r = run.sel
+        run.rv.label(r, key if key else r.label, self.rv_note.value)
         ui.notify(f"Reading {r.n}: {LABEL_WORDS.get(r.label, 'no label')}. Saved to labels.csv in "
-                  f"{self.rv.folder.name if self.rv.folder else 'the run folder'}")
+                  f"{run.rv.folder.name if run.rv.folder else 'the run folder'}")
         self.sig.pop("rv_list", None)
 
     def _runs_tick(self) -> None:
         folder = self._copies_folder()
         listing = tuple((c["file"], c["decoded"]) for c in review.copies(folder))
-        if self.changed("runs_list", (listing, self._rv_marked())):
+        if self.changed("runs_list", (listing, self.rv.marked)):
             self.runs_list.set_content(self.runs_table())
             self.runs_where.set_text(f"Copies in {folder}" if folder else "No run folder")
-        rv = self.rv
-        status = (f"Reading {self.rv_busy}…" if self.rv_busy else self.rv_error or
-                  ("Pick a run to read it." if rv is None else
-                   f"Laptop fits: {rv.fit_done} of {len(rv.readings)} readings" if rv.fit_done < len(rv.readings)
-                   else f"Tables in {rv.folder}"))
+        status = self.rv.status
         if self.changed("rv_status", status):
             self.rv_status.set_text(status)
-        if rv is None or self.rv_busy:
+        run = self.rv.shown
+        if run is None or isinstance(self.rv.now, Opening):
             return
-        if self.changed("rv_kv", self.rv_file):
+        rv = run.rv
+        if self.changed("rv_kv", run.file):
             self.rv_head.set_content(f"<h2>Run {html.escape(str(rv.rf.run_id))}</h2>")
             self.rv_kv.set_content("".join(f"<div>{html.escape(a)}</div><div>{html.escape(b)}</div>"
                                            for a, b in rv.facts()))
-        if self.changed("rv_contact", (self.rv_file, len(rv.positions))):
+        if self.changed("rv_contact", (run.file, len(rv.positions))):
             rounds = rv.rounds() or [None]
             self.rv_contacts.clear()
             self.rv_contact_charts = []
@@ -843,12 +817,12 @@ class Dashboard:
                     self.set_chart(chart, charts.contact_options(rv, self.theme["color"]))
                     self.rv_contact_charts.append(chart)
             rv.show_round(None)
-        sig = (self.rv_file, rv.fit_done, tuple(x.label for x in rv.readings), self.rv_sel and self.rv_sel.n,
+        sig = (run.file, rv.fit_done, tuple(x.label for x in rv.readings), run.sel and run.sel.n,
                self.rv_filter.value)
         if self.changed("rv_list", sig):
-            self.rv_list.set_content(self.readings_table(rv, self.rv_sel, self.rv_filter.value))
-        sel = self.rv_sel
-        if self.changed("rv_plot", (self.rv_file, sel.n if sel else None, bool(sel and sel.laptop))):
+            self.rv_list.set_content(self.readings_table(rv, run.sel, self.rv_filter.value))
+        sel = run.sel
+        if self.changed("rv_plot", (run.file, sel.n if sel else None, bool(sel and sel.laptop))):
             if sel:
                 where = (f"{charts.PHASE_NAMES.get(sel.phase, '')} position {fmt(sel.pos, 2)}, "
                          if sel.phase is not None else "")
@@ -860,14 +834,14 @@ class Dashboard:
                 self.rv_title.set_text("Pick a reading in the list, or a ⊗ on the whole run.")
             self.rv_fit.set_content(self.fit_table(sel, rv))
             self.set_chart(self.rv_chart, charts.reading_options(rv, sel))
-        tl = self.rv_tl
+        tl = run.timeline
         end = float(tl["t"][-1]) if len(tl["t"]) else 0.0
-        t0 = max(0.0, min(self.rv_t - review.TRACE_HALF_S, end - 2 * review.TRACE_HALF_S))
+        t0 = max(0.0, min(run.t - review.TRACE_HALF_S, end - 2 * review.TRACE_HALF_S))
         t1 = min(end, t0 + 2 * review.TRACE_HALF_S)
-        if self.changed("rv_over", (self.rv_file, round(t0, 1))):
-            self.set_chart(self.rv_overview, charts.overview_options(rv, tl, self.rv_marks, (t0, t1)))
-        if self.changed("rv_trace", (self.rv_file, round(t0, 1))):
-            self.set_chart(self.rv_trace, charts.window_trace_options(tl, self.rv_marks, t0, t1))
+        if self.changed("rv_over", (run.file, round(t0, 1))):
+            self.set_chart(self.rv_overview, charts.overview_options(rv, tl, run.marks, (t0, t1)))
+        if self.changed("rv_trace", (run.file, round(t0, 1))):
+            self.set_chart(self.rv_trace, charts.window_trace_options(tl, run.marks, t0, t1))
 
     # ------------------------------------------------------------ settings view
 
@@ -1489,13 +1463,13 @@ class Dashboard:
         then deletes only copied runs when the new run needs room, so its
         flash_full refusal can only follow a copy that failed."""
         r = self.r
-        if r.copies.busy:
+        if r.copies.copy is not None:
             return
         r.copies.notice = None
         if r.copies.can_copy():
             disk_full = False
             try:
-                done = await r.copies.copy_uncopied(skip=r.run_in_progress_id if r.run_in_progress else None)
+                done = await r.copies.copy_uncopied(skip=r.run_in_progress_id)
             except ConnectionError:
                 r.copies.notice = ("warning", "Copy stopped: the link to the robot dropped. Start was not sent, and "
                                   "the runs not yet copied stay on the robot. Press Start when the link is back.")
@@ -1748,7 +1722,7 @@ class Dashboard:
         st = r.state
         fault_key = ((r.fault or {}).get("fault"), (r.fault or {}).get("bits"), (r.fault or {}).get("why"))
         if self.changed("head", (r.connected, st, r.mode, r.why, fault_key, r.simulated,
-                                 r.run_in_progress, r.copies.busy)):
+                                 r.run_in_progress, r.copies.copy is not None)):
             self.state_name.set_text(r.state_label)
             sub = []
             if r.mode:
@@ -1764,7 +1738,7 @@ class Dashboard:
             self.sim_tag.set_visibility(r.simulated)
             self.stall_tag.set_visibility(r.stall_check is False)
             ok = r.connected
-            self.b_start.enable(ok and st == "Idle" and not r.copies.busy)  # off during the copy before Start
+            self.b_start.enable(ok and st == "Idle" and r.copies.copy is None)  # off during the copy before Start
             self.b_pause.enable(ok and st == "Execute" and r.mode == "Production")
             self.b_resume.enable(ok and (st == "Held" or self._can_resume_run()))
             self.b_reset.enable(ok and st in ("Stopped", "Complete"))
