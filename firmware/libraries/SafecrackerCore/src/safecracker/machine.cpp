@@ -434,7 +434,7 @@ const char* Machine::whyFor(Fault f) const {
       return d_.stepper.stopCause();
     case Fault::FollowingError:
       // In the skipped-step test a stall is what the test looks for.
-      return stall_.active ? "stall_test" : nullptr;
+      return owner_ == ExecuteOwner::StallTest ? "stall_test" : nullptr;
     default:
       return nullptr;
   }
@@ -975,8 +975,7 @@ Fault Machine::enableDriver() {
   // The registers are written before every enable, as Klipper does
   // (tmc.py, _do_enable): the driver may have lost its supply since.
   const Status configured = d_.stepper.configure(dc);
-  diagTest_ = false;  // configure() writes the stall output off
-  diagSeen_ = false;
+  diag_ = DiagCheck::Off;  // configure() writes the stall output off
   if (configured != Status::Ok) {
     return configureFault(configured);
   }
@@ -1155,7 +1154,7 @@ void Machine::tickStarting() {
 }
 
 void Machine::tickManual(int64_t now) {
-  if (cycle_.active) {
+  if (owner_ == ExecuteOwner::Cycle) {
     return;  // cycleService carries out the cycle's moves
   }
   if (move_.kind != MoveKind::None && moveFinished(now) &&
@@ -1211,7 +1210,7 @@ void Machine::procFinishReading() {
 
 // A step that is not a move: hold and ask on the dashboard, or complete.
 void Machine::procEnd(const ProcStep& st) {
-  if (cycle_.active) {
+  if (owner_ == ExecuteOwner::Cycle) {
     return;  // a Manual cycle ends where a run would hold (cycleStep)
   }
   if (st.kind == ProcStep::Kind::Hold) {
@@ -1319,8 +1318,7 @@ Status Machine::rewriteDriver() {
   dc.tbl = settings_.get(Key::ScTbl);
   dc.hstrt = settings_.get(Key::ScHstrt);
   dc.hend = settings_.get(Key::ScHend);
-  diagTest_ = false;  // configure() writes the stall output off
-  diagSeen_ = false;
+  diag_ = DiagCheck::Off;  // configure() writes the stall output off
   return d_.stepper.configure(dc);
 }
 
@@ -2208,7 +2206,7 @@ const char* Machine::manualAction(const Message& m, int64_t now, Status& s) {
 
 bool Machine::manualBusy() const {
   return move_.kind != MoveKind::None || save_ != SaveStep::None ||
-         cycle_.active || stall_.active;
+         owner_ != ExecuteOwner::Commands;
 }
 
 // Jog, dial position, go to number, reading and the Manual cycles are the
@@ -2344,10 +2342,9 @@ void Machine::cmdDiagTest(const Message& m) {
     out_.ack(m.id, false, why);
     return;
   }
-  diagTest_ = m.on;
-  diagSeen_ = false;
+  diag_ = m.on ? DiagCheck::On : DiagCheck::Off;
   out_.ack(m.id, true, nullptr);
-  out_.diag(lastSeq_, diagTest_, d_.stepper.diagHigh(), diagSeen_);
+  out_.diag(lastSeq_, m.on, d_.stepper.diagHigh(), false);
 }
 
 // The DIAG wire's level, in every state, as driver_reg is. `seen` keeps a
@@ -2357,15 +2354,17 @@ void Machine::cmdDiagTest(const Message& m) {
 void Machine::cmdDiag(const Message& m) {
   SAFECRACKER_ASSERT(m.op == Op::Diag);
   const bool high = d_.stepper.diagHigh();
-  diagSeen_ = diagSeen_ || (diagTest_ && high);
+  if (diag_ == DiagCheck::On && high) {
+    diag_ = DiagCheck::Seen;
+  }
   out_.ack(m.id, true, nullptr);
-  out_.diag(lastSeq_, diagTest_, high, diagSeen_);
+  out_.diag(lastSeq_, diag_ != DiagCheck::Off, high, diag_ == DiagCheck::Seen);
 }
 
 // Each pass while the test is on: remember a high level.
 void Machine::diagService() {
-  if (diagTest_ && !diagSeen_ && d_.stepper.diagHigh()) {
-    diagSeen_ = true;
+  if (diag_ == DiagCheck::On && d_.stepper.diagHigh()) {
+    diag_ = DiagCheck::Seen;
   }
 }
 

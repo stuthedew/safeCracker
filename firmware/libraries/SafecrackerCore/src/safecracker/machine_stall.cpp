@@ -64,8 +64,9 @@ void Machine::cmdStallTest(const Message& m) {
     out_.ack(m.id, false, why);
     return;
   }
+  SAFECRACKER_ASSERT(owner_ == ExecuteOwner::Commands);  // stallRefusal's
+  owner_ = ExecuteOwner::StallTest;
   stall_ = StallRun{};
-  stall_.active = true;
   stall_.lead = true;
   stall_.dir = m.dir;
   stall_.mrps = kStallStartMrps;
@@ -77,7 +78,7 @@ void Machine::cmdStallTest(const Message& m) {
 // Every pass. The test moves on when its move has ended and the dial has
 // been at rest for kStallSettleUs.
 void Machine::stallService(int64_t now) {
-  if (!stall_.active) {
+  if (owner_ != ExecuteOwner::StallTest) {
     return;
   }
   if (state_ != State::Execute) {
@@ -161,7 +162,7 @@ void Machine::stallAtRest() {
 // The next move: the lead-in, or two turns at the next test speed. A save
 // to flash comes first, because no move starts during one.
 void Machine::stallNextMove() {
-  SAFECRACKER_ASSERT(stall_.active && !stall_.moving);
+  SAFECRACKER_ASSERT(owner_ == ExecuteOwner::StallTest && !stall_.moving);
   SAFECRACKER_ASSERT(stall_.mrps >= kStallStartMrps);
   if (save_ != SaveStep::None) {
     return;
@@ -180,7 +181,7 @@ void Machine::stallNextMove() {
       beginMove(MoveKind::Test, 0, static_cast<int32_t>(mdeg),
                 speed > UINT32_MAX ? UINT32_MAX : static_cast<uint32_t>(speed),
                 accel < 1 ? 1 : static_cast<uint32_t>(accel));
-  if (!stall_.active) {
+  if (owner_ != ExecuteOwner::StallTest) {
     return;  // the driver check before the move found a fault
   }
   if (s != Status::Ok) {
@@ -204,7 +205,7 @@ void Machine::stallSample(const Sample& s) {
 // A fault ends the test. The following error during a test move is the
 // stall the test looks for, at the speed of that move.
 void Machine::stallAborted() {
-  if (!stall_.active) {
+  if (owner_ != ExecuteOwner::StallTest) {
     return;
   }
   const bool stalled = fault_ == Fault::FollowingError && stall_.moving;
@@ -217,7 +218,7 @@ void Machine::stallAborted() {
 // speed uses, and for the lowest supply measured during the moves, so that
 // a supply below the assumed one can be told from a model that is wrong.
 void Machine::stallFinish(StallEnd end, int32_t skipMrps) {
-  SAFECRACKER_ASSERT(stall_.active);
+  SAFECRACKER_ASSERT(owner_ == ExecuteOwner::StallTest);
   const MotorModel model = runModel();
   const StallInputs in{end,
                        skipMrps,
@@ -248,6 +249,7 @@ void Machine::stallFinish(StallEnd end, int32_t skipMrps) {
   r.maxMrps = result ? stallMaxMrps(stall_.cleanMrps) : 0;
   r.kvPermille = v.fittedPermille;
   stall_ = StallRun{};
+  owner_ = ExecuteOwner::Commands;
   out_.stallTest(lastSeq_, r);
 }
 

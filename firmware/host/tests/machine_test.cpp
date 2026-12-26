@@ -1982,6 +1982,22 @@ TEST(DiagWire, TheTestMakesTheWireGoHighWhileTheDialTurns) {
   EXPECT_FALSE(doc["seen"].as<bool>());
 }
 
+// The robot watches the wire on every pass while the test is on, so a high
+// level that came and went between two asks is still reported.
+TEST(DiagWire, AHighLevelBetweenTwoAsksIsSeen) {
+  Rig r;
+  r.toManualExecute();
+  ASSERT_TRUE(r.cmd("\"op\":\"diag_test\",\"on\":true")) << r.lastWhy;
+  ASSERT_TRUE(r.cmd("\"op\":\"goto\",\"to\":50,\"dir\":1,\"turns\":0"));
+  ASSERT_TRUE(moveEnds(r));
+  JsonDocument doc;
+  ASSERT_TRUE(r.cmd("\"op\":\"diag\""));
+  ASSERT_TRUE(r.last("evt", "diag", doc));
+  EXPECT_TRUE(doc["test"].as<bool>());
+  EXPECT_FALSE(doc["high"].as<bool>());
+  EXPECT_TRUE(doc["seen"].as<bool>());
+}
+
 // A board whose pin A2 is not on the driver's DIAG output: the answer the
 // check exists to give.
 TEST(DiagWire, AWireThatIsNotConnectedNeverGoesHigh) {

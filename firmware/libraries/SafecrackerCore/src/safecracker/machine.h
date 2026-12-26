@@ -293,7 +293,6 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   // Execute in Manual mode: a lead-in that picks up every wheel, then one
   // move of two turns at each test speed, each judged at standstill.
   struct StallRun {
-    bool active = false;
     bool lead = false;         // the move under way is the lead-in
     bool moving = false;       // a test move is under way
     int64_t restSinceUs = -1;  // at standstill since; -1: not yet
@@ -323,7 +322,6 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   // the procedure that a Manual-mode command runs on its own, with the moves
   // the run would make for it.
   struct CycleRun {
-    bool active = false;
     const char* op = nullptr;   // the command that started it
     bool stopWanted = false;    // the host went quiet: stop and end
     const char* end = nullptr;  // how it ends once the move has stopped
@@ -572,10 +570,11 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   // for a loss the skipped-step test found at rest. nullptr: not cleared.
   const char* zeroLostBy_ = nullptr;
   bool zeroLostDue_ = false;  // its dial_zero event follows the fault record
-  // The DIAG wire check (cmdDiagTest): the stall output test is on, and
-  // the wire was high on a pass since it was switched on.
-  bool diagTest_ = false;
-  bool diagSeen_ = false;
+  // The DIAG wire check (cmdDiagTest): the stall output test is off; on,
+  // with the wire not yet high on a pass since it was switched on; or on,
+  // with the wire seen high since.
+  enum class DiagCheck : uint8_t { Off, On, Seen };
+  DiagCheck diag_ = DiagCheck::Off;
   int32_t zeroMdeg_ = 0;
 
   // Move and reading
@@ -601,9 +600,15 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   // What the run does next
   Procedure proc_;
 
-  // The skipped-step test in course, if any.
+  // What owns Execute in Manual mode: single commands, each with its own
+  // move, or a Manual cycle or the skipped-step test, which make their own
+  // moves until they end. Each is refused while another owns Execute
+  // (manualBusy).
+  enum class ExecuteOwner : uint8_t { Commands, Cycle, StallTest };
+  ExecuteOwner owner_ = ExecuteOwner::Commands;
+  // The skipped-step test while it owns Execute.
   StallRun stall_;
-  // The Manual cycle in course, if any, and the text of a refusal that
+  // The Manual cycle while it owns Execute, and the text of a refusal that
   // names a setting.
   CycleRun cycle_;
   char cycleWhy_[kStartRefusalMax] = {};
