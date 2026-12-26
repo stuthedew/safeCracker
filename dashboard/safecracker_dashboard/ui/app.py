@@ -1463,7 +1463,7 @@ class Dashboard:
         then deletes only copied runs when the new run needs room, so its
         flash_full refusal can only follow a copy that failed."""
         r = self.r
-        if r.copies.busy:
+        if r.copies.copy is not None:
             return
         r.copies.notice = None
         if r.copies.can_copy():
@@ -1722,7 +1722,7 @@ class Dashboard:
         st = r.state
         fault_key = ((r.fault or {}).get("fault"), (r.fault or {}).get("bits"), (r.fault or {}).get("why"))
         if self.changed("head", (r.connected, st, r.mode, r.why, fault_key, r.simulated,
-                                 r.run_in_progress, r.copies.busy)):
+                                 r.run_in_progress, r.copies.copy is not None)):
             self.state_name.set_text(r.state_label)
             sub = []
             if r.mode:
@@ -1738,7 +1738,7 @@ class Dashboard:
             self.sim_tag.set_visibility(r.simulated)
             self.stall_tag.set_visibility(r.stall_check is False)
             ok = r.connected
-            self.b_start.enable(ok and st == "Idle" and not r.copies.busy)  # off during the copy before Start
+            self.b_start.enable(ok and st == "Idle" and r.copies.copy is None)  # off during the copy before Start
             self.b_pause.enable(ok and st == "Execute" and r.mode == "Production")
             self.b_resume.enable(ok and (st == "Held" or self._can_resume_run()))
             self.b_reset.enable(ok and st in ("Stopped", "Complete"))

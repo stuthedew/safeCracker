@@ -36,6 +36,8 @@ import os
 import struct
 import time
 import zlib
+from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 
 from . import protocol
@@ -91,6 +93,19 @@ class CopyError(Exception):
         self.done: list[dict] = []
 
 
+class Purpose(Enum):
+    START = "start"  # the copy before Start
+    HOLD = "hold"  # the copy that lets the robot go on from a flash_full hold
+
+
+@dataclass(eq=False)
+class CopyInCourse:
+    """One copy_uncopied(), from its call to its end."""
+    purpose: Purpose
+    cancelled: bool = False  # Stop was pressed during the copy before Start
+    progress: dict | None = None  # for the progress indicator, once the robot has listed its runs
+
+
 class RunCopies:
     def __init__(self, robot, folder: Path | None):
         self.robot = robot
@@ -100,9 +115,7 @@ class RunCopies:
         self.more = False
         self.listed_t: float | None = None  # laptop time of the last list
         self.copied: list[dict] = []  # copies confirmed since the dashboard started
-        self.progress: dict | None = None  # the copy in course, for the progress indicator
-        self.busy = False
-        self.purpose: str | None = None  # "start" (the copy before Start) or "hold" (a flash_full hold)
+        self.copy: CopyInCourse | None = None
         self.notice: tuple[str, str] | None = None  # why the last Start was not sent, until the next
         self.hold: dict | None = None  # the copy for a flash_full hold: {"state", "why"?}
         self.hold_saved: bool | None = None  # in a hold: whether the robot's last save went through
@@ -111,10 +124,10 @@ class RunCopies:
         self._read: dict | None = None
         self._copied_f: tuple[int, asyncio.Future] | None = None
         self._save_f: asyncio.Future | None = None  # in a hold: the save that follows a `run_copied`
-        self._cancel = False
         self._hold_task: asyncio.Task | None = None
         self._follow_task: asyncio.Task | None = None
-        self.following: dict | None = None  # the copy of the run in progress: {"run", "t0", "at0"}
+        # The copy of the run in progress: {"run", "t0", "at0", "done", "bytes", "progress"}.
+        self.following: dict | None = None
         self._follow_off = False  # the robot refused a read during a run (firmware before 7 Dec)
 
     # ------------------------------------------------------------ lines in
@@ -158,8 +171,8 @@ class RunCopies:
             return
         rd["at"] += len(data)
         rd["last"] = time.monotonic()
-        if self.progress is not None and self.progress.get("purpose") != "run":
-            self.progress["done"] = self.progress["before"] + rd["at"]
+        if self.copy is not None and self.copy.progress is not None:
+            self.copy.progress["done"] = self.copy.progress["before"] + rd["at"]
         f = self.following
         if f is not None and f["run"] == rd["run"]:
             f["done"] = rd["at"] - f["at0"]
@@ -195,6 +208,13 @@ class RunCopies:
         return (self.folder is not None and r.connected and bool(st.get("fs"))
                 and r.setting("run_store") != 0)
 
+    @property
+    def progress(self) -> dict | None:
+        """How far the copy in course is, for the progress indicator."""
+        if self.copy is not None and self.copy.progress is not None:
+            return self.copy.progress
+        return self.following["progress"] if self.following is not None else None
+
     def shown_progress(self) -> dict | None:
         """The copy in course, once it has lasted a second."""
         p = self.progress
@@ -205,10 +225,6 @@ class RunCopies:
     def forget(self) -> None:
         """The robot's flash was formatted: its runs are gone."""
         self.runs, self.free, self.more, self.listed_t = {}, None, False, None
-
-    def starting(self) -> bool:
-        """The copy before Start is in course."""
-        return self.busy and self.purpose == "start"
 
     # ------------------------------------------------------------ the run in progress
 
@@ -222,11 +238,11 @@ class RunCopies:
         if f is None or f.get("bytes") is None:
             return
         total = f["bytes"] - f["at0"]
-        p = self.progress
+        p = f["progress"]
         if p is None and total - f["done"] > PART_BYTES:
-            self.progress = {"t0": f["t0"], "purpose": "run", "runs": 1, "index": 0, "run": f["run"],
+            f["progress"] = {"t0": f["t0"], "purpose": "run", "runs": 1, "index": 0, "run": f["run"],
                              "before": 0, "done": f["done"], "total": total}
-        elif p is not None and p.get("purpose") == "run":
+        elif p is not None:
             p.update(done=f["done"], total=max(total, f["done"]))
 
     def _follow(self, m: dict) -> None:
@@ -241,7 +257,7 @@ class RunCopies:
         if f is not None and f["run"] == run and m.get("bytes") is not None:
             f["bytes"] = m["bytes"]  # the robot's file has grown since the read began
             self._follow_progress()
-        if self._follow_off or self.busy or not self.can_copy():
+        if self._follow_off or self.copy is not None or not self.can_copy():
             return
         if self._follow_task is not None and not self._follow_task.done():
             return
@@ -258,7 +274,7 @@ class RunCopies:
             part = self.folder / f"run-{run}.part"
             at = part.stat().st_size if part.exists() else 0
             self.following = {"run": run, "t0": time.monotonic(), "at0": at, "done": 0,
-                              "bytes": (self.robot.last_save or {}).get("bytes")}
+                              "bytes": (self.robot.last_save or {}).get("bytes"), "progress": None}
             self._follow_progress()
             # A read of the run in progress ends at the robot's last save. A
             # save that came while it waited for its stop added more, which
@@ -279,8 +295,6 @@ class RunCopies:
             pass
         finally:
             self.following = None
-            if self.progress is not None and self.progress.get("purpose") == "run":
-                self.progress = None
 
     async def stop_following(self) -> None:
         """Ends the copy of the run in progress, for a copy that needs the
@@ -299,8 +313,8 @@ class RunCopies:
     def cancel(self) -> None:
         """Stop cancels the copy before Start; a copy for a hold goes on, as
         the robot serves it in Stopped too."""
-        if self.starting():
-            self._cancel = True
+        if self.copy is not None and self.copy.purpose is Purpose.START:
+            self.copy.cancelled = True
 
     # ------------------------------------------------------------ commands
 
@@ -325,7 +339,7 @@ class RunCopies:
         self.free, self.more, self.listed_t = m.get("free"), bool(m.get("more")), time.time()
         return listing
 
-    async def copy_uncopied(self, skip: int | None = None, purpose: str = "start") -> list[dict]:
+    async def copy_uncopied(self, skip: int | None = None, purpose: Purpose = Purpose.START) -> list[dict]:
         """Copies every run the robot has not marked as copied, oldest first.
         Returns the copies confirmed. A run in progress (`run_open`) or one
         deleted meanwhile (`not_found`) is passed over.
@@ -336,17 +350,13 @@ class RunCopies:
         would meet `busy` during that save, so the copy waits for the save's
         answer: saved, it ends; still full, it copies the next run.
         `self.hold_saved` keeps the last answer."""
-        if self.busy:
+        if self.copy is not None:
             raise CopyError("busy")
-        self.busy, self._cancel, self.purpose = True, False, purpose
+        copy = self.copy = CopyInCourse(purpose)
         self.hold_saved = None
-        try:
-            await self.stop_following()
-        except BaseException:
-            self.busy, self.purpose = False, None
-            raise
         done: list[dict] = []
         try:
+            await self.stop_following()
             try:
                 listing = await self.list()
             except CopyError as e:
@@ -358,14 +368,15 @@ class RunCopies:
                     raise CopyError("not_listed") from None
                 listing = [{"run": n, **v} for n, v in self.runs.items()]
             todo = sorted((x for x in listing if not x.get("copied") and x["run"] != skip), key=lambda x: x["run"])
-            self.progress = {"t0": time.monotonic(), "purpose": purpose, "runs": len(todo), "index": 0, "run": None,
-                             "before": 0, "done": 0, "total": sum(x.get("bytes", 0) for x in todo)}
+            progress = copy.progress = {"t0": time.monotonic(), "purpose": purpose.value, "runs": len(todo),
+                                        "index": 0, "run": None, "before": 0, "done": 0,
+                                        "total": sum(x.get("bytes", 0) for x in todo)}
             for i, x in enumerate(todo):
-                if self._cancel:
+                if copy.cancelled:
                     raise CopyError("cancelled", x["run"])
-                if purpose == "hold" and (self.hold_saved or not self._held()):
+                if purpose is Purpose.HOLD and (self.hold_saved or not self._held()):
                     break  # the robot saved and carries on: the other runs wait for the next Start
-                self.progress.update(index=i, run=x["run"])
+                progress.update(index=i, run=x["run"])
                 try:
                     done.append(await self.copy_run(x["run"], x.get("bytes", 0)))
                 except CopyError as e:
@@ -373,15 +384,15 @@ class RunCopies:
                         e.run = x["run"]
                         raise
                 else:
-                    if purpose == "hold":
+                    if purpose is Purpose.HOLD:
                         self.hold_saved = await self._saved()
-                self.progress["before"] += x.get("bytes", 0)
+                progress["before"] += x.get("bytes", 0)
             return done
         except CopyError as e:
             e.done = done  # the copies confirmed before it
             raise
         finally:
-            self.busy, self.progress, self.purpose = False, None, None
+            self.copy = None
 
     async def copy_run(self, run: int, size: int) -> dict:
         assert self.folder is not None
@@ -438,7 +449,7 @@ class RunCopies:
                     m = await asyncio.wait_for(asyncio.shield(rd["fut"]), 0.5)
                     break
                 except asyncio.TimeoutError:
-                    if self._cancel and self.purpose == "start":
+                    if self.copy is not None and self.copy.cancelled:
                         raise CopyError("cancelled", run) from None
                     if self.robot.state not in SERVED_AT_ONCE:
                         rd["last"] = time.monotonic()  # the read waits for a stop for a save
@@ -476,7 +487,7 @@ class RunCopies:
         loop = asyncio.get_running_loop()
         fut = loop.create_future()
         self._copied_f = (run, fut)
-        if self.purpose == "hold":
+        if self.copy is not None and self.copy.purpose is Purpose.HOLD:
             # The robot's save follows the `run_copied` event at once.
             self._save_f = loop.create_future()
         try:
@@ -510,7 +521,7 @@ class RunCopies:
             while self._held():
                 self.hold = {"state": "copying"}
                 try:
-                    done = await self.copy_uncopied(skip=self.robot.run_in_progress_id, purpose="hold")
+                    done = await self.copy_uncopied(skip=self.robot.run_in_progress_id, purpose=Purpose.HOLD)
                 except CopyError as e:
                     if e.why == "busy" and busy_n < HOLD_BUSY_TRIES:
                         # A storage job in course (firmware runCopyRefusal):

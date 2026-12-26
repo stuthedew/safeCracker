@@ -201,7 +201,7 @@ def test_stop_cancels_the_copy_and_keeps_its_part(tmp_path):
             raise AssertionError("not cancelled")
         except CopyError as e:
             assert e.why == "cancelled"
-        assert r.copies.busy is False and r.copies.progress is None
+        assert r.copies.copy is None and r.copies.progress is None
 
     asyncio.run(main())
 
