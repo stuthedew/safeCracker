@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 
-from safecracker_dashboard.robot import Robot
+from safecracker_dashboard.robot import LinkSession, LinkStep, Robot
 
 READING = {"t": "evt", "code": "reading", "s": 1488, "s0": 1276, "side": "left", "i": 0, "fit": "ok", "cp": 9.984}
 FIT = {"t": "evt", "code": "fit", "s": 1488, "trig": 1476, "base": -216450, "x": 1475.953, "lf": -216497,
@@ -109,7 +109,7 @@ def test_run_values_lost_in_a_restart_wait_for_idle():
     only once it is back in Idle; robot values are not the host's to send."""
     async def main():
         r = Robot(lambda: None)
-        r.connected = True
+        r.session = LinkSession(LinkStep.UP)
         sent = []
 
         async def record(values):
@@ -226,7 +226,7 @@ def test_a_resume_goes_on_with_the_run_and_keeps_its_positions():
 
 def test_run_values_wait_while_a_resume_passes_through_idle():
     r = Robot(lambda: None)
-    r.connected, r.mode, r.state, r.run_in_progress = True, "Production", "Idle", True
+    r.session, r.mode, r.state, r.run_in_progress = LinkSession(LinkStep.UP), "Production", "Idle", True
     r._restore = {"grad": 100}
     r._send_run_values()
     assert r._restore == {"grad": 100}  # kept: the robot restores the run's settings itself
@@ -343,7 +343,7 @@ def test_a_fram_restart_repeats_only_numbers_the_robot_did_not_store():
     r._handle(_d(105, 2_000))
     assert len(r.restarts) == 1 and r.restarts[0]["renumbered"] is False and r.sample_epoch == 0
     assert [x[0] for x in r.samples] == [100, 101, 102, 103, 104, 105] and r.samples[-1][5] == 0
-    assert r.resend_from is None and r.newest_s == 105
+    assert r.session.resend_from is None and r.newest_s == 105
     # A stored number that comes again is a new numbering.
     r._handle({"t": "hello", "proto": 2, "reset": "software", "log": "fram", "boot_n": 6})
     r._handle(_d(103, 3_000))
@@ -380,3 +380,40 @@ def test_a_dial_slip_is_kept_for_the_run():
             "d": [1.0, 1.0], "ref": [10.0, 20.0], "lim": [0.4, 0.4]}
     r._handle(slip)
     assert r.dial_slips == [slip]
+
+
+def test_nothing_a_link_brought_outlives_it():
+    """The values of the last link stay on the screens until the next link
+    opens, which starts without any (robot.LinkSession)."""
+    class Link(_Silent):
+        name = "test"
+        time_scale = 1
+
+        async def open(self):
+            pass
+
+        async def write(self, _data):
+            pass
+
+        async def close(self):
+            pass
+
+    links = [Link(['{"t":"hello","proto":2,"boot_n":4}', '{"t":"evt","code":"dial_zero","s":1,"am":90000}',
+                   '{"t":"evt","code":"storage","s":1,"fs":true,"ck":"none"}',
+                   '{"t":"evt","code":"fram","s":1,"why":"absent"}']), Link([])]
+
+    async def main():
+        r = Robot(lambda: links.pop(0))
+        await r._session()  # ends when the link has been silent for SILENCE_S
+        first = r.session
+        assert first.step is LinkStep.SETTINGS  # no sample came
+        await r._close_link()
+        assert not r.connected and (r.zero_deg, r.storage["fs"], r.fram_why) == (90.0, True, "absent")
+        task = asyncio.create_task(r._session())
+        await asyncio.sleep(0.05)
+        assert r.connected and r.session is not first and r.session.step is LinkStep.HELLO_SENT
+        assert (r.zero_deg, r.storage, r.fram_why) == (None, None, None)
+        await task
+        await r._close_link()
+
+    asyncio.run(main())

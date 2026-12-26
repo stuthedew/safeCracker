@@ -58,7 +58,7 @@ class RunReview(Robot):
             if k.startswith("set."):
                 self.settings[k[4:]] = {"t": "set", "k": k[4:], "v": int(v) if v.lstrip("-").isdigit() else None}
         z = rf.info.get("zero_mdeg")
-        self.zero_deg = int(z) / 1000 if z and z.lstrip("-").isdigit() else None
+        self.session.zero_deg = int(z) / 1000 if z and z.lstrip("-").isdigit() else None
         # The samples, a numbering at a time, as columns.
         self._seq = {}
         self._rows = {}

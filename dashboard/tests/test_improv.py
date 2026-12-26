@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from safecracker_dashboard import improv, links
-from safecracker_dashboard.robot import Robot
+from safecracker_dashboard.robot import LinkSession, LinkStep, Robot
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -110,7 +110,7 @@ def test_improv_never_goes_over_the_robots_wifi_link():
     async def main():
         r = Robot(lambda: None)
         r.wifi_setup._find_ports = list
-        r.link, r.connected = _Wifi("192.0.2.1"), True
+        r.link, r.session = _Wifi("192.0.2.1"), LinkSession(LinkStep.UP)
         async with r.wifi_setup.channel() as imp:
             return imp
 
@@ -122,7 +122,7 @@ def test_with_wifi_in_command_the_usb_port_is_opened_for_improv_alone():
     async def main():
         r = Robot(lambda: None)
         r.wifi_setup._find_ports = lambda: ["loop://"]
-        r.link, r.connected = _Wifi("192.0.2.1"), True
+        r.link, r.session = _Wifi("192.0.2.1"), LinkSession(LinkStep.UP)
         async with r.wifi_setup.channel() as imp:
             assert imp is not None
             await imp._write(improv.packet(improv.CMD_INFO))
