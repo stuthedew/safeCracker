@@ -178,7 +178,7 @@ class Dashboard:
         self.reg_lines: list[str] = []
         # Runs: a run the robot stored, read back from its copy (review.py).
         self.rv: review.RunReview | None = None
-        self.rv_file: str | None = None
+        self.rv_file: str | None = None  # the file of rv, the run the panels show
         self.rv_busy: str | None = None  # the file being read, while it is read
         self.rv_error: str | None = None
         self.rv_sel: Reading | None = None
@@ -726,10 +726,16 @@ class Dashboard:
     def _copies_folder(self):
         return self.r.copies.folder
 
+    def _rv_marked(self) -> str | None:
+        """The run list's marked row: the file being read while it is read,
+        else the file of the run the panels show. A file that could not be
+        read is not marked, because the panels still show the run before it."""
+        return self.rv_busy or self.rv_file
+
     def runs_table(self) -> str:
         rows = []
         for c in review.copies(self._copies_folder()):
-            on = " on" if c["file"] == self.rv_file else ""
+            on = " on" if c["file"] == self._rv_marked() else ""
             when = c["copied"] or "–"
             with contextlib.suppress(TypeError, ValueError):
                 when = datetime.fromisoformat(c["copied"]).astimezone().strftime("%d %b %H:%M")
@@ -748,7 +754,7 @@ class Dashboard:
         folder = self._copies_folder()
         if folder is None or self.rv_busy or "/" in name or "\\" in name:
             return
-        self.rv_busy, self.rv_error, self.rv_file = name, None, name
+        self.rv_busy, self.rv_error = name, None
         self.sig.pop("runs_list", None)
         try:
             rv = await asyncio.to_thread(review.load, folder / name)
@@ -757,7 +763,7 @@ class Dashboard:
         except (OSError, ValueError) as err:
             self.rv_busy, self.rv_error = None, f"Could not read {name}: {err}"
             return
-        self.rv, self.rv_tl, self.rv_sel = rv, tl, None
+        self.rv, self.rv_file, self.rv_tl, self.rv_sel = rv, name, tl, None
         self.rv_marks = rv.marks(tl)
         self.rv_t = min(review.TRACE_HALF_S, float(tl["t"][-1])) if len(tl["t"]) else 0.0
         self.rv_busy = None
@@ -804,7 +810,7 @@ class Dashboard:
     def _runs_tick(self) -> None:
         folder = self._copies_folder()
         listing = tuple((c["file"], c["decoded"]) for c in review.copies(folder))
-        if self.changed("runs_list", (listing, self.rv_file)):
+        if self.changed("runs_list", (listing, self._rv_marked())):
             self.runs_list.set_content(self.runs_table())
             self.runs_where.set_text(f"Copies in {folder}" if folder else "No run folder")
         rv = self.rv

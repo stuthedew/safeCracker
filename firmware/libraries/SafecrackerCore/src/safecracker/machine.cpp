@@ -2182,6 +2182,11 @@ const char* Machine::manualAction(const Message& m, int64_t now, Status& s) {
   }
 }
 
+bool Machine::manualBusy() const {
+  return move_.kind != MoveKind::None || save_ != SaveStep::None ||
+         cycle_.active || stall_.active;
+}
+
 // Jog, dial position, go to number, reading and the Manual cycles are the
 // activity of Execute in Manual mode.
 void Machine::cmdManual(const Message& m) {
@@ -2206,9 +2211,7 @@ void Machine::cmdManual(const Message& m) {
     out_.ack(m.id, true, nullptr);
     return;
   }
-  if (move_.kind != MoveKind::None || save_ != SaveStep::None ||
-      cycle_.active || stall_.active) {
-    // A move, a save between two moves, or a cycle or test that makes them.
+  if (manualBusy()) {
     out_.ack(m.id, false, kBusy);
     return;
   }
@@ -2293,17 +2296,20 @@ void Machine::cmdDriverReg(const Message& m) {
 // writes two fixed values and nothing else, in keeping with driver_reg,
 // which only reads.
 //
-// Accepted in Execute in Manual mode with no move under way: the driver has
-// its supply and its configuration there, and the configuration written
-// before every enable switches the test off again, so it never reaches a
-// run. StallGuard works in StealthChop only, so with SpreadCycle chosen the
-// wire would stay low whatever its wiring.
+// Accepted in Execute in Manual mode when it is not busy (manualBusy): the
+// driver has its supply and its configuration there, and the configuration
+// written before every enable switches the test off again, so it never
+// reaches a run. Busy covers a Manual cycle and the skipped-step test as
+// well as a single move, as it does for every other Manual command, so the
+// switch cannot land between two moves of a cycle or test. StallGuard works
+// in StealthChop only, so with SpreadCycle chosen the wire would stay low
+// whatever its wiring.
 void Machine::cmdDiagTest(const Message& m) {
   SAFECRACKER_ASSERT(m.op == Op::DiagTest);
   const char* why = nullptr;
   if (state_ != State::Execute || mode_ != UnitMode::Manual) {
     why = "wrong_state";
-  } else if (move_.kind != MoveKind::None || save_ != SaveStep::None) {
+  } else if (manualBusy()) {
     why = kBusy;
   } else if (m.on && settings_.get(Key::Chopper) != 0) {
     why = "spreadcycle";

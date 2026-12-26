@@ -325,6 +325,41 @@ TEST(StallTest, NoSkipUpToTheTop) {
   EXPECT_EQ(s.r.m().state(), State::Execute);
 }
 
+// The DIAG wire check writes driver registers, so it waits for the whole
+// test, as the other Manual commands do, not only for the move under way.
+// Asked at once and then every 50 ms, it also meets the dial's rest after
+// each test move.
+TEST(StallTest, TheDiagWireSwitchWaitsForTheWholeTest) {
+  StallRig s(100.0, 7200);  // no skip: the test ends in Execute
+  s.r.toManualExecute();
+  ASSERT_TRUE(s.r.cmd("\"op\":\"stall_test\",\"dir\":1"));
+  int asked = 0;
+  int accepted = 0;
+  bool ended = false;
+  size_t seen = s.r.w().capture.lines.size();
+  for (int i = 0; i < 400000 && !ended; ++i) {
+    if (i % 125 == 0) s.r.w().send("{\"t\":\"ping\",\"n\":1}");
+    if (i % 50 == 0) {
+      ++asked;
+      if (s.r.cmd("\"op\":\"diag_test\",\"on\":true")) {
+        ++accepted;
+      } else {
+        EXPECT_EQ(s.r.lastWhy, "busy");
+      }
+    }
+    s.r.w().step();
+    for (; seen < s.r.w().capture.lines.size(); ++seen) {
+      ended = ended || s.r.w().capture.lines[seen].find(
+                           "\"code\":\"stall_test\"") != std::string::npos;
+    }
+  }
+  ASSERT_TRUE(ended);
+  EXPECT_GT(asked, 100);
+  EXPECT_EQ(accepted, 0);
+  ASSERT_EQ(s.r.m().state(), State::Execute);
+  EXPECT_TRUE(s.r.cmd("\"op\":\"diag_test\",\"on\":true")) << s.r.lastWhy;
+}
+
 TEST(StallTest, RefusedOutsideManualExecuteAndWithoutTheAngleSensor) {
   {
     StallRig s(20.0, 7200);
