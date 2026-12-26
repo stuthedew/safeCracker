@@ -605,6 +605,24 @@ RunRead readDuringRun(Rig& r, uint32_t at, int maxMs) {
 
 }  // namespace
 
+// No move starts while flash is read, so Unhold waits for a list of runs
+// that was asked for in Held.
+TEST(RunCopy, UnholdWaitsForTheListAskedForInHeld) {
+  Rig r(wheelPack());
+  runWithSaves(r, 1);
+  ASSERT_TRUE(r.cmd("\"op\":\"hold\""));
+  ASSERT_TRUE(r.w().runUntil(State::Held, 5000));
+  r.w().storageRuns = false;
+  ASSERT_TRUE(r.cmd("\"op\":\"runs\"")) << r.lastWhy;
+  ASSERT_TRUE(r.cmd("\"op\":\"unhold\"")) << r.lastWhy;
+  r.w().runMs(500);
+  EXPECT_EQ(r.m().state(), State::Unholding);
+  EXPECT_FALSE(r.w().stepper.isRunning());
+  r.w().storageRuns = true;
+  ASSERT_TRUE(r.w().runUntil(State::Execute, 1000));
+  EXPECT_EQ(r.count("evt", "fault"), 0);
+}
+
 TEST(RunCopy, ARunInProgressIsReadAtTheNextStopForASave) {
   Rig r(wheelPack());
   ASSERT_NO_FATAL_FAILURE(runWithSaves(r, 3));

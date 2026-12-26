@@ -172,7 +172,7 @@ void Machine::stallNextMove() {
   SAFECRACKER_ASSERT(owner_ == ExecuteOwner::StallTest);
   SAFECRACKER_ASSERT(stall_.step == StallRun::Step::StartMove);
   SAFECRACKER_ASSERT(stall_.mrps >= kStallStartMrps);
-  if (save_ != SaveStep::None) {
+  if (save_.step != SaveStep::None) {
     return;
   }
   const int64_t turns =

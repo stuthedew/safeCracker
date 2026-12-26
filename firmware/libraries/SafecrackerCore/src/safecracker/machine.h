@@ -362,7 +362,10 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   };
   bool copyAtStandstill() const;
   bool readNow() const;
-  bool copyBusy() const { return read_ != ReadStep::None || copyAsked_; }
+  bool copyBusy() const {
+    return read_ != ReadStep::None ||
+           d_.storage.job() == Storage::Job::MarkCopied;
+  }
   const char* runCopyRefusal() const;
   const char* runReadRefusal() const;
   void cmdRunRead(const Message& m);
@@ -378,19 +381,37 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   bool storageAtRest() const;
   void reportStorage();
   void storageService();
-  // Run storage: what a save is for. Progress: the run goes on. Last: the
-  // run has stopped or met a fault, and its file stays open for a resume.
-  // End: the run is complete, and its file is finished.
-  enum class SaveKind : uint8_t { Progress, Last, End };
+  bool requestFlash(Storage::Job job);
+  void flashDone();
+  // Run storage: what a save is for, or None for no save. Where two save
+  // points meet, the later value counts (wantSave).
+  enum class SaveKind : uint8_t {
+    None,
+    Progress,  // the run goes on
+    Last,      // the run has stopped or met a fault, and its file stays open
+               // for a resume
+    End        // the run is complete, and its file is finished
+  };
   enum class SaveStep : uint8_t { None, Wanted, Asked };
+  // The save that is wanted or in course.
+  struct Save {
+    SaveStep step = SaveStep::None;
+    SaveKind kind = SaveKind::None;
+    bool endsFile = false;  // Asked: the run's file is finished with it
+    bool unholds = false;   // a copied run made room for it: when it goes
+                            // through, the robot unholds by itself
+  };
   bool storesRuns() const;
   bool storesThisStart() const;
-  // Resume and End run (design, "Resume as built").
-  enum class ResumeStep : uint8_t {
-    None,
-    Reset,  // Resetting runs its self-test
-    Plan,   // the Storage task runs the resume checks
-    Start,  // Idle: Start follows on the next pass
+  // Resume and End run (design, "Resume as built"): what the Reset or the
+  // Start in course is for. Stop, Abort and a fault set it back to None.
+  enum class RunAction : uint8_t {
+    None,         // a plain Reset or Start
+    End,          // this Reset is End run
+    ResumeReset,  // Resume: Resetting runs its self-test
+    ResumePlan,   // Resume: the Storage task runs the resume checks
+    ResumeStart,  // Resume: Idle, and Start follows on the next pass
+    Resumed       // Resume: this Start goes on with the stored run
   };
   const char* resumeRefusal() const;
   void startResume();
@@ -664,42 +685,39 @@ class Machine : public FaultSink, private DialUnits, private TorqueLevels {
   // A save between two moves of a run has started: the next move waits for
   // one part of a read in course too (savedForNextMove).
   bool readAtStop_ = false;
-  // A ListRuns, ReadRun or MarkCopied job is in course. `copyFlagged_`: with
-  // the driver enabled, so the Sampler was told of the flash access.
-  bool copyJob_ = false;
-  bool copyFlagged_ = false;
-  bool copyAsked_ = false;  // `run_copied` waits for its job
-  uint32_t copyRun_ = 0;
-  bool unholdAfterSave_ = false;  // the save a copy made room for is tried
-  bool saveEnds_ = false;         // the save in course finishes the run's file
+  uint32_t copyRun_ = 0;  // the run of the MarkCopied job in course
 
-  // Saving the run (docs/firmware/run-storage.md).
-  bool storing_ = false;    // a run's file is open and the run is in course
-  bool unsaved_ = false;    // the run's last save failed: the ring keeps
-                            // its records
-  bool openAsked_ = false;  // Starting waits for the run's file
-  SaveStep save_ = SaveStep::None;
-  SaveKind saveKind_ = SaveKind::Progress;
-  bool saveAgain_ = false;  // a save point came during a save
-  SaveKind againKind_ = SaveKind::Progress;
-  bool stageAsked_ = false;   // Job::Stage is with the Storage task
-  bool stageSpent_ = false;   // the stage buffer is full until the next save
-  bool saveFlagged_ = false;  // the Sampler's flash flag is set for a save
-  bool saveFailed_ = false;   // the newest save failed; Unhold tries again
-  bool blockCheck_ = false;   // the procedure ended a step since the last
-                              // look at its block
-  uint32_t savedCrc_ = 0;     // check value of the procedure block in flash
-  uint32_t draftCrc_ = 0;     // and of the one being saved
-  int64_t saveT0_ = 0;        // when the job in course was asked for
+  // The storage job in course accesses flash with the driver enabled, and
+  // the Sampler was told so (requestFlash).
+  bool flashFlagged_ = false;
+
+  // Saving the run (docs/firmware/run-storage.md). Which job is in course,
+  // and so what waits for one, is asked of the Storage task
+  // (Storage::job).
+  //
+  // The run's file. While it is None, the ring's oldest records are released
+  // without being saved (releaseLog).
+  enum class RunFile : uint8_t {
+    None,        // no run is stored
+    Open,        // the run in course is stored in it
+    LeftInRing,  // the run's last save failed: the ring keeps its last
+                 // records until the next run's file, End run or a format
+    TailDue      // after a restart with a run in progress: what the ring
+                 // still holds of it goes into its file (resumeService)
+  };
+  RunFile file_ = RunFile::None;
+  Save save_;
+  SaveKind queuedSave_ = SaveKind::None;  // the save that follows this one
+  bool stageSpent_ = false;  // the stage buffer is full until the next save
+  bool saveFailed_ = false;  // the newest save failed; Unhold tries again
+  bool blockCheck_ = false;  // the procedure ended a step since the last
+                             // look at its block
+  uint32_t savedCrc_ = 0;    // check value of the procedure block in flash
+  uint32_t draftCrc_ = 0;    // and of the one being saved
+  int64_t saveT0_ = 0;       // when the job in course was asked for
 
   // Resume and End run.
-  ResumeStep resume_ = ResumeStep::None;
-  bool resumedStart_ = false;   // this Start goes on with the stored run
-  bool endRunWanted_ = false;   // this Reset is End run
-  bool resetAsked_ = false;     // Resetting waits for its storage job
-  bool tailDue_ = false;        // the ring's records of before this start
-                                // go into the run's file
-  bool tailAsked_ = false;      // that job is with the Storage task
+  RunAction runAction_ = RunAction::None;
   bool autoResumeDue_ = false;  // the run's auto_resume was 1 at power-up
   char hostTime_[kHostTimeMax + 1] = {};  // the host's clock at Start
 };

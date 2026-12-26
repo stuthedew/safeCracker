@@ -427,6 +427,22 @@ TEST(RunSave, AFailedLastSaveKeepsTheRecordsForTheNextRunsFile) {
   EXPECT_TRUE(r.cmd("\"op\":\"restart\"")) << r.lastWhy;
 }
 
+// A format deletes the run's file, so its records in the ring wait for
+// nothing.
+TEST(RunSave, AFormatEndsTheWaitOfTheRecordsLeftInTheRing) {
+  Rig r;
+  quietSamples(r);
+  r.toManualExecute();
+  r.w().fs.failOpens = 1;
+  ASSERT_TRUE(r.cmd("\"op\":\"stop\""));
+  ASSERT_TRUE(r.w().runUntil(State::Stopped, 1000));
+  EXPECT_FALSE(r.cmd("\"op\":\"restart\""));
+  EXPECT_EQ(r.lastWhy, "log_unsaved");
+  ASSERT_TRUE(r.cmd("\"op\":\"storage_format\"")) << r.lastWhy;
+  ASSERT_TRUE(r.runUntilEvent("storage", 1000));
+  EXPECT_TRUE(r.cmd("\"op\":\"restart\"")) << r.lastWhy;
+}
+
 TEST(RunSave, AFailedSaveInManualModeEndsTheStoringNotTheSession) {
   Rig r;
   quietSamples(r);
@@ -536,6 +552,22 @@ TEST(RunSave, AStopWhileTheFileIsMadeEndsTheRunWithItsFileSaved) {
   expectWhole(fileOf(r, kRun1));
   // Nothing of it is left waiting: the ring is released again.
   EXPECT_TRUE(r.cmd("\"op\":\"restart\"")) << r.lastWhy;
+}
+
+// The new file takes what the ring holds, so nothing of it is released
+// while the Storage task makes the file.
+TEST(RunSave, TheRingIsNotReleasedWhileTheRunsFileIsMade) {
+  Rig r;
+  quietSamples(r);
+  toManualIdle(r);
+  r.w().storageRuns = false;
+  ASSERT_TRUE(r.cmd("\"op\":\"start\""));
+  const uint32_t mark = r.w().log.savedThrough();
+  const uint32_t capacity = r.w().log.capacity();
+  r.w().runMs((capacity / 2 + 160) * 1000LL / 80);
+  ASSERT_EQ(r.m().state(), State::Starting);
+  ASSERT_GT(r.w().log.unsavedCount(), capacity / 2);
+  EXPECT_EQ(r.w().log.savedThrough(), mark);
 }
 
 TEST(RunSave, ARobotSettingWaitsForAStorageJob) {
