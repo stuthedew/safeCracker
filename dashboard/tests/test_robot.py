@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 
-from safecracker_dashboard.robot import LinkSession, LinkStep, Robot
+from safecracker_dashboard.robot import LinkSession, LinkStep, Robot, RunInProgress, RunResuming
 
 READING = {"t": "evt", "code": "reading", "s": 1488, "s0": 1276, "side": "left", "i": 0, "fit": "ok", "cp": 9.984}
 FIT = {"t": "evt", "code": "fit", "s": 1488, "trig": 1476, "base": -216450, "x": 1475.953, "lf": -216497,
@@ -224,9 +224,44 @@ def test_a_resume_goes_on_with_the_run_and_keeps_its_positions():
     assert r.run_in_progress is False
 
 
+def test_a_resume_that_did_not_start_leaves_the_next_run_a_new_one():
+    """The checks passed, then the robot's own Start was refused (firmware
+    Machine::resumeService) or a Stop came, and End run ended the run."""
+    state = {"t": "evt", "code": "state", "name": "Starting", "sv": 3, "mode": "Production", "s": 1}
+    resume = {"t": "evt", "code": "run_resume", "s": 5, "run": 13, "zero_set": True, "gap": False}
+    for given_up in ([{**resume, "ok": False, "why": "busy"}], []):
+        r = Robot(lambda: None)
+        r._handle(state)
+        r._handle({"t": "evt", "code": "run_file", "s": 2, "ok": True, "run": 13, "deleted": 0, "ms": 41})
+        r._handle({"t": "evt", "code": "position", "s": 3, "ph": 4, "pos": 2.5, "n": [2.5, 2.5, 59], "left": 5.5,
+                   "right": 12.5})
+        r._handle({**state, "name": "Resetting", "s": 4})
+        for m in [{**resume, "ok": True}, *given_up]:
+            r._handle(m)
+        r._handle({**state, "name": "Stopped", "s": 6})
+        assert r.stored_run == RunInProgress(13)  # Resume and End run are offered again
+        r._handle({"t": "evt", "code": "save", "s": 7, "run": 13, "ok": True, "end": True, "ms": 30})  # End run
+        r._handle({**state, "s": 8})
+        assert r.positions == [] and r.run_file is None and r.save_n == 0
+
+
+def test_a_link_that_comes_back_during_a_resume_keeps_the_run():
+    r = Robot(lambda: None)
+    state = {"t": "evt", "code": "state", "name": "Resetting", "sv": 15, "mode": "Production", "s": 1}
+    r._handle(state)
+    r._handle({"t": "evt", "code": "run_file", "s": 2, "ok": True, "run": 13, "deleted": 0, "ms": 41})
+    r._handle({"t": "evt", "code": "run_resume", "s": 5, "ok": True, "run": 13, "zero_set": True, "gap": False})
+    r._handle({**state, "name": "Idle", "sv": 4, "s": 6})
+    r._handle({"t": "hello", "proto": 2})
+    r._handle({"t": "evt", "code": "storage", "fs": True, "ck": "valid", "run": 13, "ended": False})
+    assert r.stored_run == RunResuming(13)
+    r._handle({**state, "name": "Starting", "sv": 3, "s": 7})
+    assert r.stored_run == RunInProgress(13) and r.run_file["run"] == 13 and r.run_in_progress_id == 13
+
+
 def test_run_values_wait_while_a_resume_passes_through_idle():
     r = Robot(lambda: None)
-    r.session, r.mode, r.state, r.run_in_progress = LinkSession(LinkStep.UP), "Production", "Idle", True
+    r.session, r.mode, r.state, r.stored_run = LinkSession(LinkStep.UP), "Production", "Idle", RunInProgress(13)
     r._restore = {"grad": 100}
     r._send_run_values()
     assert r._restore == {"grad": 100}  # kept: the robot restores the run's settings itself

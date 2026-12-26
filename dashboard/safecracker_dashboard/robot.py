@@ -76,6 +76,30 @@ class Reading:
     t: float = field(default_factory=time.time)
 
 
+@dataclass(frozen=True)
+class RunUnknown:
+    """The robot has not said yet whether a run is in progress."""
+
+
+@dataclass(frozen=True)
+class NoRun:
+    """No run is in progress in the robot's checkpoint."""
+
+
+@dataclass(frozen=True)
+class RunInProgress:
+    """A run in progress in the robot's checkpoint (run storage step 3).
+    Stopped then offers Resume (`run_resume`) and End run (`reset` in
+    Production mode)."""
+    run: int  # its number, as `storage`, `run_file` and `save` give it
+
+
+@dataclass(frozen=True)
+class RunResuming(RunInProgress):
+    """A resume of that run was accepted: the Start that follows goes on with
+    it, in the same file."""
+
+
 class LinkStep(Enum):
     """How far the hand-shake on a link has got."""
     CLOSED = "closed"  # no link: before the first one, and after one has ended
@@ -122,13 +146,8 @@ class Robot:
         self.run_file: dict | None = None
         self.save_n = 0
         self.last_save: dict | None = None
-        # A run in progress in the robot's checkpoint (run storage step 3):
-        # Stopped then offers Resume (`run_resume`) and End run (`reset` in
-        # Production mode). None until the robot has said.
-        self.run_in_progress: bool | None = None
-        self.run_in_progress_id: int | None = None  # its number, as `storage`, `run_file` and `save` give it
+        self.stored_run: RunUnknown | NoRun | RunInProgress = RunUnknown()
         self.resumes: list[dict] = []  # this run's `run_resume` events, with pos_index
-        self._resuming = False  # a resume was accepted: its Start goes on with the run
         # Robot restarts seen on the link: the robot's time or sample numbers
         # went back at the first sample after a hello, or a `restart` was sent.
         self.restarts: list[dict] = []
@@ -552,11 +571,15 @@ class Robot:
             self.why = m.get("why")
             if self.state not in protocol.FAULT_STATES:
                 self.fault = None
+            if isinstance(self.stored_run, RunResuming) and self.state not in ("Resetting", "Idle", "Starting"):
+                # The Start did not come: a Stop, a fault or a refusal, and the
+                # robot offers Resume and End run again.
+                self.stored_run = RunInProgress(self.stored_run.run)
             if self.state == "Starting" and prev != "Starting":
-                if self._resuming:
+                if isinstance(self.stored_run, RunResuming):
                     # A resume goes on in the same run and the same file
                     # (firmware/README.md, "Runs stored on the robot").
-                    self._resuming = False
+                    self.stored_run = RunInProgress(self.stored_run.run)
                     self._note("run_resumed")
                 elif self.mode == "Manual" and self.run_in_progress:
                     # A Manual session while a run is in progress makes no
@@ -642,12 +665,14 @@ class Robot:
         elif code == "storage":
             self.session.storage = m
             self.storage_n += 1
-            self.run_in_progress = m.get("ck") == "valid" and m.get("ended") is False
-            self.run_in_progress_id = m.get("run") if self.run_in_progress else None
+            if m.get("ck") != "valid" or m.get("ended") is not False:
+                self.stored_run = NoRun()
+            elif self.stored_run != RunResuming(m["run"]):  # a link that came back during a resume
+                self.stored_run = RunInProgress(m["run"])
         elif code == "run_file":
             self.run_file = m
             if m.get("ok") and self.mode == "Production":
-                self.run_in_progress, self.run_in_progress_id = True, m.get("run")
+                self.stored_run = RunInProgress(m["run"])
         elif code == "save":
             self.save_n += 1
             self.last_save = m
@@ -656,15 +681,14 @@ class Robot:
             # file ends at its Stop; the run in progress ends only with its
             # own number (End run, or the run completed).
             if m.get("ok") and m.get("end") and m.get("run") == self.run_in_progress_id:
-                self.run_in_progress, self.run_in_progress_id = False, None
+                self.stored_run = NoRun()
         elif code == "run_resume":
             self.resumes.append({**m, "pos_index": len(self.positions), "host_t": time.time()})
             if m.get("ok"):
-                self._resuming = True
-                self.run_in_progress, self.run_in_progress_id = True, m.get("run")
+                self.stored_run = RunResuming(m["run"])
                 self._restore.clear()  # the robot put the run's own settings back
             elif m.get("why") in ("run_ended", "no_checkpoint"):
-                self.run_in_progress, self.run_in_progress_id = False, None
+                self.stored_run = NoRun()
         elif code == "dial_zero":
             self.session.zero_deg = m.get("a")
         elif code == "health":
@@ -793,6 +817,23 @@ class Robot:
     @property
     def connected(self) -> bool:
         return self.session.step is not LinkStep.CLOSED
+
+    @property
+    def run_in_progress(self) -> bool | None:
+        """None until the robot has said."""
+        match self.stored_run:
+            case RunUnknown():
+                return None
+            case NoRun():
+                return False
+            case RunInProgress():
+                return True
+            case _:
+                raise AssertionError(self.stored_run)
+
+    @property
+    def run_in_progress_id(self) -> int | None:
+        return self.stored_run.run if isinstance(self.stored_run, RunInProgress) else None
 
     @property
     def latency_ms(self) -> float | None:

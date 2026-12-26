@@ -1469,7 +1469,7 @@ class Dashboard:
         if r.copies.can_copy():
             disk_full = False
             try:
-                done = await r.copies.copy_uncopied(skip=r.run_in_progress_id if r.run_in_progress else None)
+                done = await r.copies.copy_uncopied(skip=r.run_in_progress_id)
             except ConnectionError:
                 r.copies.notice = ("warning", "Copy stopped: the link to the robot dropped. Start was not sent, and "
                                   "the runs not yet copied stay on the robot. Press Start when the link is back.")
