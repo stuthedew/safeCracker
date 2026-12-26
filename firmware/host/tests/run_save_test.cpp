@@ -191,6 +191,51 @@ TEST(RunSave, ARunSavesAfterEachTrialCombinationAndEndsItsFile) {
   EXPECT_GE(gaps, 2);
 }
 
+// A save point during a save queues one more save. The only save point
+// that can come during a save is a fault's (Aborting wants a Last save):
+// Holding and Stopping wait for a save in course, and so does the
+// procedure before each step, its end among them. The queued Last save
+// keeps the run in progress, so it can be resumed after the fault.
+TEST(RunSave, AFaultDuringASaveQueuesTheLastSave) {
+  Rig r(wheelPack());
+  quietSamples(r);
+  toRunIdle(r);
+  ASSERT_TRUE(r.cmd("\"op\":\"start\"")) << r.lastWhy;
+  ASSERT_TRUE(r.w().runUntil(State::Execute, 3000));
+  r.w().runMs(1500);
+  r.w().storageRuns = false;
+  const int saves = r.count("evt", "save");
+  ASSERT_TRUE(r.cmd("\"op\":\"hold\""));
+  // The motor stops, and the hold's save is asked of the Storage task.
+  for (int ms = 0; ms < 5000 && !r.w().storage.busy(); ++ms) {
+    r.w().step();
+  }
+  ASSERT_TRUE(r.w().storage.busy());
+  ASSERT_EQ(r.m().state(), State::Holding);
+  r.w().stepper.pressStopButton();
+  ASSERT_TRUE(r.w().runUntil(State::Aborted, 2000));
+  EXPECT_EQ(r.count("evt", "save"), saves);
+  r.w().storageRuns = true;
+  r.w().runMs(500);
+  EXPECT_EQ(r.count("evt", "save"), saves + 2);  // the hold's, then Last
+  JsonDocument d;
+  ASSERT_TRUE(r.last("evt", "save", d));
+  EXPECT_EQ(d["run"], 2);
+  EXPECT_TRUE(d["ok"].as<bool>());
+  EXPECT_FALSE(d["end"].as<bool>());
+  const Checkpoint cp = stored(r);
+  EXPECT_EQ(cp.runId, 2u);
+  EXPECT_EQ(cp.status, RunStatus::InProgress);
+  const ParsedRun f = fileOf(r, kRun2);
+  expectWhole(f);
+  EXPECT_TRUE(holdsLine(f, "\"code\":\"fault\""));
+  EXPECT_EQ(cp.lastRecord, f.lastRecord);
+  r.w().stepper.releaseStopButton();
+  ASSERT_TRUE(r.cmd("\"op\":\"clear\"")) << r.lastWhy;
+  ASSERT_TRUE(r.w().runUntil(State::Stopped, 2000));
+  ASSERT_TRUE(r.cmd("\"op\":\"run_resume\"")) << r.lastWhy;
+}
+
 TEST(RunSave, AHoldSavesAndAStopKeepsTheRunInProgress) {
   Rig r(wheelPack());
   quietSamples(r);
